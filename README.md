@@ -9,7 +9,7 @@
 
 [![CI](https://github.com/O3O-2022/Bidulgi-Engine/actions/workflows/ci.yml/badge.svg)](https://github.com/O3O-2022/Bidulgi-Engine/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f59e32.svg)](LICENSE)
-![Status](https://img.shields.io/badge/status-pre--alpha%20(M0)-5f6670.svg)
+![Status](https://img.shields.io/badge/status-pre--alpha-5f6670.svg)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-4b8ee6.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Android%20%7C%20Web%20(planned)-72c04e.svg)
 
@@ -19,7 +19,7 @@
 
 </div>
 
-> ⚠️ **초기 개발 단계(M0)입니다.** 에디터 화면과 UI 프레임워크가 동작하며, 씬 편집·스크립팅·3D 렌더링은 아직 없습니다. 진행 상황은 [작업 대기열](Docs/QUEUE.md)에서 볼 수 있습니다.
+> ⚠️ **프리알파입니다.** 에디터·3D 렌더링·C# 스크립팅·물리·애니메이션·멀티플레이·빌드가 동작하지만 API는 아직 바뀝니다. 진행 상황은 [작업 대기열](Docs/QUEUE.md)에서 볼 수 있습니다.
 
 ---
 
@@ -34,28 +34,41 @@
 | 🇰🇷 **한글 IME 1급 지원** | 자체 UI 프레임워크가 조합 중 글자·후보 창 위치까지 처리. M0의 완료 조건 |
 | 🔓 **MIT 라이선스** | 로열티 없음. 템플릿 코드는 0BSD, 템플릿 에셋은 CC0 |
 
-## 지금 동작하는 것 (M0)
+## 지금 동작하는 것
 
-| 에디터 | 부품 갤러리 + 한글 입력 |
+| **Amazon Lumberyard Bistro** (268만 삼각형, 품질 "최고") | **Bistro 거리** |
+|---|---|
+| <img src="docs-media/shots/bistro.jpg" alt="Bistro at ultra quality"> | <img src="docs-media/shots/bistro2.jpg" alt="Bistro street"> |
+| **Crytek Sponza** (실시간 GI 1차, 볼류메트릭 포그) | **애니메이션 몽타주** — 섹션, Notify, Notify State |
+| <img src="docs-media/shots/sponza.jpg" alt="Sponza"> | <img src="docs-media/shots/anim-montage.jpg" alt="Animation montage with notify states"> |
+| **관절 키 레이어** — 원본 위에 덮어쓰는 키(언리얼식) | |
+| <img src="docs-media/shots/anim-key.jpg" alt="Additive key layer"> | |
+| **비주얼 스크립팅** — `.graph`(JSONL), 식 노드, Callable 호출, 직각 와이어 | **에디터** — Level 작업 공간, 뷰포트 도구줄(스냅·카메라 속도·보기 모드) |
+| <img src="docs-media/shots/graph.jpg" alt="Graph editor"> | <img src="docs-media/shots/level.jpg" alt="Level editor"> |
+
+**렌더링** — OpenGL 4.5 포워드+ PBR, 캐스케이드 그림자, SSAO, SSR, TAA, 볼류메트릭 포그·갓레이, 포스트 프로세스 볼륨(블룸·노출·DOF·렌즈 플레어), 지형(청크 LOD·브러시)·풀·나무, 반사 프로브, 실시간 GI 1차(CPU 추적 프로브), 품질 5단계(최소~최고), 보기 모드(Lit·Unlit·와이어프레임 등)
+
+**에디터** — 도킹, 명령 버스 + Undo, Hierarchy 트리, Inspector(수식·라벨 끌기·색 선택기), 썸네일·미리보기, FBX·OBJ·glTF 임포트, 언리얼식 뷰포트 도구줄(스냅·카메라 속도), 플레이 모드(일시정지·한 프레임·시간 배율), 한글 IME, 좁은 화면 대응, 버그 제보
+
+**게임 코드** — C# 핫 리로드(유니티식 이름, `async` 기다리기), 비주얼 스크립팅 Graph(VM + 그래프 에디터), 함수 리플렉션(`BFUNCTION(Callable)`)
+
+**게임 기능** — Jolt 물리(레이캐스트·조인트·래그돌), 입력 액션, 오디오(사운드 큐), 프리팹, 파티클, 세이브·로드, 런타임 게임 UI(SDF 한글), 카메라 흔들림
+
+**애니메이션** — 스켈레탈 애니메이션, 블렌드 스페이스, IK(발·Look-At), **관절 키 레이어·몽타주·Anim Notify·Anim Notify State**(언리얼식)
+
+**멀티플레이** — ENet 전송층, 서버 권한 복제(`[Replicated]`·RPC), 예측·보간, 리슨·전용 서버, 에디터에서 플레이어 1~4명 실행
+
+**빌드·AI** — `bdg build`로 exe 내보내기, 템플릿(FPS·3인칭·2D 플랫포머·아레나), `bdg` CLI(모든 명령 `--json`), `bdg shot`(사진), MCP 서버, 자동 생성 [API 레퍼런스](Docs/llms.txt)
+
+<details><summary>M0 초기 화면 (UI 프레임워크)</summary>
+
+| 에디터 (M0) | 부품 갤러리 + 한글 입력 |
 |---|---|
 | <img src="docs-media/shots/editor.png" alt="Editor"> | <img src="docs-media/shots/ime.png" alt="Gallery with Korean IME"> |
-| **토큰 실시간 반영** (강조색 변경) | **사각형 1만 개 = 드로우콜 1번** |
+| **토큰 실시간 반영** | **사각형 1만 개 = 드로우콜 1번** |
 | <img src="docs-media/shots/theme.png" alt="Live design tokens"> | <img src="docs-media/shots/stress.png" alt="10k rect stress test"> |
-| **하단 도크: Console (Consolas)** | **브랜드 로고** |
-| <img src="docs-media/shots/console.png" alt="Console tab"> | <img src="branding/bidulgi-logo-256.png" width="200" alt="Bidulgi Engine logo"> |
 
-- SDL3 창 + OpenGL 4.5(DSA) RHI, GL 디버그 출력
-- 2D 일괄 렌더러: SDF 둥근 사각형·테두리·선·글자를 **드로우콜 1번**에
-- FreeType SDF 글자 아틀라스 (13px부터 96px까지 선명한 한글·영문)
-- 디자인 토큰(`tokens.json`) 실시간 반영
-- 자체 UI 프레임워크: 유지형 위젯 트리, 플렉스 레이아웃, 포커스, 디자인 시스템 부품 8개
-- 텍스트 입력: 커서·선택·클립보드·Undo·**한글 IME**
-- 고해상도 화면 배율 자동 적용
-- **Obsidian Dark** 테마 + 브랜드 색 **Bidulgi Amber `#F59E32`** (로고의 부리 색)
-- Inspector 컴포넌트 카드 (접기/펼치기, 언어 배지 C#·C++·Lua), Hierarchy 오브젝트 타입 아이콘
-- 하단 도크: Project(파일 타입 아이콘) · Console · Build Log · Profiler(실제 프레임 시간), 코드 글꼴 Consolas
-- 상태 줄: 빌드 상태, 실시간 FPS·프레임 시간·메모리
-- 기준 성능: 실행부터 첫 화면까지 **585ms**, 에디터 프레임 **1.46ms** (Release, RTX 5070 Ti 노트북)
+</details>
 
 ## 전체 창 시안 (v0.3)
 
@@ -100,20 +113,21 @@ cmake --build build --config Release --target BidulgiEditor
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
-| **M0** 기반 | 창, RHI, 2D 렌더러, 글자, UI 프레임워크, 한글 입력 | 🟢 거의 완료 |
-| **M1** 에디터 골격 | 도킹, 리플렉션, 명령 버스 + Undo, 핸들 | ⚪ 다음 |
-| **M2** 씬과 에셋 | JSONL 씬, 에셋 GUID, Hierarchy·Inspector, `bdg` CLI | ⚪ |
-| **M3** 3D | PBR, 그림자, 기즈모, 플레이 모드 | ⚪ |
-| **M4~M5** 스크립팅 | C# 핫 리로드, Graph, Lua, Python | ⚪ |
-| **M6~M7** 게임 기능 | 프리팹, 물리, 오디오, 입력 액션, 애니메이션 그래프, 빌드 | ⚪ |
-| **1.0** | 허브, 템플릿(1인칭 슈팅·3인칭 등), Android·Web, Halo GI Tier 0 | ⚪ |
-| **이후** | 멀티플레이, 실시간 공동 편집, 오픈월드·GPU 물리 | ⚪ |
+| **M0** 기반 | 창, RHI, 2D 렌더러, 글자, UI 프레임워크, 한글 입력 | 🟢 완료 |
+| **M1** 에디터 골격 | 도킹, 리플렉션, 명령 버스 + Undo, 핸들 | 🟢 완료 |
+| **M2** 씬과 에셋 | JSONL 씬, 에셋 GUID, Hierarchy·Inspector, `bdg` CLI | 🟢 완료 |
+| **M3** 3D | PBR, 그림자, 기즈모, 플레이 모드, TAA·SSR·포그·지형 | 🟢 완료 (GI는 진행 중) |
+| **M4~M5** 스크립팅 | C# 핫 리로드 ✓, Graph ✓, Lua, Python | 🟡 진행 중 |
+| **M6~M7** 게임 기능 | 프리팹·물리·오디오·입력·파티클·애니메이션 ✓, 타임라인·UI 디자이너 | 🟡 진행 중 |
+| **1.0** | 허브, 템플릿, Android·Web, Halo GI Tier 0 | ⚪ |
+| **멀티플레이** | 서버 권한 복제, RPC, 전용 서버 ✓ / 공동 편집 | 🟡 1차 완료 |
+| **이후** | 모드 지원, 실시간 공동 편집, 오픈월드·GPU 물리 | ⚪ |
 
 ## 문서
 
 - [기획 문서 전체](Docs/README.md) · [결정 기록](Docs/planning/decisions.md) · [작업 대기열](Docs/QUEUE.md)
 - 구조: [전체 구조](Docs/architecture/overview.md) · [렌더링과 품질 단계](Docs/architecture/rendering-and-platforms.md) · [스크립팅](Docs/architecture/scripting.md) · [물리](Docs/architecture/physics.md)
-- 기능: [데이터 형식](Docs/features/data-formats.md) · [에디터 UI](Docs/features/editor-ui.md) · [AI 에이전트 연동](Docs/features/agent-integration.md) · [전역 조명](Docs/features/global-illumination.md)
+- 기능: [데이터 형식](Docs/features/data-formats.md) · [에디터 UI](Docs/features/editor-ui.md) · [AI 에이전트 연동](Docs/features/agent-integration.md) · [전역 조명](Docs/features/global-illumination.md) · [애니메이션](Docs/features/animation.md) · [비주얼 스크립팅](Docs/features/visual-scripting.md) · [멀티플레이](Docs/features/multiplayer.md)
 
 ## 버그 제보
 
