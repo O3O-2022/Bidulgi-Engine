@@ -2064,3 +2064,161 @@ void InjectCompMenuTest(bdg_engine* e, int frame, float scale) {
   }
 }
 BDG_EDITOR_TEST("BDG_COMPMENU_TEST", InjectCompMenuTest, nullptr)
+
+// Scripted check of the graph editor (queue 5-2; BDG_GRAPH_TEST=1 with BDG_ASSETS=<a project's Assets>, --frames 130):
+// the "Graph" workspace tab, "새 그래프 만들기" from the file menu, right-click -> search "Health.Dam" -> Enter adds a
+// node, an Expr node the same way, a wire dragged from the Update event's exec dot to the node and from the Expr's
+// value dot to its "amount" pin, a typed input ("3 + 4"), undo / redo through the command bus, a box select, a drag
+// move, the wheel zoom, a bad node (shown red, the rest fine), Save, then Play: a GraphBehaviour with that file damages
+// the object's Health every frame; stopping Play brings the health back.
+#include "Graph/GraphComponents.h"
+namespace graphtest {
+std::string open = "-", add = "-", wire = "-", edit = "-", undo = "-", select = "-", move = "-", zoom = "-", bad = "-", save = "-", play = "-";
+float zoom0 = 1;
+double moveX0 = 0;
+int healthMin = 100;
+} // namespace graphtest
+void InjectGraphTest(bdg_engine* e, int frame, float scale) {
+  using namespace graphtest;
+  using T = bdg::InputEvent::Type;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor) return;
+  bdg::UIContext& ui = *e->editor;
+  bdg::GraphEditor& g = e->graphEditor;
+  auto at = [&](T type, float x, float y, int button = 0) { e->window.InjectEvent({type, x * scale, y * scale, button}); };
+  auto click = [&](float x, float y, int button = 1) {
+    at(T::MouseMove, x, y);
+    at(T::MouseDown, x, y, button);
+    at(T::MouseUp, x, y, button);
+  };
+  auto drag = [&](float x0, float y0, float x1, float y1) {
+    at(T::MouseMove, x0, y0);
+    at(T::MouseDown, x0, y0, 1);
+    for (int i = 1; i <= 4; ++i) at(T::MouseMove, x0 + (x1 - x0) * (float)i / 4, y0 + (y1 - y0) * (float)i / 4);
+    at(T::MouseUp, x1, y1, 1);
+  };
+  auto key = [&](bdg::Key k) {
+    bdg::InputEvent ev{T::KeyDown};
+    ev.key = k;
+    e->window.InjectEvent(ev);
+  };
+  auto text = [&](const char* s) {
+    bdg::InputEvent ev{T::Text};
+    ev.text = s;
+    e->window.InjectEvent(ev);
+  };
+  bdg::Widget* scene = ui.Find("scene");
+  if (!scene) return;
+  const float vx = scene->x, vy = scene->y + 30; // below the graph toolbar
+  auto doc = [&]() { return g.Doc(); };
+  auto node = [&](const char* id) -> const bdg::GraphNode* { return doc() ? doc()->graph->Find(id) : nullptr; };
+  float x = 0, y = 0, w = 0, h = 0, x2 = 0, y2 = 0;
+  if (frame == 3) {
+    if (bdg::Widget* tabs = ui.Find("ws.tabs")) tabs->selectedIndex = 1;
+  }
+  if (frame == 6 && g.ControlCenter("file", x, y)) click(x, y);
+  if (frame == 8) {
+    bool found = false;
+    const auto& items = ui.Menu();
+    for (size_t i = 0; i < items.size(); ++i)
+      if (items[i].label == "새 그래프 만들기" && ui.MenuItemRect(i, x, y, w, h)) {
+        click(x + w * 0.5f, y + h * 0.5f);
+        found = true;
+      }
+    if (!found) bdg::LogError("graph test: no file menu (open {})", ui.MenuOpen() ? 1 : 0);
+  }
+  if (frame == 10) {
+    open = g.DocKey() == "NewGraph.graph" && node("update") && node("update")->hasPos ? "1" : "0";
+    zoom0 = g.zoom;
+    click(vx + 420, vy + 40, 3); // right-click the empty canvas: the node list
+  }
+  if (frame == 12) {
+    text("Health.Dam");
+    key(bdg::Key::Enter);
+  }
+  if (frame == 14) click(vx + 120, vy + 220, 3);
+  if (frame == 16) {
+    text("Expr");
+    key(bdg::Key::Enter);
+  }
+  if (frame == 19) {
+    const bdg::GraphNode* a = node("damage");
+    const bdg::GraphNode* b = node("expr");
+    add = a && a->op == "Health.Damage" && a->error.empty() && b && b->op == "Expr" && g.VisibleNodes() == 3 ? "1" : "0";
+    if (g.PinPos("update", "then", "exec-out", x, y) && g.PinPos("damage", "", "exec-in", x2, y2)) drag(x, y, x2, y2);
+    else bdg::LogError("graph test: no exec pins");
+  }
+  if (frame == 21) {
+    if (g.PinPos("expr", "v", "out", x, y) && g.PinPos("damage", "amount", "in", x2, y2)) drag(x, y, x2, y2);
+    else bdg::LogError("graph test: no value pins");
+  }
+  if (frame == 23 && g.FieldPos("expr", "v", x, y)) click(x, y);
+  if (frame == 25) {
+    key(bdg::Key::Backspace);
+    text("3 + 4");
+    key(bdg::Key::Enter);
+  }
+  if (frame == 28) {
+    const bdg::GraphNode* d2 = node("damage");
+    wire = d2 && d2->after == "update" && d2->Input("amount") && d2->Input("amount")->text == "expr" && g.WireCount() == 2 ? "1" : std::format("0(wires {})", g.WireCount());
+    edit = node("expr") && node("expr")->Input("v") && node("expr")->Input("v")->text == "3 + 4" && !g.Editing() ? "1" : "0";
+    std::string err; // the edit, then the wire, one undo step each; redo brings them back
+    bool ok = node("expr") && node("damage") && m->bus.Undo(&err) && node("expr")->Input("v")->text == "0";
+    ok = ok && m->bus.Undo(&err) && node("damage")->Input("amount") && node("damage")->Input("amount")->text == "0";
+    ok = ok && m->bus.Redo(&err) && m->bus.Redo(&err) && node("expr")->Input("v")->text == "3 + 4" && node("damage")->Input("amount")->text == "expr";
+    undo = ok ? "1" : "0(" + err + ")";
+  }
+  if (frame == 31) drag(vx + 4, vy + 4, scene->x + scene->w - 6, scene->y + scene->h - 6); // box select over everything
+  if (frame == 34) {
+    select = g.Selected().size() == 3 ? "1" : "0(" + std::to_string(g.Selected().size()) + ")";
+    click(vx + 4, vy + scene->h - 60); // an empty spot: the selection goes
+  }
+  if (frame == 36 && g.NodeRect("damage", x, y, w, h)) {
+    moveX0 = node("damage") ? node("damage")->x : 0;
+    drag(x + 40, y + 10, x + 80, y + 30);
+  }
+  if (frame == 39) {
+    const double dx = node("damage") ? node("damage")->x - moveX0 : 0;
+    move = node("damage") && dx > 30 && dx < 50 && node("damage")->hasPos ? "1" : "0(" + std::to_string(dx) + ")";
+    at(T::MouseMove, vx + 300, vy + 200);
+    bdg::InputEvent wheel{T::Wheel, (vx + 300) * scale, (vy + 200) * scale};
+    wheel.wheel = 3;
+    e->window.InjectEvent(wheel);
+  }
+  if (frame == 42) {
+    zoom = g.zoom > zoom0 * 1.2f && g.zoom < 2.5f ? "1" : std::format("0({} -> {})", zoom0, g.zoom);
+    if (!doc()) return;
+    std::string err; // a node that does not check out: red, the others are fine
+    m->bus.Execute(bdg::GraphDocs::Edit(g.DocKey(), "broken", R"({"id":"broken","op":"No.Such.Op","after":"update"})"), &err);
+  }
+  if (frame == 44) {
+    bad = g.ErrorNodes() == 1 && node("broken") && !node("broken")->error.empty() && node("damage") && node("damage")->error.empty() ? "1" : "0";
+    if (g.ControlCenter("save", x, y)) click(x, y);
+  }
+  if (frame == 48) {
+    std::string content;
+    save = !g.Dirty() && bdg::ReadTextU8(m->assets->Root() + "/NewGraph.graph", content) && content.find("\"op\":\"Health.Damage\"") != std::string::npos &&
+                   content.find("No.Such.Op") != std::string::npos
+               ? "1"
+               : "0";
+    m->scene.Create("graphhero", "GraphHero", "");
+    m->scene.AddComponent("graphhero", bdg::Health::StaticType());
+    static_cast<bdg::GraphBehaviour*>(m->scene.AddComponent("graphhero", bdg::GraphBehaviour::StaticType()))->graph = "NewGraph.graph";
+    TogglePlay(e);
+  }
+  if (frame > 48 && frame < 100) {
+    if (bdg::SceneObject* o = m->scene.Find("graphhero"))
+      if (const bdg::Component* c = o->Find("Health")) healthMin = std::min(healthMin, static_cast<const bdg::Health*>(c->data)->current);
+  }
+  if (frame == 100 && e->play.Playing()) TogglePlay(e);
+  if (frame == 104) {
+    bdg::SceneObject* o = m->scene.Find("graphhero");
+    const bdg::Component* c = o ? o->Find("Health") : nullptr;
+    const bool back = !c || static_cast<const bdg::Health*>(c->data)->current == 100; // the edited world is back
+    play = healthMin < 100 && back && !e->play.Playing() ? "1" : std::format("0(min {} back {})", healthMin, back ? 1 : 0);
+    bdg::LogInfo("graph test: open={} add={} wire={} edit={} undo={} select={} move={} zoom={} bad={} save={} play={}", open, add, wire, edit, undo, select, move, zoom,
+                 bad, save, play);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_GRAPH_TEST", InjectGraphTest, nullptr)

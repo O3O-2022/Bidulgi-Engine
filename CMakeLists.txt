@@ -212,7 +212,7 @@ add_library(BidulgiEngine STATIC
   Engine/Scripting/DotNetHost.h Engine/Scripting/DotNetHost.cpp Engine/Scripting/ScriptApi.h Engine/Scripting/ScriptApi.cpp Engine/Scripting/CSharpBindings.h Engine/Scripting/CSharpBindings.cpp Engine/Scripting/BehaviourRunner.h Engine/Scripting/BehaviourRunner.cpp Engine/Scripting/DataTable.h Engine/Scripting/DataTable.cpp Engine/Scripting/SaveGame.h Engine/Scripting/SaveGame.cpp
   Engine/Audio/Audio.h Engine/Audio/Audio.cpp Engine/Audio/AudioComponents.h Engine/Audio/AudioRunner.h Engine/Audio/AudioRunner.cpp
   Engine/GameUI/GameUI.h Engine/GameUI/GameUI.cpp Engine/GameUI/GameUIComponents.h
-  Engine/Graph/Graph.h Engine/Graph/Graph.cpp Engine/Graph/GraphRunner.h Engine/Graph/GraphRunner.cpp Engine/Graph/GraphComponents.h
+  Engine/Graph/Graph.h Engine/Graph/Graph.cpp Engine/Graph/GraphRunner.h Engine/Graph/GraphRunner.cpp Engine/Graph/GraphComponents.h Engine/Graph/GraphDoc.h Engine/Graph/GraphDoc.cpp
   Engine/Net/Transport.h Engine/Net/Transport.cpp Engine/Net/NetCodec.h Engine/Net/NetCodec.cpp Engine/Net/NetWorld.h Engine/Net/NetWorld.cpp Engine/Net/NetComponents.h Engine/Net/PlaySession.h Engine/Net/PlaySession.cpp
   Engine/Terrain/TerrainData.h Engine/Terrain/TerrainData.cpp Engine/Terrain/TerrainComponents.h Engine/Terrain/TerrainView.h Engine/Terrain/TerrainView.cpp Engine/Terrain/TerrainTool.h Engine/Terrain/TerrainTool.cpp Engine/Terrain/TerrainPhysics.cpp
   Engine/VFX/VfxAsset.h Engine/VFX/VfxAsset.cpp Engine/VFX/VfxWorld.h Engine/VFX/VfxWorld.cpp Engine/VFX/VfxRender.h Engine/VFX/VfxRender.cpp Engine/VFX/VfxComponents.h
@@ -251,7 +251,7 @@ add_library(BidulgiEngine STATIC
   Engine/Runtime/Screens.h Engine/Runtime/Screens.cpp
   Engine/Runtime/EditorModel.h Engine/Runtime/EditorModel.cpp Engine/Runtime/ProjectPanel.cpp
   Engine/Runtime/SceneView.h Engine/Runtime/SceneView.cpp Engine/Runtime/SceneViewToolbar.cpp
-  Engine/Runtime/UIDesigner.h Engine/Runtime/UIDesigner.cpp
+  Engine/Runtime/UIDesigner.h Engine/Runtime/UIDesigner.cpp Engine/Runtime/GraphEditor.h Engine/Runtime/GraphEditor.cpp
   Engine/Runtime/ConsoleView.h Engine/Runtime/ConsoleView.cpp
   Engine/Runtime/Gizmo.h Engine/Runtime/Gizmo.cpp Engine/Runtime/Snapping.h Engine/Runtime/Snapping.cpp Engine/Runtime/PlayMode.h Engine/Runtime/PlayMode.cpp Engine/Runtime/Budget.h Engine/Runtime/Budget.cpp
   Engine/Runtime/MaterialLibrary.h Engine/Runtime/MaterialLibrary.cpp

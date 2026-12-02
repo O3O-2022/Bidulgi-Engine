@@ -1,10 +1,14 @@
 // Graph text format and VM (queue 5-1).
 #include "Graph/Graph.h"
+#include "Core/Utf8Path.h"
 #include "Graph/GraphComponents.h"
+#include "Graph/GraphDoc.h"
 #include "Graph/GraphRunner.h"
 #include "Scene/Components.h"
 #include "Scene/SampleComponents.h"
 #include "bdg_test.h"
+#include <filesystem>
+#include <fstream>
 
 using namespace bdg;
 
@@ -173,4 +177,36 @@ TEST_CASE("graph VM: a graph that is not there only warns") {
   f.runner.Frame(f.scene, f.bus, 0.016);
   CHECK(f.runner.Active());
   CHECK(f.Hp().current == 100);
+}
+
+TEST_CASE("graph document: edits are bus commands (undo / redo, history), Save writes the file (queue 5-2)") {
+  const std::string file = PathToU8(std::filesystem::temp_directory_path() / "bdg_graph_doc_test.graph");
+  {
+    std::ofstream f(std::filesystem::path(PathU8(file)), std::ios::binary);
+    f << "{\"v\":1}\n{\"id\":\"up\",\"op\":\"Event.Update\"}\n";
+  }
+  GraphDoc* d = GraphDocs::Instance().Open("t.graph", file, false);
+  CHECK(d != nullptr);
+  if (!d) return;
+  Scene s;
+  CommandBus bus(s);
+  const std::string line = R"({"id":"say","op":"Log","after":"up","in":{"text":"'hi'"}})";
+  std::string err;
+  CHECK(bus.Execute(GraphDocs::Edit("t.graph", "say", line), &err));
+  CHECK(d->graph->nodes.size() == 2 && d->Dirty() && d->graph->Find("say")->error.empty());
+  CHECK(bus.Undo() && d->graph->nodes.size() == 1);
+  CHECK(bus.Redo() && d->graph->nodes.size() == 2);
+  bus.BeginGroup("two edits", "ui"); // a group is one undo step
+  CHECK(bus.Execute(GraphDocs::Edit("t.graph", "say", R"({"id":"say","op":"Log","after":"up","in":{"text":"'bye'"},"pos":[5,6]})")));
+  CHECK(bus.Execute(GraphDocs::Edit("t.graph", "say", "")));
+  bus.EndGroup();
+  CHECK(d->graph->nodes.size() == 1);
+  CHECK(bus.Undo() && d->graph->nodes.size() == 2 && d->graph->Find("say")->Input("text")->text == "'hi'"); // back as it was, in place
+  CHECK(!bus.Execute(GraphDocs::Edit("nothing.graph", "x", line), &err) && err.find("not open") != std::string::npos);
+  CHECK(GraphDocs::Instance().Save("t.graph", &err));
+  CHECK(!d->Dirty());
+  std::string text;
+  CHECK(ReadTextU8(file, text) && text.find("\"id\":\"say\"") != std::string::npos);
+  GraphDocs::Instance().Close("t.graph");
+  std::filesystem::remove(std::filesystem::path(PathU8(file)));
 }

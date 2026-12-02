@@ -191,6 +191,7 @@ std::shared_ptr<Graph> GraphRunner::LoadGraph(const std::string& path) {
         if ((slash == std::string::npos ? a->path : a->path.substr(slash + 1)) == path) { rec = a; break; }
       }
     if (rec) ReadTextU8(assets_->Root() + "/" + rec->path, text);
+    else ReadTextU8(assets_->Root() + "/" + path, text); // saved a moment ago, not scanned yet
   }
   std::shared_ptr<Graph> g;
   if (text.empty()) LogWarn("graph \"{}\" not found", path);

@@ -659,6 +659,32 @@ void Graph::Validate() {
   }
 }
 
+std::string Graph::NodeLine(const GraphNode& n) {
+  if (!n.raw.empty()) return n.raw;
+  std::string o = "{\"id\":" + Quote(n.id) + ",\"op\":" + Quote(n.op);
+  if (!n.after.empty()) o += ",\"after\":" + Quote(n.after);
+  if (!n.in.empty()) {
+    o += ",\"in\":{";
+    for (size_t i = 0; i < n.in.size(); ++i)
+      o += (i ? "," : "") + Quote(n.in[i].pin) + ":" + (IsLiteral(n.in[i].text) ? n.in[i].text : Quote(n.in[i].text));
+    o += "}";
+  }
+  for (const auto& [pin, id] : n.next) o += "," + Quote(pin) + ":" + Quote(id);
+  if (n.hasPos) o += std::format(",\"pos\":[{},{}]", NumText(n.x), NumText(n.y));
+  return o + "}";
+}
+
+GraphNode Graph::ParseNode(const std::string& line) {
+  auto g = Parse(line);
+  if (!g->nodes.empty()) return g->nodes[0];
+  GraphNode bad;
+  bad.raw = line;
+  bad.id = "line";
+  bad.op = "?";
+  bad.error = "not a node line";
+  return bad;
+}
+
 std::string Graph::Write() const {
   std::string o = std::format("{{\"v\":{}", version);
   if (!cls.empty()) o += ",\"class\":" + Quote(cls);
@@ -670,20 +696,7 @@ std::string Graph::Write() const {
     o += "}";
   }
   o += "}\n";
-  for (const GraphNode& n : nodes) {
-    if (!n.raw.empty()) { o += n.raw + "\n"; continue; }
-    o += "{\"id\":" + Quote(n.id) + ",\"op\":" + Quote(n.op);
-    if (!n.after.empty()) o += ",\"after\":" + Quote(n.after);
-    if (!n.in.empty()) {
-      o += ",\"in\":{";
-      for (size_t i = 0; i < n.in.size(); ++i)
-        o += (i ? "," : "") + Quote(n.in[i].pin) + ":" + (IsLiteral(n.in[i].text) ? n.in[i].text : Quote(n.in[i].text));
-      o += "}";
-    }
-    for (const auto& [pin, id] : n.next) o += "," + Quote(pin) + ":" + Quote(id);
-    if (n.hasPos) o += std::format(",\"pos\":[{},{}]", NumText(n.x), NumText(n.y));
-    o += "}\n";
-  }
+  for (const GraphNode& n : nodes) o += NodeLine(n) + "\n";
   return o;
 }
 

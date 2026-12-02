@@ -78,6 +78,8 @@ struct Graph {
 
   static std::shared_ptr<Graph> Parse(const std::string& text);
   std::string Write() const;
+  static std::string NodeLine(const GraphNode& n);       // one node as its file line (an unreadable one: as it was)
+  static GraphNode ParseNode(const std::string& line);   // one node line (a bad one comes back with error + raw)
   void Validate(); // unknown ops, duplicate ids, links to nothing, bad expressions: sets node.error, fills problems
   GraphNode* Find(const std::string& id);
   const GraphNode* Find(const std::string& id) const;
