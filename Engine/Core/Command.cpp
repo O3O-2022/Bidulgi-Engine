@@ -133,6 +133,9 @@ bool CommandBus::Apply(Command& cmd, Command& inv, std::string* error) {
     return true;
   }
 
+  // a registered command with no target works on something that is not a scene object (graph documents, 5-2)
+  if (cmd.target.empty())
+    if (auto h = Handlers().find(n); h != Handlers().end()) return h->second.apply(scene_, cmd, inv, error);
   SceneObject* o = scene_.Find(cmd.target);
   if (!o) return Fail(error, std::format("{}: no object \"{}\" (ids look like \"g1\")", n, cmd.target));
 

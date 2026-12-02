@@ -238,6 +238,16 @@ jobs:
           $log = Invoke-Editor 'Release' @{ BDG_COMPMENU_TEST = '1' } 50
           if ($log -notmatch 'compmenu test: menu=1 copy=1 paste=1 undo=1 right=1 reset=1 removed=1 names=1 hex=1 uikind=1 uinot3d=1') { $errors += 'component menu / Inspector cleanup test failed' }
           Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
+          # Queue 5-2: the graph editor with real clicks: new graph from the file menu, right-click + search adds nodes, wires
+          # dragged between pins, a typed input, undo / redo (command bus), box select, move, wheel zoom, a bad node shown red,
+          # Save, then Play runs the file on a GraphBehaviour (Health goes down) and Stop brings it back
+          $gr = Join-Path $env:RUNNER_TEMP 'bdg-graph'
+          Remove-Item -Recurse -Force $gr -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$gr/Assets" | Out-Null
+          $env:BDG_LAYOUT = "$PWD/ci-layout-none.jsonl"
+          $log = Invoke-Editor 'Release' @{ BDG_GRAPH_TEST = '1'; BDG_ASSETS = "$gr/Assets" } 130
+          if ($log -notmatch 'graph test: open=1 add=1 wire=1 edit=1 undo=1 select=1 move=1 zoom=1 bad=1 save=1 play=1') { $errors += 'graph editor test (5-2) failed' }
+          Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
           # UI review B8: search boxes with real clicks and typing: Hierarchy (name, t:Light), Inspector (the Korean field name),
           # Project (every folder, t:texture; the ⋯ view menu), Project Settings (중력 opens the physics card)
           $sa = Join-Path $PWD 'ci-search'

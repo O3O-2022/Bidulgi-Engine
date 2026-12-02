@@ -13,6 +13,7 @@
 #include "Render3D/Renderer3D.h"
 #include "Runtime/SceneView.h"
 #include "Runtime/UIDesigner.h"
+#include "Runtime/GraphEditor.h"
 #include "Runtime/ConsoleView.h"
 #include "UI/Dock.h"
 #include "Net/PlaySession.h"
@@ -200,6 +201,7 @@ struct bdg_engine {
   bool stressTest = false;
   std::string stressTestValues[10];
   std::unique_ptr<bdg::SceneView> sceneView; // Scene panel in 3D (queue 3-2)
+  bdg::GraphEditor graphEditor; // the "Graph" workspace shows it in the Scene panel (5-2)
   bdg::UIDesigner uiDesigner;  // the "UI Designer" workspace shows it in the Scene panel (7-3)
   bdg::ConsoleView console, buildLog; // the Console / Build Log panels: the real log (UI review B3)
   int lastWorkspace = 0;       // ws.tabs index of the last frame
@@ -626,6 +628,7 @@ std::vector<Unsaved> UnsavedItems(bdg_engine* e) {
     out.push_back({"scene", "장면  " + (u.empty() ? std::string("Untitled") : std::string(u.begin(), u.end())), e->model->scenePath});
   }
   if (ProjectSettingsDirty(e)) out.push_back({"project", "프로젝트 설정", "ProjectSettings/Project.json"});
+  if (e->graphEditor.Dirty()) out.push_back({"graph", "그래프  " + e->graphEditor.DocKey(), e->graphEditor.DocKey()});
   return out;
 }
 // Saves the ticked items of a closed checklist dialog (items in UnsavedItems order). false = a save failed.
@@ -636,6 +639,7 @@ bool SaveTicked(bdg_engine* e, const bdg::UIContext::Dialog& d) {
     if (!d.items[i].checked) continue;
     if (list[i].key == "scene") ok = e->model->SaveScene() && ok;
     else if (list[i].key == "project") ok = SaveProjectSettings(e) && ok;
+    else if (list[i].key == "graph") ok = e->graphEditor.Save(*e->model) && ok;
   }
   return ok;
 }
@@ -1288,7 +1292,7 @@ int Workspace(bdg_engine* e) {
 }
 bool WorkspaceEmpty(bdg_engine* e) {
   const int ws = Workspace(e);
-  return ws == 1 || ws == 2 || ws == 4;
+  return ws == 2 || ws == 4; // 1 = Graph: GraphEditor
 }
 void DrawWorkspaceEmpty(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   static const char* const titles[] = {"", "그래프 편집기는 준비 중입니다", "애니메이션 편집기는 준비 중입니다", "", "스크립팅 작업 공간은 준비 중입니다"};
@@ -1745,6 +1749,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
         scene->onDraw = [e](bdg::Widget& w, bdg::UIContext& ui) {
           if (WorkspaceEmpty(e)) {
             DrawWorkspaceEmpty(e, w, ui);
+          } else if (Workspace(e) == 1 && e->model) {
+            e->graphEditor.Draw(w, ui, *e->model);
           } else if (UIDesignerActive(e) && e->model) {
             const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
             e->uiDesigner.Draw(w, ui, *e->model, e->hasFont ? &e->font : nullptr, e->rhi, assets);
@@ -2343,7 +2349,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           if (wsNow != e->lastWorkspace)
             if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) {
               if (wsNow != 0) dw->dock->SelectPanel("scene");
-              dw->dock->titles["scene"] = wsNow == 3 ? "UI 화면" : "Scene"; // the panel's tab names what it shows (D8)
+              dw->dock->titles["scene"] = wsNow == 3 ? "UI 화면" : wsNow == 1 ? "그래프" : "Scene"; // the panel's tab names what it shows (D8)
             }
           e->lastWorkspace = wsNow;
         }
@@ -2360,7 +2366,9 @@ bdg_result bdg_engine_run(bdg_engine* e) {
               if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 0;
             return true;
           });
-        } else if (sceneWidget && UIDesignerActive(e))
+        } else if (sceneWidget && Workspace(e) == 1)
+          e->graphEditor.HandleEvents(events, *sceneWidget, *e->model, ui);
+        else if (sceneWidget && UIDesignerActive(e))
           e->uiDesigner.HandleEvents(events, *sceneWidget, *e->model, ui);
         else if (sceneWidget)
           e->sceneView->HandleEvents(events, *sceneWidget, *e->model, dt, focused && focused->kind == bdg::WidgetKind::Field);
@@ -2400,7 +2408,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       ui.Layout(lw, lh);
       if (e->board && &ui == e->editor.get())
         if (bdg::Widget* view = ui.Find("render.view")) RenderReferenceView(e, *view, scale);
-      if (sceneWidget && !sceneWidget->hidden && sceneWidget->w >= 2 && sceneWidget->h >= 2 && !UIDesignerActive(e) && !WorkspaceEmpty(e))
+      if (sceneWidget && !sceneWidget->hidden && sceneWidget->w >= 2 && sceneWidget->h >= 2 && !UIDesignerActive(e) && Workspace(e) != 1 && !WorkspaceEmpty(e))
         e->sceneView->Render(*e->model, e->assetsOpen ? &e->assets : nullptr, *sceneWidget, scale);
       if (bdg::Widget* game = e->sceneView && e->model && &ui == e->editor.get() ? ui.Find("game") : nullptr;
           game && !game->hidden && game->w >= 2 && game->h >= 2)
