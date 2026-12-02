@@ -305,3 +305,105 @@ bidulgi.anim.key("Panel", "opacity", t=0.25, value=1, ease="easeOut")
 - 실행 중 상태 디버거에서 IK 가중치·물리 블렌드 값을 실시간 그래프로.
 - 텍스트 형식: 물리 바디·관절 설정은 `.physbody.jsonl`(캐릭터별), IK 리그는 `.ikrig.jsonl` — AI가 "왼쪽 무릎 각도 제한 0~140도"를 한 줄로 수정.
 - 결정론: 멀티플레이·리플레이용으로 래그돌은 Jolt 결정론 모드를 선택할 수 있음.
+---
+
+## 애니메이션 편집 (레인 C, 2026-12-02)
+
+언리얼 애니메이션 에디터처럼 **에디터 안에서** 클립 위에 키를 얹고, 몽타주를 만들고, 노티파이를 놓습니다. 모든 편집은 텍스트 파일(`.animedit`·`.montage`·`.anim`)이고 명령 버스 명령 하나(`animasset`)라서 Ctrl+Z / Ctrl+Y가 됩니다. 코드: `Engine/Anim/AnimEdit.*`(레이어·노티파이·파일), `Montage.*`(몽타주 런타임), `AnimAssets.*`(문서 저장소·명령), `NotifyRunner.*`(플레이 중 소리·이펙트·C# 호출), `Runtime/AnimEditor.*`(편집기 화면).
+
+### 언리얼 이름 대응표
+
+| 언리얼 | 비둘기 | 비고 |
+|---|---|---|
+| Animation Editor (Persona) | **Animation 워크스페이스 탭** | Scene 패널 위에 툴바·스켈레톤 트리·타임라인. 고른 오브젝트(Animator + 스킨 모델)를 미리 봄 |
+| Skeleton Tree / 뷰포트 본 선택 | 왼쪽 스켈레톤 트리, 뷰포트의 관절 점 클릭 | 키가 있는 뼈는 ◆ 표시 |
+| Add Key (additive layer tracks) | **키 추가 (K)** | 원본 클립 키는 그대로, `.animedit`의 **가산 레이어**에 저장 |
+| Layer weight / mute | 레이어 `-` `+` (10%씩)·**뮤트**·**+레이어** | 레이어는 순서대로 쌓임 |
+| Bake to new animation | **새 클립으로 굽기** | `Anim/<모델>_<클립>_Edited.anim`, 30 fps, 클립 목록에 바로 나옴 |
+| Anim Montage | `.montage` (**새 몽타주**) | 클립 하나(또는 그 일부 `start`/`end`) |
+| Montage Section / 링크 | **+섹션**, **섹션 반복**, `next` | `next` 없음 = 그 섹션 뒤에 몽타주 끝 |
+| Slot (DefaultSlot, UpperBody) | `slot` + `fromBone` 본 마스크 | 같은 슬롯의 새 몽타주는 이전 것을 끊음(interrupted) |
+| Blend In / Blend Out / Play Rate | `blendIn`·`blendOut`·`rate` | 자동 블렌드 아웃: 끝나기 `blendOut`초 전에 시작해 끝에서 0 |
+| `Montage_Play` / `Montage_Stop` / `Montage_JumpToSection` / `Montage_SetNextSection` | C# `PlayMontage(montage, rate, section)` / `StopMontage(blendOut)` / `JumpToSection(name)` / `SetNextSection(a, b)` | `IsPlayingMontage()`, `CurrentMontage()`, `CurrentSection()` |
+| OnMontageBlendingOut / OnMontageEnded | `void OnMontageBlendingOut(string montage, bool interrupted)` / `void OnMontageEnded(string montage, bool interrupted)` | Behaviour에 쓰면 불림 |
+| Anim Notify (PlaySound, PlayParticleEffect) | 점 노티파이 `sound`·`effect` (**+소리**, **+이펙트**) | 뼈 위치에서 재생 |
+| Custom Anim Notify / AnimNotify_ 이벤트 | `event` 노티파이 (**+이벤트**) | 그 이름의 C# 메서드 + `OnAnimationEvent(name)` |
+| Anim Notify State (Begin/Tick/End) | 구간 노티파이 (**+스테이트**, **점/구간**) | `dur` > 0 |
+| AnimNotifyState_Trail / TimedParticleEffect | `effect` 구간 | 뼈를 따라 반복 재생, End에 멈춤 |
+| 히트 판정 창 (커스텀 NotifyState) | `window` 구간 | C# `animator.IsNotifyStateActive("HitWindow")` |
+| UAnimNotifyState 상속 C++/BP | C# `class X : AnimNotifyState` (`NotifyBegin`/`NotifyTick(dt)`/`NotifyEnd`) | `event` 구간의 이름 = 클래스 이름 |
+
+### 편집기 사용법
+
+1. 상단 워크스페이스 탭에서 **Animation**을 고릅니다. Animator와 스킨 모델이 있는 오브젝트를 Hierarchy에서 고르면(없으면 씬의 첫 것) 그 모델이 나옵니다.
+2. `<` `>`로 클립을 고르고, **재생**(Space)·타임라인 눈금 클릭/끌기로 시간을 옮깁니다(← → 한 프레임).
+3. 뼈를 트리나 뷰포트에서 고르고 기즈모로 돌리거나(E) 옮긴(W) 뒤 **키 추가 (K)**. 키 없이 시간을 옮기면 그 자세는 사라집니다(언리얼과 같음). **키 삭제**/Delete는 그 시간의 키를 지웁니다.
+4. 노티파이: 버튼으로 현재 시간에 추가(소리·이펙트는 프로젝트의 첫 오디오·`.vfx`, 고른 뼈에 붙음) → 타임라인에서 끌어 옮기고, 구간의 오른쪽 끝을 끌어 길이를 바꾸고, Delete로 지웁니다. 이름·에셋은 파일에서 바꿉니다(텍스트, AI가 한 줄로 고침).
+5. 몽타주: **새 몽타주**(지금 클립으로 `Anim/<클립>.montage`) → 섹션 추가·반복 → 노티파이는 몽타주 시간에 놓입니다. **몽타주:** 버튼으로 이 모델의 몽타주를 돌아가며 엽니다.
+
+### 파일 형식
+
+```jsonc
+// Anim/Hero_Idle.animedit — 클립 위의 가산 레이어와 노티파이 (원본 클립은 안 바뀜)
+{"v":1, "model":"Models/Hero.gltf", "clip":"Idle",
+ "layers":[{"name":"Layer 1", "weight":1, "mute":false,
+            "tracks":[{"bone":"Head", "keys":[{"t":0.5, "pos":[0,0,0], "rot":[0,0.38,0,0.92]}]}]}],
+ "notifies":[{"kind":"sound", "t":0.25, "asset":"Audio/Step.wav", "bone":"LeftFoot"},
+             {"kind":"window", "t":1.5, "dur":0.5, "name":"Breath"}]}
+
+// Anim/Attack.montage
+{"v":1, "model":"Models/Hero.gltf", "clip":"Attack", "start":0, "end":-1,
+ "slot":"UpperBody", "fromBone":"Spine", "blendIn":0.2, "blendOut":0.25, "rate":1,
+ "sections":[{"name":"Windup", "t":0, "next":"Swing"}, {"name":"Swing", "t":0.4, "next":"Loop"},
+             {"name":"Loop", "t":0.9, "next":"Loop"}, {"name":"Recover", "t":1.2}],
+ "notifies":[{"kind":"effect", "t":0.4, "dur":0.4, "asset":"Fx/Trail.vfx", "bone":"RightHand"},
+             {"kind":"event", "t":0.4, "dur":0.3, "name":"SwordTrail"},
+             {"kind":"window", "t":0.45, "dur":0.25, "name":"HitWindow"}]}
+```
+
+- 키는 **가산**: 이동은 더하고, 회전은 원본 회전 뒤에 곱합니다(로컬). 키 사이는 선형/구면 보간, 첫 키 앞·끝 키 뒤는 유지. 레이어 가중치 w는 이동 × w, 회전 slerp(1, Δ, w).
+- 키 추가는 **보이는 자세 그대로** 저장합니다(그 아래·위 레이어를 고려해 그 레이어에 필요한 값을 계산, 가중치 < 1이면 나눠서).
+- `.anim`은 그 모델 스켈레톤의 뼈 이름으로 채널을 가진 클립 파일입니다. 같은 모델의 Animator가 이름으로 재생할 수 있습니다.
+
+### 노티파이 스테이트가 끝나는 때 (견고함)
+
+End는 **반드시** 옵니다. Begin을 받은 것은 정확히 한 번 End를 받습니다.
+
+| 상황 | 동작 |
+|---|---|
+| 타임라인이 구간 끝을 지남 | End (한 스텝에 통째로 지나간 짧은 구간은 Begin 바로 다음 End) |
+| 클립 반복(루프)·섹션 점프·`JumpToSection`·반복 섹션 | 그 시점에 활성인 것 모두 End, 새 위치에서 다시 Begin |
+| `StopMontage`, 같은 슬롯의 다른 몽타주(끊김), 블렌드 아웃 중 끊김 | **즉시** 모두 End(그 뒤 블렌드 아웃 동안 새 노티파이 없음), `OnMontageBlendingOut/Ended(…, interrupted=true)` |
+| 자연스러운 끝(자동 블렌드 아웃) | 블렌드 아웃 동안 노티파이는 계속, 몽타주가 끝날 때 남은 것 End |
+| 상태 머신이 다른 클립으로 전환 | 이전 클립의 활성 구간 End |
+| 오브젝트·Animator 삭제, 플레이 정지 | 모두 End(C# 스크립트가 살아 있을 때 먼저), 반복 소리·이펙트 정지 |
+| 문서를 편집기에서 고침(플레이 중) | 활성인 것 End 후 새 내용으로 계속 |
+
+블렌드 스페이스·크로스페이드 중에는 **가장 무거운 클립**의 노티파이만 불립니다(언리얼의 기본과 같음).
+
+### C# 예
+
+```csharp
+public class Fighter : Behaviour {
+  Animator anim;
+  void Start() => anim = Get<Animator>();
+  void Update() {
+    if (Input.Pressed("Fire")) anim.PlayMontage("Anim/Attack.montage", 1f, "");
+    if (anim.IsNotifyStateActive("HitWindow")) { /* 타격 판정 */ }
+  }
+  void OnMontageEnded(string montage, bool interrupted) => Debug.Log($"{montage} 끝 (끊김 {interrupted})");
+}
+
+public class SwordTrail : AnimNotifyState {            // event 구간 "SwordTrail"
+  public override void NotifyBegin() => Debug.Log($"{gameObject.Name}: 궤적 켬 {Duration} s");
+  public override void NotifyTick(float dt) { }
+  public override void NotifyEnd() => Debug.Log("궤적 끔");  // 끊겨도 반드시 옴
+}
+```
+
+### 검사
+
+- 단위 테스트 `Tests/AnimEditTests.cpp`: 레이어 평가(보간·가중치·뮤트·키 계산·굽기·파일 왕복), 노티파이 타이밍(점·구간·한 스텝 통과·루프), 몽타주 섹션(연속·반복·점프·자동 블렌드 아웃·Stop·끊김), 시스템(편집된 클립 재생, 슬롯 위 몽타주, 끊김·정지 때 End, `animasset` Undo).
+- `BDG_ANIMEDIT_TEST`(CI): 뷰포트에서 Head 관절 클릭 → 회전 기즈모 끌기 → 키 추가 버튼 → Undo/Redo, Wave로 몽타주·반복 섹션·노티파이 4개, 플레이(C# `PlayMontage`) → 구간 Begin·소리·이펙트·C# `SwordTrail` → `StopMontage`로 끊어도 모두 End.
+
+**남은 것**: 몽타주에 클립 여러 개(세그먼트), 몽타주 루트 모션, 노티파이 이름·에셋을 편집기 안에서 바꾸는 칸, 커브(Anim Curve)·싱크 마커, 브랜칭 포인트, 노티파이 트리거 가중치 임계값, 빌드한 게임(플레이어)에서 `.montage`/`.animedit` 읽기 확인.

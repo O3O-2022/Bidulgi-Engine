@@ -14,6 +14,7 @@
 #include "Runtime/SceneView.h"
 #include "Runtime/UIDesigner.h"
 #include "Runtime/GraphEditor.h"
+#include "Runtime/AnimEditor.h"
 #include "Runtime/ConsoleView.h"
 #include "UI/Dock.h"
 #include "Net/PlaySession.h"
@@ -203,6 +204,7 @@ struct bdg_engine {
   std::unique_ptr<bdg::SceneView> sceneView; // Scene panel in 3D (queue 3-2)
   bdg::GraphEditor graphEditor; // the "Graph" workspace shows it in the Scene panel (5-2)
   bdg::UIDesigner uiDesigner;  // the "UI Designer" workspace shows it in the Scene panel (7-3)
+  bdg::AnimEditor animEditor;  // the "Animation" workspace shows it over the Scene panel (lane C)
   bdg::ConsoleView console, buildLog; // the Console / Build Log panels: the real log (UI review B3)
   int lastWorkspace = 0;       // ws.tabs index of the last frame
   float wsBack[4] = {0, 0, 0, 0}; // "레벨로 돌아가기" in an empty workspace (x, y, w, h; UI review U5)
@@ -1285,14 +1287,14 @@ void SetupProjectButtons(bdg_engine* e) {
     };
 }
 
-// Graph, Animation and Scripting have no editor yet: the Scene panel says so instead of showing the level (U5).
+// Scripting has no editor yet: the Scene panel says so instead of showing the level (U5).
 int Workspace(bdg_engine* e) {
   const bdg::Widget* ws = e->editor ? e->editor->Find("ws.tabs") : nullptr;
   return ws ? ws->selectedIndex : 0;
 }
 bool WorkspaceEmpty(bdg_engine* e) {
   const int ws = Workspace(e);
-  return ws == 2 || ws == 4; // 1 = Graph: GraphEditor
+  return ws == 4; // 1 = Graph: GraphEditor, 2 = Animation: the animation editor (lane C)
 }
 void DrawWorkspaceEmpty(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   static const char* const titles[] = {"", "그래프 편집기는 준비 중입니다", "애니메이션 편집기는 준비 중입니다", "", "스크립팅 작업 공간은 준비 중입니다"};
@@ -1431,6 +1433,10 @@ void TogglePlay(bdg_engine* e);
 
 
 // The UI designer (7-3) replaces the 3D view in the Scene panel while the "UI Designer" workspace tab is chosen.
+bool AnimEditorActive(bdg_engine* e) { // lane C: the "Animation" workspace tab
+  const bdg::Widget* ws = e->editor ? e->editor->Find("ws.tabs") : nullptr;
+  return ws && ws->selectedIndex == 2;
+}
 bool UIDesignerActive(bdg_engine* e) {
   const bdg::Widget* ws = e->editor ? e->editor->Find("ws.tabs") : nullptr;
   return ws && ws->selectedIndex == 3;
@@ -1524,6 +1530,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/render.inl"
 #include "Runtime/EditorTests/scripting.inl"
 #include "Runtime/EditorTests/animation.inl" // lane A: animation part 2, IK, ragdolls, third-person template
+#include "Runtime/EditorTests/animation_edit.inl" // lane C: animation editing (key layers, montages, notifies)
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
@@ -1756,6 +1763,7 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
             e->uiDesigner.Draw(w, ui, *e->model, e->hasFont ? &e->font : nullptr, e->rhi, assets);
           } else {
             e->sceneView->Draw(w, ui, e->model.get());
+            if (AnimEditorActive(e) && e->model) e->animEditor.Draw(w, ui, *e->model, *e->sceneView); // lane C
           }
         };
         scene->onDrop = [e](bdg::Widget& dropped) {
@@ -2332,6 +2340,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           bdg::RouteGameInput(events, &ui == e->editor.get() ? ui.Find("game") : nullptr, e->play.Playing(), std::clamp(dt, 0.0, 0.1), root);
         }
         if (e->play.Playing() && e->model) e->play.Tick(*e->model, std::clamp(dt, 0.0, 0.1)); // game time (3-6)
+        if (AnimEditorActive(e) && e->model) e->animEditor.Tick(*e->model, std::clamp(dt, 0.0, 0.1)); // lane C: preview pose
         if (e->model) { // fields changed while playing: marked in the Inspector (3-6b)
           std::set<std::string> keys;
           if (e->play.Playing())
@@ -2346,6 +2355,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         bdg::Widget* focused = ui.Focused();
         if (&ui == e->editor.get()) { // entering the UI designer shows the Scene panel, where it draws (7-3)
           const int wsNow = Workspace(e);
+          if (wsNow != e->lastWorkspace && e->lastWorkspace == 2) e->animEditor.Deactivate(); // lane C: rest poses again
           if (wsNow != e->lastWorkspace)
             if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) {
               if (wsNow != 0) dw->dock->SelectPanel("scene");
@@ -2370,8 +2380,10 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           e->graphEditor.HandleEvents(events, *sceneWidget, *e->model, ui);
         else if (sceneWidget && UIDesignerActive(e))
           e->uiDesigner.HandleEvents(events, *sceneWidget, *e->model, ui);
-        else if (sceneWidget)
+        else if (sceneWidget) {
+          if (AnimEditorActive(e) && !(focused && focused->kind == bdg::WidgetKind::Field)) e->animEditor.HandleEvents(events, *sceneWidget, *e->model, *e->sceneView); // lane C
           e->sceneView->HandleEvents(events, *sceneWidget, *e->model, dt, focused && focused->kind == bdg::WidgetKind::Field);
+        }
         else
           std::erase_if(events, [](const bdg::InputEvent& ev) { return ev.type == bdg::InputEvent::Type::KeyUp; });
       }
@@ -2443,6 +2455,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     e->rhi.EndFrame();
     if (e->sceneView && e->sceneView->Animating()) pending = std::max(pending, 2); // flying: keep drawing
     if (UIDesignerActive(e) && e->uiDesigner.Animating()) pending = std::max(pending, 2); // a designer tooltip due
+    if (AnimEditorActive(e) && e->animEditor.Animating()) pending = std::max(pending, 2); // lane C: playing / dragging
     if (e->play.Playing()) pending = std::max(pending, 2);                         // the game runs every frame
     ++frames;
     if (idleMeasuring) {

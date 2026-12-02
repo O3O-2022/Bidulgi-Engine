@@ -187,6 +187,12 @@ public:
   // Test hooks: the last rendered picture (bottom-up RGBA8 rows) and what it contained.
   void ReadPixels(int32_t& w, int32_t& h, std::vector<uint8_t>& rgba);
   int32_t PixelW() const { return pw_; }
+  // The editor camera and the view rect of the last render (the Animation editor's bone gizmo, lane C).
+  bool LastView(GizmoView& v) const {
+    v.camera = camera.ToCamera();
+    v.x = vx_, v.y = vy_, v.w = vw_, v.h = vh_;
+    return pw_ > 0;
+  }
   int32_t PixelH() const { return ph_; }
   size_t ItemCount() const { return items_.size(); }
   size_t OutlinedCount() const { return extras_.outlined.size(); }
