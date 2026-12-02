@@ -27,6 +27,7 @@ public:
   void Select(const std::string& id);
   const std::string& Selected() const { return selected_; }          // primary (last clicked)
   const std::vector<std::string>& Selection() const { return selection_; }
+  void ClearSelection() { selected_.clear(); selection_.clear(); pendingSelect_.clear(); } // nothing selected (lane C: Animation workspace)
   void SetSelection(std::vector<std::string> ids);                   // last one becomes primary
   // Component values (queue 2-4b): copy / paste between objects, presets as <presetDir>/<Type>.preset
   bool CopyComponent(const std::string& type);

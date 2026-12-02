@@ -47,6 +47,7 @@ bool PlayMode::Start(EditorModel& m) {
   scripts_.Begin(m.scene, m.bus); // Awake / OnEnable of the C# Behaviours (no-op without C#)
   audio_.Begin(m.scene);          // AudioSource playOnStart (6-3)
   anim_.Begin(m.assets);          // Animators (7-1)
+  notify_ = {};                   // lane C
   { // particles (6-VFX P-1): effects are looked for in the project's Assets
     std::vector<std::string> folders;
     if (m.assets) folders.push_back(m.assets->Root());
@@ -70,6 +71,9 @@ bool PlayMode::Start(EditorModel& m) {
 bool PlayMode::Stop(EditorModel& m) {
   if (!playing_) return false;
   graphs_.End();
+  anim_.EndNotifies(); // lane C: notify states still running end (scripts still hear it)
+  notify_.Dispatch(anim_.TakeNotifies(), anim_.TakeMontageEvents(), &scripts_);
+  notify_.StopAll();
   scripts_.End(); // OnDisable / OnDestroy while the played world still exists
   scripts_.beforeFixedStep = nullptr;
   if (physics_.Active()) LogInfo("physics: stopped: {}", physics_.Describe());
@@ -205,6 +209,7 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
       }
       if (scripts_.Active()) scripts_.SendEvent(e.object, "OnAnimationEvent", std::format(R"({{"name":"{}"}})", name));
     }
+    notify_.Dispatch(anim_.TakeNotifies(), anim_.TakeMontageEvents(), &scripts_); // lane C: notifies, montage events
   }
   audio_.Frame(m.scene, dt); // after the scripts: sounds they started or moved this frame
   net_.Send(m.scene, m.bus, netNow, dt); // after the scripts and physics: moves, spawns, fields, snapshots

@@ -1,4 +1,5 @@
 #include "Anim/AnimationSystem.h"
+#include "Anim/AnimAssets.h"
 #include "Anim/IK.h"
 #include "Physics/PhysicsWorld.h"
 #include "Assets/AssetDatabase.h"
@@ -86,8 +87,44 @@ void ForgetSkinnedModels() {
 
 const AnimationSystem* AnimationSystem::Active() { return g_active; }
 
+// ---- lane C: preview poses, masks ----
+namespace {
+std::map<std::string, AnimationSystem::Pose, std::less<>>& PreviewPoses() {
+  static std::map<std::string, AnimationSystem::Pose, std::less<>> p;
+  return p;
+}
+}
+void SetPreviewPose(const std::string& id, AnimationSystem::Pose pose) {
+  pose.serial = ++g_poseSerial;
+  PreviewPoses()[id] = std::move(pose);
+}
+void ClearPreviewPoses() { PreviewPoses().clear(); }
+const AnimationSystem::Pose* PreviewPoseOf(std::string_view id) {
+  auto it = PreviewPoses().find(id);
+  return it == PreviewPoses().end() ? nullptr : &it->second;
+}
+std::vector<char> BoneMask(const Skeleton& sk, const std::vector<std::string>& roots, const std::string& what) {
+  std::vector<char> mask(sk.joints.size(), 0);
+  for (const std::string& b : roots) {
+    const int j = sk.Find(b);
+    if (j < 0) LogWarn("animation: {}: no bone '{}'", what, b);
+    else mask[j] = 1;
+  }
+  if (roots.empty()) std::fill(mask.begin(), mask.end(), 1);
+  for (size_t j = 0; j < sk.joints.size(); ++j) // parents come first
+    if (sk.joints[j].parent >= 0 && mask[sk.joints[j].parent]) mask[j] = 1;
+  return mask;
+}
+
 void AnimationSystem::Begin(const AssetDatabase* assets) {
   assets_ = assets;
+  {
+    std::error_code ec;
+    AnimAssets::Instance().SetRoot(assets ? assets->Root() : PathToU8(std::filesystem::current_path(ec) / "Assets"));
+  }
+  notifies_.clear();
+  montageEvents_.clear();
+  notifiesSent_ = 0;
   insts_.clear();
   graphs_.clear();
   running_ = true;
@@ -99,6 +136,8 @@ void AnimationSystem::End() {
   if (running_ && (insts_.size() || eventsSent_)) LogInfo("animation: stopped ({} animators, {} events)", insts_.size(), eventsSent_);
   insts_.clear();
   graphs_.clear();
+  notifies_.clear();
+  montageEvents_.clear();
   running_ = false;
   if (g_active == this) g_active = nullptr;
 }
@@ -154,8 +193,14 @@ void AnimationSystem::SetUp(Inst& in, const SceneObject& o, const std::string& i
   if (!in.data && !in.mesh.empty()) LogWarn("animation: {} ({}): {} has no skeleton to animate", o.name, id, in.mesh);
   if (!in.graphPath.empty()) in.graph = LoadGraph(in.graphPath);
   std::shared_ptr<const SkinnedModelData> data = in.data;
-  auto duration = [data](const std::string& c) -> float {
+  in.extraClips = std::make_shared<std::vector<AnimClip>>();
+  if (data) *in.extraClips = AnimAssets::Instance().ClipsFor(in.mesh, data->skeleton);
+  std::shared_ptr<std::vector<AnimClip>> extra = in.extraClips;
+  auto duration = [data, extra](const std::string& c) -> float {
     const AnimClip* a = data ? data->Clip(c) : nullptr;
+    if (!a || (!c.empty() && a->name != c))
+      for (const AnimClip& x : *extra)
+        if (x.name == c) return x.duration;
     return a ? a->duration : -1.f;
   };
   in.params = std::make_shared<AnimatorRuntime::Params>();
@@ -171,20 +216,9 @@ void AnimationSystem::SetUp(Inst& in, const SceneObject& o, const std::string& i
       rt.Init(in.graph.get(), duration, l.machine, in.params);
       rt.Start("");
       in.layers.push_back(std::move(rt));
-      // mask: the named bones and everything under them (parents come first)
-      const Skeleton& sk = data->skeleton;
-      std::vector<char> mask(sk.joints.size(), 0);
       std::vector<std::string> roots = l.bones;
       if (!l.fromBone.empty()) roots.push_back(l.fromBone);
-      for (const std::string& b : roots) {
-        const int j = sk.Find(b);
-        if (j < 0) LogWarn("animation: layer '{}': no bone '{}' in {}", l.name, b, in.mesh);
-        else mask[j] = 1;
-      }
-      if (roots.empty()) std::fill(mask.begin(), mask.end(), 1);
-      for (size_t j = 0; j < sk.joints.size(); ++j)
-        if (sk.joints[j].parent >= 0 && mask[sk.joints[j].parent]) mask[j] = 1;
-      in.masks.push_back(std::move(mask));
+      in.masks.push_back(BoneMask(data->skeleton, roots, std::format("layer '{}' of {}", l.name, in.mesh)));
     }
   if (data) {
     LocalPose rest;
@@ -226,16 +260,21 @@ void AnimationSystem::Tick(Scene& scene, float dt, std::vector<Event>& events, P
           if (in.layers[k].HasState(op.name)) { l = k; break; }
         if (!in.layers[l].PlayState(op.name, op.value < 0 ? anim.crossFade : op.value))
           LogWarn("animation: {}: no state or clip \"{}\" to play", o->name, op.name);
+      } else if (op.kind >= AnimatorOp::PlayMontage) {
+        continue; // montage calls: below, after the layers move
       } else if (op.kind == AnimatorOp::SetTrigger) (*in.params)[op.name] = 1.f;
       else if (op.kind == AnimatorOp::LayerWeight) in.layerWeights[op.name] = std::clamp(op.value, 0.f, 1.f);
       else (*in.params)[op.name] = op.value;
     }
-    anim.pending.clear();
     std::vector<AnimatorRuntime::FiredEvent> fired;
     for (AnimatorRuntime& rt : in.layers) rt.Update(dt, std::max(anim.speed, 0.f), fired);
     for (AnimatorRuntime::FiredEvent& f : fired) events.push_back({id, std::move(f.name), std::move(f.state)});
     eventsSent_ += fired.size();
+    const size_t firstNotify = notifies_.size();
+    TickNotifiesAndMontages(in, id, anim, dt * std::max(anim.speed, 0.f));
+    anim.pending.clear();
     Evaluate(in, scene, id, anim.rootMotion, dt, physics);
+    PlaceNotifies(in, scene, id, firstNotify);
     const AnimatorRuntime& base = in.layers[0];
     anim.liveState = base.StateName();
     anim.liveFade = base.FadeWeight();
@@ -249,6 +288,23 @@ void AnimationSystem::Tick(Scene& scene, float dt, std::vector<Event>& events, P
   }
   for (auto it = insts_.begin(); it != insts_.end();) {
     if (it->second.seen) { ++it; continue; }
+    { // the object (or its Animator) went: its notify states end, its montages end interrupted
+      Inst& gone = it->second;
+      std::vector<NotifyFire> fires;
+      for (Inst::ClipNotifies& cn : gone.clipNotifies) {
+        fires.clear();
+        cn.tracker.EndAll(fires);
+        if (cn.edit) EmitFires(gone, it->first, cn.clip, cn.edit->notifies, fires);
+      }
+      for (size_t m = 0; m < gone.montages.size(); ++m) {
+        fires.clear();
+        std::vector<MontageInstance::Event> evs;
+        gone.montages[m].Stop(0.f, evs, fires);
+        EmitFires(gone, it->first, gone.montagePaths[m], gone.montages[m].Notifies(), fires);
+        for (const MontageInstance::Event& ev : evs)
+          montageEvents_.push_back({it->first, gone.montagePaths[m], ev.kind == MontageInstance::Event::Kind::Ended, ev.interrupted});
+      }
+    }
     if (it->second.ragdoll >= 0 && physics) physics->RemoveRagdoll(it->second.ragdoll);
     it = insts_.erase(it);
   }
@@ -265,15 +321,19 @@ void AnimationSystem::SampleLayer(const Inst& in, const AnimatorRuntime& rt, boo
     float sum = 0;
     LocalPose tmp;
     for (const AnimatorRuntime::ClipSample& s : samples) {
-      const AnimClip* c = in.data->Clip(s.clip);
+      const AnimClip* c = ClipOf(in, s.clip);
       if (!c || s.weight <= 0) continue;
+      const AnimClipEdit* edit = EditOf(in, s.clip); // lane C: the clip's key layers on top
+      const float t = atStart ? 0.f : s.time;
       if (sum <= 0) {
-        SampleClip(*c, atStart ? 0.f : s.time, out);
+        SampleClip(*c, t, out);
+        if (edit) ApplyKeyLayers(sk, edit->layers, t, out);
         sum = s.weight;
         continue;
       }
       RestPose(sk, tmp);
-      SampleClip(*c, atStart ? 0.f : s.time, tmp);
+      SampleClip(*c, t, tmp);
+      if (edit) ApplyKeyLayers(sk, edit->layers, t, tmp);
       sum += s.weight;
       BlendPose(out, tmp, s.weight / sum);
     }
@@ -324,6 +384,24 @@ void AnimationSystem::Evaluate(Inst& in, Scene& scene, const std::string& id, bo
       }
     }
   }
+  // lane C: montages on their slots, oldest first (one blending out under a newer one blending in)
+  for (size_t m = 0; m < in.montages.size(); ++m) {
+    const MontageInstance& mi = in.montages[m];
+    const float w = mi.Weight();
+    const AnimClip* c = mi.Def() ? ClipOf(in, mi.Def()->clip) : nullptr;
+    if (w <= 0.f || !c) continue;
+    LocalPose mp;
+    RestPose(sk, mp);
+    SampleClip(*c, mi.ClipTime(), mp);
+    if (const AnimClipEdit* edit = EditOf(in, mi.Def()->clip)) ApplyKeyLayers(sk, edit->layers, mi.ClipTime(), mp);
+    const std::vector<char>& mask = in.montageMasks[m];
+    for (size_t j = 0; j < pose.Size(); ++j) {
+      if (!mask[j]) continue;
+      pose.t[j] = glm::mix(pose.t[j], mp.t[j], w);
+      pose.s[j] = glm::mix(pose.s[j], mp.s[j], w);
+      pose.r[j] = glm::normalize(glm::slerp(pose.r[j], glm::dot(pose.r[j], mp.r[j]) < 0 ? -mp.r[j] : mp.r[j], w));
+    }
+  }
   std::vector<glm::mat4> model;
   PoseToModel(sk, pose, model);
   const int root = sk.root;
@@ -337,7 +415,7 @@ void AnimationSystem::Evaluate(Inst& in, Scene& scene, const std::string& id, bo
       std::vector<AnimatorRuntime::ClipSample> samples;
       rt.Samples(p, samples);
       for (const AnimatorRuntime::ClipSample& s : samples) {
-        const AnimClip* c = in.data->Clip(s.clip);
+        const AnimClip* c = ClipOf(in, s.clip);
         const float w = weight * s.weight;
         if (!c || w <= 0) continue;
         const glm::vec3 rest = sk.joints[root].t;
@@ -516,5 +594,202 @@ bool AnimationSystem::ApplyRagdoll(Inst& in, Scene& scene, const std::string& id
     }
   }
   return true;
+}
+
+// ---- lane C: edited clips, montages, notifies ----
+const AnimClip* AnimationSystem::ClipOf(const Inst& in, const std::string& name) const {
+  if (!in.data) return nullptr;
+  if (const AnimClip* c = in.data->Clip(name)) return c;
+  if (in.extraClips)
+    for (const AnimClip& x : *in.extraClips)
+      if (x.name == name) return &x;
+  return nullptr;
+}
+
+const AnimClipEdit* AnimationSystem::EditOf(const Inst& in, const std::string& clip) const {
+  if (auto it = in.edits.find(clip); it != in.edits.end()) return it->second.get();
+  std::shared_ptr<const AnimClipEdit> e = AnimAssets::Instance().Edit(in.mesh, clip);
+  in.edits[clip] = e;
+  return e.get();
+}
+
+void AnimationSystem::EmitFires(Inst&, const std::string& id, const std::string& source, const std::vector<AnimNotify>& list,
+                                const std::vector<NotifyFire>& fires) {
+  for (const NotifyFire& f : fires) {
+    if (f.index < 0 || (size_t)f.index >= list.size()) continue;
+    NotifyEvent ev;
+    ev.object = id;
+    ev.source = source;
+    ev.notify = list[f.index];
+    ev.phase = f.phase;
+    ev.dt = f.dt;
+    ev.key = std::format("{}|{}|{}", id, source, f.index);
+    if (f.phase != NotifyFire::Phase::Tick) ++notifiesSent_;
+    notifies_.push_back(std::move(ev));
+  }
+}
+
+void AnimationSystem::TickNotifiesAndMontages(Inst& in, const std::string& id, Animator& anim, float dt) {
+  AnimAssets& store = AnimAssets::Instance();
+  std::vector<NotifyFire> fires;
+  std::vector<MontageInstance::Event> evs;
+  auto sendEvents = [&](size_t m) {
+    for (const MontageInstance::Event& ev : evs)
+      montageEvents_.push_back({id, in.montagePaths[m], ev.kind == MontageInstance::Event::Kind::Ended, ev.interrupted});
+    evs.clear();
+  };
+  const bool docsChanged = in.editsRev != store.Revision();
+  if (docsChanged) {
+    in.edits.clear();
+    in.editsRev = store.Revision();
+  }
+  // clip notifies, per layer: those of the clip with the most weight (Unreal: the highest weighted animation)
+  in.clipNotifies.resize(in.layers.size());
+  std::vector<AnimatorRuntime::ClipSample> samples;
+  for (size_t l = 0; l < in.layers.size(); ++l) {
+    const AnimatorRuntime& rt = in.layers[l];
+    rt.Samples(rt.Fading() && rt.FadeWeight() >= 0.5f ? rt.Next() : rt.Current(), samples);
+    const AnimatorRuntime::ClipSample* best = nullptr;
+    for (const AnimatorRuntime::ClipSample& s : samples)
+      if (!best || s.weight > best->weight) best = &s;
+    Inst::ClipNotifies& cn = in.clipNotifies[l];
+    const std::string clip = best ? best->clip : std::string();
+    bool first = false;
+    if (clip != cn.clip || docsChanged) { // another clip (or its notifies changed): the old states end
+      fires.clear();
+      cn.tracker.EndAll(fires);
+      if (cn.edit) EmitFires(in, id, cn.clip, cn.edit->notifies, fires);
+      first = clip != cn.clip;
+      cn.clip = clip;
+      cn.edit = clip.empty() ? nullptr : store.Edit(in.mesh, clip);
+    }
+    if (!best || !cn.edit || cn.edit->notifies.empty()) continue;
+    const std::vector<AnimNotify>& list = cn.edit->notifies;
+    fires.clear();
+    if (best->wrapped) { // looped: to the end, every state ends, again from 0
+      cn.tracker.Advance(list, best->prevTime, best->duration, first, dt, fires);
+      cn.tracker.EndAll(fires);
+      cn.tracker.Advance(list, 0.f, best->time, true, dt, fires);
+    } else cn.tracker.Advance(list, std::min(best->prevTime, best->time), best->time, first, dt, fires);
+    EmitFires(in, id, clip, list, fires);
+  }
+  // montage calls
+  for (const AnimatorOp& op : anim.pending) {
+    if (op.kind < AnimatorOp::PlayMontage) continue;
+    if (op.kind == AnimatorOp::PlayMontage) {
+      std::shared_ptr<const MontageDef> base = store.Montage(op.name);
+      const AnimClip* c = base ? ClipOf(in, base->clip) : nullptr;
+      if (!c) {
+        LogWarn("animation: {}: cannot play montage \"{}\" ({})", id, op.name, base ? "no clip \"" + base->clip + "\" in " + in.mesh : std::string("not found"));
+        continue;
+      }
+      auto def = std::make_shared<MontageDef>(*base);
+      const float end = def->end < 0 ? c->duration : std::min(def->end, c->duration);
+      def->length = std::max(end - def->start, 0.f);
+      for (size_t m = 0; m < in.montages.size(); ++m) // the same slot: the one playing is interrupted
+        if (!in.montages[m].Done() && in.montages[m].Def()->slot == def->slot) {
+          fires.clear();
+          in.montages[m].Stop(def->blendIn, evs, fires);
+          EmitFires(in, id, in.montagePaths[m], in.montages[m].Notifies(), fires);
+          sendEvents(m);
+        }
+      MontageInstance mi;
+      if (!mi.Start(def, op.name, op.value > 0 ? op.value : 1.f, op.arg)) LogWarn("animation: montage {}: no section \"{}\"", op.name, op.arg);
+      in.montages.push_back(std::move(mi));
+      in.montageMasks.push_back(BoneMask(in.data->skeleton, def->fromBone.empty() ? std::vector<std::string>{} : std::vector<std::string>{def->fromBone},
+                                         "montage " + op.name));
+      in.montagePaths.push_back(op.name);
+    } else if (op.kind == AnimatorOp::StopMontage) {
+      for (size_t m = 0; m < in.montages.size(); ++m) {
+        fires.clear();
+        in.montages[m].Stop(op.value, evs, fires);
+        EmitFires(in, id, in.montagePaths[m], in.montages[m].Notifies(), fires);
+        sendEvents(m);
+      }
+    } else { // JumpToSection / SetNextSection: the newest montage still playing that has the section
+      bool done = false;
+      for (size_t m = in.montages.size(); m-- > 0 && !done;) {
+        MontageInstance& mi = in.montages[m];
+        if (mi.Done() || mi.GetState() == MontageInstance::State::BlendingOut || mi.Def()->FindSection(op.name) < 0) continue;
+        fires.clear();
+        done = op.kind == AnimatorOp::JumpToSection ? mi.JumpToSection(op.name, fires) : mi.SetNextSection(op.name, op.arg);
+        EmitFires(in, id, in.montagePaths[m], mi.Notifies(), fires);
+      }
+      if (!done) LogWarn("animation: {}: no playing montage has a section \"{}\"", id, op.name);
+    }
+  }
+  for (size_t m = 0; m < in.montages.size(); ++m) {
+    fires.clear();
+    in.montages[m].Update(dt, evs, fires);
+    EmitFires(in, id, in.montagePaths[m], in.montages[m].Notifies(), fires);
+    sendEvents(m);
+  }
+  for (size_t m = in.montages.size(); m-- > 0;)
+    if (in.montages[m].Done()) {
+      in.montages.erase(in.montages.begin() + (std::ptrdiff_t)m);
+      in.montageMasks.erase(in.montageMasks.begin() + (std::ptrdiff_t)m);
+      in.montagePaths.erase(in.montagePaths.begin() + (std::ptrdiff_t)m);
+    }
+  // live state for scripts and the Inspector
+  anim.liveMontage.clear();
+  anim.liveSection.clear();
+  for (size_t m = in.montages.size(); m-- > 0;)
+    if (in.montages[m].GetState() != MontageInstance::State::BlendingOut) {
+      anim.liveMontage = in.montagePaths[m];
+      anim.liveSection = in.montages[m].SectionName();
+      break;
+    }
+  anim.liveNotifyStates.clear();
+  auto addActive = [&](const NotifyTracker& t, const std::vector<AnimNotify>& list) {
+    for (int i : t.ActiveStates())
+      if ((size_t)i < list.size()) anim.liveNotifyStates.push_back(list[i].Label());
+  };
+  for (const Inst::ClipNotifies& cn : in.clipNotifies)
+    if (cn.edit) addActive(cn.tracker, cn.edit->notifies);
+  for (const MontageInstance& mi : in.montages) addActive(mi.Tracker(), mi.Notifies());
+}
+
+void AnimationSystem::PlaceNotifies(const Inst& in, Scene& scene, const std::string& id, size_t from) {
+  if (from >= notifies_.size()) return;
+  const glm::mat4 world = scene.Find(id) ? scene.WorldMatrix(id) : glm::mat4(1.f);
+  for (size_t k = from; k < notifies_.size(); ++k) {
+    NotifyEvent& ev = notifies_[k];
+    if (ev.object != id) continue;
+    const int j = in.data && !ev.notify.bone.empty() ? in.data->skeleton.Find(ev.notify.bone) : -1;
+    const glm::mat4 m = j >= 0 && (size_t)j < in.pose.model.size() ? world * in.pose.model[j] : world;
+    ev.position = glm::vec3(m[3]);
+    glm::mat3 r(m);
+    for (int c = 0; c < 3; ++c) r[c] = glm::length(r[c]) > 1e-6f ? glm::normalize(r[c]) : r[c];
+    ev.rotation = glm::normalize(glm::quat_cast(r));
+  }
+}
+
+void AnimationSystem::EndNotifies() {
+  for (auto& [id, in] : insts_) {
+    std::vector<NotifyFire> fires;
+    for (Inst::ClipNotifies& cn : in.clipNotifies) {
+      fires.clear();
+      cn.tracker.EndAll(fires);
+      if (cn.edit) EmitFires(in, id, cn.clip, cn.edit->notifies, fires);
+    }
+    for (size_t m = 0; m < in.montages.size(); ++m) {
+      fires.clear();
+      std::vector<MontageInstance::Event> evs;
+      in.montages[m].Stop(0.f, evs, fires);
+      EmitFires(in, id, in.montagePaths[m], in.montages[m].Notifies(), fires);
+      for (const MontageInstance::Event& ev : evs)
+        montageEvents_.push_back({id, in.montagePaths[m], ev.kind == MontageInstance::Event::Kind::Ended, ev.interrupted});
+    }
+    in.montages.clear();
+    in.montageMasks.clear();
+    in.montagePaths.clear();
+  }
+}
+
+std::vector<AnimationSystem::NotifyEvent> AnimationSystem::TakeNotifies() { return std::exchange(notifies_, {}); }
+std::vector<AnimationSystem::MontageEvent> AnimationSystem::TakeMontageEvents() { return std::exchange(montageEvents_, {}); }
+const std::vector<MontageInstance>* AnimationSystem::MontagesOf(std::string_view id) const {
+  auto it = insts_.find(id);
+  return it == insts_.end() ? nullptr : &it->second.montages;
 }
 }

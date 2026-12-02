@@ -13,10 +13,13 @@ public class AnimProbe : Behaviour {
   [Edit, Tooltip("Animation events received (set by the script)")] public int events;
   [Edit, Tooltip("The last event's name (set by the script)")] public string lastEvent = "";
   [Edit, Tooltip("Seconds before Ragdoll.Activate() (0 = never)")] public float dieAfter = 0f;
+  [Edit, Tooltip("A .montage played with PlayMontage after montageAfter seconds (empty = none; lane C)")] public string montage = "";
+  [Edit] public float montageAfter = 0.2f;
+  [Edit, Tooltip("Notify states begun / ended, montages ended (set by the script)")] public int notifyBegins, notifyEnds, montagesEnded;
 
   Animator? animator;
   float time;
-  bool ran, jumped, sawRun, died;
+  bool ran, jumped, sawRun, died, montaged;
 
   void Start() {
     animator = Get<Animator>();
@@ -36,6 +39,11 @@ public class AnimProbe : Behaviour {
       jumped = true;
     }
     if (animator.CurrentState() == "Run") sawRun = true;
+    if (montage.Length > 0 && !montaged && time >= montageAfter) {
+      montaged = true;
+      animator.PlayMontage(montage, 1f, "");
+      Debug.Log($"anim probe: PlayMontage {montage} at {time:0.00} s");
+    }
     if (dieAfter > 0 && !died && time >= dieAfter) {
       died = true;
       GetComponent<Ragdoll>()?.Activate();
@@ -49,5 +57,22 @@ public class AnimProbe : Behaviour {
     if (events <= 3) Debug.Log($"anim probe: event {name} at {time:0.00} s");
   }
 
+  // lane C: notify states (OnAnimNotifyBegin / End) and montage events
+  void OnAnimNotifyBegin(string name) => ++notifyBegins;
+  void OnAnimNotifyEnd(string name) => ++notifyEnds;
+  void OnMontageEnded(string name, bool interrupted) {
+    ++montagesEnded;
+    Debug.Log($"anim probe: montage ended {name} interrupted={(interrupted ? 1 : 0)} notify={notifyBegins}/{notifyEnds}");
+  }
+
   void OnDestroy() => Debug.Log($"anim probe: run={(sawRun ? 1 : 0)} events={events} last={lastEvent}");
+}
+
+// A custom notify state (lane C): an "event" notify state named "SwordTrail" on a clip or montage timeline creates one
+// of these for its duration. End always comes, also when the montage is interrupted or play stops.
+public class SwordTrail : AnimNotifyState {
+  float lit;
+  public override void NotifyBegin() => Debug.Log($"notify state: SwordTrail begin on {gameObject.Id} ({Duration:0.00} s)");
+  public override void NotifyTick(float dt) => lit += dt;
+  public override void NotifyEnd() => Debug.Log($"notify state: SwordTrail end on {gameObject.Id} after {lit:0.00} s");
 }
