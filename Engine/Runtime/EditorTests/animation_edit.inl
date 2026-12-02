@@ -99,6 +99,10 @@ void InjectAnimEditTest(bdg_engine* e, int frame, float scale) {
     phaseFrame = frame;
     return;
   }
+  // BDG_ANIMEDIT_SHOT=1|2|3 (screenshots): hold after the key (1), after the montage is set up (2), or in play while the
+  // notify states run (3) instead of going on
+  static const int shot = std::getenv("BDG_ANIMEDIT_SHOT") ? std::atoi(std::getenv("BDG_ANIMEDIT_SHOT")) : 0;
+  if ((shot == 1 && phase == 5) || (shot == 2 && phase == 6) || (shot == 3 && phase == 8)) return;
   const int since = frame - phaseFrame;
   const int head = ed.Model() ? ed.Model()->skeleton.Find("Head") : -1;
   float x = 0, y = 0;
@@ -187,6 +191,7 @@ void InjectAnimEditTest(bdg_engine* e, int frame, float scale) {
       if (anim->IsNotifyStateActive("Trail") && anim->IsNotifyStateActive("SwordTrail") && anim->IsNotifyStateActive("HitWindow")) {
         const bdg::NotifyRunner::Stats& s = e->play.Notifies().Totals();
         begin = s.begins >= 3 ? "1" : "0";
+        if (shot == 3) { next(); break; } // hold here: the states keep running for the screenshot
         anim->StopMontage(0.2f); // interrupted while the states are active
         next();
       } else if (since > 120) {
