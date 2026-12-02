@@ -13,7 +13,7 @@
 namespace bdg {
 
 namespace {
-constexpr float kNodeW = 184, kHead = 24, kRow = 20, kPad = 6, kBar = 30, kNameW = 56;
+constexpr float kOpW = 124, kNodeW = 184, kHead = 24, kRow = 20, kPad = 6, kBar = 30, kNameW = 56;
 constexpr float kMinZoom = 0.2f, kMaxZoom = 2.5f;
 
 Color A(Color c, float a) { return {c.r, c.g, c.b, a}; }
@@ -182,6 +182,13 @@ const GraphEditor::Spec& GraphEditor::SpecOf(const GraphNode& n) {
     s.execIn = true;
     s.execOut = {"then"};
     s.in = {"text"};
+  } else if (const GraphOpInfo* oi = FindGraphOp(op)) { // an operator node: small, the symbol in the middle
+    s.kind = 3;
+    s.compact = true;
+    s.symbol = oi->symbol;
+    s.title = oi->name;
+    s.in = oi->in;
+    s.out = {"out"};
   } else if (op == "Expr") {
     s.kind = 3;
     s.plus = true;
@@ -211,8 +218,63 @@ void GraphEditor::Refresh() {
   if (d->rev != seenRev_) {
     seenRev_ = d->rev;
     specs_.clear();
+    routesDirty_ = true;
     for (auto it = selected_.begin(); it != selected_.end();)
       it = d->graph->Find(*it) ? std::next(it) : selected_.erase(it);
+  }
+}
+
+float GraphEditor::NodeHeight(const Spec& s, const GraphNode& n) const {
+  if (s.compact) return 4 + kPad + (float)s.in.size() * kRow;
+  const bool rightHeader = s.execOut.size() == 1 && s.execOut[0] == "then";
+  const int rightRows = (int)((rightHeader ? 0 : s.execOut.size()) + (s.kind == 3 && s.plus ? 0 : s.out.size()));
+  const int rows = std::max((int)s.in.size() + (s.plus ? 1 : 0), rightRows);
+  return kHead + kPad + (float)rows * kRow + (n.error.empty() ? 0.f : 16.f);
+}
+
+// a pin's place in graph units (a node being dragged is already where it is dragged to)
+bool GraphEditor::PinGraph(const GraphNode& n, const Spec& s, PartKind kind, const std::string& pin, float& x, float& y) const {
+  const bool moving = drag_ == Drag::Nodes && selected_.count(n.id);
+  const float nx = n.x + (moving ? dragDx_ : 0), ny = n.y + (moving ? dragDy_ : 0);
+  const float w = s.compact ? kOpW : kNodeW, head = s.compact ? 4.f : kHead;
+  auto rowY = [&](int i) { return ny + head + kPad * 0.5f + (float)i * kRow + kRow * 0.5f; };
+  const bool rightHeader = s.execOut.size() == 1 && s.execOut[0] == "then";
+  switch (kind) {
+    case PartKind::ExecIn:
+      if (!s.execIn) return false;
+      x = nx;
+      y = ny + kHead * 0.5f;
+      return true;
+    case PartKind::ExecOut: {
+      auto it = std::find(s.execOut.begin(), s.execOut.end(), pin);
+      if (it == s.execOut.end()) return false;
+      x = nx + w;
+      y = rightHeader ? ny + kHead * 0.5f : rowY((int)(it - s.execOut.begin()));
+      return true;
+    }
+    case PartKind::OutDot: {
+      auto it = std::find(s.out.begin(), s.out.end(), pin);
+      if (it == s.out.end()) return false;
+      x = nx + w;
+      if (s.compact) { y = ny + NodeHeight(s, n) * 0.5f; return true; }
+      int row = (int)(it - s.out.begin());
+      if (!(s.kind == 3 && s.plus)) row += rightHeader ? 0 : (int)s.execOut.size();
+      y = rowY(row);
+      return true;
+    }
+    case PartKind::InDot:
+    case PartKind::InField: {
+      auto it = std::find(s.in.begin(), s.in.end(), pin);
+      if (it == s.in.end()) return false;
+      x = kind == PartKind::InDot ? nx : nx + (s.compact ? 30.f : 14 + kNameW + 40);
+      y = rowY((int)(it - s.in.begin()));
+      return true;
+    }
+    case PartKind::Plus:
+      x = nx + 14;
+      y = rowY((int)s.in.size());
+      return s.plus;
+    default: return false;
   }
 }
 
@@ -226,67 +288,27 @@ void GraphEditor::Layout(const Widget& view) {
   GraphDoc* d = Doc();
   if (!d) return;
   if (!fitted_ && viewW_ > 10) Fit(view);
+  if (routesDirty_ || drag_ == Drag::Nodes) RebuildRoutes();
   for (const GraphNode& n : d->graph->nodes) {
     const bool moving = drag_ == Drag::Nodes && selected_.count(n.id);
     const float gx = n.x + (moving ? dragDx_ : 0), gy = n.y + (moving ? dragDy_ : 0);
     const float sx = viewX_ + panX + gx * zoom, sy = viewY_ + panY + gy * zoom;
-    const float w = kNodeW * zoom;
-    // cheap cull before the spec: the tallest plausible node is 60 rows
-    if (sx > viewX_ + viewW_ || sx + w < viewX_ || sy > viewY_ + viewH_ || sy + (kHead + 60 * kRow) * zoom < viewY_) {
-      if (sy > viewY_ + viewH_ || sx > viewX_ + viewW_ || sx + w < viewX_) continue;
-    }
+    // cheap cull before the spec (the widest node is kNodeW)
+    if (sy > viewY_ + viewH_ || sx > viewX_ + viewW_ || sx + kNodeW * zoom < viewX_) continue;
     const Spec& s = SpecOf(n);
-    const bool rightRowsHeader = s.execOut.size() == 1 && s.execOut[0] == "then";
-    const int rightRows = (int)((rightRowsHeader ? 0 : s.execOut.size()) + (s.kind == 3 && s.plus ? 0 : s.out.size()));
-    int rows = std::max((int)s.in.size() + (s.plus ? 1 : 0), rightRows);
-    const float h = (kHead + kPad + rows * kRow + (n.error.empty() ? 0 : 16)) * zoom;
-    if (sy > viewY_ + viewH_ || sy + h < viewY_) continue;
-    vis_.push_back({&n, &s, sx, sy, w, h, rows});
+    const float w = (s.compact ? kOpW : kNodeW) * zoom, h = NodeHeight(s, n) * zoom;
+    if (sy + h < viewY_ || sx + w < viewX_) continue;
+    vis_.push_back({&n, &s, sx, sy, w, h, (int)s.in.size()});
   }
 }
 
 // screen position of a pin on a laid-out node
 bool GraphEditor::PinScreen(const NL& l, const std::string& pin, PartKind kind, float& x, float& y) const {
-  const Spec& s = *l.spec;
-  const float z = zoom;
-  auto rowY = [&](int i) { return l.y + (kHead + kPad * 0.5f + i * kRow + kRow * 0.5f) * z; };
-  const bool rightHeader = s.execOut.size() == 1 && s.execOut[0] == "then";
-  switch (kind) {
-    case PartKind::ExecIn:
-      if (!s.execIn) return false;
-      x = l.x;
-      y = l.y + kHead * 0.5f * z;
-      return true;
-    case PartKind::ExecOut: {
-      auto it = std::find(s.execOut.begin(), s.execOut.end(), pin);
-      if (it == s.execOut.end()) return false;
-      x = l.x + l.w;
-      y = rightHeader ? l.y + kHead * 0.5f * z : rowY((int)(it - s.execOut.begin()));
-      return true;
-    }
-    case PartKind::OutDot: {
-      auto it = std::find(s.out.begin(), s.out.end(), pin);
-      if (it == s.out.end()) return false;
-      int row = (int)(it - s.out.begin());
-      if (!(s.kind == 3 && s.plus)) row += rightHeader ? 0 : (int)s.execOut.size();
-      x = l.x + l.w;
-      y = rowY(row);
-      return true;
-    }
-    case PartKind::InDot:
-    case PartKind::InField: {
-      auto it = std::find(s.in.begin(), s.in.end(), pin);
-      if (it == s.in.end()) return false;
-      x = kind == PartKind::InDot ? l.x : l.x + (14 + kNameW + 40) * z;
-      y = rowY((int)(it - s.in.begin()));
-      return true;
-    }
-    case PartKind::Plus:
-      x = l.x + 14 * z;
-      y = rowY((int)s.in.size());
-      return s.plus;
-    default: return false;
-  }
+  float gx, gy;
+  if (!PinGraph(*l.node, *l.spec, kind, pin, gx, gy)) return false;
+  x = viewX_ + panX + gx * zoom;
+  y = viewY_ + panY + gy * zoom;
+  return true;
 }
 
 GraphEditor::Hit GraphEditor::HitTest(float x, float y) const {
@@ -302,16 +324,86 @@ GraphEditor::Hit GraphEditor::HitTest(float x, float y) const {
       if (PinScreen(l, p, PartKind::ExecOut, px, py) && near(px, py)) return {PartKind::ExecOut, l.node->id, p};
     for (const std::string& p : s.out)
       if (PinScreen(l, p, PartKind::OutDot, px, py) && near(px, py)) return {PartKind::OutDot, l.node->id, p};
+    const float fx0 = l.x + (s.compact ? 8.f : 10 + kNameW) * zoom, fx1 = l.x + (s.compact ? 66.f : l.w / zoom - 10) * zoom;
     for (const std::string& p : s.in) {
       if (PinScreen(l, p, PartKind::InDot, px, py) && near(px, py)) return {PartKind::InDot, l.node->id, p};
-      if (PinScreen(l, p, PartKind::InField, px, py) && x >= l.x + (10 + kNameW) * zoom && x < l.x + l.w - 10 * zoom && std::fabs(y - py) <= kRow * 0.5f * zoom)
-        return {PartKind::InField, l.node->id, p};
+      if (PinScreen(l, p, PartKind::InField, px, py) && x >= fx0 && x < fx1 && std::fabs(y - py) <= kRow * 0.5f * zoom) return {PartKind::InField, l.node->id, p};
     }
     if (s.plus && PinScreen(l, "", PartKind::Plus, px, py) && std::fabs(y - py) <= kRow * 0.5f * zoom && x < l.x + l.w) return {PartKind::Plus, l.node->id, ""};
-    if (x >= l.x && x < l.x + l.w) return {y < l.y + kHead * zoom ? PartKind::Header : PartKind::Body, l.node->id, ""};
+    if (x >= l.x && x < l.x + l.w) return {!s.compact && y < l.y + kHead * zoom ? PartKind::Header : PartKind::Body, l.node->id, ""};
   }
   return {};
 }
+
+// every wire of the graph, routed in graph units (once per change, and while nodes are being dragged)
+void GraphEditor::RebuildRoutes() {
+  routesDirty_ = false;
+  routes_.clear();
+  hoverRoute_ = -1;
+  const GraphDoc* d = Doc();
+  if (!d) return;
+  const Graph& g = *d->graph;
+  std::vector<WireEnds> ends;
+  auto add = [&](const GraphNode& src, const std::string& srcPin, PartKind sk, const GraphNode& dst, const std::string& dstPin, PartKind dk) {
+    Route r;
+    r.src = src.id;
+    r.srcPin = srcPin;
+    r.dst = dst.id;
+    r.dstPin = dstPin;
+    WireEnds e;
+    if (!PinGraph(src, SpecOf(src), sk, srcPin, e.x0, e.y0) || !PinGraph(dst, SpecOf(dst), dk, dstPin, e.x1, e.y1)) return;
+    routes_.push_back(std::move(r));
+    ends.push_back(e);
+  };
+  for (const GraphNode& n : g.nodes) {
+    if (!n.raw.empty()) continue;
+    if (!n.after.empty()) {
+      const size_t dot = n.after.find('.');
+      if (const GraphNode* src = g.Find(n.after.substr(0, dot)))
+        add(*src, dot == std::string::npos ? "then" : n.after.substr(dot + 1), PartKind::ExecOut, n, "", PartKind::ExecIn);
+    }
+    for (const auto& [pin, id] : n.next)
+      if (const GraphNode* dst = g.Find(id)) add(n, pin, PartKind::ExecOut, *dst, "", PartKind::ExecIn);
+    for (const GraphNodeIn& in : n.in) {
+      const size_t dot = in.text.find('.');
+      const GraphNode* src = g.Find(in.text.substr(0, dot));
+      if (!src || !src->raw.empty()) continue;
+      const Spec& ss = SpecOf(*src);
+      const std::string pin = dot == std::string::npos ? (ss.out.empty() ? "" : ss.out[0]) : in.text.substr(dot + 1);
+      add(*src, pin, PartKind::OutDot, n, in.pin, PartKind::InDot);
+    }
+  }
+  std::vector<WirePath> paths = RouteWires(ends);
+  for (size_t i = 0; i < routes_.size(); ++i) routes_[i].path = std::move(paths[i]);
+}
+
+bool GraphEditor::PinIsBool(const std::string& node, const std::string& pin) {
+  const GraphDoc* d = Doc();
+  const GraphNode* n = d ? d->graph->Find(node) : nullptr;
+  if (!n) return false;
+  if (n->op == "Branch") return pin == "cond";
+  if (n->op == "Op.And" || n->op == "Op.Or" || n->op == "Op.Not") return true;
+  if (const GraphNodeDesc* desc = FindGraphNode(lib_, n->op))
+    for (const GraphPin& p : desc->inputs)
+      if (p.name == pin) return p.type == "bool";
+  return false;
+}
+
+bool GraphEditor::WireInfo(const std::string& dst, const std::string& dstPin, float& verticalX, float& midX, float& midY) const {
+  for (const Route& r : routes_) {
+    if (r.dst != dst || r.dstPin != dstPin || r.path.size() < 4) continue;
+    auto sx = [&](float gx) { return viewX_ + panX + gx * zoom; };
+    auto sy = [&](float gy) { return viewY_ + panY + gy * zoom; };
+    const size_t k = r.path.size() == 4 ? 1 : 2; // the vertical run: points k and k + 1
+    verticalX = sx(r.path[k].first);
+    midX = sx((r.path[k].first + r.path[k + 1].first) * 0.5f);
+    midY = sy((r.path[k].second + r.path[k + 1].second) * 0.5f);
+    return true;
+  }
+  return false;
+}
+std::string GraphEditor::HoverWire() const { return hoverWire_; }
+int GraphEditor::HotWires() const { return (int)hotRoutes_.size(); }
 
 // ---------------- editing (every change is a command) ----------------
 void GraphEditor::ApplyEdits(EditorModel& model, const std::string& label, const std::vector<std::pair<std::string, std::string>>& edits, int index) {
@@ -336,13 +428,14 @@ std::string GraphEditor::NewId(const std::string& base) const {
   return id;
 }
 
-std::string GraphEditor::AddNode(EditorModel& model, const std::string& op, float gx, float gy) {
+std::string GraphEditor::AddNode(EditorModel& model, const std::string& op, float gx, float gy, const std::string& linkNode, const std::string& linkPin) {
   GraphDoc* d = Doc();
   if (!d) return {};
   GraphNode n;
   n.op = op;
   std::string base = op.rfind("Event.", 0) == 0 ? op.substr(6) : op;
   if (const size_t dot = base.find_last_of('.'); dot != std::string::npos) base = base.substr(dot + 1);
+  if (const GraphOpInfo* oi = FindGraphOp(op)) base = oi->name;
   n.id = NewId(base);
   n.x = gx;
   n.y = gy;
@@ -358,10 +451,27 @@ std::string GraphEditor::AddNode(EditorModel& model, const std::string& op, floa
   else if (op == "Set") { in("var", "x"); in("value", "0"); }
   else if (op == "Log") in("text", "'hello'");
   else if (op == "Expr") in("v", "0");
-  else if (const GraphNodeDesc* desc = FindGraphNode(lib_, op))
+  else if (const GraphOpInfo* oi = FindGraphOp(op)) {
+    for (const std::string& pin : oi->in) in(pin.c_str(), op == "Op.And" || op == "Op.Or" || op == "Op.Not" ? "false" : "0");
+  } else if (const GraphNodeDesc* desc = FindGraphNode(lib_, op))
     for (const GraphPin& p : desc->inputs)
       if (p.type != "exec" && p.type != "object") in(p.name.c_str(), p.type == "string" ? "''" : p.type == "bool" ? "false" : "0");
-  ApplyEdits(model, "add " + n.id, {{n.id, Graph::NodeLine(n)}});
+  std::vector<std::pair<std::string, std::string>> edits = {{n.id, Graph::NodeLine(n)}};
+  if (!linkNode.empty())
+    if (const GraphNode* target = d->graph->Find(linkNode); target && target->raw.empty()) { // plugs in: the same undo step
+      GraphNode c = *target;
+      const Spec& ns = SpecOf(n);
+      const std::string ref = ns.out.empty() || ns.out[0] == "out" || ns.out[0] == "result" ? n.id : n.id + "." + ns.out[0];
+      auto it = std::find_if(c.in.begin(), c.in.end(), [&](const GraphNodeIn& i) { return i.pin == linkPin; });
+      if (it == c.in.end()) {
+        GraphNodeIn i;
+        i.pin = linkPin;
+        i.text = ref;
+        c.in.push_back(std::move(i));
+      } else it->text = ref;
+      edits.emplace_back(linkNode, Graph::NodeLine(c));
+    }
+  ApplyEdits(model, "add " + n.id, edits);
   selected_ = {n.id};
   return n.id;
 }
@@ -490,23 +600,37 @@ void GraphEditor::Fit(const Widget& view) {
 }
 
 // ---------------- menus ----------------
-void GraphEditor::OpenAddMenu(UIContext& ui, EditorModel& model, float x, float y) {
+void GraphEditor::OpenAddMenu(UIContext& ui, EditorModel& model, float x, float y, bool boolOnly, const std::string& linkNode, const std::string& linkPin) {
   if (!Doc()) return;
   lib_ = BuildGraphNodeLibrary();
   const float gx = (x - viewX_ - panX) / zoom, gy = (y - viewY_ - panY) / zoom;
   using Item = UIContext::MenuItem;
   std::vector<Item> items;
   auto add = [&](const std::string& label, const std::string& op) {
-    items.push_back({label, [this, &model, op, gx, gy] { AddNode(model, op, gx, gy); }});
+    items.push_back({label, [this, &model, op, gx, gy, linkNode, linkPin] { AddNode(model, op, gx, gy, linkNode, linkPin); }});
   };
-  items.push_back({"이벤트", {}, true, false, "", true});
-  for (const char* op : {"Event.Start", "Event.Update", "Event.FixedUpdate", "Event.OnCollisionEnter", "Event.OnCollisionExit", "Event.OnTriggerEnter", "Event.OnTriggerExit"}) add(op, op);
-  items.push_back({"흐름", {}, true, false, "", true});
-  for (const char* op : {"Branch", "For", "Set", "Log"}) add(op, op);
-  items.push_back({"값", {}, true, false, "", true});
-  add("Expr", "Expr");
-  items.push_back({"컴포넌트 함수와 필드", {}, true, false, "", true});
-  for (const GraphNodeDesc& n : lib_) add(n.id, n.id);
+  auto head = [&](const char* title) { items.push_back({title, {}, true, false, "", true}); };
+  if (!boolOnly) {
+    head("이벤트");
+    for (const char* op : {"Event.Start", "Event.Update", "Event.FixedUpdate", "Event.OnCollisionEnter", "Event.OnCollisionExit", "Event.OnTriggerEnter", "Event.OnTriggerExit"}) add(op, op);
+    head("흐름");
+    for (const char* op : {"Branch", "For", "Set", "Log"}) add(op, op);
+  }
+  head(boolOnly ? "값 (true / false)" : "연산");
+  for (const GraphOpInfo& o : GraphOps())
+    if (!boolOnly || o.boolOut) add(o.Label(), o.op);
+  if (!boolOnly) {
+    head("값");
+    add("Expr  (식)", "Expr");
+  }
+  bool header = false;
+  for (const GraphNodeDesc& n : lib_) {
+    bool boolOut = false;
+    for (const GraphPin& p : n.outputs) boolOut |= p.type == "bool";
+    if (boolOnly && !boolOut) continue;
+    if (!header) { head("컴포넌트 함수와 필드"); header = true; }
+    add(n.id, n.id);
+  }
   ui.OpenMenu(x, y, std::move(items), true);
 }
 
@@ -602,6 +726,7 @@ void GraphEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& vi
               }
             }
           if (connected) { drag_ = Drag::Wire; wireDetach_ = h; }
+          else if (h.kind == PartKind::InDot) { drag_ = Drag::Wire; wireFrom_ = h; wireDetach_ = {}; } // from an input back to a node
           break;
         }
         if (h.kind == PartKind::InField) {
@@ -677,7 +802,28 @@ void GraphEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& vi
             if (wireDetach_.kind == PartKind::InDot)
               if (GraphNode* n = copy(wireDetach_.node))
                 std::erase_if(n->in, [&](const GraphNodeIn& i) { return i.pin == wireDetach_.pin; });
-            if (wireFrom_.kind == PartKind::ExecOut) {
+            if (wireFrom_.kind == PartKind::InDot) { // a wire dragged out of an input: onto a value dot, or the empty canvas
+              if (t.kind == PartKind::OutDot && t.node != wireFrom_.node) {
+                if (const GraphNode* src = d->graph->Find(t.node))
+                  if (GraphNode* n = copy(wireFrom_.node)) {
+                    const Spec& ss = SpecOf(*src);
+                    const std::string ref = ss.out.empty() || ss.out[0] == t.pin ? t.node : t.node + "." + t.pin;
+                    auto it = std::find_if(n->in.begin(), n->in.end(), [&](const GraphNodeIn& i) { return i.pin == wireFrom_.pin; });
+                    if (it == n->in.end()) {
+                      GraphNodeIn in;
+                      in.pin = wireFrom_.pin;
+                      in.text = ref;
+                      n->in.push_back(std::move(in));
+                    } else it->text = ref;
+                  }
+              } else if (t.kind == PartKind::None) {
+                const Hit from = wireFrom_;
+                drag_ = Drag::None;
+                wireFrom_ = wireDetach_ = {};
+                OpenAddMenu(ui, model, e.x, e.y, PinIsBool(from.node, from.pin), from.node, from.pin);
+                break;
+              }
+            } else if (wireFrom_.kind == PartKind::ExecOut) {
               const GraphNode* dst = t.node.empty() ? nullptr : d->graph->Find(t.node);
               const bool ok = dst && SpecOf(*dst).execIn && t.node != wireFrom_.node;
               if (ok)
@@ -749,7 +895,7 @@ void GraphEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& vi
           for (const GraphNode& n : Doc()->graph->nodes) selected_.insert(n.id);
           used = true;
         } else if (e.key == Key::F && !e.ctrl) { Fit(view); used = true; }
-        else if (e.key == Key::Escape && drag_ != Drag::None) { drag_ = Drag::None; dragDx_ = dragDy_ = 0; wireFrom_ = wireDetach_ = {}; used = true; }
+        else if (e.key == Key::Escape && drag_ != Drag::None) { drag_ = Drag::None; dragDx_ = dragDy_ = 0; wireFrom_ = wireDetach_ = {}; routesDirty_ = true; used = true; }
         break;
       }
       default: break;
@@ -807,7 +953,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
     for (float x = viewX_ + std::fmod(panX, step); x < viewX_ + viewW_; x += step) b.Rect(x, viewY_, 1, viewH_, g);
     for (float y = viewY_ + std::fmod(panY, step); y < viewY_ + viewH_; y += step) b.Rect(viewX_, y, viewW_, 1, g);
   }
-  // wires
+  // wires: routed once per change (RebuildRoutes); the one under the pointer, and the ones touching a hovered pin or node, are bright
   wires_ = 0;
   auto find = [&](const std::string& id) -> const NL* {
     for (const NL& l : vis_)
@@ -815,36 +961,68 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
     return nullptr;
   };
   const float th = std::max(1.f, 2.f * zoom);
-  for (const NL& l : vis_) {
-    const GraphNode& n = *l.node;
-    float x1 = 0, y1 = 0, x0 = 0, y0 = 0;
-    if (!n.after.empty() && PinScreen(l, "", PartKind::ExecIn, x1, y1)) {
-      const size_t dot = n.after.find('.');
-      if (const NL* s = find(n.after.substr(0, dot)))
-        if (PinScreen(*s, dot == std::string::npos ? "then" : n.after.substr(dot + 1), PartKind::ExecOut, x0, y0)) {
-          Wire(b, x0, y0, x1, y1, th * 1.4f, A(t.C("fg"), 0.85f));
-          ++wires_;
-        }
-    }
-    for (const auto& [pin, id] : n.next)
-      if (const NL* dst = find(id))
-        if (PinScreen(l, pin, PartKind::ExecOut, x0, y0) && PinScreen(*dst, "", PartKind::ExecIn, x1, y1)) {
-          Wire(b, x0, y0, x1, y1, th * 1.4f, A(t.C("fg"), 0.85f));
-          ++wires_;
-        }
-    for (const GraphNodeIn& in : n.in) {
-      const size_t dot = in.text.find('.');
-      const GraphNode* src = d->graph->Find(in.text.substr(0, dot));
-      const NL* s = src ? find(src->id) : nullptr;
-      if (!s || !PinScreen(l, in.pin, PartKind::InDot, x1, y1)) continue;
-      const Spec& ss = *s->spec;
-      const std::string pin = dot == std::string::npos ? (ss.out.empty() ? "" : ss.out[0]) : in.text.substr(dot + 1);
-      if (PinScreen(*s, pin, PartKind::OutDot, x0, y0)) {
-        Wire(b, x0, y0, x1, y1, th, t.C("prefab"));
-        ++wires_;
+  auto toX = [&](float gx) { return viewX_ + panX + gx * zoom; };
+  auto toY = [&](float gy) { return viewY_ + panY + gy * zoom; };
+  hoverRoute_ = -1;
+  hoverWire_.clear();
+  hoverNodes_.clear();
+  const bool canHover = drag_ == Drag::None && !ui.MenuOpen() && !edit_.active && In(mouseX_, mouseY_, viewX_, viewY_, viewW_, viewH_);
+  const Hit hh = canHover ? HitTest(mouseX_, mouseY_) : Hit{};
+  if (canHover && hh.kind == PartKind::None) { // the wire under the pointer: bounding box first, then the distance to each run
+    float best = 6.f;
+    for (size_t i = 0; i < routes_.size(); ++i) {
+      const WirePath& pa = routes_[i].path;
+      float lx = 1e9f, hx = -1e9f, ly = 1e9f, hy = -1e9f;
+      for (const auto& pt : pa) { lx = std::min(lx, pt.first); hx = std::max(hx, pt.first); ly = std::min(ly, pt.second); hy = std::max(hy, pt.second); }
+      if (mouseX_ < toX(lx) - 6 || mouseX_ > toX(hx) + 6 || mouseY_ < toY(ly) - 6 || mouseY_ > toY(hy) + 6) continue;
+      for (size_t k = 1; k < pa.size(); ++k) { // axis-aligned runs: the distance is simple
+        const float ax = toX(pa[k - 1].first), ay = toY(pa[k - 1].second), bx = toX(pa[k].first), by = toY(pa[k].second);
+        const float qx = std::clamp(mouseX_, std::min(ax, bx), std::max(ax, bx)), qy = std::clamp(mouseY_, std::min(ay, by), std::max(ay, by));
+        const float dist = std::hypot(mouseX_ - qx, mouseY_ - qy);
+        if (dist < best) { best = dist; hoverRoute_ = (int)i; }
       }
     }
+    if (hoverRoute_ >= 0) {
+      const Route& r = routes_[(size_t)hoverRoute_];
+      hoverNodes_ = {r.src, r.dst};
+      hoverWire_ = r.src + "->" + r.dst;
+    }
   }
+  hotRoutes_.clear();
+  std::vector<char> hot(routes_.size(), 0);
+  for (size_t i = 0; i < routes_.size(); ++i) {
+    const Route& r = routes_[i];
+    bool h = (int)i == hoverRoute_;
+    switch (hh.kind) {
+      case PartKind::OutDot:
+      case PartKind::ExecOut: h |= r.src == hh.node && r.srcPin == hh.pin; break;
+      case PartKind::InDot: h |= r.dst == hh.node && r.dstPin == hh.pin; break;
+      case PartKind::ExecIn: h |= r.dst == hh.node && r.dstPin.empty(); break;
+      case PartKind::Header:
+      case PartKind::Body: h |= r.src == hh.node || r.dst == hh.node; break;
+      default: break;
+    }
+    hot[i] = h;
+    if (h) hotRoutes_.insert(std::format("{}|{}|{}|{}", r.src, r.srcPin, r.dst, r.dstPin));
+  }
+  for (int pass = 0; pass < 2; ++pass) // the bright ones last, on top
+    for (size_t i = 0; i < routes_.size(); ++i) {
+      if ((hot[i] != 0) != (pass == 1)) continue;
+      const Route& r = routes_[i];
+      const bool exec = r.dstPin.empty();
+      const float thick = (exec ? th * 1.4f : th) * (hot[i] ? 1.8f : 1.f);
+      const Color c = hot[i] ? (exec ? Color{1, 1, 1, 1} : Color{0.62f, 0.86f, 1.f, 1.f}) : exec ? A(t.C("fg"), 0.85f) : t.C("prefab");
+      const WirePath& pa = r.path;
+      bool onScreen = false;
+      for (size_t k = 1; k < pa.size(); ++k) {
+        const float ax = toX(pa[k - 1].first), ay = toY(pa[k - 1].second), bx = toX(pa[k].first), by = toY(pa[k].second);
+        if (std::max(ax, bx) < viewX_ || std::min(ax, bx) > viewX_ + viewW_ || std::max(ay, by) < viewY_ || std::min(ay, by) > viewY_ + viewH_) continue;
+        onScreen = true;
+        b.Line(ax, ay, bx, by, thick, c);
+        if (k + 1 < pa.size()) b.Rect(bx - thick * 0.5f, by - thick * 0.5f, thick, thick, c); // a square corner
+      }
+      wires_ += onScreen ? 1 : 0;
+    }
   // nodes
   const bool lod = zoom < 0.45f;
   const float nfs = std::max(6.f, fs * zoom);
@@ -854,17 +1032,20 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
     const bool sel = selected_.count(n.id) > 0, bad = !n.error.empty();
     const float rad = std::max(2.f, 4.f * zoom);
     b.Shadow(l.x, l.y + 2, l.w, l.h, {0, 0, 0, 0.35f}, rad, 8 * zoom);
-    b.Rect(l.x, l.y, l.w, l.h, bad ? A(t.C("axis-x"), 0.22f) : t.C("raise"), rad, sel ? 2.f : 1.f, sel ? t.C("accent") : bad ? t.C("axis-x") : t.C("line-strong"));
+    b.Rect(l.x, l.y, l.w, l.h, bad ? A(t.C("axis-x"), 0.22f) : t.C("raise"), rad, sel || hoverNodes_.count(n.id) ? 2.f : 1.f,
+           sel ? t.C("accent") : hoverNodes_.count(n.id) ? t.C("fg") : bad ? t.C("axis-x") : t.C("line-strong"));
     const Color stripe = bad ? t.C("axis-x") : s.kind == 0 ? t.C("axis-x") : s.kind == 1 ? t.C("fg-faint") : s.kind == 2 ? t.C("prefab") : t.C("axis-y");
     b.Rect(l.x + 1, l.y + 1, l.w - 2, std::max(2.f, 3.f * zoom), stripe, rad);
     if (lod) {
       if (zoom > 0.28f) ui.Text(l.x + 6, l.y + 6 * zoom, nfs, t.C("fg"), s.title);
       continue;
     }
-    b.PushClip(l.x, l.y, l.w, l.h);
-    ui.Text(l.x + 12 * zoom, l.y + (kHead * zoom - nfs) * 0.5f + 1, nfs, bad ? t.C("axis-x") : t.C("fg"), s.title);
-    if (!s.info.empty()) ui.Text(l.x + l.w - ui.Measure(nfs - 1, s.info) - 14 * zoom, l.y + (kHead * zoom - nfs) * 0.5f + 2, nfs - 1, t.C("fg-faint"), s.info);
-    b.PopClip();
+    if (!s.compact) {
+      b.PushClip(l.x, l.y, l.w, l.h);
+      ui.Text(l.x + 12 * zoom, l.y + (kHead * zoom - nfs) * 0.5f + 1, nfs, bad ? t.C("axis-x") : t.C("fg"), s.title);
+      if (!s.info.empty()) ui.Text(l.x + l.w - ui.Measure(nfs - 1, s.info) - 14 * zoom, l.y + (kHead * zoom - nfs) * 0.5f + 2, nfs - 1, t.C("fg-faint"), s.info);
+      b.PopClip();
+    }
     float px, py;
     const float dr = std::max(3.f, 4.5f * zoom);
     auto execDot = [&](float x, float y, bool linked) {
@@ -887,15 +1068,15 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
         for (const GraphNode& m : d->graph->nodes)
           for (const GraphNodeIn& in : m.in) linked |= in.text == n.id ? (!s.out.empty() && s.out[0] == p) : in.text == n.id + "." + p;
         dataDot(px, py, linked);
-        if (!(s.kind == 3 && s.plus)) ui.Text(px - dr - 6 - ui.Measure(nfs, p), py - nfs * 0.5f - 1, nfs, t.C("fg-dim"), p);
+        if (!(s.kind == 3 && s.plus) && !s.compact) ui.Text(px - dr - 6 - ui.Measure(nfs, p), py - nfs * 0.5f - 1, nfs, t.C("fg-dim"), p);
       }
     for (const std::string& p : s.in) {
       if (!PinScreen(l, p, PartKind::InDot, px, py)) continue;
       const GraphNodeIn* in = n.Input(p);
       const bool wired = in && d->graph->Find(in->text.substr(0, in->text.find('.'))) != nullptr;
       dataDot(px, py, wired);
-      ui.Text(l.x + 12 * zoom, py - nfs * 0.5f - 1, nfs, t.C("fg-dim"), p);
-      const float fx = l.x + (10 + kNameW) * zoom, fw = l.w - (20 + kNameW) * zoom;
+      if (!s.compact) ui.Text(l.x + 12 * zoom, py - nfs * 0.5f - 1, nfs, t.C("fg-dim"), p);
+      const float fx = l.x + (s.compact ? 8.f : 10 + kNameW) * zoom, fw = s.compact ? 58.f * zoom : l.w - (20 + kNameW) * zoom;
       if (wired) continue;
       const bool editing = edit_.active && edit_.node == n.id && edit_.pin == p;
       b.Rect(fx, py - kRow * 0.5f * zoom + 2, fw, (kRow - 4) * zoom, t.C("sunk"), 2 * zoom, 1, editing ? t.C("accent") : t.C("line-input"));
@@ -912,6 +1093,10 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
       b.PopClip();
     }
     if (s.plus && PinScreen(l, "", PartKind::Plus, px, py)) ui.Text(px, py - nfs * 0.5f - 1, nfs, t.C("fg-faint"), "+ 값 추가");
+    if (s.compact) { // the operator, large, in the middle (right of the inputs)
+      const float big = nfs * 1.9f, tw = ui.Measure(big, s.symbol), cxm = l.x + (66.f + (kOpW - 66.f - 10.f) * 0.5f) * zoom;
+      ui.Text(cxm - tw * 0.5f, l.y + l.h * 0.5f - big * 0.5f - 1, big, bad ? t.C("axis-x") : t.C("fg"), s.symbol);
+    }
     if (bad) {
       b.PushClip(l.x, l.y, l.w, l.h);
       ui.Text(l.x + 6 * zoom, l.y + l.h - 14 * zoom, nfs - 1, t.C("axis-x"), n.error);
@@ -922,7 +1107,17 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
   if (drag_ == Drag::Wire) {
     const NL* s = find(wireFrom_.node);
     float x0, y0;
-    if (s && PinScreen(*s, wireFrom_.pin, wireFrom_.kind, x0, y0)) Wire(b, x0, y0, mouseX_, mouseY_, th, wireFrom_.kind == PartKind::ExecOut ? t.C("fg") : t.C("prefab"));
+    if (s && PinScreen(*s, wireFrom_.pin, wireFrom_.kind, x0, y0)) {
+      if (wireFrom_.kind == PartKind::InDot) Wire(b, mouseX_, mouseY_, x0, y0, th, t.C("prefab")); // from an input back to a node
+      else Wire(b, x0, y0, mouseX_, mouseY_, th, wireFrom_.kind == PartKind::ExecOut ? t.C("fg") : t.C("prefab"));
+    }
+  }
+  if (hoverRoute_ >= 0) { // rings on the two pins of the wire under the pointer
+    const Route& r = routes_[(size_t)hoverRoute_];
+    for (const auto& pt : {r.path.front(), r.path.back()}) {
+      const float rr = std::max(5.f, 7.f * zoom);
+      b.Rect(toX(pt.first) - rr, toY(pt.second) - rr, rr * 2, rr * 2, {0, 0, 0, 0}, rr, 2, t.C("fg"));
+    }
   }
   if (drag_ == Drag::Box) {
     const float x0 = std::min(downX_, mouseX_), y0 = std::min(downY_, mouseY_);

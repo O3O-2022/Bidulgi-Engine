@@ -240,13 +240,15 @@ jobs:
           Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
           # Queue 5-2: the graph editor with real clicks: new graph from the file menu, right-click + search adds nodes, wires
           # dragged between pins, a typed input, undo / redo (command bus), box select, move, wheel zoom, a bad node shown red,
-          # Save, then Play runs the file on a GraphBehaviour (Health goes down) and Stop brings it back
+          # Save, then Play runs the file on a GraphBehaviour (Health goes down) and Stop brings it back; then wire lanes (two wires in
+          # one gap have different x), hover highlights, operator nodes: the bool-only list from an empty Branch.cond, search by
+          # symbol (>=), a `>` node feeding the Branch in Play
           $gr = Join-Path $env:RUNNER_TEMP 'bdg-graph'
           Remove-Item -Recurse -Force $gr -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force "$gr/Assets" | Out-Null
           $env:BDG_LAYOUT = "$PWD/ci-layout-none.jsonl"
-          $log = Invoke-Editor 'Release' @{ BDG_GRAPH_TEST = '1'; BDG_ASSETS = "$gr/Assets" } 130
-          if ($log -notmatch 'graph test: open=1 add=1 wire=1 edit=1 undo=1 select=1 move=1 zoom=1 bad=1 save=1 play=1') { $errors += 'graph editor test (5-2) failed' }
+          $log = Invoke-Editor 'Release' @{ BDG_GRAPH_TEST = '1'; BDG_ASSETS = "$gr/Assets" } 200
+          if ($log -notmatch 'graph test: open=1 add=1 wire=1 edit=1 undo=1 select=1 move=1 zoom=1 bad=1 save=1 play=1 lanes=1 hover=1 bool=1 symbol=1 gt=1') { $errors += 'graph editor test (5-2) failed' }
           Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
           # UI review B8: search boxes with real clicks and typing: Hierarchy (name, t:Light), Inspector (the Korean field name),
           # Project (every folder, t:texture; the ⋯ view menu), Project Settings (중력 opens the physics card)

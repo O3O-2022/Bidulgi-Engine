@@ -88,7 +88,20 @@ struct Graph {
   bool IsEvent(const GraphNode& n) const { return n.op.rfind("Event.", 0) == 0; }
 };
 
-// Built-in ops (not from reflection): Event.*, Branch, For, Set, Log, Expr.
+// Operator nodes (Unreal-style math nodes): "Op.>" with inputs a, b and output "out". Comparison and logic give 0 / 1.
+//   Op.< <= > >= == !=   Op.And Or Not   Op.+ - * / %   Op.Min Max Abs Clamp(a, lo, hi)
+// They are ordinary value nodes in the file: {"id":"big","op":"Op.>","in":{"a":"time","b":2}}, read as "big".
+struct GraphOpInfo {
+  std::string op, symbol, name; // "Op.>=", ">=", "Greater Equal"
+  std::vector<std::string> in;
+  bool boolOut = false;
+  std::string Label() const { return name + "  " + symbol; } // what the node search lists (finds the symbol and the name)
+};
+const std::vector<GraphOpInfo>& GraphOps();
+const GraphOpInfo* FindGraphOp(const std::string& op);
+bool ApplyGraphOp(const std::string& op, const std::vector<GValue>& args, GValue& out, std::string* error);
+
+// Built-in ops (not from reflection): Event.*, Branch, For, Set, Log, Expr, Op.*.
 bool IsBuiltinGraphOp(const std::string& op);
 bool IsGraphEventOp(const std::string& op);
 // Pure value ops: nothing to execute, only a value to read ("Expr").

@@ -94,6 +94,21 @@ struct GraphExec : GraphEnv {
       }
       --depth;
       if (!ok) return false;
+    } else if (const GraphOpInfo* op = FindGraphOp(n->op)) { // an operator node: its inputs, then the operation
+      if (++depth > 64) { error = "values that read each other in a circle (" + id + ")"; --depth; return false; }
+      std::vector<GValue> args;
+      bool ok = true;
+      for (const std::string& pin : op->in) {
+        GValue v;
+        if (!EvalInput(*n, pin, v)) { ok = false; break; }
+        args.push_back(std::move(v));
+      }
+      GValue v;
+      std::string err;
+      if (ok && !ApplyGraphOp(op->op, args, v, &err)) { error = std::format("{}: {}", id, err); ok = false; }
+      --depth;
+      if (!ok) return false;
+      pure[id] = pure[id + ".out"] = v;
     } else if (!IsBuiltinGraphOp(n->op)) {
       const GraphNodeDesc* d = FindGraphNode(lib, n->op);
       if (!d || (d->kind != GraphNodeDesc::Kind::Pure && d->kind != GraphNodeDesc::Kind::Get)) return false; // an exec node: its result exists after it ran
@@ -168,7 +183,7 @@ struct GraphExec : GraphEnv {
       LogInfo("graph {}: {}", in.object, v.ToText());
       return Chain(n, "then");
     }
-    if (n.op == "Expr" || IsGraphEventOp(n.op)) return Chain(n, "then"); // a value node on the exec line: nothing to run
+    if (IsGraphValueOp(n.op) || IsGraphEventOp(n.op)) return Chain(n, "then"); // a value node on the exec line: nothing to run
     const GraphNodeDesc* d = FindGraphNode(lib, n.op);
     if (!d) { error = "unknown op"; Fail(n); return false; }
     GValue res;
