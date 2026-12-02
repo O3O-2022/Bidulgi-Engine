@@ -215,7 +215,8 @@ TEST_CASE("quality: tiers, project range, overrides and the tone curve (queue 3-
   CHECK(high.ssr && QualityPreset(QualityTier::Ultra).ssr && !medium.ssr); // round 6: SSR on high and ultra
   CHECK(high.volumetricFog && !medium.volumetricFog && QualityPreset(QualityTier::Ultra).fogSlices == 64); // volumetric fog
   CHECK(ApplyQualityOverrides("volfog=0,fogslices=1000", q, &err) && !q.volumetricFog && q.fogSlices == 128);
-  CHECK(high.dynamicGI && !medium.dynamicGI && QualityPreset(QualityTier::Ultra).giProbesPerFrame == 48); // GI Tier 1
+  CHECK(high.dynamicGI && medium.dynamicGI && !QualityPreset(QualityTier::Low).dynamicGI && QualityPreset(QualityTier::Ultra).giProbesPerFrame == 96); // GI Tier 1
+  CHECK(high.giAutoVolume && !medium.giAutoVolume && medium.giRays < high.giRays && QualityPreset(QualityTier::Ultra).giDensity == 2 && high.giDensity == 1); // cheaper below
   CHECK(ApplyQualityOverrides("dyngi=0,givis=0,girays=2,giprobes=100", q, &err) && !q.dynamicGI && !q.giVisibility && q.giRays == 8 &&
         q.giProbesPerFrame == 100);
   CHECK(ApplyQualityOverrides("ssr=1,ssrsteps=500,ssrdistance=0", q, &err) && q.ssr && q.ssrSteps == 128 && q.ssrDistance == 1.f);

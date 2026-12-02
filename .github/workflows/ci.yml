@@ -308,6 +308,10 @@ jobs:
           # sunlit probes outside from lighting the inside, a lamp's bounce light arrives within a few sweeps, off on medium
           $log = Invoke-Editor 'Release' @{ BDG_GI1_TEST = '1' } 66
           if ($log -notmatch 'gi1 test: ran=1 leak=1 react=1 tiers=1') { $errors += 'realtime GI (Tier 1) test failed' }
+          # Round 8 Tier 1, the rest: ultra fits a volume to a scene without one (2 m cells), traces a scene's own volume twice as dense,
+          # follows the camera in a big scene (probes that stay keep their value), medium traces only a volume the scene has
+          $log = Invoke-Editor 'Release' @{ BDG_GI2_TEST = '1' } 50
+          if ($log -notmatch 'gi2 test: ran=1 auto=1 dark=1 dense=1 follow=1 scroll=1 medium=1') { $errors += 'realtime GI (Tier 1 rest) test failed' }
           # DDS textures (Bistro): BC1 / BC3 / BC5 / BC7 files uploaded as blocks where the driver has them, and with
           # BDG_NO_BLOCK_TEXTURES=1 decoded on the CPU first; each keeps its colour on the GPU
           $log = Invoke-Editor 'Release' @{ BDG_DDS_TEST = '1' } 5

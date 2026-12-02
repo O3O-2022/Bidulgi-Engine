@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <execution>
+#include <numeric>
 
 namespace bdg {
 namespace {
@@ -56,10 +58,38 @@ glm::vec3 DynamicGI::OctDir(const glm::vec2& uv) {
 }
 
 void DynamicGI::Configure(const ProbeVolume3D& volume) {
-  const glm::ivec3 cnt = glm::clamp(volume.count, glm::ivec3(1), glm::ivec3(16));
+  const glm::ivec3 cnt = glm::clamp(volume.count, glm::ivec3(1), glm::ivec3(kMaxCount));
   if (cnt == count_ && volume.boxMin == volume_.boxMin && volume.boxMax == volume_.boxMax) {
     volume_.intensity = volume.intensity;
     return;
+  }
+  if (cnt == count_ && Probes()) { // the same cells moved by whole cells (a grid following the camera): keep the probes that stay
+    const glm::vec3 cell = (volume_.boxMax - volume_.boxMin) / glm::vec3(count_), cellNew = (volume.boxMax - volume.boxMin) / glm::vec3(cnt);
+    const glm::vec3 shiftF = (volume.boxMin - volume_.boxMin) / cell;
+    const glm::ivec3 sh = glm::ivec3(glm::round(shiftF));
+    if (glm::length(cellNew - cell) < 1e-4f && glm::length(shiftF - glm::vec3(sh)) < 1e-3f && glm::all(glm::lessThan(glm::abs(sh), count_))) {
+      const size_t n = Probes();
+      std::vector<float> sh2(n * 36, 0.f), vis2(n * kVisStride, 0.f);
+      std::vector<uint8_t> seeded2(n, 0), dirty2(n, 1);
+      for (int z = 0; z < count_.z; ++z)
+        for (int y = 0; y < count_.y; ++y)
+          for (int x = 0; x < count_.x; ++x) {
+            const glm::ivec3 from = glm::ivec3(x, y, z) + sh; // the old probe at the same place in the world
+            if (glm::any(glm::lessThan(from, glm::ivec3(0))) || glm::any(glm::greaterThanEqual(from, count_))) continue;
+            const size_t a = ((size_t)z * count_.y + y) * count_.x + x, b = ((size_t)from.z * count_.y + from.y) * count_.x + from.x;
+            std::copy_n(&sh_[b * 36], 36, &sh2[a * 36]);
+            std::copy_n(&vis_[b * kVisStride], kVisStride, &vis2[a * kVisStride]);
+            seeded2[a] = seeded_[b];
+          }
+      sh_ = std::move(sh2);
+      vis_ = std::move(vis2);
+      seeded_ = std::move(seeded2);
+      maskDirty_ = std::move(dirty2); // the walls around a probe changed with the scene's streaming: masks traced again
+      volume_ = volume;
+      next_ = 0;
+      ++version_;
+      return;
+    }
   }
   volume_ = volume;
   count_ = cnt;
@@ -71,6 +101,8 @@ void DynamicGI::Configure(const ProbeVolume3D& volume) {
   next_ = 0;
   ++version_;
 }
+
+size_t DynamicGI::SeededProbes() const { return (size_t)std::count(seeded_.begin(), seeded_.end(), (uint8_t)1); }
 
 bool DynamicGI::Seeded() const {
   return !seeded_.empty() && std::all_of(seeded_.begin(), seeded_.end(), [](uint8_t v) { return v != 0; });
@@ -135,7 +167,16 @@ int DynamicGI::Update(const Light3D& light, const Settings& s) {
   const size_t total = Probes();
   if (!total) return 0;
   const int rays = std::clamp(s.raysPerProbe, 8, 512);
-  const int todo = (int)std::min<size_t>((size_t)std::max(s.probesPerUpdate, 1), total);
+  std::vector<size_t> pick; // the probes of this update
+  if (s.unseededOnly) {
+    for (size_t i = 0; i < total; ++i)
+      if (!seeded_[i]) pick.push_back(i);
+  } else {
+    const size_t n = std::min<size_t>((size_t)std::max(s.probesPerUpdate, 1), total);
+    for (size_t k = 0; k < n; ++k) pick.push_back((next_ + k) % total);
+  }
+  const int todo = (int)pick.size();
+  if (!todo) return 0;
   const glm::vec3 cell = (volume_.boxMax - volume_.boxMin) / glm::vec3(count_);
   const float maxDist = 2.f * glm::length(cell); // what a probe needs to know about its surroundings
   const glm::vec3 L = glm::length(light.toLight) > 1e-6f ? glm::normalize(light.toLight) : glm::vec3(0, 1, 0);
@@ -149,14 +190,32 @@ int DynamicGI::Update(const Light3D& light, const Settings& s) {
     const float y = 1 - (i + 0.5f) * 2.f / rays, r = std::sqrt(std::max(1 - y * y, 0.f)), phi = i * 2.39996323f;
     dirs[(size_t)i] = rot * glm::vec3(r * std::cos(phi), y, r * std::sin(phi));
   }
-  for (int k = 0; k < todo; ++k, next_ = (next_ + 1) % total) {
-    const size_t pi = next_;
+  // The probes are traced in parallel (they only read the grid as it was before this update); the results are written
+  // back one after the other below.
+  struct Out {
+    float sh[9][3];
+    float mean[kTexels], sq[kTexels], wsum[kTexels], wideMean[kTexels], wideSq[kTexels], wideSum[kTexels];
+    int back;
+    bool mask;
+    uint32_t words[kMaskWords];
+  };
+  std::vector<Out> outs((size_t)todo);
+  std::vector<int> ks((size_t)todo);
+  std::iota(ks.begin(), ks.end(), 0);
+  std::for_each(std::execution::par, ks.begin(), ks.end(), [&](int k) {
+    const size_t pi = pick[(size_t)k];
+    Out& out = outs[(size_t)k];
     const int x = (int)(pi % count_.x), y = (int)((pi / count_.x) % count_.y), z = (int)(pi / ((size_t)count_.x * count_.y));
     const glm::vec3 at = ProbePosition(x, y, z);
-    float sh[9][3] = {};
     // depth moments per texel: a sharp lobe (kept over updates) and a wide one (a probe's first update only)
-    float mean[kTexels] = {}, sq[kTexels] = {}, wsum[kTexels] = {}, wideMean[kTexels] = {}, wideSq[kTexels] = {}, wideSum[kTexels] = {};
-    int back = 0;
+    float(&sh)[9][3] = out.sh;
+    float(&mean)[kTexels] = out.mean;
+    float(&sq)[kTexels] = out.sq;
+    float(&wsum)[kTexels] = out.wsum;
+    float(&wideMean)[kTexels] = out.wideMean;
+    float(&wideSq)[kTexels] = out.wideSq;
+    float(&wideSum)[kTexels] = out.wideSum;
+    int& back = out.back;
     for (const glm::vec3& d : dirs) {
       glm::vec3 radiance(0.f);
       float dist = maxDist;
@@ -221,16 +280,31 @@ int DynamicGI::Update(const Light3D& light, const Settings& s) {
         wsum[t] += c64;
       }
     }
-    rays_ += (uint64_t)rays;
-    if (maskDirty_[pi]) { // what the probe sees around it, box by box (geometry only: traced when the scene changed)
-      uint32_t words[kMaskWords] = {};
+    out.mask = maskDirty_[pi] != 0;
+    if (out.mask) { // what the probe sees around it, box by box (geometry only: traced when the scene changed)
+      uint32_t(&words)[kMaskWords] = out.words;
       for (int b = 0; b < kMaskRes * kMaskRes * kMaskRes; ++b) {
         const glm::vec3 sub(b % kMaskRes, (b / kMaskRes) % kMaskRes, b / (kMaskRes * kMaskRes));
         const glm::vec3 to = ((sub + 0.5f) / (float)kMaskRes * 2.f - 1.f) * cell;
         const float len = glm::length(to);
         if (!hasScene || !scene_.Occluded(at, to / len, len)) words[b >> 5] |= 1u << (b & 31);
       }
-      std::memcpy(&vis_[pi * kVisStride + kTexels * 2], words, sizeof(words));
+    }
+  });
+  for (int k = 0; k < todo; ++k) {
+    const size_t pi = pick[(size_t)k];
+    const Out& out = outs[(size_t)k];
+    const float(&sh)[9][3] = out.sh;
+    const float(&mean)[kTexels] = out.mean;
+    const float(&sq)[kTexels] = out.sq;
+    const float(&wsum)[kTexels] = out.wsum;
+    const float(&wideMean)[kTexels] = out.wideMean;
+    const float(&wideSq)[kTexels] = out.wideSq;
+    const float(&wideSum)[kTexels] = out.wideSum;
+    const int back = out.back;
+    rays_ += (uint64_t)rays;
+    if (out.mask) {
+      std::memcpy(&vis_[pi * kVisStride + kTexels * 2], out.words, sizeof(out.words));
       maskDirty_[pi] = 0;
     }
     const bool inside = back > rays * 0.3f; // mostly back faces: inside an object
@@ -262,6 +336,7 @@ int DynamicGI::Update(const Light3D& light, const Settings& s) {
     }
     seeded_[pi] = 1;
   }
+  if (!s.unseededOnly) next_ = (next_ + (size_t)todo) % total;
   inside_ = 0;
   for (size_t i = 0; i < total; ++i) inside_ += seeded_[i] && sh_[i * 36 + 3] < 0.5f ? 1 : 0;
   ++version_;

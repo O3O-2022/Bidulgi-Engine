@@ -67,9 +67,13 @@ struct QualitySettings {
   bool volumetricFog = false;
   int fogGridX = 64, fogGridY = 36, fogSlices = 48;
   // GI Tier 1 (round 6, Render3D/DynamicGI.h): a light probe volume is traced again while running, a share of probes
-  // per frame (rays against the scene's triangles), with per-probe visibility against light leaks. High and ultra.
+  // per frame (rays against the scene's triangles), with per-probe visibility against light leaks. Medium (cheaper), high and ultra.
   bool dynamicGI = false;
   bool giVisibility = true;
+  // a scene without a light probe volume gets one fitted to its geometry (high and ultra; medium traces only a volume
+  // the scene has, with fewer rays)
+  bool giAutoVolume = false;
+  int giDensity = 1; // probes per axis of the scene's own volume are multiplied by this while Tier 1 traces it (up to 32 per axis)
   int giRays = 64, giProbesPerFrame = 24;
   float giHysteresis = 0.5f;
   bool bloom = false;

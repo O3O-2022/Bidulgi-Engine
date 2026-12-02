@@ -398,6 +398,11 @@ private:
   static constexpr int kVolumeSize = 32, kMaxVolumeProbes = 16 * 16 * 16;
   ProbeVolume3D volume_;
   bool hasVolume_ = false, volumeBaked_ = false;
+  ProbeVolume3D volumeUser_;  // what SetVolume was given (volume_.count may be denser while Tier 1 traces it)
+  glm::vec3 autoLo_{0}, autoHi_{0}; // the scene's opaque bounds for the auto volume
+  int giBoost_ = 0;
+  size_t autoItems_ = 0;    // item count the auto volume was fitted for
+  bool autoVolume_ = false; // hasVolume_ came from the scene's bounds (GI Tier 1, no LightProbeVolume), not SetVolume
   std::vector<float> volumeSH_; // 9 * 4 floats per probe
   BufferHandle volumeBuffer_;
   size_t volumeCapacity_ = 0;
