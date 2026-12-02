@@ -313,10 +313,11 @@ public:
 // / .fbx); the Animator plays its clips, through a state machine when `graph` names an .animgraph. Events written in
 // the graph reach the object's Behaviours as OnAnimationEvent(string name). ----
 struct AnimatorOp { // a script call waiting for the next animation update (not saved)
-  enum Kind { Play, SetFloat, SetTrigger, LayerWeight };
+  enum Kind { Play, SetFloat, SetTrigger, LayerWeight, PlayMontage, StopMontage, JumpToSection, SetNextSection };
   Kind kind = Play;
   std::string name;
-  float value = -1.f; // Play: fade seconds (< 0 = crossFade); SetFloat: the value
+  float value = -1.f; // Play: fade seconds (< 0 = crossFade); SetFloat: the value; PlayMontage: rate; StopMontage: blend out
+  std::string arg;    // PlayMontage: start section; SetNextSection: the section after `name`
 };
 
 BCLASS(Component)
@@ -346,11 +347,29 @@ public:
   }
   BFUNCTION(Callable) bool GetBool(std::string name) const { return GetFloat(std::move(name)) != 0.f; }
   BFUNCTION(Callable) std::string CurrentState() const { return liveState; }
+  // Montages (lane C, Docs/features/animation.md): a .montage on its slot over the graph, from `section` ("" = the
+  // first) at `rate`; another montage on the same slot is interrupted. Events: OnMontageBlendingOut(string montage,
+  // bool interrupted), OnMontageEnded(string montage, bool interrupted).
+  BFUNCTION(Callable) void PlayMontage(std::string montage, float rate, std::string section) { pending.push_back({AnimatorOp::PlayMontage, std::move(montage), rate, std::move(section)}); }
+  BFUNCTION(Callable) void StopMontage(float blendOut) { pending.push_back({AnimatorOp::StopMontage, {}, blendOut, {}}); } // < 0: the montage's
+  BFUNCTION(Callable) void JumpToSection(std::string section) { pending.push_back({AnimatorOp::JumpToSection, std::move(section), 0.f, {}}); }
+  BFUNCTION(Callable) void SetNextSection(std::string section, std::string next) { pending.push_back({AnimatorOp::SetNextSection, std::move(section), 0.f, std::move(next)}); }
+  BFUNCTION(Callable) bool IsPlayingMontage() const { return !liveMontage.empty(); }
+  BFUNCTION(Callable) std::string CurrentMontage() const { return liveMontage; }
+  BFUNCTION(Callable) std::string CurrentSection() const { return liveSection; }
+  // A notify state (by name, e.g. "HitWindow") between its Begin and End right now (lane C).
+  BFUNCTION(Callable) bool IsNotifyStateActive(std::string name) const {
+    for (const std::string& n : liveNotifyStates)
+      if (n == name) return true;
+    return false;
+  }
   std::vector<AnimatorOp> pending;                         // not saved: taken by the animation update
   std::string liveState;                                   // not saved: the state playing (or faded into), while playing
   std::vector<std::pair<std::string, float>> liveParams;   // not saved: graph variables, while playing (Inspector)
   float liveFade = 0.f;                                    // not saved: cross-fade progress 0..1 (0 = not fading)
   std::string liveBlend;                                   // not saved: blend space weights ("Idle 0.25 · Walk 0.75")
+  std::string liveMontage, liveSection;                    // not saved: the montage playing (newest) and its section
+  std::vector<std::string> liveNotifyStates;               // not saved: notify states between Begin and End
 };
 
 // ---- IK (queue 7-1b): applied to the Animator's pose every frame while playing. Bones are found by name in the

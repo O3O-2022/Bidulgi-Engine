@@ -453,7 +453,7 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
     SkinInst* si = nullptr; // 7-1: pose this object's skinned primitives on the GPU
     const std::vector<glm::mat4>* skin = nullptr;
     if (e->isModel && e->skinned && !e->restSkin.empty()) {
-      const AnimationSystem::Pose* pose = anim ? anim->PoseOf(id) : nullptr;
+      const AnimationSystem::Pose* pose = anim ? anim->PoseOf(id) : PreviewPoseOf(id); // lane C: Animation editor preview
       if (pose && (pose->mesh != mr->mesh || pose->skin.size() != e->restSkin.size())) pose = nullptr;
       skin = pose ? &pose->skin : &e->restSkin;
       si = &skinInsts_[id];

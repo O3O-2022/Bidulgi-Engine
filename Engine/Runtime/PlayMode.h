@@ -7,6 +7,7 @@
 // world through commands, as one undo step; DiscardPending() forgets them. What the game itself changes
 // (behaviours such as Rotator) is never kept.
 #include "Anim/AnimationSystem.h"
+#include "Anim/NotifyRunner.h"
 #include "Core/Command.h"
 #include "Physics/PhysicsWorld.h"
 #include "Scene/CameraShake.h"
@@ -46,6 +47,7 @@ public:
   // Animators (7-1): updated after the scripts each frame (their Play / SetFloat / SetTrigger calls apply the same
   // frame); events reach the object's Behaviours as OnAnimationEvent(string name).
   const AnimationSystem& Animation() const { return anim_; }
+  const NotifyRunner& Notifies() const { return notify_; } // lane C: what notifies played
   uint64_t Frames() const { return frames_; } // ticks since Start
   // Physics (6-2): stepped on the fixed step (Scripts().fixedStep / maxFixedSteps), before C# FixedUpdate; collision
   // and trigger events go to the object's Behaviours right after each step. Gravity from the project settings.
@@ -81,6 +83,7 @@ private:
   void StepPhysics(EditorModel& m, double step);
   AudioRunner audio_;       // AudioSource / AudioListener (6-3)
   AnimationSystem anim_;    // 7-1
+  NotifyRunner notify_;     // lane C: notify sounds, effects, script calls
   NetWorld net_;            // round 7
   bool StartNet(EditorModel& m, const NetSettings& s, std::string* error);
   bool shakesStarted_ = false;

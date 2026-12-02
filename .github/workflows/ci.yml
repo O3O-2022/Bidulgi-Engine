@@ -809,6 +809,15 @@ jobs:
           & "$PWD/build/Release/bdg.exe" new $ik | Out-Null
           $log = Invoke-Editor 'Release' @{ BDG_IK_TEST = '1'; BDG_ASSETS = "$ik/Assets" } 100 # BDG_SCRIPT_ASSEMBLIES: set above
           if ($log -notmatch 'ik test: render=1 blend=1 footik=1 lookat=1 ragdoll=1 csharp=1') { $errors += 'IK / blend space / ragdoll test failed' }
+          # lane C animation editing: in the Animation workspace click the hero's Head joint, drag the rotate gizmo, Add Key
+          # (an additive layer over Idle; undo / redo); on Wave a new montage with a looping section and notifies; Play
+          # (stepped): C# PlayMontage, the notify states begin (effect on the hand, sound, C# SwordTrail, HitWindow),
+          # StopMontage while they run: every state ends (interrupted), the effect and the sound had started
+          $ae = Join-Path $env:RUNNER_TEMP 'bdg-animedit'
+          Remove-Item -Recurse -Force $ae -ErrorAction SilentlyContinue
+          & "$PWD/build/Release/bdg.exe" new $ae | Out-Null
+          $log = Invoke-Editor 'Release' @{ BDG_ANIMEDIT_TEST = '1'; BDG_ASSETS = "$ae/Assets" } 140 # BDG_SCRIPT_ASSEMBLIES: set above
+          if ($log -notmatch 'animedit test: select=1 gizmo=1 key=1 undo=1 notifies=1 montage=1 begin=1 end=1 sound=1 effect=1 interrupted=1 csharp=1') { $errors += 'animation editing test failed' }
           Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
           # 6-3 audio (no device: mixed and measured): a 3D AudioSource plays, fades with distance, pauses; C# Audio API
           $log = Invoke-Editor 'Release' @{ BDG_AUDIO_TEST = '1' } 30

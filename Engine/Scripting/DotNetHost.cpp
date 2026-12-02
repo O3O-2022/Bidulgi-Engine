@@ -444,7 +444,7 @@ void DotNetHost::TickBehaviours(Phase phase, double dt, double time, int frame) 
 }
 
 void DotNetHost::SendBehaviourEvent(int handle, const char* method, const std::string& json) {
-  if (event_ && handle) event_(handle, method, json.c_str());
+  if (event_ && (handle || std::strncmp(method, "ns:", 3) == 0)) event_(handle, method, json.c_str()); // ns: C# notify states (lane C)
 }
 
 int DotNetHost::Request(const char* json, char* out, int capacity) {
