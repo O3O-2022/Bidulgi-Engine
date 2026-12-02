@@ -12,6 +12,7 @@
 //   - A node that does not check out is red and says why; the rest still opens and runs (load safety, 5-1b).
 //   - Every change is a "graph" command on the command bus: Ctrl+Z / Ctrl+Y, the History panel, the log. Save writes the file.
 #include "Graph/GraphDoc.h"
+#include "Graph/GraphRoute.h"
 #include "Platform/Window.h"
 #include "Scene/GraphLibrary.h"
 #include <map>
@@ -42,14 +43,16 @@ public:
   bool Animating() const { return false; }
 
   // What the pointer does is the same as the keys: these are what menus and tests call.
-  std::string AddNode(EditorModel& model, const std::string& op, float gx, float gy); // returns the new node's id
+  // returns the new node's id; linkNode / linkPin: an input of that node that reads the new node (one undo step with the add)
+  std::string AddNode(EditorModel& model, const std::string& op, float gx, float gy, const std::string& linkNode = {}, const std::string& linkPin = {});
   void DeleteSelected(EditorModel& model);
   void Arrange(EditorModel& model);                      // layers by exec depth; value nodes left of their reader
   void Fit(const Widget& view);
   bool SetInput(EditorModel& model, const std::string& id, const std::string& pin, const std::string& text);
   bool Connect(EditorModel& model, const std::string& from, const std::string& fromPin, const std::string& to, const std::string& toPin);
   bool ConnectExec(EditorModel& model, const std::string& from, const std::string& fromPin, const std::string& to);
-  void OpenAddMenu(UIContext& ui, EditorModel& model, float x, float y);
+  // boolOnly: only nodes with a bool output (a wire let go of a bool input on the empty canvas); link: where the new node plugs in
+  void OpenAddMenu(UIContext& ui, EditorModel& model, float x, float y, bool boolOnly = false, const std::string& linkNode = {}, const std::string& linkPin = {});
   void OpenFileMenu(UIContext& ui, EditorModel& model, float x, float y);
 
   // Test hooks (UI units, the last Draw)
@@ -63,12 +66,19 @@ public:
   int VisibleNodes() const { return (int)vis_.size(); }
   int WireCount() const { return wires_; }
   int ErrorNodes() const;
+  // Wires: routed once per change (Graph/GraphRoute: no two share a vertical run). dstPin "" = the exec wire into dst.
+  int RouteCount() const { return (int)routes_.size(); }
+  bool WireInfo(const std::string& dst, const std::string& dstPin, float& verticalX, float& midX, float& midY) const; // screen units
+  std::string HoverWire() const; // "src->dst" of the wire under the pointer, "" = none
+  const std::set<std::string>& HoverNodes() const { return hoverNodes_; } // nodes outlined by the hover (a wire's two ends)
+  int HotWires() const;                                                     // wires drawn highlighted by the hover
 
 private:
   struct Spec {
     std::string title, info; // info: the event's values ("dt  time"), shown dimmed
     int kind = 2;            // 0 event, 1 flow, 2 function, 3 value
-    bool execIn = false, plus = false;
+    bool execIn = false, plus = false, compact = false; // compact: an operator node (small, the symbol in the middle)
+    std::string symbol;
     std::vector<std::string> execOut, in, out;
   };
   struct NL { // one visible node, in UI units
@@ -78,6 +88,10 @@ private:
     int rows;
   };
   struct Control { std::string name; float x, y, w, h; };
+  struct Route {
+    std::string src, srcPin, dst, dstPin; // dstPin "" = exec
+    WirePath path;                        // graph units
+  };
   enum class Drag { None, Pan, Nodes, Box, Wire };
   enum class PartKind { None, Body, Header, InDot, InField, OutDot, ExecIn, ExecOut, Plus };
   struct Hit { PartKind kind = PartKind::None; std::string node, pin; };
@@ -91,6 +105,10 @@ private:
   void Commit(EditorModel& model);
   std::string NewId(const std::string& base) const;
   void Refresh();
+  void RebuildRoutes();
+  bool PinGraph(const GraphNode& n, const Spec& s, PartKind kind, const std::string& pin, float& x, float& y) const; // graph units
+  float NodeHeight(const Spec& s, const GraphNode& n) const;                                                         // graph units
+  bool PinIsBool(const std::string& node, const std::string& pin);
 
   std::string doc_;
   uint64_t seenRev_ = ~0ull;
@@ -111,6 +129,11 @@ private:
   std::string tipText_;
   bool fitted_ = false;
   std::string error_; // a failed open / save, shown in the toolbar
+  std::vector<Route> routes_;
+  bool routesDirty_ = true;
+  int hoverRoute_ = -1;
+  std::set<std::string> hoverNodes_, hotRoutes_; // hotRoutes_: "src|srcPin|dst|dstPin" keys drawn bright
+  std::string hoverWire_;
 };
 
 } // namespace bdg

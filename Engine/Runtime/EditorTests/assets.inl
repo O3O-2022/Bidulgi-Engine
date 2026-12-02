@@ -2074,6 +2074,9 @@ BDG_EDITOR_TEST("BDG_COMPMENU_TEST", InjectCompMenuTest, nullptr)
 #include "Graph/GraphComponents.h"
 namespace graphtest {
 std::string open = "-", add = "-", wire = "-", edit = "-", undo = "-", select = "-", move = "-", zoom = "-", bad = "-", save = "-", play = "-";
+std::string lanes = "-", hover = "-", boolmenu = "-", symbol = "-", gt = "-";
+int healthMin2 = 100;
+std::string gtId;
 float zoom0 = 1;
 double moveX0 = 0;
 int healthMin = 100;
@@ -2216,9 +2219,104 @@ void InjectGraphTest(bdg_engine* e, int frame, float scale) {
     const bdg::Component* c = o ? o->Find("Health") : nullptr;
     const bool back = !c || static_cast<const bdg::Health*>(c->data)->current == 100; // the edited world is back
     play = healthMin < 100 && back && !e->play.Playing() ? "1" : std::format("0(min {} back {})", healthMin, back ? 1 : 0);
-    bdg::LogInfo("graph test: open={} add={} wire={} edit={} undo={} select={} move={} zoom={} bad={} save={} play={}", open, add, wire, edit, undo, select, move, zoom,
-                 bad, save, play);
+  }
+  // ---- round two: operator nodes, wire lanes, hover ----
+  if (frame == 106 && doc()) { // a Branch between the event and the damage, its condition not wired yet; the bad node goes
+    bdg::GraphNode br;
+    br.id = "br";
+    br.op = "Branch";
+    br.after = "update";
+    bdg::GraphNodeIn cond;
+    cond.pin = "cond";
+    cond.text = "true";
+    br.in.push_back(cond);
+    br.next.emplace_back("true", "damage");
+    br.x = 230;
+    br.y = 20;
+    br.hasPos = true;
+    bdg::GraphNode dmg = *node("damage");
+    dmg.after = "br.true";
+    m->bus.BeginGroup("graph test: branch", "ui");
+    std::string err;
+    m->bus.Execute(bdg::GraphDocs::Edit(g.DocKey(), "broken", ""), &err);
+    m->bus.Execute(bdg::GraphDocs::Edit(g.DocKey(), "br", bdg::Graph::NodeLine(br)), &err);
+    m->bus.Execute(bdg::GraphDocs::Edit(g.DocKey(), "damage", bdg::Graph::NodeLine(dmg)), &err);
+    m->bus.EndGroup();
+  }
+  if (frame == 108 && g.ControlCenter("fit", x, y)) click(x, y);
+  if (frame == 110) { // let go of the empty Branch.cond on the empty canvas: the list holds only things with a true / false output
+    if (g.PinPos("br", "cond", "in", x, y)) drag(x, y, scene->x + scene->w * 0.62f, scene->y + scene->h * 0.82f);
+    else bdg::LogError("graph test: no Branch.cond pin");
+  }
+  if (frame == 113) {
+    bool others = false, greater = false;
+    for (const auto& it : ui.Menu()) {
+      others |= it.label == "Branch" || it.label == "Event.Update" || it.label == "Log";
+      greater |= it.label == "Greater  >";
+    }
+    boolmenu = ui.MenuOpen() && greater && !others ? "1" : std::format("0(open {} greater {} others {})", ui.MenuOpen() ? 1 : 0, greater ? 1 : 0, others ? 1 : 0);
+    const auto& items = ui.Menu();
+    for (size_t i = 0; i < items.size(); ++i)
+      if (items[i].label == "Greater  >" && ui.MenuItemRect(i, x, y, w, h)) click(x + w * 0.5f, y + h * 0.5f);
+  }
+  if (frame == 116) {
+    const bdg::GraphNode* b2 = node("br");
+    const bdg::GraphNodeIn* c = b2 ? b2->Input("cond") : nullptr;
+    const bdg::GraphNode* op = c ? node(c->text.c_str()) : nullptr;
+    gtId = c ? c->text : "";
+    gt = op && op->op == "Op.>" ? "1" : "0(" + gtId + ")";
+    if (op) { // frame > 3
+      g.SetInput(*m, gtId, "a", "frame");
+      g.SetInput(*m, gtId, "b", "3");
+    }
+    click(scene->x + scene->w * 0.55f, vy + 20, 3); // the node list, searched by symbol
+  }
+  if (frame == 118) {
+    text(">=");
+    key(bdg::Key::Enter);
+  }
+  if (frame == 121) {
+    bool found = false;
+    for (const bdg::GraphNode& n : doc()->graph->nodes) found |= n.op == "Op.>=" && n.error.empty();
+    symbol = found ? "1" : "0";
+    float vxm = 0, mx = 0, my = 0, vxm2 = 0, mx2 = 0, my2 = 0;
+    const bool a = g.WireInfo("damage", "", vxm, mx, my), b2 = g.WireInfo("damage", "amount", vxm2, mx2, my2);
+    lanes = a && b2 && std::fabs(vxm - vxm2) >= 8.f ? "1" : std::format("0({} {} {})", a ? 1 : 0, b2 ? 1 : 0, std::fabs(vxm - vxm2));
+    if (b2) at(T::MouseMove, mx2, my2); // onto the value wire
+  }
+  if (frame == 124) {
+    const std::set<std::string>& hn = g.HoverNodes();
+    hover = g.HoverWire() == "expr->damage" && hn.size() == 2 && hn.count("expr") && hn.count("damage") && g.HotWires() == 1 ? "1"
+            : std::format("0(wire '{}' nodes {} hot {})", g.HoverWire(), hn.size(), g.HotWires());
+    if (g.NodeRect("br", x, y, w, h)) at(T::MouseMove, x + w * 0.5f, y + 6); // the header
+  }
+  if (frame == 127) {
+    if (g.HotWires() != 3 || !g.HoverNodes().empty()) hover += std::format("+node(hot {})", g.HotWires()); // update->br, br->damage, gt->br
+    if (g.ControlCenter("save", x, y)) click(x, y);
+  }
+  if (frame == 131) TogglePlay(e);
+  if (frame > 131 && frame < 178) {
+    if (bdg::SceneObject* o = m->scene.Find("graphhero"))
+      if (const bdg::Component* c = o->Find("Health")) healthMin2 = std::min(healthMin2, static_cast<const bdg::Health*>(c->data)->current);
+  }
+  if (frame == 178 && e->play.Playing()) TogglePlay(e);
+  if (frame == 182) {
+    if (gt == "1" && healthMin2 >= 100) gt = std::format("0(health {})", healthMin2); // the `>` node feeding the Branch must let the damage through
+    bdg::LogInfo("graph test: open={} add={} wire={} edit={} undo={} select={} move={} zoom={} bad={} save={} play={} lanes={} hover={} bool={} symbol={} gt={}", open, add, wire,
+                 edit, undo, select, move, zoom, bad, save, play, lanes, hover, boolmenu, symbol, gt);
     e->quitNow = true;
   }
 }
 BDG_EDITOR_TEST("BDG_GRAPH_TEST", InjectGraphTest, nullptr)
+
+// BDG_GRAPH_OPEN=<graph asset path> (with BDG_ASSETS): opens the Graph workspace on that file, nothing else (a README screenshot).
+void InjectGraphOpen(bdg_engine* e, int frame, float) {
+  if (!e->model || !e->editor) return;
+  if (frame == 3)
+    if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 1;
+  if (frame == 4) {
+    const char* path = std::getenv("BDG_GRAPH_OPEN");
+    if (path) e->graphEditor.Open(*e->model, path);
+  }
+}
+BDG_EDITOR_TEST("BDG_GRAPH_OPEN", InjectGraphOpen, nullptr)

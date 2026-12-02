@@ -471,12 +471,63 @@ void GraphExprPtr::Names(std::vector<std::string>& out) const {
 }
 
 // ---------------- the graph ----------------
+const std::vector<GraphOpInfo>& GraphOps() {
+  static const std::vector<GraphOpInfo> ops = {
+      {"Op.<", "<", "Less", {"a", "b"}, true},           {"Op.<=", "<=", "Less Equal", {"a", "b"}, true},
+      {"Op.>", ">", "Greater", {"a", "b"}, true},        {"Op.>=", ">=", "Greater Equal", {"a", "b"}, true},
+      {"Op.==", "==", "Equal", {"a", "b"}, true},        {"Op.!=", "!=", "Not Equal", {"a", "b"}, true},
+      {"Op.And", "AND", "And", {"a", "b"}, true},        {"Op.Or", "OR", "Or", {"a", "b"}, true},
+      {"Op.Not", "NOT", "Not", {"a"}, true},             {"Op.+", "+", "Add", {"a", "b"}, false},
+      {"Op.-", "-", "Subtract", {"a", "b"}, false},      {"Op.*", "*", "Multiply", {"a", "b"}, false},
+      {"Op./", "/", "Divide", {"a", "b"}, false},        {"Op.%", "%", "Modulo", {"a", "b"}, false},
+      {"Op.Min", "min", "Min", {"a", "b"}, false},       {"Op.Max", "max", "Max", {"a", "b"}, false},
+      {"Op.Abs", "abs", "Abs", {"a"}, false},            {"Op.Clamp", "clamp", "Clamp", {"a", "lo", "hi"}, false},
+  };
+  return ops;
+}
+const GraphOpInfo* FindGraphOp(const std::string& op) {
+  for (const GraphOpInfo& i : GraphOps())
+    if (i.op == op) return &i;
+  return nullptr;
+}
+bool ApplyGraphOp(const std::string& op, const std::vector<GValue>& a, GValue& out, std::string* error) {
+  const GraphOpInfo* info = FindGraphOp(op);
+  std::string err;
+  auto fail = [&](const std::string& why) {
+    if (error) *error = why;
+    return false;
+  };
+  if (!info) return fail("unknown operator " + op);
+  if (a.size() != info->in.size()) return fail(std::format("{} takes {} input(s)", info->name, info->in.size()));
+  const std::string sym = op.substr(3);
+  if (sym == "And") { out = GValue::Num(a[0].Truthy() && a[1].Truthy() ? 1 : 0); return true; }
+  if (sym == "Or") { out = GValue::Num(a[0].Truthy() || a[1].Truthy() ? 1 : 0); return true; }
+  if (sym == "Not") { out = GValue::Num(a[0].Truthy() ? 0 : 1); return true; }
+  if (sym == "==" || sym == "!=") {
+    const bool same = a[0].kind == a[1].kind && (a[0].kind == GValue::Kind::Num ? a[0].n == a[1].n : a[0].s == a[1].s);
+    out = GValue::Num((sym == "==") == same ? 1 : 0);
+    return true;
+  }
+  if (sym == "<" || sym == ">" || sym == "<=" || sym == ">=") {
+    if (a[0].kind != a[1].kind || a[0].kind == GValue::Kind::Json) return fail("compare two numbers or two texts");
+    const int c = a[0].kind == GValue::Kind::Num ? (a[0].n < a[1].n ? -1 : a[0].n > a[1].n ? 1 : 0) : a[0].s.compare(a[1].s);
+    out = GValue::Num((sym == "<" ? c < 0 : sym == ">" ? c > 0 : sym == "<=" ? c <= 0 : c >= 0) ? 1 : 0);
+    return true;
+  }
+  if (sym == "+" || sym == "-" || sym == "*" || sym == "/" || sym == "%") {
+    if (!Arith(sym, a[0], a[1], out, err)) return fail(err);
+    return true;
+  }
+  if (!CallFn(sym == "Min" ? "min" : sym == "Max" ? "max" : sym == "Abs" ? "abs" : "clamp", a, out, err)) return fail(err);
+  return true;
+}
+
 bool IsGraphEventOp(const std::string& op) { return op.rfind("Event.", 0) == 0; }
-bool IsGraphValueOp(const std::string& op) { return op == "Expr"; }
+bool IsGraphValueOp(const std::string& op) { return op == "Expr" || op.rfind("Op.", 0) == 0; }
 bool IsBuiltinGraphOp(const std::string& op) {
   static const std::set<std::string> ops = {"Event.Start", "Event.Update", "Event.FixedUpdate", "Event.OnCollisionEnter", "Event.OnCollisionExit",
                                             "Event.OnTriggerEnter", "Event.OnTriggerExit", "Branch", "For", "Set", "Log", "Expr"};
-  return ops.count(op) > 0;
+  return ops.count(op) > 0 || FindGraphOp(op) != nullptr;
 }
 std::vector<std::string> GraphExecPins(const std::string& op) {
   if (op == "Branch") return {"true", "false"};
