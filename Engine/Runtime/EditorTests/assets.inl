@@ -2222,3 +2222,15 @@ void InjectGraphTest(bdg_engine* e, int frame, float scale) {
   }
 }
 BDG_EDITOR_TEST("BDG_GRAPH_TEST", InjectGraphTest, nullptr)
+
+// BDG_GRAPH_OPEN=<graph asset path> (with BDG_ASSETS): opens the Graph workspace on that file, nothing else (a README screenshot).
+void InjectGraphOpen(bdg_engine* e, int frame, float) {
+  if (!e->model || !e->editor) return;
+  if (frame == 3)
+    if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 1;
+  if (frame == 4) {
+    const char* path = std::getenv("BDG_GRAPH_OPEN");
+    if (path) e->graphEditor.Open(*e->model, path);
+  }
+}
+BDG_EDITOR_TEST("BDG_GRAPH_OPEN", InjectGraphOpen, nullptr)
