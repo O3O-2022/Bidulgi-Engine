@@ -826,8 +826,14 @@ jobs:
           $ae = Join-Path $env:RUNNER_TEMP 'bdg-animedit'
           Remove-Item -Recurse -Force $ae -ErrorAction SilentlyContinue
           & "$PWD/build/Release/bdg.exe" new $ae | Out-Null
-          $log = Invoke-Editor 'Release' @{ BDG_ANIMEDIT_TEST = '1'; BDG_ASSETS = "$ae/Assets" } 140 # BDG_SCRIPT_ASSEMBLIES: set above
-          if ($log -notmatch 'animedit test: select=1 gizmo=1 key=1 undo=1 notifies=1 montage=1 begin=1 end=1 sound=1 effect=1 interrupted=1 csharp=1') { $errors += 'animation editing test failed' }
+          # (Unreal-style layout: the sound is added with a right-click on a Notify track, overlapping states stack,
+          # nothing is clipped; again at UI scale 2.5 where the toolbar's Key button sits in "»")
+          foreach ($aeScale in '1', '2.5') {
+            Remove-Item -Recurse -Force $ae -ErrorAction SilentlyContinue
+            & "$PWD/build/Release/bdg.exe" new $ae | Out-Null
+            $log = Invoke-Editor 'Release' @{ BDG_ANIMEDIT_TEST = '1'; BDG_ASSETS = "$ae/Assets"; BDG_UI_SCALE = $aeScale } 170 # BDG_SCRIPT_ASSEMBLIES: set above
+            if ($log -notmatch 'animedit test: select=1 gizmo=1 key=1 undo=1 notifies=1 montage=1 menu=1 stack=1 fit=1 begin=1 end=1 sound=1 effect=1 interrupted=1 csharp=1') { $errors += "animation editing test failed (scale $aeScale)" }
+          }
           Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
           # 6-3 audio (no device: mixed and measured): a 3D AudioSource plays, fades with distance, pauses; C# Audio API
           $log = Invoke-Editor 'Release' @{ BDG_AUDIO_TEST = '1' } 30

@@ -9,9 +9,9 @@
 // a HitWindow window); Play: the montage plays (C# AnimProbe.PlayMontage, else from C++), the states begin, the sound
 // and the effect start; StopMontage while they are active: every state ends (interrupted), nothing keeps running.
 namespace animedittest {
-std::string select = "-", gizmo = "-", key = "-", undo = "-", notifies = "-", montage = "-", begin = "-", end = "-", sound = "-",
+std::string select = "-", gizmo = "-", key = "-", undo = "-", notifies = "-", montage = "-", menu = "-", stack = "-", fit = "-", begin = "-", end = "-", sound = "-",
             effect = "-", interrupted = "-", csharp = "-";
-int phase = 0, phaseFrame = 0;
+int phase = 0, phaseFrame = 0, sub = 0;
 bool csBegin = false, csEnd = false, csMontage = false;
 }
 void InjectAnimEditTest(bdg_engine* e, int frame, float scale) {
@@ -35,7 +35,19 @@ void InjectAnimEditTest(bdg_engine* e, int frame, float scale) {
     ev(T::MouseDown, x, y, 1);
     ev(T::MouseUp, x, y, 1);
   };
-  auto next = [&] { ++phase; phaseFrame = frame; };
+  auto next = [&] { ++phase; phaseFrame = frame; sub = 0; };
+  auto clickMenu = [&](const std::string& label) { // an item of the open popup menu, by its label
+    const auto& items = e->editor->Menu();
+    for (size_t i = 0; i < items.size(); ++i) {
+      float mx, my, mw, mh;
+      if (items[i].label == label && e->editor->MenuItemRect(i, mx, my, mw, mh)) {
+        click(mx + mw * 0.5f, my + mh * 0.5f);
+        return true;
+      }
+    }
+    bdg::LogWarn("animedit test: no menu item \"{}\" ({} items)", label, items.size());
+    return false;
+  };
   const bool csharpOn = bdg::Registry::Instance().Find("AnimProbe") != nullptr;
   const fs::path root = bdg::PathU8(e->assets.Root());
   bdg::Animator* anim = nullptr;
@@ -94,7 +106,6 @@ void InjectAnimEditTest(bdg_engine* e, int frame, float scale) {
     m->Select("hero");
     e->sceneView->camera.yaw = 0, e->sceneView->camera.pitch = -5;
     e->sceneView->Frame(*m);
-    if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 2; // the Animation workspace
     phase = 1;
     phaseFrame = frame;
     return;
@@ -107,16 +118,21 @@ void InjectAnimEditTest(bdg_engine* e, int frame, float scale) {
   const int head = ed.Model() ? ed.Model()->skeleton.Find("Head") : -1;
   float x = 0, y = 0;
   switch (phase) {
-    case 1: // the editor has the hero: click its Head joint in the viewport
-      if (since >= 4 && head >= 0 && ed.JointScreen(head, x, y)) {
+    case 1: // the Animation workspace (a frame after the selection applies, as a user would), then the Head joint
+      if (since == 1)
+        if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 2;
+      if (since >= 5 && head >= 0 && ed.JointScreen(head, x, y)) {
         click(x, y);
         next();
       } else if (since > 30) next();
       break;
-    case 2: // the rotate gizmo's Y ring, dragged
+    case 2: { // the rotate gizmo ring, dragged
       if (since < 2) break;
       select = ed.bone == head && head >= 0 ? "1" : "0";
-      if (ed.GizmoPoint(bdg::GizmoHandle::Y, x, y)) {
+      bool grab = false; // a handle point inside the viewport (a zoomed view can put a ring under the toolbar)
+      for (bdg::GizmoHandle h : {bdg::GizmoHandle::Y, bdg::GizmoHandle::X, bdg::GizmoHandle::Z})
+        if (!grab && ed.GizmoPoint(h, x, y) && ed.InViewport(x, y) && ed.InViewport(x + 60, y + 16)) grab = true;
+      if (grab) {
         ev(T::MouseMove, x, y);
         ev(T::MouseDown, x, y, 1);
         for (int k = 1; k <= 4; ++k) ev(T::MouseMove, x + 15.f * k, y + 4.f * k);
@@ -124,6 +140,7 @@ void InjectAnimEditTest(bdg_engine* e, int frame, float scale) {
       }
       next();
       break;
+    }
     case 3: { // the posed bone differs from the clip; press "키 추가"
       if (since < 2) break;
       bdg::LocalPose src;
@@ -136,8 +153,19 @@ void InjectAnimEditTest(bdg_engine* e, int frame, float scale) {
         gizmo = diff > 0.05f ? "1" : "0";
         if (gizmo == "0") bdg::LogWarn("animedit test: gizmo drag did not pose the head (diff {:.3f})", diff);
       }
-      if (ed.ControlCenter("key", x, y)) click(x, y);
-      next();
+      if (sub == 0) { // the toolbar's key button, or "»" -> 키 추가 when the row is too narrow for it
+        if (ed.ControlCenter("key", x, y)) {
+          click(x, y);
+          next();
+        } else if (ed.ControlCenter("more", x, y)) {
+          click(x, y);
+          sub = 1;
+          phaseFrame = frame;
+        } else next();
+      } else if (since >= 2) {
+        clickMenu("키 추가");
+        next();
+      }
       break;
     }
     case 4: { // the key is in the layer; the shown pose stays; undo / redo
@@ -160,7 +188,51 @@ void InjectAnimEditTest(bdg_engine* e, int frame, float scale) {
       next();
       break;
     }
-    case 5: { // Wave: a new montage, a looping section, notifies
+    case 5: { // Wave: a new montage, a looping section, notifies; the sound added with a right-click on a track
+      if (sub == 1 && since >= 2) { // right-click Notify track 1 at 0.1 s
+        if (ed.TrackPoint(0, 0.1f, x, y)) {
+          ev(T::MouseMove, x, y);
+          ev(T::MouseDown, x, y, 3);
+          ev(T::MouseUp, x, y, 3);
+          sub = 2;
+        } else if (since < 12 && ed.ControlCenter("track.add", x, y)) { // a short timeline: scroll the tracks into view
+          bdg::InputEvent wh{T::Wheel, x * scale, (y + 40) * scale, 0};
+          wh.wheel = -1;
+          e->window.InjectEvent(wh);
+          break;
+        } else {
+          bdg::LogWarn("animedit test: no notify track on the timeline");
+          sub = 2;
+        }
+        phaseFrame = frame;
+      } else if (sub == 2 && since >= 2) {
+        clickMenu("노티파이 추가…");
+        sub = 3;
+        phaseFrame = frame;
+      } else if (sub == 3 && since >= 2) {
+        clickMenu("소리");
+        sub = 4;
+        phaseFrame = frame;
+      } else if (sub == 4 && since >= 3) {
+        auto md = bdg::AnimAssets::Instance().Montage("Anim/Wave.montage");
+        int sounds = 0, swordRow = -1, hitRow = -1;
+        if (md)
+          for (size_t i = 0; i < md->notifies.size(); ++i) {
+            const bdg::AnimNotify& n = md->notifies[i];
+            if (n.kind == bdg::AnimNotify::Kind::Sound && n.asset == "Audio/Swish.wav" && n.track == 0 && std::fabs(n.time - 0.1f) < 0.03f) ++sounds;
+            if (n.name == "SwordTrail") swordRow = ed.SubRowOf((int)i);
+            if (n.name == "HitWindow") hitRow = ed.SubRowOf((int)i);
+          }
+        menu = sounds == 1 ? "1" : "0";
+        notifies = md && md->notifies.size() == 4 ? "1" : "0";
+        stack = swordRow >= 0 && hitRow >= 0 && swordRow != hitRow ? "1" : "0"; // overlapping states: separate sub-rows
+        std::string why;
+        fit = ed.Fits(&why) ? "1" : "0";
+        if (fit == "0") bdg::LogWarn("animedit test: does not fit: {}", why);
+        next();
+        break;
+      }
+      if (sub != 0) break;
       for (int k = 0; k < 12 && ed.clip != "Wave"; ++k) ed.CycleClip(1);
       const std::string path = ed.NewMontage(*m);
       ed.SetTime(0.5f);
@@ -169,13 +241,13 @@ void InjectAnimEditTest(bdg_engine* e, int frame, float scale) {
       ed.ToggleSectionLoop(*m); // Section2 (0.5 .. end) loops: the montage never ends by itself
       using K = bdg::AnimNotify::Kind;
       ed.AddNotify(*m, {K::Effect, "Trail", "Fx/Trail.vfx", "RightHand", 0.05f, 0.8f, 1.f, 1});
-      ed.AddNotify(*m, {K::Sound, "", "Audio/Swish.wav", "RightHand", 0.1f, 0.f, 1.f, 0});
       ed.AddNotify(*m, {K::Event, "SwordTrail", "", "", 0.1f, 0.6f, 1.f, 2});
       ed.AddNotify(*m, {K::Window, "HitWindow", "", "", 0.2f, 0.25f, 1.f, 2});
       auto md = bdg::AnimAssets::Instance().Montage(path);
       montage = path == "Anim/Wave.montage" && md && md->sections.size() == 2 && md->sections[1].next == md->sections[1].name ? "1" : "0";
-      notifies = md && md->notifies.size() == 4 ? "1" : "0";
-      next();
+      ed.SetTime(0.3f);
+      sub = 1;
+      phaseFrame = frame;
       break;
     }
     case 6: // play
@@ -225,7 +297,7 @@ void InjectAnimEditTest(bdg_engine* e, int frame, float scale) {
 void ReportAnimEditTest(bdg_engine*) {
   using namespace animedittest;
   bdg::SetLogHook(nullptr);
-  bdg::LogInfo("animedit test: select={} gizmo={} key={} undo={} notifies={} montage={} begin={} end={} sound={} effect={} interrupted={} csharp={}", select,
-               gizmo, key, undo, notifies, montage, begin, end, sound, effect, interrupted, csharp);
+  bdg::LogInfo("animedit test: select={} gizmo={} key={} undo={} notifies={} montage={} menu={} stack={} fit={} begin={} end={} sound={} effect={} interrupted={} csharp={}", select,
+               gizmo, key, undo, notifies, montage, menu, stack, fit, begin, end, sound, effect, interrupted, csharp);
 }
 BDG_EDITOR_TEST("BDG_ANIMEDIT_TEST", InjectAnimEditTest, ReportAnimEditTest)
