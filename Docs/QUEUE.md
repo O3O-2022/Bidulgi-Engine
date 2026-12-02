@@ -234,6 +234,16 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - 이 파일(`QUEUE.md`)은 **자기 항목의 `[ ]`→`[x]`와, 완료 표의 자기 행**만 고칩니다. 완료 표 행은 표 맨 끝이 아니라 **같은 분야 행 바로 아래**에 넣습니다.
 - 커밋은 자기 브랜치에. 푸시·main 합치기는 허브가 합니다.
 
+## ★ 레인 C — 애니메이션 편집 (사용자 요청 2026-12-02)
+
+목표: 언리얼 애니메이션 에디터처럼 에디터 안에서 키 추가·몽타주·노티파이를 다룸. 브랜치 `lane-c-anim`, 문서 [animation](features/animation.md). 검사 파일 `EditorTests/animation_edit.inl`. 항목마다 검사를 통과하면 커밋.
+
+- [x] **C-1. 가산 키 레이어** — Animation 워크스페이스의 애니메이션 에디터: 뼈 선택(뷰포트·스켈레톤 트리) → 기즈모로 돌리기·옮기기 → 키 버튼으로 현재 시간에 키. 원본 클립 키는 그대로, **원본 위의 가산 덮어쓰기 레이어**(`.animedit`)에 저장, 키 사이 보간, 레이어 가중치·뮤트·"새 클립으로 굽기". 명령 버스로 Undo. 타임라인(스크럽·재생) — `31bb0f6`
+- [x] **C-2. 애니메이션 몽타주** — `.montage`: 섹션(섹션 사이 점프·반복), 슬롯(상체 슬롯을 이동 위에), 블렌드 인/아웃, 재생 속도, C# `PlayMontage`·`StopMontage`·`JumpToSection`, 끝·블렌드 아웃 이벤트 — `31bb0f6`
+- [x] **C-3. 애님 노티파이** — 클립·몽타주 타임라인의 점 노티파이: 소리(오디오), 파티클(VFX), 이름으로 C# 메서드를 부르는 사용자 노티파이 — `31bb0f6`
+- [x] **C-4. 애님 노티파이 스테이트** — 시작·끝이 있는 노티파이(Begin/Tick/End): 무기 궤적·타격 창, 반복 소리, 뼈에 붙은 파티클. 몽타주가 끊기거나 블렌드 아웃·정지·반복될 때도 End가 반드시 불림. C# 사용자 노티파이 스테이트 기반 클래스 — `31bb0f6`
+- [x] **C-5. 문서·검사** — `animation.md`에 언리얼 이름 대응표, `gen_llms.py`, 단위 테스트(레이어 평가·몽타주 섹션·노티파이 타이밍·끊김), `BDG_ANIMEDIT_TEST`(에디터에서 키 추가, 노티파이 스테이트가 있는 몽타주 재생, Begin/End·소리·이펙트 확인) → CI — `31bb0f6` + 문서 커밋. 확인: `tests: 150 cases, 0 failures`, `animedit test: select=1 gizmo=1 key=1 undo=1 notifies=1 montage=1 begin=1 end=1 sound=1 effect=1 interrupted=1 csharp=1`, `anim test`·`ik test` 그대로 통과, Release 경고 0
+
 ## ★ 7라운드 — 멀티플레이 (사용자 요청 2026-11-25, 레인 B)
 
 목표: 언리얼만큼 쉬운 멀티플레이 게임 — **서버 권한**(서버가 정답, 클라이언트는 예측·보간). 문서 [multiplayer](features/multiplayer.md). 항목마다 검사를 통과하면 커밋.
