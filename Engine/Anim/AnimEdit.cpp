@@ -297,6 +297,19 @@ std::string WriteNotifies(const std::vector<AnimNotify>& list) {
   return o + "]";
 }
 
+void ParseTrackNames(const void* arrayPtr, std::vector<std::string>& out) {
+  yyjson_val* arr = (yyjson_val*)const_cast<void*>(arrayPtr);
+  size_t i, n;
+  yyjson_val* v;
+  yyjson_arr_foreach(arr, i, n, v) out.push_back(yyjson_get_str(v) ? yyjson_get_str(v) : "");
+}
+std::string WriteTrackNames(const std::vector<std::string>& names) {
+  if (names.empty()) return {};
+  std::string o = ", \"tracks\":[";
+  for (size_t i = 0; i < names.size(); ++i) o += (i ? "," : "") + Quote(names[i]);
+  return o + "]";
+}
+
 bool ParseAnimEdit(std::string_view json, AnimClipEdit& out, std::string* error) {
   Doc doc = Read(json);
   yyjson_val* root = doc ? yyjson_doc_get_root(doc.get()) : nullptr;
@@ -335,6 +348,7 @@ bool ParseAnimEdit(std::string_view json, AnimClipEdit& out, std::string* error)
     out.layers.push_back(std::move(L));
   }
   ParseNotifies(yyjson_obj_get(root, "notifies"), out.notifies);
+  ParseTrackNames(yyjson_obj_get(root, "tracks"), out.trackNames);
   return true;
 }
 
@@ -355,7 +369,7 @@ std::string WriteAnimEdit(const AnimClipEdit& e) {
     }
     o += "]}";
   }
-  o += "],\n \"notifies\":" + WriteNotifies(e.notifies) + "}\n";
+  o += "],\n \"notifies\":" + WriteNotifies(e.notifies) + WriteTrackNames(e.trackNames) + "}\n";
   return o;
 }
 

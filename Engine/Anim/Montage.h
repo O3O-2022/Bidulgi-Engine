@@ -34,6 +34,7 @@ struct MontageDef {
   float length = 0;          // montage seconds (set from the clip when loaded; 0 = unknown)
   std::vector<Section> sections; // by time; none = one "Default" section over everything
   std::vector<AnimNotify> notifies;
+  std::vector<std::string> trackNames; // notify track names in the editor
 
   int FindSection(std::string_view name) const;
   int SectionAt(float t) const;

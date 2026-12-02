@@ -73,6 +73,7 @@ bool ParseMontage(std::string_view json, MontageDef& out, std::string* error) {
   yyjson_val* sv;
   yyjson_arr_foreach(yyjson_obj_get(root, "sections"), i, n, sv) out.sections.push_back({Str(sv, "name"), Flt(sv, "t", 0), Str(sv, "next")});
   ParseNotifies(yyjson_obj_get(root, "notifies"), out.notifies);
+  ParseTrackNames(yyjson_obj_get(root, "tracks"), out.trackNames);
   out.Normalize();
   if (out.clip.empty()) {
     if (error) *error = "no \"clip\"";
@@ -90,7 +91,7 @@ std::string WriteMontage(const MontageDef& m) {
     if (!s.next.empty()) o += ", \"next\":" + Quote(s.next);
     o += "}";
   }
-  return o + "],\n \"notifies\":" + WriteNotifies(m.notifies) + "}\n";
+  return o + "],\n \"notifies\":" + WriteNotifies(m.notifies) + WriteTrackNames(m.trackNames) + "}\n";
 }
 
 // ---- runtime ----

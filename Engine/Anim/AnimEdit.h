@@ -92,12 +92,15 @@ struct AnimClipEdit { // one .animedit
   std::string model, clip;
   std::vector<AnimKeyLayer> layers;
   std::vector<AnimNotify> notifies;
+  std::vector<std::string> trackNames; // notify track names in the editor ("tracks"; missing: "Notify N")
   bool Empty() const { return layers.empty() && notifies.empty(); }
 };
 bool ParseAnimEdit(std::string_view json, AnimClipEdit& out, std::string* error = nullptr);
 std::string WriteAnimEdit(const AnimClipEdit& e);
 bool ParseNotifies(const void* yyjsonArray, std::vector<AnimNotify>& out); // shared with .montage (yyjson_val*)
 std::string WriteNotifies(const std::vector<AnimNotify>& list);           // a JSON array
+void ParseTrackNames(const void* yyjsonArray, std::vector<std::string>& out);
+std::string WriteTrackNames(const std::vector<std::string>& names);       // ", \"tracks\":[...]" or "" when none
 
 // q^e for a unit quaternion (shortest path): QuatPow(q, 0.5) is half the rotation.
 glm::quat QuatPow(glm::quat q, float e);

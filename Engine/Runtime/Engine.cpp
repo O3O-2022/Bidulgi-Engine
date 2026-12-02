@@ -205,6 +205,9 @@ struct bdg_engine {
   bdg::GraphEditor graphEditor; // the "Graph" workspace shows it in the Scene panel (5-2)
   bdg::UIDesigner uiDesigner;  // the "UI Designer" workspace shows it in the Scene panel (7-3)
   bdg::AnimEditor animEditor;  // the "Animation" workspace shows it over the Scene panel (lane C)
+  std::shared_ptr<bdg::DockState> animDock; // lane C: the Animation workspace's dock layout while another is shown
+  std::string animSavedSel, animSavedTool;  // lane C: the level's selection and tool, back when leaving
+  bdg::EditorCamera animSavedCamera;         // lane C: the level's view, back when leaving
   bdg::ConsoleView console, buildLog; // the Console / Build Log panels: the real log (UI review B3)
   int lastWorkspace = 0;       // ws.tabs index of the last frame
   float wsBack[4] = {0, 0, 0, 0}; // "레벨로 돌아가기" in an empty workspace (x, y, w, h; UI review U5)
@@ -1437,6 +1440,39 @@ bool AnimEditorActive(bdg_engine* e) { // lane C: the "Animation" workspace tab
   const bdg::Widget* ws = e->editor ? e->editor->Find("ws.tabs") : nullptr;
   return ws && ws->selectedIndex == 2;
 }
+// lane C: entering the Animation workspace swaps in its dock layout (Skeleton | viewport over Timeline | Details);
+// leaving it puts the level layout back (a narrow-window stacking of the level layout is undone first).
+void SwapAnimLayout(bdg_engine* e, bool enter) {
+  bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
+  if (!dw || !dw->dock) return;
+  if (enter && e->dockStacked) {
+    dw->dock->nodes = std::move(e->dockSaved);
+    dw->dock->root = e->dockSavedRoot;
+    dw->dock->layoutPath = e->dockSavedPath;
+    e->dockStacked = false;
+  }
+  if (enter && !e->animDock) e->animDock = bdg::AnimEditor::MakeLayout(*dw->dock);
+  if (enter == (e->animDock != nullptr && dw->dock->FindLeaf("anim.timeline") < 0)) std::swap(dw->dock, e->animDock);
+  if (e->model && enter) { // only the bone gizmo shows: the object's own gizmo and outline step aside
+    e->animSavedSel = e->model->Selected();
+    e->animSavedTool = e->model->tool;
+    if (!e->animSavedSel.empty()) e->animEditor.object = e->animSavedSel;
+    if (e->sceneView) { // the camera onto the character (the level's view comes back on leaving)
+      e->animSavedCamera = e->sceneView->camera;
+      if (!e->animSavedSel.empty()) {
+        e->sceneView->Frame(*e->model);
+        e->sceneView->camera.distance *= 1.35f; // room around the character (raised arms, the gizmo rings)
+      }
+    }
+    e->model->ClearSelection();
+    e->model->tool = "select";
+  } else if (e->model) {
+    if (!e->animSavedSel.empty() && e->model->scene.Find(e->animSavedSel)) e->model->Select(e->animSavedSel);
+    if (!e->animSavedTool.empty()) e->model->tool = e->animSavedTool;
+    if (e->sceneView) e->sceneView->camera = e->animSavedCamera;
+  }
+  if (!enter) e->animEditor.Deactivate();
+}
 bool UIDesignerActive(bdg_engine* e) {
   const bdg::Widget* ws = e->editor ? e->editor->Find("ws.tabs") : nullptr;
   return ws && ws->selectedIndex == 3;
@@ -1752,6 +1788,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
           e->sceneView->camera.distance = dist;
         }
       }
+      if (bdg::Widget* dw = e->editor->Find("dock")) // lane C: Skeleton / Timeline / Details panels (hidden outside its layout)
+        e->animEditor.InstallPanels(*dw, [e] { return e->model.get(); });
       if (bdg::Widget* scene = e->editor->Find("scene")) { // a .prefab dragged from the Project panel: an instance there (6-1)
         scene->onDraw = [e](bdg::Widget& w, bdg::UIContext& ui) {
           if (WorkspaceEmpty(e)) {
@@ -1763,7 +1801,7 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
             e->uiDesigner.Draw(w, ui, *e->model, e->hasFont ? &e->font : nullptr, e->rhi, assets);
           } else {
             e->sceneView->Draw(w, ui, e->model.get());
-            if (AnimEditorActive(e) && e->model) e->animEditor.Draw(w, ui, *e->model, *e->sceneView); // lane C
+            if (AnimEditorActive(e) && e->model) e->animEditor.DrawViewport(w, ui, *e->model, *e->sceneView); // lane C
           }
         };
         scene->onDrop = [e](bdg::Widget& dropped) {
@@ -2340,7 +2378,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           bdg::RouteGameInput(events, &ui == e->editor.get() ? ui.Find("game") : nullptr, e->play.Playing(), std::clamp(dt, 0.0, 0.1), root);
         }
         if (e->play.Playing() && e->model) e->play.Tick(*e->model, std::clamp(dt, 0.0, 0.1)); // game time (3-6)
-        if (AnimEditorActive(e) && e->model) e->animEditor.Tick(*e->model, std::clamp(dt, 0.0, 0.1)); // lane C: preview pose
+        if (AnimEditorActive(e) && e->model && e->editor) e->animEditor.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1)); // lane C
         if (e->model) { // fields changed while playing: marked in the Inspector (3-6b)
           std::set<std::string> keys;
           if (e->play.Playing())
@@ -2355,7 +2393,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         bdg::Widget* focused = ui.Focused();
         if (&ui == e->editor.get()) { // entering the UI designer shows the Scene panel, where it draws (7-3)
           const int wsNow = Workspace(e);
-          if (wsNow != e->lastWorkspace && e->lastWorkspace == 2) e->animEditor.Deactivate(); // lane C: rest poses again
+          if (wsNow != e->lastWorkspace && (wsNow == 2 || e->lastWorkspace == 2)) SwapAnimLayout(e, wsNow == 2); // lane C
           if (wsNow != e->lastWorkspace)
             if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) {
               if (wsNow != 0) dw->dock->SelectPanel("scene");
@@ -2381,7 +2419,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         else if (sceneWidget && UIDesignerActive(e))
           e->uiDesigner.HandleEvents(events, *sceneWidget, *e->model, ui);
         else if (sceneWidget) {
-          if (AnimEditorActive(e) && !(focused && focused->kind == bdg::WidgetKind::Field)) e->animEditor.HandleEvents(events, *sceneWidget, *e->model, *e->sceneView); // lane C
+          if (AnimEditorActive(e) && !(focused && focused->kind == bdg::WidgetKind::Field)) e->animEditor.HandleEvents(events, *sceneWidget, *e->model, ui); // lane C
           e->sceneView->HandleEvents(events, *sceneWidget, *e->model, dt, focused && focused->kind == bdg::WidgetKind::Field);
         }
         else
