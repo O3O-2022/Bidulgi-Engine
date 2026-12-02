@@ -11,6 +11,7 @@
 #include "Physics/PhysicsWorld.h"
 #include "Scene/CameraShake.h"
 #include "Scripting/BehaviourRunner.h"
+#include "Graph/GraphRunner.h"
 #include "Audio/AudioRunner.h"
 #include "Net/NetWorld.h"
 #include <map>
@@ -75,6 +76,7 @@ private:
   float timeScale_ = 1.f;
   CameraShaker shaker_;
   BehaviourRunner scripts_; // C# Behaviours (4-2)
+  GraphRunner graphs_;      // GraphBehaviour components (5-1)
   PhysicsWorld physics_;    // 6-2
   PhysicsCounts physicsCounts_;
   double physicsAcc_ = 0;   // fixed-step clock when no C# runs

@@ -1,0 +1,97 @@
+#pragma once
+// Graph text format (queue 5-1, Docs/features/visual-scripting.md): a .graph file is JSONL, one node per line, so git
+// diffs and merges work per node and an AI can write one without a tool.
+//
+//   {"v":1,"class":"Goblin","vars":{"speed":{"type":"float","default":2}}}        header (first line)
+//   {"id":"upd","op":"Event.Update"}                                              an event: where a run starts
+//   {"id":"y","op":"Expr","in":{"v":"speed*dt"}}                                  a value node (pure): "y" or "y.v"
+//   {"id":"mv","op":"Transform.Set position","after":"upd","in":{"value":"vec3(0,y,0)"}}   a library node (reflection)
+//   {"id":"br","op":"Branch","after":"mv","in":{"cond":"hp<=0"},"true":"die","false":"hit"}
+//
+// Every input is an expression text (numbers, "a*2+b", names of variables / event values / other nodes, functions);
+// a JSON number or bool is its own text. Execution: "after":"id" (or "id.pin") follows that node's exec pin ("then" by
+// default), or a node names its next ones itself ("then"/"true"/"false"/"body":"id"). Load safety (5-1b): a line that
+// cannot be read, or a node that does not check out, is kept as it is, shown red, and skipped; the rest still runs.
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace bdg {
+
+// A value flowing on a wire: number (bool is 0/1), text, or raw JSON (vectors, objects) passed through untouched.
+struct GValue {
+  enum class Kind { Num, Str, Json } kind = Kind::Num;
+  double n = 0;
+  std::string s;
+  static GValue Num(double v) { GValue g; g.n = v; return g; }
+  static GValue Str(std::string v) { GValue g; g.kind = Kind::Str; g.s = std::move(v); return g; }
+  static GValue Json(std::string v) { GValue g; g.kind = Kind::Json; g.s = std::move(v); return g; }
+  static GValue FromJson(const std::string& json); // 5 -> Num, true -> Num 1, "a" -> Str, [..] / {..} -> Json
+  bool Truthy() const;
+  std::string ToJson() const; // what a Callable argument gets
+  std::string ToText() const; // for logs and string joins
+};
+
+class GraphExpr; // compiled expression (Graph.cpp)
+struct GraphEnv {
+  virtual ~GraphEnv() = default;
+  virtual bool Lookup(const std::string& name, GValue& out) = 0;
+};
+class GraphExprPtr {
+public:
+  bool Compile(const std::string& text, std::string* error);
+  bool Ok() const { return expr_ != nullptr; }
+  bool Eval(GraphEnv& env, GValue& out, std::string* error) const;
+  void Names(std::vector<std::string>& out) const; // identifiers the expression reads
+private:
+  std::shared_ptr<const GraphExpr> expr_;
+};
+
+struct GraphNodeIn {
+  std::string pin, text; // text = the expression as written
+  GraphExprPtr expr;
+};
+struct GraphNode {
+  std::string id, op;
+  std::vector<GraphNodeIn> in;
+  std::string after;                                   // "id" or "id.pin": whose exec pin leads here
+  std::vector<std::pair<std::string, std::string>> next; // exec pin -> node id (then / true / false / body)
+  float x = 0, y = 0;
+  bool hasPos = false;
+  std::string error; // load problem: shown red, not run
+  std::string raw;   // a line that could not be read at all: written back unchanged
+  const GraphNodeIn* Input(const std::string& pin) const;
+};
+struct GraphVarDecl {
+  std::string name, type = "float", defaultJson = "0";
+};
+
+struct Graph {
+  int version = 1;
+  std::string cls, parent;
+  std::vector<GraphVarDecl> vars;
+  std::vector<GraphNode> nodes;
+  std::string headerRaw; // unknown header keys survive a save
+  std::vector<std::string> problems; // everything Parse / Validate reported ("line 4: ...")
+
+  static std::shared_ptr<Graph> Parse(const std::string& text);
+  std::string Write() const;
+  void Validate(); // unknown ops, duplicate ids, links to nothing, bad expressions: sets node.error, fills problems
+  GraphNode* Find(const std::string& id);
+  const GraphNode* Find(const std::string& id) const;
+  // The nodes an exec pin of `from` leads to, in file order. pin: "then", "true", "false", "body".
+  std::vector<const GraphNode*> Next(const GraphNode& from, const std::string& pin) const;
+  bool IsEvent(const GraphNode& n) const { return n.op.rfind("Event.", 0) == 0; }
+};
+
+// Built-in ops (not from reflection): Event.*, Branch, For, Set, Log, Expr.
+bool IsBuiltinGraphOp(const std::string& op);
+bool IsGraphEventOp(const std::string& op);
+// Pure value ops: nothing to execute, only a value to read ("Expr").
+bool IsGraphValueOp(const std::string& op);
+// The exec pins a node offers: then; Branch: true / false; For: body + then
+std::vector<std::string> GraphExecPins(const std::string& op);
+
+} // namespace bdg

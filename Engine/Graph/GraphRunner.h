@@ -1,0 +1,57 @@
+#pragma once
+// Runs the graphs of a scene in play mode (queue 5-1): one instance per GraphBehaviour component. Events:
+//   Start (first frame after the instance exists and is enabled), Update (every frame), FixedUpdate,
+//   OnCollisionEnter / Exit, OnTriggerEnter / Exit (from physics, same payload as the C# events).
+// A run is: an event node, then the nodes its exec pins lead to. Value nodes are computed once per executed node
+// (Unreal computes a pure node again for every pin that reads it). One run is cut after maxSteps nodes (a loop
+// that never ends must not freeze the game); the error is logged once per node.
+#include "Core/Command.h"
+#include "Graph/Graph.h"
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace bdg {
+class AssetDatabase;
+
+class GraphRunner {
+public:
+  int maxSteps = 20000;
+  // path -> file text (empty = not found). Default: the project's assets (by path or file name).
+  std::function<std::string(const std::string& path)> load;
+
+  void Begin(Scene& scene, CommandBus& bus, const AssetDatabase* assets);
+  void Frame(Scene& scene, CommandBus& bus, double dt);          // Start, then Update
+  void FixedStep(Scene& scene, CommandBus& bus, double step);    // FixedUpdate
+  void SendEvent(Scene& scene, CommandBus& bus, const std::string& object, const std::string& method, const std::string& json);
+  void End();
+  bool Active() const { return active_; }
+  size_t Instances() const { return insts_.size(); }
+  uint64_t Runs() const { return runs_; }
+  uint64_t Steps() const { return steps_; }
+  // The variables of an instance as JSON (tests, the editor's debug view).
+  std::string VarsJson(const std::string& object) const;
+
+private:
+  struct Inst {
+    std::string object, path;
+    std::shared_ptr<Graph> graph;
+    std::map<std::string, GValue> vars;
+    bool enabled = true, started = false, seen = false;
+    std::vector<std::string> reported; // node ids already logged as failing
+  };
+  void Sync(Scene& scene);
+  std::shared_ptr<Graph> LoadGraph(const std::string& path);
+  void Run(Scene& scene, CommandBus& bus, Inst& in, const std::string& eventOp, const std::map<std::string, GValue>& values);
+  std::vector<Inst> insts_;
+  std::map<std::string, std::shared_ptr<Graph>> cache_;
+  const AssetDatabase* assets_ = nullptr;
+  bool active_ = false;
+  double time_ = 0;
+  int frame_ = 0;
+  uint64_t runs_ = 0, steps_ = 0;
+  friend struct GraphExec;
+};
+
+} // namespace bdg

@@ -139,6 +139,13 @@
 | `hostHasPlayer` | 호스트도 플레이 | bool | `true` |
 | `maxPlayers` | 최대 인원 | int | `8` |
 
+## GraphBehaviour
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `enabled` |  | bool | `true` |
+| `graph` |  | string | — |
+
 ## Health (체력)
 
 | 필드 | 한국어 | 타입 | 기본값 |

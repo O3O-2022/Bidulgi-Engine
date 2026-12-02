@@ -184,6 +184,25 @@ on Update:
 - 노드 이름·핀 타입은 `bdg nodes [검색어]`로 텍스트 목록을 볼 수 있고, `bdg call <물체> Health.Damage 30`으로 에디터 없이 한 노드를 실행해 볼 수 있습니다(AI가 노드를 쓰기 전에 확인하는 길).
 - C#(M4 4-3)과 Lua(M5 5-3)는 각각의 속성/선언을 같은 `TypeInfo`·`FunctionInfo`로 등록합니다. Graph VM(5-1)은 이 목록과 `RunGraphNode`를 그대로 씁니다.
 
+## 구현된 형식 (5-1, 2026-12)
+
+`.graph`는 **JSONL**입니다: 첫 줄은 머리(`{"v":1,"class":..,"vars":{..}}`), 그 아래 한 줄에 노드 하나. 위 `graphs` 예시의 줄 단위 버전입니다.
+
+```
+{"v":1,"vars":{"speed":{"type":"float","default":2}}}
+{"id":"up","op":"Event.Update"}
+{"id":"y","op":"Expr","in":{"v":"speed*dt"}}
+{"id":"mv","op":"Transform.Set position","after":"up","in":{"position":"self.position + vec3(0, y, 0)"}}
+```
+
+- **입력은 모두 식**: 숫자·변수·이벤트 값(`dt`, `time`, `other`, `point`…)·다른 노드(`y`, `y.v`)·함수(`sin cos abs min max clamp lerp vec3 x y z len distance dot str num`)·`+ - * / % < > == && || !`. 벡터는 `pos.x`, `a + b`, `v * k`.
+- **실행**: `"after":"id"`(또는 `"id.pin"`)로 이어지고, 노드가 직접 `"then"/"true"/"false"/"body"`를 가질 수도 있습니다.
+- **내장 노드**: `Event.Start/Update/FixedUpdate/OnCollisionEnter/OnCollisionExit/OnTriggerEnter/OnTriggerExit`, `Branch`(cond), `For`(from,to · `loop.index`), `Set`(var,value), `Log`(text), `Expr`(값 노드). 그 밖의 `op`는 리플렉션 노드(`Health.Damage`, `Transform.Set position`; C++·C#·Lua 같음). 입력 이름은 핀 이름이고 `target`을 생략하면 자기 자신입니다.
+- **값 노드는 실행 노드마다 한 번만** 계산됩니다(언리얼 순수 노드의 반복 계산 문제).
+- **GraphBehaviour 컴포넌트**(`graph` = .graph 파일)로 물체에 붙이면 플레이 모드와 빌드된 게임에서 실행됩니다. 한 번의 실행은 `maxSteps`(20000) 노드에서 끊고 로그에 남깁니다.
+- **불러오기 안전(5-1b)**: 읽을 수 없는 줄, 없는 op, 잘못된 식, 없는 노드로의 연결은 그 노드만 빨강(`error`)으로 남고 건너뜁니다. 나머지는 그대로 실행되고, 저장하면 원래 줄이 그대로 돌아갑니다.
+- 코드: `Engine/Graph/` (`Graph` 형식·식, `GraphRunner` VM). 아직 없음: Delay 같은 지연 노드, 함수·매크로, 에디터(5-2).
+
 ## 다른 시스템과의 관계
 
 > 코드와 서로 부르는 방법(상속, 함수·변수·이벤트 노출, 인터페이스, 생성되는 프록시)은 [interop](../architecture/interop.md)에 정리했습니다.

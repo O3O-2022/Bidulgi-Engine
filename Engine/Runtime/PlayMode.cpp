@@ -43,6 +43,7 @@ bool PlayMode::Start(EditorModel& m) {
   physicsCounts_ = {};
   physicsAcc_ = 0;
   scripts_.beforeFixedStep = [this, &m](double step) { StepPhysics(m, step); };
+  graphs_.Begin(m.scene, m.bus, m.assets);
   scripts_.Begin(m.scene, m.bus); // Awake / OnEnable of the C# Behaviours (no-op without C#)
   audio_.Begin(m.scene);          // AudioSource playOnStart (6-3)
   anim_.Begin(m.assets);          // Animators (7-1)
@@ -68,6 +69,7 @@ bool PlayMode::Start(EditorModel& m) {
 
 bool PlayMode::Stop(EditorModel& m) {
   if (!playing_) return false;
+  graphs_.End();
   scripts_.End(); // OnDisable / OnDestroy while the played world still exists
   scripts_.beforeFixedStep = nullptr;
   if (physics_.Active()) LogInfo("physics: stopped: {}", physics_.Describe());
@@ -173,6 +175,10 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     t.rotation = {wrap(t.rotation.x + r.speed.x * (float)dt), wrap(t.rotation.y + r.speed.y * (float)dt), wrap(t.rotation.z + r.speed.z * (float)dt)};
     changed = true;
   }
+  if (graphs_.Active()) {
+    graphs_.Frame(m.scene, m.bus, dt);
+    changed = true;
+  }
   if (scripts_.Active()) { // physics runs inside its fixed steps (beforeFixedStep)
     scripts_.Frame(m.scene, m.bus, dt);
     changed = true;
@@ -217,6 +223,7 @@ void PlayMode::StepPhysics(EditorModel& m, double step) {
                          : e.kind == K::TriggerEnter ? "OnTriggerEnter" : "OnTriggerExit";
     (e.kind == K::CollisionEnter ? physicsCounts_.collisionEnter : e.kind == K::CollisionExit ? physicsCounts_.collisionExit
      : e.kind == K::TriggerEnter ? physicsCounts_.triggerEnter : physicsCounts_.triggerExit)++;
+    if (graphs_.Active()) graphs_.SendEvent(m.scene, m.bus, e.self, method, std::format(R"({{"other":"{}","point":[{},{},{}],"normal":[{},{},{}]}})", e.other, e.point.x, e.point.y, e.point.z, e.normal.x, e.normal.y, e.normal.z));
     if (scripts_.Active())
       scripts_.SendEvent(e.self, method, std::format(R"({{"other":"{}","point":[{},{},{}],"normal":[{},{},{}]}})", e.other, e.point.x,
                                                      e.point.y, e.point.z, e.normal.x, e.normal.y, e.normal.z));

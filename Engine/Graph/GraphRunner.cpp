@@ -1,0 +1,321 @@
+#include "Graph/GraphRunner.h"
+#include "Assets/AssetDatabase.h"
+#include "Core/Log.h"
+#include "Core/Utf8Path.h"
+#include "Graph/GraphComponents.h"
+#include "Scene/GraphLibrary.h"
+#include "Scene/Scene.h"
+#include <algorithm>
+#include <cstdlib>
+#include <format>
+#include <yyjson.h>
+
+namespace bdg {
+
+// One run of one event: the state a run needs, and the name lookup the expressions use.
+struct GraphExec : GraphEnv {
+  GraphRunner& r;
+  Scene& scene;
+  CommandBus& bus;
+  GraphRunner::Inst& in;
+  const std::map<std::string, GValue>& values; // event values: dt, time, other, ...
+  std::vector<GraphNodeDesc> lib;
+  std::map<std::string, GValue> results; // outputs of executed nodes ("id", "id.result", "loop.index")
+  std::map<std::string, GValue> pure;    // value nodes computed for the executing node (cleared per node)
+  std::string error;
+  int steps = 0, depth = 0;
+  bool stop = false;
+
+  GraphExec(GraphRunner& rr, Scene& s, CommandBus& b, GraphRunner::Inst& i, const std::map<std::string, GValue>& v)
+      : r(rr), scene(s), bus(b), in(i), values(v), lib(BuildGraphNodeLibrary()) {}
+
+  std::string Resolve(const std::string& nameOrId) {
+    if (scene.Find(nameOrId)) return nameOrId;
+    std::vector<std::string> stack(scene.Roots().rbegin(), scene.Roots().rend());
+    while (!stack.empty()) {
+      const SceneObject* o = scene.Find(stack.back());
+      stack.pop_back();
+      if (!o) continue;
+      if (o->name == nameOrId) return o->id;
+      stack.insert(stack.end(), o->children.rbegin(), o->children.rend());
+    }
+    return nameOrId;
+  }
+
+  bool EvalInput(const GraphNode& n, const std::string& pin, GValue& out) {
+    const GraphNodeIn* i = n.Input(pin);
+    if (!i) { error = "missing input \"" + pin + "\""; return false; }
+    std::string err;
+    if (!i->expr.Eval(*this, out, &err)) { error = std::format("input {}: {}", pin, err); return false; }
+    return true;
+  }
+
+  // a library node: arguments in the order of its pins, then RunGraphNode (a Call / Set goes through the command bus)
+  bool RunLibrary(const GraphNode& n, const GraphNodeDesc& d, GValue* result) {
+    std::string target = in.object;
+    std::vector<std::string> args;
+    for (const GraphPin& p : d.inputs) {
+      if (p.type == "exec") continue;
+      GValue v;
+      if (p.type == "object") {
+        if (n.Input(p.name)) {
+          if (!EvalInput(n, p.name, v)) return false;
+          target = Resolve(v.ToText());
+        }
+        continue;
+      }
+      if (!EvalInput(n, p.name, v)) return false;
+      args.push_back(v.ToJson());
+    }
+    std::string json, err;
+    if (!RunGraphNode(bus, scene, d, target, args, &json, &err)) { error = err; return false; }
+    if (result) *result = json.empty() ? GValue::Num(0) : GValue::FromJson(json);
+    return true;
+  }
+
+  // value of a node by name ("id" or "id.pin"); false = not a node
+  bool NodeValue(const std::string& name, GValue& out) {
+    if (auto it = results.find(name); it != results.end()) { out = it->second; return true; }
+    if (auto it = pure.find(name); it != pure.end()) { out = it->second; return true; }
+    const size_t dot = name.find('.');
+    const std::string id = dot == std::string::npos ? name : name.substr(0, dot);
+    const GraphNode* n = in.graph->Find(id);
+    if (!n || !n->error.empty()) return false;
+    if (n->op == "Expr") {
+      if (n->in.empty()) return false;
+      if (++depth > 64) { error = "values that read each other in a circle (" + id + ")"; --depth; return false; }
+      bool ok = true;
+      for (const GraphNodeIn& i : n->in) {
+        GValue v;
+        std::string err;
+        if (!i.expr.Eval(*this, v, &err)) { error = std::format("{}.{}: {}", id, i.pin, err); ok = false; break; }
+        pure[id + "." + i.pin] = v;
+        if (&i == &n->in.front()) pure[id] = v;
+      }
+      --depth;
+      if (!ok) return false;
+    } else if (!IsBuiltinGraphOp(n->op)) {
+      const GraphNodeDesc* d = FindGraphNode(lib, n->op);
+      if (!d || (d->kind != GraphNodeDesc::Kind::Pure && d->kind != GraphNodeDesc::Kind::Get)) return false; // an exec node: its result exists after it ran
+      if (++depth > 64) { error = "values that read each other in a circle (" + id + ")"; --depth; return false; }
+      GValue v;
+      const bool ok = RunLibrary(*n, *d, &v);
+      --depth;
+      if (!ok) return false;
+      pure[id] = v;
+      pure[id + ".result"] = v;
+    } else return false;
+    auto it = pure.find(name);
+    if (it == pure.end()) return false;
+    out = it->second;
+    return true;
+  }
+
+  bool Lookup(const std::string& name, GValue& out) override {
+    if (auto it = values.find(name); it != values.end()) { out = it->second; return true; }
+    if (auto it = in.vars.find(name); it != in.vars.end()) { out = it->second; return true; }
+    if (name == "self") { out = GValue::Str(in.object); return true; }
+    return NodeValue(name, out);
+  }
+
+  // ---- execution ----
+  bool Chain(const GraphNode& from, const std::string& pin) {
+    for (const GraphNode* n : in.graph->Next(from, pin))
+      if (!Exec(*n)) return false;
+    return true;
+  }
+  void Fail(const GraphNode& n) {
+    if (std::find(in.reported.begin(), in.reported.end(), n.id) == in.reported.end()) {
+      in.reported.push_back(n.id);
+      LogWarn("graph {} on {}: node {} ({}): {}", in.path, in.object, n.id, n.op, error);
+    }
+    stop = true;
+  }
+  bool Exec(const GraphNode& n) {
+    if (stop) return false;
+    if (!n.error.empty()) return true; // shown red in the editor, skipped here
+    if (++steps > r.maxSteps) {
+      error = std::format("more than {} nodes in one run (a loop that does not end?)", r.maxSteps);
+      Fail(n);
+      return false;
+    }
+    ++r.steps_;
+    pure.clear();
+    GValue v;
+    if (n.op == "Branch") {
+      if (!EvalInput(n, "cond", v)) { Fail(n); return false; }
+      return Chain(n, v.Truthy() ? "true" : "false");
+    }
+    if (n.op == "For") {
+      GValue a = GValue::Num(0), b;
+      if ((n.Input("from") && !EvalInput(n, "from", a)) || !EvalInput(n, "to", b)) { Fail(n); return false; }
+      const long long from = (long long)a.n, to = (long long)b.n;
+      for (long long i = from; i < to; ++i) {
+        results[n.id] = results[n.id + ".index"] = GValue::Num((double)i);
+        if (!Chain(n, "body")) return false;
+      }
+      return Chain(n, "then");
+    }
+    if (n.op == "Set") {
+      const GraphNodeIn* name = n.Input("var");
+      if (!name) { error = "missing input \"var\""; Fail(n); return false; }
+      if (!EvalInput(n, "value", v)) { Fail(n); return false; }
+      in.vars[name->text] = v; // the variable is named, not evaluated
+      return Chain(n, "then");
+    }
+    if (n.op == "Log") {
+      if (!EvalInput(n, "text", v)) { Fail(n); return false; }
+      LogInfo("graph {}: {}", in.object, v.ToText());
+      return Chain(n, "then");
+    }
+    if (n.op == "Expr" || IsGraphEventOp(n.op)) return Chain(n, "then"); // a value node on the exec line: nothing to run
+    const GraphNodeDesc* d = FindGraphNode(lib, n.op);
+    if (!d) { error = "unknown op"; Fail(n); return false; }
+    GValue res;
+    if (!RunLibrary(n, *d, &res)) { Fail(n); return false; }
+    results[n.id] = res;
+    results[n.id + ".result"] = res;
+    return Chain(n, "then");
+  }
+};
+
+std::shared_ptr<Graph> GraphRunner::LoadGraph(const std::string& path) {
+  if (auto it = cache_.find(path); it != cache_.end()) return it->second;
+  std::string text;
+  if (load) text = load(path);
+  else if (assets_) {
+    const AssetRecord* rec = assets_->ByPath(path);
+    if (!rec)
+      for (const AssetRecord* a : assets_->All()) {
+        const size_t slash = a->path.find_last_of('/');
+        if ((slash == std::string::npos ? a->path : a->path.substr(slash + 1)) == path) { rec = a; break; }
+      }
+    if (rec) ReadTextU8(assets_->Root() + "/" + rec->path, text);
+  }
+  std::shared_ptr<Graph> g;
+  if (text.empty()) LogWarn("graph \"{}\" not found", path);
+  else {
+    g = Graph::Parse(text);
+    for (const std::string& p : g->problems) LogWarn("graph {}: {}", path, p);
+  }
+  cache_[path] = g;
+  return g;
+}
+
+void GraphRunner::Begin(Scene& scene, CommandBus&, const AssetDatabase* assets) {
+  const auto keepLoad = load;
+  End();
+  load = keepLoad;
+  assets_ = assets;
+  active_ = true;
+  time_ = 0;
+  frame_ = 0;
+  Sync(scene);
+}
+
+void GraphRunner::Sync(Scene& scene) {
+  for (Inst& i : insts_) i.seen = false;
+  std::vector<std::string> stack(scene.Roots().rbegin(), scene.Roots().rend());
+  while (!stack.empty()) {
+    SceneObject* o = scene.Find(stack.back());
+    stack.pop_back();
+    if (!o) continue;
+    stack.insert(stack.end(), o->children.rbegin(), o->children.rend());
+    const Component* c = o->Find("GraphBehaviour");
+    if (!c) continue;
+    const GraphBehaviour& gb = *static_cast<const GraphBehaviour*>(c->data);
+    auto it = std::find_if(insts_.begin(), insts_.end(), [&](const Inst& i) { return i.object == o->id; });
+    if (it == insts_.end() || it->path != gb.graph) {
+      Inst n;
+      n.object = o->id;
+      n.path = gb.graph;
+      if (!gb.graph.empty()) n.graph = LoadGraph(gb.graph);
+      if (n.graph)
+        for (const GraphVarDecl& v : n.graph->vars) n.vars[v.name] = GValue::FromJson(v.defaultJson);
+      if (it == insts_.end()) {
+        insts_.push_back(std::move(n));
+        it = insts_.end() - 1;
+      } else *it = std::move(n);
+    }
+    it->seen = true;
+    it->enabled = gb.enabled;
+  }
+  std::erase_if(insts_, [](const Inst& i) { return !i.seen; });
+}
+
+void GraphRunner::Run(Scene& scene, CommandBus& bus, Inst& in, const std::string& eventOp, const std::map<std::string, GValue>& values) {
+  if (!in.graph || !in.enabled) return;
+  GraphExec ex(*this, scene, bus, in, values);
+  for (const GraphNode& n : in.graph->nodes) {
+    if (n.op != eventOp || !n.error.empty()) continue;
+    ++runs_;
+    ex.steps = 0;
+    ex.stop = false;
+    ex.results.clear();
+    ex.Chain(n, "then");
+  }
+}
+
+void GraphRunner::Frame(Scene& scene, CommandBus& bus, double dt) {
+  if (!active_) return;
+  Sync(scene);
+  ++frame_;
+  time_ += dt;
+  const std::map<std::string, GValue> vals = {{"dt", GValue::Num(dt)}, {"time", GValue::Num(time_)}, {"frame", GValue::Num(frame_)}};
+  for (size_t i = 0; i < insts_.size(); ++i) { // an event may destroy objects: index, not iterator
+    Inst& in = insts_[i];
+    if (!in.enabled || !in.graph) continue;
+    if (!in.started) {
+      in.started = true;
+      Run(scene, bus, in, "Event.Start", vals);
+    }
+    if (i < insts_.size()) Run(scene, bus, insts_[i], "Event.Update", vals);
+  }
+}
+
+void GraphRunner::FixedStep(Scene& scene, CommandBus& bus, double step) {
+  if (!active_) return;
+  const std::map<std::string, GValue> vals = {{"dt", GValue::Num(step)}, {"time", GValue::Num(time_)}, {"frame", GValue::Num(frame_)}};
+  for (size_t i = 0; i < insts_.size(); ++i)
+    if (insts_[i].started) Run(scene, bus, insts_[i], "Event.FixedUpdate", vals);
+}
+
+void GraphRunner::SendEvent(Scene& scene, CommandBus& bus, const std::string& object, const std::string& method, const std::string& json) {
+  if (!active_) return;
+  std::map<std::string, GValue> vals;
+  if (yyjson_doc* d = yyjson_read(json.data(), json.size(), 0)) {
+    yyjson_val* r = yyjson_doc_get_root(d);
+    size_t i, n;
+    yyjson_val *k, *v;
+    if (yyjson_is_obj(r))
+      yyjson_obj_foreach(r, i, n, k, v) {
+        char* w = yyjson_val_write(v, 0, nullptr);
+        if (w) {
+          vals[yyjson_get_str(k)] = GValue::FromJson(w);
+          std::free(w);
+        }
+      }
+    yyjson_doc_free(d);
+  }
+  vals["time"] = GValue::Num(time_);
+  for (size_t i = 0; i < insts_.size(); ++i)
+    if (insts_[i].object == object && insts_[i].started) Run(scene, bus, insts_[i], "Event." + method, vals);
+}
+
+void GraphRunner::End() {
+  insts_.clear();
+  cache_.clear();
+  active_ = false;
+}
+
+std::string GraphRunner::VarsJson(const std::string& object) const {
+  for (const Inst& i : insts_) {
+    if (i.object != object) continue;
+    std::string o = "{";
+    for (const auto& [k, v] : i.vars) o += std::format("{}\"{}\":{}", o.size() > 1 ? "," : "", k, v.ToJson());
+    return o + "}";
+  }
+  return "{}";
+}
+
+} // namespace bdg
