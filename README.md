@@ -12,6 +12,7 @@
 ![Status](https://img.shields.io/badge/status-pre--alpha-5f6670.svg)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-4b8ee6.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Android%20%7C%20Web%20(planned)-72c04e.svg)
+[![Discord](https://img.shields.io/badge/Discord-%EC%B0%B8%EC%97%AC%ED%95%98%EA%B8%B0-5865F2?logo=discord&logoColor=white)](https://discord.gg/fQasmAYw9D)
 
 <img src="docs-media/bidulgi-intro.gif" width="900" alt="Bidulgi Editor (M0) — editor, gallery, Korean IME, live tokens, 10k rects">
 
@@ -133,6 +134,7 @@ cmake --build build --config Release --target BidulgiEditor
 
 - **에디터에서 `Ctrl+Shift+B`** (또는 상태 줄의 **버그 제보** 버튼)를 누르면, 스크린샷·로그·시스템 정보가 `BugReports/<날짜>/` 폴더에 모이고 시스템 정보가 채워진 [GitHub 이슈 양식](https://github.com/O3O-2022/Bidulgi-Engine/issues/new?template=bug_report.yml)이 열립니다. 폴더의 파일을 확인한 뒤 끌어다 놓기만 하면 됩니다. 사용자 폴더·이름은 `%USERPROFILE%`·`%USERNAME%`으로 바뀌고, 30일 지난 보고서는 지워집니다.
 - 자동으로 업로드되는 것은 없습니다. 올리기 전에 파일 내용을 확인할 수 있습니다.
+- 질문이나 가벼운 이야기는 [ZIP 디스코드](https://discord.gg/fQasmAYw9D)에서 편하게 해 주세요.
 - 기능 제안은 [여기](https://github.com/O3O-2022/Bidulgi-Engine/issues/new?template=feature_request.yml)로 보내 주세요.
 
 ## 라이선스
