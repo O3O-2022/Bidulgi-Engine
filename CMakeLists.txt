@@ -276,7 +276,7 @@ target_link_libraries(BidulgiPlayer PRIVATE BidulgiEngine)
 add_dependencies(bdg BidulgiPlayer)
 
 if(MSVC)
-  target_compile_options(BidulgiEngine PRIVATE /W4 /utf-8)
+  target_compile_options(BidulgiEngine PRIVATE /W4 /utf-8 /bigobj) # Engine.cpp with ASan has more sections than a normal .obj holds (C1128)
   target_compile_options(BidulgiEditor PRIVATE /W4 /utf-8)
   target_compile_options(bdg PRIVATE /W4 /utf-8)
   target_compile_options(BidulgiPlayer PRIVATE /W4 /utf-8)

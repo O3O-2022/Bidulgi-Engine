@@ -111,12 +111,12 @@ void ReportMenuBarTest(bdg_engine*) {
 BDG_EDITOR_TEST("BDG_MENUBAR_TEST", InjectMenuBarTest, ReportMenuBarTest)
 
 // BDG_EMPTYWS_TEST=1 (UI review B4), run without BDG_ASSETS and with BDG_DIALOG_ANSWER = an empty folder: the Project
-// panel says no project is open (no sample files); Graph / Animation / Scripting show "준비 중" in the Scene panel and
-// its "레벨로 돌아가기" button (a real click) goes back; 새 프로젝트… (a real click; the folder picker answers with
+// panel says no project is open (no sample files); Scripting shows "준비 중" in the Scene panel (Graph and Animation have
+// their editors and do not) and its "레벨로 돌아가기" button (a real click) goes back; 새 프로젝트… (a real click; the folder picker answers with
 // BDG_DIALOG_ANSWER) makes Assets / Scenes there and opens it in the Project panel.
 namespace emptywstest {
 std::string empty = "-", tabs = "-", back = "-", project = "-";
-int drawn = 0;
+int right = 0;
 }
 void InjectEmptyWsTest(bdg_engine* e, int frame, float scale) {
   using namespace emptywstest;
@@ -143,11 +143,11 @@ void InjectEmptyWsTest(bdg_engine* e, int frame, float scale) {
     empty = !e->assetsOpen && open && fresh && !open->hidden && open->w > 10 && !e->editor->Find("project.sample") ? "1" : "0";
     clickTab(1); // Graph
   }
-  for (int i : {1, 2, 4}) { // each empty workspace draws its state in the Scene panel
+  for (int i : {1, 2, 4}) { // only Scripting (4) is empty and draws its state in the Scene panel
     const int at = i == 1 ? 6 : i == 2 ? 9 : 12;
     if (frame == at) {
       bdg::Widget* scene = e->editor->Find("scene");
-      if (selected() == i && e->wsBack[2] > 10 && scene && !scene->hidden && scene->w > 10) ++drawn;
+      if (selected() == i && (e->wsBack[2] > 10) == (i == 4) && scene && !scene->hidden && scene->w > 10) ++right;
       else bdg::LogError("emptyws test: tab {} selected {} button w {}", i, selected(), e->wsBack[2]);
       if (i == 1 && std::getenv("BDG_EMPTYWS_DUMP")) {
         int32_t w = 0, h = 0;
@@ -161,7 +161,7 @@ void InjectEmptyWsTest(bdg_engine* e, int frame, float scale) {
     }
   }
   if (frame == 15) {
-    tabs = drawn == 3 ? "1" : std::format("0({}/3)", drawn);
+    tabs = right == 3 ? "1" : std::format("0({}/3)", right);
     back = selected() == 0 ? "1" : std::format("0({})", selected());
     if (bdg::Widget* b = e->editor->Find("project.new")) click(b->x + b->w * 0.5f, b->y + b->h * 0.5f);
     else bdg::LogError("emptyws test: no project.new");

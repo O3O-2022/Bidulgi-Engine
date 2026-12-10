@@ -419,8 +419,8 @@ jobs:
           # (one undo step) and Edit > Undo, Window > Open panel > Console, Component > Add (searched) > AudioSource
           $log = Invoke-Editor 'Release' @{ BDG_MENUBAR_TEST = '1' } 57
           if ($log -notmatch 'menubar test: open=1 keys=1 create=1 undo=1 panel=1 component=1') { $errors += 'menu bar test failed' }
-          # UI review B4: no project -> the Project panel's empty state; Graph / Animation / Scripting say "not ready" in the
-          # Scene panel and its button goes back to Level (real clicks); New project (a real click, the folder picker answered
+          # UI review B4: no project -> the Project panel's empty state; Scripting says "not ready" in the Scene panel (Graph
+          # and Animation have editors) and its button goes back to Level (real clicks); New project (a real click, the folder picker answered
           # by BDG_DIALOG_ANSWER) makes Assets / Scenes in an empty folder and opens it
           $newproj = "$env:RUNNER_TEMP/bdg-newproj"; Remove-Item -Recurse -Force $newproj -ErrorAction SilentlyContinue; New-Item -ItemType Directory $newproj | Out-Null
           $log = Invoke-Editor 'Release' @{ BDG_EMPTYWS_TEST = '1'; BDG_DIALOG_ANSWER = $newproj } 22
@@ -430,10 +430,13 @@ jobs:
           $log = Invoke-Editor 'Release' @{ BDG_TOPBAR_TEST = '1' } 14
           if ($log -notmatch 'topbar test: tips=1 size=1 badge=1 korean=1 speed=1 pause=1') { $errors += 'top toolbar test failed' }
           # UI review B14: UI Designer toolbar and palette - tooltips, 24-high chips, the "UI 화면" tab, align by real clicks,
-          # hover, right-click menu (맨 뒤로); wide at scale 1 (112 palette), narrow at 2.5 (36 icon palette that scrolls)
-          $log = Invoke-Editor 'Release' @{ BDG_UDPOLISH_TEST = '1'; BDG_UI_SCALE = '1' } 22
+          # hover, right-click menu (맨 뒤로); wide (112 palette), narrow (36 icon palette that scrolls)
+          # The layouts are 1920 and 768 UI units wide. The runner's window is 1280 px (display scale 1; a PC at 1.5 has
+          # 1920 px, where these are scales 1 and 2.5), so the scales are 1280 / 1920 and 1280 / 768
+          $wideScale = '0.6667'; $narrowScale = '1.6667'
+          $log = Invoke-Editor 'Release' @{ BDG_UDPOLISH_TEST = '1'; BDG_UI_SCALE = $wideScale } 22
           if ($log -notmatch 'udpolish test: tips=1 chips=1 title=1 align=1 hover=1 context=1 narrow=wide') { $errors += 'UI Designer polish test (wide) failed' }
-          $log = Invoke-Editor 'Release' @{ BDG_UDPOLISH_TEST = '1'; BDG_UI_SCALE = '2.5' } 22
+          $log = Invoke-Editor 'Release' @{ BDG_UDPOLISH_TEST = '1'; BDG_UI_SCALE = $narrowScale } 22
           if ($log -notmatch 'udpolish test: tips=1 chips=1 title=1 align=1 hover=1 context=1 narrow=1') { $errors += 'UI Designer polish test (narrow) failed' }
           # UI review B11: lane A's screens (Scene view, toolbar, gizmo, UI Designer, empty workspace, menus) ask the theme only
           # for token names tokens.json has (a mistyped size or radius would fall back silently)
@@ -444,11 +447,11 @@ jobs:
           $log = Invoke-Editor 'Release' @{ BDG_CONSOLE_TEST = '1' } 30
           if ($log -notmatch 'console test: lines=1 filter=1 search=1 open=1 copy=1 scroll=1 build=1') { $errors += 'Console / Build Log test failed' }
           # UI review B9: narrow windows - at scale 1 the splits pushed to their ends keep the minimum widths (Hierarchy rows
-          # drop the type column, vectors stack, button rows wrap); at 2.5 (768 units) the Hierarchy stacks with the Inspector,
+          # drop the type column, vectors stack, button rows wrap); narrow (768 units) the Hierarchy stacks with the Inspector,
           # the toolbar fits with "»" (its list has 빌드, a real click), the title fits
           $log = Invoke-Editor 'Release' @{ BDG_NARROW_TEST = '1'; BDG_UI_SCALE = '1' } 10
           if ($log -notmatch 'narrow test: mode=wide rows=1 vector=1 wrap=1') { $errors += 'narrow panels test failed' }
-          $log = Invoke-Editor 'Release' @{ BDG_NARROW_TEST = '1'; BDG_UI_SCALE = '2.5' } 10
+          $log = Invoke-Editor 'Release' @{ BDG_NARROW_TEST = '1'; BDG_UI_SCALE = $narrowScale } 10
           if ($log -notmatch 'narrow test: mode=narrow stacked=1 toolbar=1 title=1 vector=1 more=1') { $errors += 'narrow window test failed' }
           Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
 
@@ -829,8 +832,8 @@ jobs:
           Remove-Item -Recurse -Force $ae -ErrorAction SilentlyContinue
           & "$PWD/build/Release/bdg.exe" new $ae | Out-Null
           # (Unreal-style layout: the sound is added with a right-click on a Notify track, overlapping states stack,
-          # nothing is clipped; again at UI scale 2.5 where the toolbar's Key button sits in "»")
-          foreach ($aeScale in '1', '2.5') {
+          # nothing is clipped; again 768 units wide where the toolbar's Key button sits in "»")
+          foreach ($aeScale in '1', $narrowScale) {
             Remove-Item -Recurse -Force $ae -ErrorAction SilentlyContinue
             & "$PWD/build/Release/bdg.exe" new $ae | Out-Null
             $log = Invoke-Editor 'Release' @{ BDG_ANIMEDIT_TEST = '1'; BDG_ASSETS = "$ae/Assets"; BDG_UI_SCALE = $aeScale } 170 # BDG_SCRIPT_ASSEMBLIES: set above
@@ -947,6 +950,8 @@ jobs:
           # (--server, no window) and two clients (--connect, 5 % loss): both join, get their players, and the server's
           # replicated round clock reaches them. The quit clocks start at the join (clients) and when both players are in
           # (server: --expect-players), so slow software-GL starts cannot end the match early; --timeout is the hard limit
+          # --net-timeout: a client's first frames can take over 5 s here (shader compiles), and with the default timeout the
+          # server dropped it before it joined. The clients stay 20 s so the first one is still there when the second joins
           $ar = Join-Path $env:RUNNER_TEMP 'bdg-arena'
           Remove-Item -Recurse -Force $ar -ErrorAction SilentlyContinue
           & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" new $ar --template arena --name 'Arena Test' | Out-String | Write-Host
@@ -958,10 +963,10 @@ jobs:
           Copy-Item "$env:GITHUB_WORKSPACE/mesa/x64/*.dll" "$ar/Builds/Windows-Development/" -Force # software OpenGL next to the built game (no GPU on the runner)
           $aexe = "$ar/Builds/Windows-Development/Arena Test.exe"
           $env:BDG_PLAYER_CACHE = Join-Path $env:RUNNER_TEMP 'bdg-arena-cache'; $env:BDG_PLAYER_QUIET = '1'; $env:BDG_HIDDEN = '1'; $env:BDG_AUDIO_NULL = '1'
-          $srv = Start-Process $aexe -ArgumentList '--server', '--port', 47811, '--expect-players', 2, '--quit-after', 8, '--timeout', 170, '--log', "$ar/server.log" -PassThru
+          $srv = Start-Process $aexe -ArgumentList '--server', '--port', 47811, '--expect-players', 2, '--quit-after', 8, '--net-timeout', 60, '--timeout', 170, '--log', "$ar/server.log" -PassThru
           Start-Sleep -Seconds 3
-          $c1 = Start-Process $aexe -ArgumentList '--connect', '127.0.0.1:47811', '--name', 'Ann', '--sim-loss', 5, '--quit-after', 8, '--timeout', 160, '--log', "$ar/client1.log" -PassThru
-          $c2 = Start-Process $aexe -ArgumentList '--connect', '127.0.0.1:47811', '--name', 'Bo', '--sim-loss', 5, '--quit-after', 8, '--timeout', 160, '--log', "$ar/client2.log" -PassThru
+          $c1 = Start-Process $aexe -ArgumentList '--connect', '127.0.0.1:47811', '--name', 'Ann', '--sim-loss', 5, '--quit-after', 20, '--net-timeout', 60, '--timeout', 160, '--log', "$ar/client1.log" -PassThru
+          $c2 = Start-Process $aexe -ArgumentList '--connect', '127.0.0.1:47811', '--name', 'Bo', '--sim-loss', 5, '--quit-after', 20, '--net-timeout', 60, '--timeout', 160, '--log', "$ar/client2.log" -PassThru
           $srv, $c1, $c2 | Wait-Process -Timeout 200 -ErrorAction SilentlyContinue
           $srv, $c1, $c2 | Where-Object { -not $_.HasExited } | Stop-Process -Force
           Remove-Item Env:BDG_PLAYER_CACHE, Env:BDG_PLAYER_QUIET, Env:BDG_HIDDEN, Env:BDG_AUDIO_NULL
