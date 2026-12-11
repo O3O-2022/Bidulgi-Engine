@@ -30,17 +30,29 @@ public:
   size_t Instances() const { return insts_.size(); }
   uint64_t Runs() const { return runs_; }
   uint64_t Steps() const { return steps_; }
+  size_t Waiting() const; // 4-6b: exec lines stopped at a wait node
   // The variables of an instance as JSON (tests, the editor's debug view).
   std::string VarsJson(const std::string& object) const;
 
 private:
+  // 4-6b: an exec line stopped at a Game.Wait / WaitUntil / NextFrame / WaitForEvent node
+  struct Pending {
+    std::string node;
+    double until = -1;        // Wait: game time
+    std::string event;        // WaitForEvent: its name and count when the wait started
+    uint64_t seen = 0;
+    bool condition = false;   // WaitUntil: the node's "condition" input, every frame
+    int frame = 0;            // when it started (nothing finishes in that frame)
+  };
   struct Inst {
     std::string object, path;
     std::shared_ptr<Graph> graph;
     std::map<std::string, GValue> vars;
     bool enabled = true, started = false, seen = false;
     std::vector<std::string> reported; // node ids already logged as failing
+    std::vector<Pending> pending;      // cleared when the behaviour is disabled; gone with the object
   };
+  void Resume(Scene& scene, CommandBus& bus, size_t inst);
   void Sync(Scene& scene);
   std::shared_ptr<Graph> LoadGraph(const std::string& path);
   void Run(Scene& scene, CommandBus& bus, Inst& in, const std::string& eventOp, const std::map<std::string, GValue>& values);

@@ -302,9 +302,10 @@ void InjectAwaitTest(bdg_engine* e, int frame, float) {
   if (frame == 68) {
     bdg::SetLogHook({});
     const bool pause = pausedTicks[0] > 0 && pausedTicks[0] == pausedTicks[1] && !timedWhilePaused;
-    bdg::LogInfo("await test: pause={} deleted={} disabled={} timed={} self={} errors={} (ticks {} {})", pause ? 1 : 0,
+    bdg::LogInfo("await test: pause={} deleted={} disabled={} timed={} self={} jobs={} errors={} (ticks {} {})", pause ? 1 : 0,
                  has("await probe: aw1 mode=loop cancelled=1 finally=1") ? 1 : 0, has("await probe: aw2 mode=loop cancelled=1 finally=1") ? 1 : 0,
-                 has("await probe: timed waited=1 until=1 thread=1") ? 1 : 0, has("await probe: self cancelled=1") ? 1 : 0, errors,
+                 has("await probe: timed waited=1 until=1 thread=1") ? 1 : 0, has("await probe: self cancelled=1") ? 1 : 0,
+                 has("await probe: jobs event=1 worker=1 after=1") ? 1 : 0, errors,
                  pausedTicks[0], pausedTicks[1]);
   }
 }

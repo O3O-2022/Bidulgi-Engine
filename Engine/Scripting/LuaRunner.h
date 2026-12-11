@@ -55,6 +55,8 @@ public:
   int Reloads() const { return reloads_; }
   size_t MemoryUsed() const { return used_; } // bytes the scripts hold (the Profiler tab)
   int Errors() const { return errors_; } // errors reported so far (a repeated message counts once)
+  int Waits();                           // 4-6b: coroutines waiting (wait / waitUntil / nextFrame / waitForEvent)
+  int CancelWaits(const std::string& object); // ends that object's waits; how many
   // Looks at the scripts' files now (tests); returns how many were reloaded.
   int CheckReload();
   // A field of an instance as JSON text ("" = no such instance / field): tests and the editor's debug view.

@@ -33,6 +33,8 @@
 //   {"op":"vfx.playing","id":3} -> true   {"op":"vfx.alive"} -> 120 (all; with "id": that effect's)
 // Data tables (4-4d):
 //   {"op":"table","name":"Weapons"}  -> {"name":"Weapons","key":"id","rows":[{...}]} (Data/Weapons.table.jsonl or .csv)
+// Waiting (4-6b): {"op":"events.emit","name":"DoorOpened"} -> null   {"op":"events.count","name":"DoorOpened"} -> 3 (since Play)
+// Every request is game-thread-only (4-6c): from a worker thread the answer is an error and nothing changes.
 // Answer: {"ok":true,"value":...} or {"ok":false,"error":"..."}.
 #include "Core/Command.h"
 #include <string>

@@ -836,9 +836,26 @@ jobs:
           $log = Invoke-Editor 'Release' @{ BDG_VFX_TEST = '1'; BDG_ASSETS = "$ga/VfxAssets" } 150
           if ($log -notmatch 'vfx test: count=1 render=1 tiers=1 cleared=1') { $errors += 'particle (VFX) test failed' }
           if ($log -match '(vfx test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
-          # 4-6b async waits: game time (paused = no progress), cancelled on delete / disable / self-destroy, back on the game thread
+          # 4-6b async waits: game time (paused = no progress), cancelled on delete / disable / self-destroy, back on the game thread;
+          # WaitForEvent, RunOnWorker + Jobs.ParallelFor, a job after another (4-6c)
           $log = Invoke-Editor 'Release' @{ BDG_AWAIT_TEST = '1' } 70
-          if ($log -notmatch 'await test: pause=1 deleted=1 disabled=1 timed=1 self=1 errors=0') { $errors += 'C# await test failed' }
+          if ($log -notmatch 'await test: pause=1 deleted=1 disabled=1 timed=1 self=1 jobs=1 errors=0') { $errors += 'C# await test failed' }
+          # 4-6b / 4-6c in Play: a Lua wait, a graph Game.Wait node and a C++ BTask wait 0.25 s of game time (paused: no
+          # progress), then WaitForEvent("Go"); destroying an object cancels its waits in all three; RunOnWorker + ParallelFor;
+          # a worker's scene edit is refused (the one error line is that refusal); Stop ends every wait
+          foreach ($tkScale in '1', $narrowScale) {
+            $tk = Join-Path $env:RUNNER_TEMP 'bdg-tasks'
+            Remove-Item -Recurse -Force $tk -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force "$tk/Assets" | Out-Null
+            $log = Invoke-Editor 'Release' @{ BDG_TASKS_TEST = '1'; BDG_ASSETS = "$tk/Assets"; BDG_UI_SCALE = $tkScale } 140
+            if ($log -notmatch 'tasks test: lua=1 graph=1 cpp=1 paused=1 cancel=1 event=1 worker=1 threadcheck=1 stopped=1 errors=0') { $errors += "waiting / jobs test failed (scale $tkScale)" }
+            if ($log -match '(tasks test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+          }
+          # 4-6c shuffle mode: the same run with ParallelFor and the job queue in a seeded random order
+          $env:BDG_JOBS_SHUFFLE = '12345'
+          $log = Invoke-Editor 'Release' @{ BDG_TASKS_TEST = '1'; BDG_ASSETS = "$tk/Assets" } 140
+          Remove-Item Env:BDG_JOBS_SHUFFLE
+          if ($log -notmatch 'tasks test: lua=1 graph=1 cpp=1 paused=1 cancel=1 event=1 worker=1 threadcheck=1 stopped=1 errors=0') { $errors += 'waiting / jobs test failed (shuffle mode)' }
           # 4-4d data tables: a .table.jsonl with a header and a .csv read from C# with Data.Get / All / TryGet / Row
           $log = Invoke-Editor 'Release' @{ BDG_DATATABLE_TEST = '1' } 12
           if ($log -notmatch 'data probe: get=1 defaults=1 all=1 csv=1 missing=1 untyped=1') { $errors += 'C# data table test failed' }

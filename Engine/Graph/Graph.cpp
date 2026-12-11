@@ -551,6 +551,12 @@ const std::vector<GraphApiInfo>& GraphApiNodes() {
       {"Api.Input.Pressed", "Input.Pressed", "input", {{"action", "'Jump'"}}, true, "pressed"},
       {"Api.Input.Released", "Input.Released", "input", {{"action", "'Jump'"}}, true, "released"},
       {"Api.Input.Down", "Input.Down", "input", {{"action", "'Jump'"}}, true, "down"},
+      // 4-6b: latent nodes (Unreal's Delay): the exec line stops here and goes on from "then" when the wait is over
+      {"Api.Game.Wait", "Game.Wait", "wait.time", {{"seconds", "1"}}, false, ""},
+      {"Api.Game.WaitUntil", "Game.WaitUntil", "wait.until", {{"condition", "true"}}, false, ""},
+      {"Api.Game.NextFrame", "Game.NextFrame", "wait.frame", {}, false, ""},
+      {"Api.Game.WaitForEvent", "Game.WaitForEvent", "wait.event", {{"name", "'Ping'"}}, false, ""},
+      {"Api.Events.Emit", "Events.Emit", "events.emit", {{"name", "'Ping'"}}, false, ""},
   };
   return nodes;
 }
