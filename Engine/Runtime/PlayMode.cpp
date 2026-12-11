@@ -1,6 +1,7 @@
 #include "Runtime/PlayMode.h"
 #include "Core/Log.h"
 #include "Runtime/EditorModel.h"
+#include "Debug/DebugDraw.h"
 #include "Scripting/GameSettings.h"
 #include "Scene/Components.h"
 #include "Scene/SceneFile.h"
@@ -53,6 +54,7 @@ bool PlayMode::Start(EditorModel& m) {
   };
   uiRt_.Begin(m.scene, m.bus); // UIScreens that open on start
   scripts_.Begin(m.scene, m.bus); // Awake / OnEnable of the C# Behaviours (no-op without C#)
+  DebugDraw::Instance().Clear();
   GameSettings::Instance().Load(); // the player's volumes and key bindings count in the editor's Play too
   GameSettings::Instance().Apply();
   audio_.Begin(m.scene);          // AudioSource playOnStart (6-3)
@@ -83,6 +85,7 @@ bool PlayMode::Stop(EditorModel& m) {
   if (!playing_) return false;
   graphs_.End();
   uiRt_.End();
+  DebugDraw::Instance().Clear();
   lua_.End();
   anim_.EndNotifies(); // lane C: notify states still running end (scripts still hear it)
   notify_.Dispatch(anim_.TakeNotifies(), anim_.TakeMontageEvents(), &scripts_);
@@ -193,6 +196,7 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     t.rotation = {wrap(t.rotation.x + r.speed.x * (float)dt), wrap(t.rotation.y + r.speed.y * (float)dt), wrap(t.rotation.z + r.speed.z * (float)dt)};
     changed = true;
   }
+  DebugDraw::Instance().Tick(dt); // what ran out goes; the scripts below add this frame's shapes
   if (graphs_.Active()) {
     graphs_.Frame(m.scene, m.bus, dt);
     changed = true;

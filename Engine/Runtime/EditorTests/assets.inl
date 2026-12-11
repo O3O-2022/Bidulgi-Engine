@@ -2730,3 +2730,49 @@ void InjectSettingsTest(bdg_engine* e, int frame, float scale) {
   }
 }
 BDG_EDITOR_TEST("BDG_GAMESETTINGS_TEST", InjectSettingsTest, nullptr)
+
+// Scripted check of debug draw (queue 4-4b; BDG_DEBUGDRAW_TEST=1 with BDG_ASSETS=<a project's Assets>, --frames 50): a Lua
+// behaviour calls Debug.DrawLine / Box / Sphere / Capsule / Arrow / Ray / Text every frame in Play; the Scene view draws their
+// segments over the picture, the Game view (with the scene's camera) too, and stopping Play clears them.
+#include "Debug/DebugDraw.h"
+#include "Scripting/LuaComponents.h"
+namespace dbgtest {
+std::string scene = "-", game = "-", cleared = "-", live = "-";
+}
+void InjectDebugDrawTest(bdg_engine* e, int frame, float) {
+  using namespace dbgtest;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor || !m->assets) return;
+  bdg::DebugDraw& dd = bdg::DebugDraw::Instance();
+  if (frame == 3) {
+    const std::string lua =
+        "return Behaviour { Update = function(self, dt)\n"
+        "  Debug.DrawLine(Vector3(-2, 0, 0), Vector3(2, 2, 0), {1, 0, 0, 1})\n"
+        "  Debug.DrawBox(Vector3(0, 1, 0), Vector3(1, 1, 1), {0, 1, 0, 1}, 1)\n"
+        "  Debug.DrawSphere(Vector3(0, 1, 0), 0.7, {0, 0.6, 1, 1})\n"
+        "  Debug.DrawCapsule(Vector3(1, 0.3, 0), Vector3(1, 1.5, 0), 0.3)\n"
+        "  Debug.DrawArrow(Vector3(0, 0, 0), Vector3(0, 2, 0))\n"
+        "  Debug.DrawRay(Vector3(0, 0.5, 0), Vector3(1, 0, 0), 3)\n"
+        "  Debug.DrawText(Vector3(0, 2.2, 0), 'hello')\n"
+        "end }\n";
+    std::FILE* f = bdg::OpenU8(m->assets->Root() + "/DebugLines.lua", "wb");
+    if (f) { std::fwrite(lua.data(), 1, lua.size(), f); std::fclose(f); }
+    m->scene.Create("dbg", "Dbg", "");
+    m->scene.AddComponent("dbg", bdg::Transform::StaticType());
+    static_cast<bdg::LuaBehaviour*>(m->scene.AddComponent("dbg", bdg::LuaBehaviour::StaticType()))->script = "DebugLines.lua";
+  }
+  if (frame == 5) TogglePlay(e);
+  if (frame == 18) {
+    live = dd.Count() >= 6 ? "1" : "0(" + std::to_string(dd.Count()) + ")";
+    scene = dd.LastDrawn() >= 40 ? "1" : "0(" + std::to_string(dd.LastDrawn()) + ")"; // the Scene view's segments
+    if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel("game");
+  }
+  if (frame == 28) game = dd.LastDrawn() >= 20 ? "1" : "0(" + std::to_string(dd.LastDrawn()) + ")";
+  if (frame == 30) TogglePlay(e);
+  if (frame == 34) {
+    cleared = dd.Count() == 0 ? "1" : "0(" + std::to_string(dd.Count()) + ")";
+    bdg::LogInfo("debugdraw test: live={} scene={} game={} cleared={}", live, scene, game, cleared);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_DEBUGDRAW_TEST", InjectDebugDrawTest, nullptr)

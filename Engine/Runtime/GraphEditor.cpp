@@ -196,7 +196,7 @@ const GraphEditor::Spec& GraphEditor::SpecOf(const GraphNode& n) {
     if (!api->pure) s.execOut = {"then"};
     else s.kind = 3;
     for (const auto& [pin, def] : api->in) s.in.push_back(pin);
-    static const char* const noOut[] = {"audio.stopall", "audio.volume", "destroy", "settings.set", "settings.apply", "settings.save", "subtitle.show", "subtitle.hide", "game.quit", "ui.close"};
+    static const char* const noOut[] = {"audio.stopall", "audio.volume", "destroy", "settings.set", "settings.apply", "settings.save", "subtitle.show", "subtitle.hide", "game.quit", "ui.close", "debug.line", "debug.ray", "debug.arrow", "debug.box", "debug.sphere", "debug.capsule", "debug.text"};
     bool none = false;
     for (const char* nm : noOut) none |= api->request == nm;
     if (!none) s.out = {"out"};

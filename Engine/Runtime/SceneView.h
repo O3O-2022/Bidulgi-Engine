@@ -134,6 +134,14 @@ public:
   static float IconPixels(int size) { return size <= 0 ? 0.f : size == 1 ? 16.f : size == 2 ? 22.f : 30.f; }
   std::vector<std::pair<std::string, std::string>> IconList() const; // test hook: (object id, icon name)
   int GizmoLines() const { return gizmoLines_; }
+  // The camera and target size of the last Game view render (false: there was none): the debug draw overlay uses them.
+  bool GameCameraView(Camera3D& cam, int32_t& pw, int32_t& ph) const {
+    if (!gameCamera_ || gamePw_ <= 0) return false;
+    cam = gameCam_;
+    pw = gamePw_;
+    ph = gamePh_;
+    return true;
+  }
   bool localSpace = false; // gizmo axes: the object's own (true) or the world's; scale always uses the object's
   SnapSettings snap;       // grid, rotate and scale steps; `always` = snap without Ctrl (3-3b)
   // Lines up the selected objects' bounds on an axis (0 x, 1 y, 2 z), or gives them equal gaps: one undo step.
@@ -253,6 +261,8 @@ private:
   int32_t gameW_ = 0, gameH_ = 0;
   uint64_t gameFrames_ = 0;
   bool gameCamera_ = false;
+  Camera3D gameCam_;               // the Game view's camera of the last RenderGame (debug draw overlay)
+  int32_t gamePw_ = 0, gamePh_ = 0;
   const MeshEntry* BlockMesh(int shape, const glm::vec3& size, int steps);
   struct FaceHandle { int face; glm::vec3 center, normal; };
   std::vector<FaceHandle> FaceHandles(const EditorModel& model) const; // of the primary selection's block

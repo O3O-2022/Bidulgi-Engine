@@ -1,5 +1,6 @@
 #include "Scripting/ScriptApi.h"
 #include "GameUI/UIRuntime.h"
+#include "Debug/DebugDraw.h"
 #include "Input/InputActions.h"
 #include "Scripting/GameSettings.h"
 #include "Core/Utf8Path.h"
@@ -372,6 +373,30 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
       return Ok(std::format(R"({{"key":{},"conflicts":{}}})", Q(key), list(conflicts)));
     }
     return Fail("unknown settings request " + op);
+  }
+  if (op.rfind("debug.", 0) == 0) { // 4-4b: Debug.DrawLine ... (a shape for `duration` seconds, 0 = this frame)
+    DebugDraw& dd = DebugDraw::Instance();
+    auto vec = [&](const char* key, glm::vec3 def) {
+      yyjson_val* v = yyjson_obj_get(r, key);
+      if (!yyjson_is_arr(v) || yyjson_arr_size(v) < 3) return def;
+      return glm::vec3((float)yyjson_get_num(yyjson_arr_get(v, 0)), (float)yyjson_get_num(yyjson_arr_get(v, 1)), (float)yyjson_get_num(yyjson_arr_get(v, 2)));
+    };
+    auto num = [&](const char* key, float def) { yyjson_val* v = yyjson_obj_get(r, key); return yyjson_is_num(v) ? (float)yyjson_get_num(v) : def; };
+    Color col{1, 0.85f, 0.2f, 1};
+    if (yyjson_val* c = yyjson_obj_get(r, "color"); yyjson_is_arr(c) && yyjson_arr_size(c) >= 3) {
+      col = {(float)yyjson_get_num(yyjson_arr_get(c, 0)), (float)yyjson_get_num(yyjson_arr_get(c, 1)), (float)yyjson_get_num(yyjson_arr_get(c, 2)),
+             yyjson_arr_size(c) > 3 ? (float)yyjson_get_num(yyjson_arr_get(c, 3)) : 1.f};
+    }
+    const float duration = num("duration", 0);
+    if (op == "debug.line") dd.Line(vec("from", {0, 0, 0}), vec("to", {0, 1, 0}), col, duration);
+    else if (op == "debug.ray") dd.Ray(vec("origin", {0, 0, 0}), vec("dir", {0, 0, -1}), num("length", 10), col, duration);
+    else if (op == "debug.arrow") dd.Arrow(vec("from", {0, 0, 0}), vec("to", {0, 1, 0}), col, duration);
+    else if (op == "debug.box") dd.Box(vec("center", {0, 0, 0}), vec("size", {1, 1, 1}), col, duration);
+    else if (op == "debug.sphere") dd.Sphere(vec("center", {0, 0, 0}), num("radius", 0.5f), col, duration);
+    else if (op == "debug.capsule") dd.Capsule(vec("from", {0, 0, 0}), vec("to", {0, 1, 0}), num("radius", 0.3f), col, duration);
+    else if (op == "debug.text") dd.Text(vec("at", {0, 0, 0}), Str(r, "text"), col, duration);
+    else return Fail("unknown debug request " + op);
+    return Ok();
   }
   if (op == "ui.open" || op == "ui.close" || op == "ui.isopen") { // 7-3: UI screens (.ui assets) by name
     const std::string name = Str(r, "name");

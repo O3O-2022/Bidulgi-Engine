@@ -475,6 +475,15 @@ jobs:
           if ($log -notmatch 'narrow test: mode=wide rows=1 vector=1 wrap=1') { $errors += 'narrow panels test failed' }
           $log = Invoke-Editor 'Release' @{ BDG_NARROW_TEST = '1'; BDG_UI_SCALE = $narrowScale } 10
           if ($log -notmatch 'narrow test: mode=narrow stacked=1 toolbar=1 title=1 vector=1 more=1') { $errors += 'narrow window test failed' }
+          # 4-4b: Debug.DrawLine / Box / Sphere / Capsule / Arrow / Ray / Text from a Lua behaviour in Play: segments over the Scene view and
+          # the Game view (the scene's camera), gone when Play stops
+          $dd = Join-Path $env:RUNNER_TEMP 'bdg-debugdraw'
+          Remove-Item -Recurse -Force $dd -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$dd/Assets" | Out-Null
+          $env:BDG_LAYOUT = "$PWD/ci-layout-none.jsonl"
+          $log = Invoke-Editor 'Release' @{ BDG_DEBUGDRAW_TEST = '1'; BDG_ASSETS = "$dd/Assets"; BDG_UI_SCALE = $narrowScale } 50
+          if ($log -notmatch 'debugdraw test: live=1 scene=1 game=1 cleared=1') { $errors += 'debug draw test (4-4b) failed' }
+          Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
           # 1.0 game basics: the FPS template's pause / settings / save menus in Play with real clicks in the Game view: P opens the
           # pause menu, settings > audio slider (volume), controls > Jump key rebound (J) and Sprint given J (conflict warning),
           # save; Play restarted: volume and key are back; save slot written (timestamp) and deleted; the quit button stops Play

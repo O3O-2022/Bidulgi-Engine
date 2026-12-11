@@ -17,6 +17,7 @@
 #include "Project/Projects.h"
 #include "Runtime/UIDesigner.h"
 #include "Runtime/GraphEditor.h"
+#include "Debug/DebugDraw.h"
 #include "Scripting/ScriptApi.h"
 #include "Runtime/AnimEditor.h"
 #include "Runtime/AnimGraphEditor.h"
@@ -1667,6 +1668,11 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
     GameViewUI().Input(e->model->scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate});
   const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
   GameViewUI().Draw(e->model->scene, ui.Batch(), e->hasFont ? &e->font : nullptr, e->rhi, r, assets);
+  if (e->play.Playing() && e->sceneView) { // Debug.Draw* shapes over the game's picture (4-4b)
+    bdg::Camera3D cam;
+    int32_t pw = 0, ph = 0;
+    if (e->sceneView->GameCameraView(cam, pw, ph)) bdg::DebugDraw::Instance().Draw(ui.Batch(), &ui, cam, pw, ph, w.x, w.y, w.w, w.h);
+  }
 }
 
 // Play mode tools (queue 3-6b): pause (lights the button), one frame, the time scale field.
