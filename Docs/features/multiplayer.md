@@ -1,5 +1,10 @@
 # 멀티플레이 (7라운드, 2026-11-26)
 
+> **한눈에 보기** — 서버가 정답을 갖고(서버 권한), 클라이언트는 보간·예측으로 부드럽게 보여 줍니다. `[Replicated]` 값과 `[Server]`·`[Client]`·`[Multicast]` RPC로 맞춥니다.
+
+<img src="../../docs-media/svg/multiplayer.svg" width="100%" alt="리슨 서버와 클라이언트 사이의 스냅샷·복제·RPC 흐름">
+
+
 목표: **언리얼만큼 쉬운 멀티플레이 게임** — 서버가 정답을 갖고(서버 권한), 클라이언트는 보간·예측으로 부드럽게 보여 줍니다. 코드: `Engine/Net/`(전송·직렬화·복제·Play 옵션), C# `Scripting/Bidulgi.Scripting/Net.cs`.
 
 ## 빠르게

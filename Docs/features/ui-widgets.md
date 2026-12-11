@@ -1,5 +1,14 @@
 # UI 위젯 시스템
 
+> **한눈에 보기** — 게임 UI는 `.ui` 위젯 에셋으로 만들고 **UI Designer** 작업 공간에서 배치합니다. 어디에 띄울지(화면·월드)는 컴포넌트에서 고릅니다.
+>
+> 따라 하기: [UI 디자이너 안내서](../guide/06-ui-designer.md)
+
+| | |
+|---|---|
+| <img src="../images/ui-designer.jpg" alt="UI Designer 작업 공간"> | <img src="../../docs-media/readme/settings.jpg" alt="UI 디자이너로 만든 게임 설정 메뉴"> |
+
+
 **언리얼 UMG 방식**의 위젯 에셋을 만들고, 어디에 띄울지는 컴포넌트에서 고릅니다.
 
 ## 위젯 에셋 (`.ui`)

@@ -1,5 +1,10 @@
 # 에디터 UI
 
+> **한눈에 보기** — 배치와 조작은 유니티, 도구 밀도는 언리얼, 작업 공간 전환은 블렌더 방식입니다. 그림의 번호는 [에디터 둘러보기](../guide/02-editor-tour.md)에서 설명합니다.
+
+<img src="../images/editor-tour.jpg" width="100%" alt="번호가 붙은 에디터 화면: 메뉴, 작업 공간 탭, 플레이, Hierarchy, Scene 뷰, Inspector, 아래 패널, 상태 줄">
+
+
 배치와 조작은 유니티, 도구의 밀도는 언리얼, 작업 공간 전환은 블렌더 방식입니다.
 현재 시안: `prototype/forge-editor.html`
 

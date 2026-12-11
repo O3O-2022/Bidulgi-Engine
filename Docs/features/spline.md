@@ -1,5 +1,12 @@
 # 스플라인 도구 (길·울타리·레일·카메라 경로)
 
+> **한눈에 보기** — 곡선을 그리고, 그 곡선을 따라 길을 깔고(SplineMesh), 물체를 뿌리고(SplineScatter), 움직입니다(SplineFollower). Scene 뷰의 **Spline 도구(N)** 로 그립니다.
+>
+> 따라 하기: [시퀀서와 스플라인 안내서](../guide/07-sequencer-spline.md)
+
+<img src="../images/spline.jpg" width="100%" alt="Scene 뷰의 스플라인과 그 위에 깔린 길">
+
+
 큐 6-5c. 레벨 디자인에서 곡선을 그리고 그 곡선을 따라 길을 깔고, 기둥을 세우고, 물체를 움직입니다. 언리얼 **Spline Component / Spline Mesh**와 유니티 **Splines** 패키지를 따랐습니다. 코드: `Engine/Spline/`(컴포넌트·수학·Scene 뷰 도구), 충돌은 `Engine/Physics/PhysicsWorld.cpp`의 `MakeSplineBody`.
 
 ## 언리얼·유니티 이름 대응표

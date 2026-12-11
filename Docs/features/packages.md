@@ -1,5 +1,14 @@
 # 패키지 시스템
 
+> **한눈에 보기** — 에셋·스크립트·프리팹을 프로젝트끼리 나눠 쓰는 단위입니다. **Package Manager** 탭이나 `bdg pkg`로 추가하고, 패키지는 읽기 전용 층으로 올라갑니다(같은 경로는 위 층이 이김).
+>
+> 따라 하기: [패키지 안내서](../guide/09-packages.md)
+
+<img src="../images/packages.jpg" width="100%" alt="Package Manager 탭">
+
+<img src="../../docs-media/svg/packages-layers.svg" width="100%" alt="패키지 층: 위 층의 파일이 이깁니다">
+
+
 작성 2026-12-11 (1.0, 레인 C). 설계 배경은 [libraries-and-packaging §3](../architecture/libraries-and-packaging.md#3-패키지-시스템-엔진-확장과-공유).
 
 에셋, C#·Lua·Graph 스크립트, 프리팹, 템플릿, 에디터 확장을 프로젝트끼리 나눠 쓰는 단위입니다. 유니티 Package Manager처럼 쓰지만, 파일은 모두 텍스트이고 git으로 공유합니다.

@@ -1,5 +1,14 @@
 # 애니메이션
 
+> **한눈에 보기** — Animation 작업 공간에서 클립 위에 덮어쓰는 **관절 키 레이어**, **몽타주·Notify·Notify State**, 상태 머신과 포즈 그래프로 된 **Anim Graph**를 언리얼식으로 편집합니다.
+>
+> 따라 하기: [애니메이션 안내서](../guide/04-animation.md)
+
+| | |
+|---|---|
+| <img src="../images/anim-montage.jpg" alt="몽타주 섹션과 Notify State 트랙"> | <img src="../images/animgraph.jpg" alt="Anim Graph 상태 머신"> |
+
+
 애니메이션은 두 축으로 나눕니다.
 
 | 축 | 하는 일 | 방식 |

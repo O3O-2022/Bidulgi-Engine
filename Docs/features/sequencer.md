@@ -1,5 +1,12 @@
 # 시퀀서 (컷신·연출 타임라인)
 
+> **한눈에 보기** — 장면 오브젝트에 묶인 트랙으로 컷신과 연출을 만드는 타임라인입니다(언리얼 Level Sequencer 방식). 아래 패널의 **Sequencer** 탭에서 편집합니다.
+>
+> 따라 하기: [시퀀서와 스플라인 안내서](../guide/07-sequencer-spline.md)
+
+<img src="../images/sequencer.jpg" width="100%" alt="Sequencer 탭: 트랜스폼·카메라 컷·이벤트 트랙">
+
+
 큐 7-2. 언리얼 **Level Sequencer**처럼 장면 오브젝트에 묶인 트랙으로 컷신과 연출을 만듭니다. 코드: `Engine/Sequencer/`(형식·평가·재생), `Engine/Runtime/SequencerEditor.*`(패널), C# `Scripting/Bidulgi.Scripting/Sequence.cs`.
 
 ## 언리얼 이름 대응표
