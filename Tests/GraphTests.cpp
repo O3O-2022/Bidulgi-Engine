@@ -278,3 +278,24 @@ TEST_CASE("graph wire routing: no two wires share a vertical run (queue 5-2)") {
   const auto one = RouteWires({{0, 0, 200, 80}});
   CHECK(one[0].size() == 4 && one[0][1].first == 100);
 }
+
+TEST_CASE("graph easy-API nodes: the C# / Lua names as nodes, through the script request channel (5-3b)") {
+  CHECK(FindGraphApi("Api.Game.Spawn") && FindGraphApi("Api.Game.Spawn")->name == "Game.Spawn" && !FindGraphApi("Api.Game.Spawn")->pure);
+  CHECK(FindGraphApi("Api.Input.Pressed") && FindGraphApi("Api.Input.Pressed")->pure && IsGraphValueOp("Api.Input.Pressed"));
+  Fixture f;
+  f.files["g.graph"] =
+      "{\"v\":1}\n"
+      R"({"id":"up","op":"Event.Update"})" "\n"
+      R"({"id":"pressed","op":"Api.Input.Pressed","in":{"action":"'Nothing'"}})" "\n"
+      R"({"id":"br","op":"Branch","after":"up","in":{"cond":"pressed"},"true":"no","false":"spawn"})" "\n"
+      R"J({"id":"spawn","op":"Api.Game.Spawn","in":{"name":"'Coin'","position":"vec3(1, 2, 3)"}})J" "\n"
+      R"({"id":"no","op":"Health.Damage","in":{"amount":99}})" "\n";
+  f.Attach("g.graph");
+  f.runner.Begin(f.scene, f.bus, nullptr);
+  f.runner.Frame(f.scene, f.bus, 0.016);
+  CHECK(f.Hp().current == 100);                 // the (unpressed) input said false
+  CHECK(f.scene.Roots().size() == 2);            // Game.Spawn made the Coin
+  bool coin = false;
+  for (const std::string& id : f.scene.Roots()) coin |= f.scene.Find(id)->name == "Coin";
+  CHECK(coin);
+}

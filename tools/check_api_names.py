@@ -25,6 +25,18 @@ def main():
         c, n = must.split('.')
         if n not in lua.get(c, {}):
             bad.append(f'{must}: missing in Lua')
+    # Graph nodes ("Api.Game.Spawn" ...) are the same names again: C# has them, and so does Lua
+    import io
+    import os
+    import re
+    src = io.open(os.path.join(lua_api.ROOT, 'Engine', 'Graph', 'Graph.cpp'), encoding='utf-8').read()
+    nodes = re.findall(r'\{"Api\.(\w+)\.(\w+)", "', src)
+    for cls, name in nodes:
+        rows += 1
+        if name not in cs.get(lua_api.CSHARP_CLASS.get(cls, cls), set()):
+            bad.append(f'Graph node Api.{cls}.{name}: not in C# {cls}')
+        if name not in lua.get(cls, {}):
+            bad.append(f'Graph node Api.{cls}.{name}: not in Lua {cls}')
     for line in bad:
         print('api names:', line)
     print(f'api names: {rows} Lua names checked against C#, {len(bad)} problem(s)')

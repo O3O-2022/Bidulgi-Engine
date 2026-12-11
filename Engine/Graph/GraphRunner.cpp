@@ -5,6 +5,7 @@
 #include "Graph/GraphComponents.h"
 #include "Scene/GraphLibrary.h"
 #include "Scene/Scene.h"
+#include "Scripting/ScriptApi.h"
 #include <algorithm>
 #include <cstdlib>
 #include <format>
@@ -73,6 +74,39 @@ struct GraphExec : GraphEnv {
     return true;
   }
 
+  // an easy-API node: the inputs become the request's keys; the answer becomes the output
+  bool RunApi(const GraphNode& n, const GraphApiInfo& a, GValue& out) {
+    std::string req = "{\"op\":\"" + a.request + "\"";
+    for (const auto& [pin, def] : a.in) {
+      (void)def;
+      GValue v;
+      if (!EvalInput(n, pin, v)) return false;
+      req += ",\"" + pin + "\":" + v.ToJson();
+    }
+    if (a.request == "raycast") req += ",\"triggers\":false";
+    req += "}";
+    const std::string answer = HandleScriptRequest(scene, bus, req);
+    yyjson_doc* d = yyjson_read(answer.data(), answer.size(), 0);
+    yyjson_val* root = d ? yyjson_doc_get_root(d) : nullptr;
+    const bool ok = root && yyjson_get_bool(yyjson_obj_get(root, "ok"));
+    if (!ok) {
+      const char* e = root ? yyjson_get_str(yyjson_obj_get(root, "error")) : nullptr;
+      error = std::format("{}: {}", a.name, e ? e : "request failed");
+      if (d) yyjson_doc_free(d);
+      return false;
+    }
+    yyjson_val* v = yyjson_obj_get(root, "value");
+    char* w = v ? yyjson_val_write(v, 0, nullptr) : nullptr;
+    const std::string json = w ? w : "null";
+    if (w) std::free(w);
+    if (a.result == "distance") out = GValue::Num(v && yyjson_is_obj(v) ? yyjson_get_num(yyjson_obj_get(v, "distance")) : -1);
+    else if (a.result == "count") out = GValue::Num(v && yyjson_is_arr(v) ? (double)yyjson_arr_size(v) : 0);
+    else if (a.result == "pressed" || a.result == "released" || a.result == "down") out = GValue::Num(v && yyjson_get_bool(yyjson_obj_get(v, a.result.c_str())) ? 1 : 0);
+    else out = json == "null" ? GValue::Str("") : GValue::FromJson(json);
+    yyjson_doc_free(d);
+    return true;
+  }
+
   // value of a node by name ("id" or "id.pin"); false = not a node
   bool NodeValue(const std::string& name, GValue& out) {
     if (auto it = results.find(name); it != results.end()) { out = it->second; return true; }
@@ -94,6 +128,13 @@ struct GraphExec : GraphEnv {
       }
       --depth;
       if (!ok) return false;
+    } else if (const GraphApiInfo* api = FindGraphApi(n->op); api && api->pure) { // Input.Pressed, Physics.Raycast ...
+      GValue v;
+      if (++depth > 64) { error = "values that read each other in a circle (" + id + ")"; --depth; return false; }
+      const bool ok = RunApi(*n, *api, v);
+      --depth;
+      if (!ok) return false;
+      pure[id] = pure[id + ".out"] = v;
     } else if (const GraphOpInfo* op = FindGraphOp(n->op)) { // an operator node: its inputs, then the operation
       if (++depth > 64) { error = "values that read each other in a circle (" + id + ")"; --depth; return false; }
       std::vector<GValue> args;
@@ -183,7 +224,13 @@ struct GraphExec : GraphEnv {
       LogInfo("graph {}: {}", in.object, v.ToText());
       return Chain(n, "then");
     }
-    if (IsGraphValueOp(n.op) || IsGraphEventOp(n.op)) return Chain(n, "then"); // a value node on the exec line: nothing to run
+    if (IsGraphValueOp(n.op) || IsGraphEventOp(n.op)) return Chain(n, "then");
+    if (const GraphApiInfo* api = FindGraphApi(n.op)) { // Game.Spawn, Audio.Play ...: exec nodes
+      GValue res;
+      if (!RunApi(n, *api, res)) { Fail(n); return false; }
+      results[n.id] = results[n.id + ".out"] = res;
+      return Chain(n, "then");
+    } // a value node on the exec line: nothing to run
     const GraphNodeDesc* d = FindGraphNode(lib, n.op);
     if (!d) { error = "unknown op"; Fail(n); return false; }
     GValue res;

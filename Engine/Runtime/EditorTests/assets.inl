@@ -2354,7 +2354,7 @@ void InjectLuaTest(bdg_engine* e, int frame, float) {
     static_cast<bdg::LuaBehaviour*>(m->scene.AddComponent("luahero", bdg::LuaBehaviour::StaticType()))->script = "Mover.lua";
   }
   if (frame == 5) {
-    e->play.Lua().reloadCheckSeconds = 0.05;
+    e->play.Lua().reloadCheckSeconds = 0; // look at the file every frame: the headless frames are far faster than real time
     TogglePlay(e);
   }
   if (frame == 35) {

@@ -169,3 +169,9 @@ TEST_CASE("lua easy API: Game, Vector3, component fields, GameObject members (5-
   CHECK(RunOk(f.lua, "return type(Audio.Play) .. type(Physics.Raycast) .. type(Input.Pressed) .. type(UI.Text) .. type(Game.After)") == "functionfunctionfunctionfunctionfunction");
   f.lua.End();
 }
+
+TEST_CASE("lua calls the Graph operator nodes' math (5-3b)") {
+  LuaRunner r;
+  CHECK(RunOk(r, "return tostring(GraphOp('Op.>=', 3, 2)) .. tostring(GraphOp('Op.Clamp', 9, 0, 3)) .. tostring(GraphOp('Op.And', true, false))") == "130");
+  CHECK(RunOk(r, "return tostring(pcall(GraphOp, 'Op.Nope', 1))") == "false");
+}

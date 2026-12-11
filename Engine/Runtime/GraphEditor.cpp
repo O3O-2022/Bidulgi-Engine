@@ -189,6 +189,14 @@ const GraphEditor::Spec& GraphEditor::SpecOf(const GraphNode& n) {
     s.title = oi->name;
     s.in = oi->in;
     s.out = {"out"};
+  } else if (const GraphApiInfo* api = FindGraphApi(op)) { // an easy-API node: the same names as C# and Lua
+    s.kind = 2;
+    s.title = api->name;
+    s.execIn = !api->pure;
+    if (!api->pure) s.execOut = {"then"};
+    else s.kind = 3;
+    for (const auto& [pin, def] : api->in) s.in.push_back(pin);
+    if (api->request != "audio.stopall" && api->request != "audio.volume" && api->request != "destroy") s.out = {"out"};
   } else if (op == "Expr") {
     s.kind = 3;
     s.plus = true;
@@ -383,6 +391,7 @@ bool GraphEditor::PinIsBool(const std::string& node, const std::string& pin) {
   if (!n) return false;
   if (n->op == "Branch") return pin == "cond";
   if (n->op == "Op.And" || n->op == "Op.Or" || n->op == "Op.Not") return true;
+  if (const GraphApiInfo* a = FindGraphApi(n->op)) return pin == "loop" && a->op == "Api.Audio.Play";
   if (const GraphNodeDesc* desc = FindGraphNode(lib_, n->op))
     for (const GraphPin& p : desc->inputs)
       if (p.name == pin) return p.type == "bool";
@@ -451,7 +460,9 @@ std::string GraphEditor::AddNode(EditorModel& model, const std::string& op, floa
   else if (op == "Set") { in("var", "x"); in("value", "0"); }
   else if (op == "Log") in("text", "'hello'");
   else if (op == "Expr") in("v", "0");
-  else if (const GraphOpInfo* oi = FindGraphOp(op)) {
+  else if (const GraphApiInfo* api = FindGraphApi(op)) {
+    for (const auto& [pin, def] : api->in) in(pin.c_str(), def.c_str());
+  } else if (const GraphOpInfo* oi = FindGraphOp(op)) {
     for (const std::string& pin : oi->in) in(pin.c_str(), op == "Op.And" || op == "Op.Or" || op == "Op.Not" ? "false" : "0");
   } else if (const GraphNodeDesc* desc = FindGraphNode(lib_, op))
     for (const GraphPin& p : desc->inputs)
@@ -622,6 +633,11 @@ void GraphEditor::OpenAddMenu(UIContext& ui, EditorModel& model, float x, float 
   if (!boolOnly) {
     head("값");
     add("Expr  (식)", "Expr");
+  }
+  head("쉬운 API (C#, Lua와 같은 이름)");
+  for (const GraphApiInfo& a : GraphApiNodes()) {
+    const bool boolOut = a.result == "pressed" || a.result == "released" || a.result == "down";
+    if (!boolOnly || boolOut) add(a.name, a.op);
   }
   bool header = false;
   for (const GraphNodeDesc& n : lib_) {

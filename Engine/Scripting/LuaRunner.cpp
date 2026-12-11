@@ -3,6 +3,7 @@
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
 #include "Scene/Scene.h"
+#include "Graph/Graph.h"
 #include "Scripting/LuaComponents.h"
 #include "Scripting/ScriptApi.h"
 #include <algorithm>
@@ -203,6 +204,23 @@ int LuaRunner::NativeReq(lua_State* L) {
   return 2;
 }
 
+// GraphOp("Op.>=", a, b): the Graph operator nodes' math (comparison, logic, + - * / %, Min, Max, Abs, Clamp) for Lua scripts
+int LuaRunner::NativeGraphOp(lua_State* L) {
+  const std::string op = luaL_checkstring(L, 1);
+  std::vector<GValue> args;
+  for (int i = 2, n = lua_gettop(L); i <= n; ++i) {
+    if (lua_type(L, i) == LUA_TSTRING) args.push_back(GValue::Str(lua_tostring(L, i)));
+    else if (lua_type(L, i) == LUA_TBOOLEAN) args.push_back(GValue::Num(lua_toboolean(L, i) ? 1 : 0));
+    else args.push_back(GValue::Num(luaL_checknumber(L, i)));
+  }
+  GValue out;
+  std::string err;
+  if (!ApplyGraphOp(op, args, out, &err)) luaL_error(L, "%s", err.c_str());
+  if (out.kind == GValue::Kind::Num) lua_pushnumber(L, out.n);
+  else lua_pushlstring(L, out.s.data(), out.s.size());
+  return 1;
+}
+
 bool LuaRunner::Compile(const std::string& chunkName, const std::string& source, int* funcOnStack) {
   (void)funcOnStack;
   size_t size = 0;
@@ -227,6 +245,8 @@ bool LuaRunner::EnsureState() {
   }
   lua_pushcfunction(L_, &LuaRunner::NativeReq, "__req");
   lua_setglobal(L_, "__req");
+  lua_pushcfunction(L_, &LuaRunner::NativeGraphOp, "GraphOp");
+  lua_setglobal(L_, "GraphOp");
   lua_pushcfunction(L_, &LuaRunner::NativeLogErr, "__logerr");
   lua_setglobal(L_, "__logerr");
   lua_pushcfunction(L_, &LuaRunner::NativePrint, "print");
@@ -345,7 +365,8 @@ void LuaRunner::Begin(Scene& scene, CommandBus& bus, const AssetDatabase* assets
   bus_ = &bus;
   if (!EnsureState()) return;
   active_ = true;
-  time_ = sinceCheck_ = 0;
+  time_ = 0;
+  sinceCheck_ = NowSec();
   Sync(scene);
 }
 
@@ -450,9 +471,9 @@ void LuaRunner::Frame(Scene& scene, CommandBus& bus, double dt) {
   bus_ = &bus;
   Sync(scene);
   time_ += dt;
-  sinceCheck_ += dt;
-  if (sinceCheck_ >= reloadCheckSeconds) {
-    sinceCheck_ = 0;
+  const double wall = NowSec(); // real time: a slow frame must not postpone a reload
+  if (wall - sinceCheck_ >= reloadCheckSeconds) {
+    sinceCheck_ = wall;
     CheckReload();
   }
   lua_getglobal(L_, "__tick"); // Game.After / Game.Every timers

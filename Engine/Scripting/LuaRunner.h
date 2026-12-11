@@ -87,6 +87,7 @@ private:
   std::string ReadScript(const std::string& path);
   static int NativeReq(lua_State* L);
   static int NativeLogErr(lua_State* L);
+  static int NativeGraphOp(lua_State* L);
   static int NativePrint(lua_State* L);
   static void Interrupt(lua_State* L, int gc);
   static void* Alloc(void* ud, void* ptr, size_t osize, size_t nsize);
