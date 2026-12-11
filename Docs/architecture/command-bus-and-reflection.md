@@ -1,5 +1,10 @@
 # 명령 버스와 리플렉션
 
+> **한눈에 보기** — 에디터 UI·`bdg` CLI·AI 에이전트의 모든 편집은 **명령**이 되어 명령 버스를 지나 장면(JSONL)을 바꿉니다. 그래서 Undo가 하나이고 dry run이 됩니다. 리플렉션은 필드·함수를 이름으로 읽고 쓰게 합니다.
+
+<img src="../../docs-media/svg/how-it-works.svg" width="100%" alt="UI·CLI·AI → 명령 버스 → JSONL 장면">
+
+
 이 두 가지가 엔진의 척추입니다. 에디터 UI, 텍스트 저장, 다국어 바인딩, AI 연동이 모두 여기서 나옵니다.
 
 ## 명령 버스 (Command Bus)

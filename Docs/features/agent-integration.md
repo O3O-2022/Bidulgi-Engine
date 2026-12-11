@@ -1,5 +1,12 @@
 # AI 에이전트 연동
 
+> **한눈에 보기** — AI가 적은 토큰으로 엔진을 다루고 결과를 스스로 확인하게 하는 것이 목표입니다. `bdg` CLI(모든 명령 `--json`)와 MCP 서버가 에디터와 같은 명령 버스를 씁니다.
+>
+> 따라 하기: [AI와 bdg CLI·MCP 안내서](../guide/10-ai-cli-mcp.md)
+
+<img src="../../docs-media/svg/cli-demo.svg" width="100%" alt="bdg CLI 데모: new, query --json, set --dry-run, shot">
+
+
 이 엔진의 정체성입니다. 목표: **AI가 유니티보다 훨씬 적은 토큰으로 엔진을 다루고, 결과를 스스로 확인할 수 있게.**
 
 ## 토큰 절약 전략

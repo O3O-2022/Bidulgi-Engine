@@ -1,5 +1,12 @@
 # MCP 서버 — `bdg mcp` (AI-4, 2026-11-26)
 
+> **한눈에 보기** — `bdg mcp`는 AI 에이전트가 프로젝트를 직접 다루게 하는 MCP 서버입니다. 에디터와 같은 명령 버스를 쓰므로 Undo와 dry run이 그대로 됩니다.
+>
+> 따라 하기: [AI와 bdg CLI·MCP 안내서](../guide/10-ai-cli-mcp.md)
+
+<img src="../../docs-media/svg/how-it-works.svg" width="100%" alt="에디터 UI, bdg CLI, AI 에이전트가 같은 명령 버스로 JSONL 씬을 고칩니다">
+
+
 AI 에이전트(Claude Code, Claude Desktop, 그 밖의 MCP 클라이언트)가 비둘기 엔진 프로젝트를 **직접** 다루게 하는 서버입니다. 장면을 보고, 명령 버스로 고치고(되돌리기 가능, dry run), 검사하고, 사진을 찍고, 자동 검사를 돌리고, 빌드하고, 로그와 엔진 문서를 읽습니다. 코드: `Engine/Tools/Mcp.*`.
 
 ## 연결
