@@ -1,4 +1,5 @@
 #include "Scene/Prefab.h"
+#include "Packages/Packages.h"
 #include "Assets/AssetDatabase.h"
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
@@ -277,6 +278,8 @@ bool SavePrefabFile(const std::string& canonical, const std::string& text, std::
   std::string c, path;
   if (!ResolvePrefab(canonical, c, nullptr, &path, error)) return false;
   if (!g_db) return Fail(error, "no project is open");
+  if (PackageManager::IsReadOnlyAsset(g_db->Root(), path)) // an installed package: embed it first (Package Manager)
+    return Fail(error, path + " is in an installed package (read-only): embed the package to edit it");
   const fs::path full = PathU8(g_db->Root()) / PathU8(path);
   const std::u8string u = full.u8string();
   return SaveTextFile(std::string(u.begin(), u.end()), text, error);

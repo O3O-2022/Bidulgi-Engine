@@ -12,6 +12,7 @@ bdg — 비둘기 엔진 명령줄 (에디터와 같은 명령 버스)
   validate [scene] | refs <asset> | unused
   csharp-bindings [file]  (C# 클래스 생성)
   table import <csv> [out] | export <table.jsonl> [out] | check <file>  (데이터 테이블)
+  pkg add <폴더|.bdgpkg|git URL#태그|이름@범위> | remove | update | install | list | embed | why | pack  (패키지, --offline)
   build [--check] [--out <dir>] [--config Debug|Development|Shipping] [--zip] [--scripts a.dll;b.dll]  (게임 빌드)
   nodes [filter] | call <target> <Component.Function | Component.Get x | Component.Set x> [인자...]
   check <BDG_..._TEST> [--frames N] [--env 이름=값]...  (에디터 자동 검사 하나, 결과 줄 출력)
