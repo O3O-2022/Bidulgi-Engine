@@ -24,3 +24,4 @@
 {"id":"ui_speed","name":"speed","parent":"hud","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,28],"size":[420,64],"text":"속도 0.0 m/s","fontSize":40,"align":"Left","color":[0,0,0,0.35],"cornerRadius":12}}
 {"id":"ui_state","name":"state","parent":"hud","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,100],"size":[420,52],"text":"상태 -","fontSize":32,"align":"Left","color":[0,0,0,0.35],"cornerRadius":12}}
 {"id":"ui_help","name":"help","parent":"hud","UIElement":{"kind":"Text","anchor":"BottomLeft","position":[40,-28],"size":[1000,48],"text":"WASD 이동 · Shift 달리기 · Space 점프 · 마우스 시점 · E 손 흔들기","fontSize":26,"align":"Left","textColor":[1,1,1,0.9]}}
+{"id":"menus","name":"Menus","LuaBehaviour":{"script":"Menus.lua"}}

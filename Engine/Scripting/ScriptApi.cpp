@@ -215,6 +215,15 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     if (op == "save.folder") return Ok(Q(folder));
     if (op == "save.list") return Ok(IdList(ListSaveSlots(folder)));
     if (op == "save.delete") return Ok(DeleteSaveSlot(folder, slot) ? "true" : "false");
+    if (op == "save.info") { // when a slot was written ("saved" time, ISO 8601), "" = no such slot
+      std::string text;
+      if (!ReadTextU8(SaveSlotPath(folder, slot), text)) return Ok(Q(""));
+      yyjson_doc* d = yyjson_read(text.data(), text.size(), 0);
+      const char* saved = d ? yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(d), "saved")) : nullptr;
+      const std::string when = saved ? saved : "";
+      if (d) yyjson_doc_free(d);
+      return Ok(Q(when));
+    }
     if (op == "save.read") {
       std::string data, err;
       if (ReadSaveSlot(folder, slot, data, &err)) return Ok(data);
@@ -363,16 +372,6 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
       return Ok(std::format(R"({{"key":{},"conflicts":{}}})", Q(key), list(conflicts)));
     }
     return Fail("unknown settings request " + op);
-  }
-  if (op == "save.info") { // when a slot was written ("saved" time, ISO 8601), "" = no such slot
-    std::string text;
-    const std::string folder = GameSaveFolder();
-    if (!ReadTextU8(SaveSlotPath(folder, Str(r, "slot")), text)) return Ok(Q(""));
-    yyjson_doc* d = yyjson_read(text.data(), text.size(), 0);
-    const char* saved = d ? yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(d), "saved")) : nullptr;
-    const std::string s = saved ? saved : "";
-    if (d) yyjson_doc_free(d);
-    return Ok(Q(s));
   }
   if (op == "ui.open" || op == "ui.close" || op == "ui.isopen") { // 7-3: UI screens (.ui assets) by name
     const std::string name = Str(r, "name");
