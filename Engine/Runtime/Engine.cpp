@@ -15,6 +15,7 @@
 #include "Runtime/UIDesigner.h"
 #include "Runtime/GraphEditor.h"
 #include "Runtime/AnimEditor.h"
+#include "Runtime/AnimGraphEditor.h"
 #include "Runtime/SequencerEditor.h"
 #include "Runtime/ConsoleView.h"
 #include "UI/Dock.h"
@@ -208,6 +209,7 @@ struct bdg_engine {
   bdg::AnimEditor animEditor;  // the "Animation" workspace shows it over the Scene panel (lane C)
   std::shared_ptr<bdg::DockState> animDock; // lane C: the Animation workspace's dock layout while another is shown
   bdg::SequencerEditor sequencer; // 7-2: the Sequencer panel (Level layout, beside Project / Console)
+  bdg::AnimGraphEditor animGraph;  // 7-1: the Anim Graph tab of the Animation workspace
   std::string animSavedSel, animSavedTool;  // lane C: the level's selection and tool, back when leaving
   bdg::EditorCamera animSavedCamera;         // lane C: the level's view, back when leaving
   bdg::ConsoleView console, buildLog; // the Console / Build Log panels: the real log (UI review B3)
@@ -1581,6 +1583,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/animation.inl" // lane A: animation part 2, IK, ragdolls, third-person template
 #include "Runtime/EditorTests/animation_edit.inl" // lane C: animation editing (key layers, montages, notifies)
 #include "Runtime/EditorTests/sequencer.inl" // 7-2: the Sequencer
+#include "Runtime/EditorTests/animgraph.inl" // 7-1: the Anim Graph editor
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
@@ -1803,7 +1806,18 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
         }
       }
       if (bdg::Widget* dw = e->editor->Find("dock")) // lane C: Skeleton / Timeline / Details panels (hidden outside its layout)
+      {
         e->animEditor.InstallPanels(*dw, [e] { return e->model.get(); });
+        e->animGraph.InstallPanel(*dw, [e] { return e->model.get(); }, [e] { return e->animEditor.object; }); // 7-1
+        e->animGraph.SetDetails(e->animEditor.DetailsPanel());
+        auto showGraph = [e] {
+          if (bdg::Widget* d = e->editor->Find("dock"); d && d->dock) d->dock->SelectPanel("anim.graph");
+        };
+        e->animEditor.openGraph = [e, showGraph](const std::string& p) { e->animGraph.Open(p); showGraph(); };
+        e->animEditor.newGraph = [e, showGraph] {
+          if (e->model && !e->animGraph.NewGraph(*e->model, e->animEditor.object).empty()) showGraph();
+        };
+      }
       if (bdg::Widget* dw = e->editor->Find("dock")) // 7-2: the Sequencer panel
         e->sequencer.InstallPanel(*dw, [e] { return e->model.get(); });
       if (bdg::Widget* scene = e->editor->Find("scene")) { // a .prefab dragged from the Project panel: an instance there (6-1)
@@ -2396,7 +2410,11 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           bdg::RouteGameInput(events, &ui == e->editor.get() ? ui.Find("game") : nullptr, e->play.Playing(), std::clamp(dt, 0.0, 0.1), root);
         }
         if (e->play.Playing() && e->model) e->play.Tick(*e->model, std::clamp(dt, 0.0, 0.1)); // game time (3-6)
-        if (AnimEditorActive(e) && e->model && e->editor) e->animEditor.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1)); // lane C
+        if (AnimEditorActive(e) && e->model && e->editor) {
+          e->animEditor.graphDetails = e->animGraph.Shown(); // 7-1: the graph tab owns the Details panel while shown
+          e->animEditor.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1)); // lane C
+          e->animGraph.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1));
+        }
         if (e->editor && &ui == e->editor.get()) EnsureSequencerTab(e);
         if (e->model && e->editor && &ui == e->editor.get()) e->sequencer.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1)); // 7-2
         if (e->model) { // fields changed while playing: marked in the Inspector (3-6b)
@@ -2421,6 +2439,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
             }
           e->lastWorkspace = wsNow;
         }
+        if (e->model && AnimEditorActive(e)) // 7-1: the Anim Graph tab's mouse and keys
+          e->animGraph.HandleEvents(events, *e->model, ui, focused && focused->kind == bdg::WidgetKind::Field);
         if (e->model && !AnimEditorActive(e)) // 7-2: the Sequencer panel's mouse and keys (K keys the selected object)
           e->sequencer.HandleEvents(events, *e->model, ui, focused && focused->kind == bdg::WidgetKind::Field);
         if (sceneWidget && WorkspaceEmpty(e)) { // only the "레벨로 돌아가기" button is live (U5)
@@ -2517,6 +2537,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     if (UIDesignerActive(e) && e->uiDesigner.Animating()) pending = std::max(pending, 2); // a designer tooltip due
     if (AnimEditorActive(e) && e->animEditor.Animating()) pending = std::max(pending, 2); // lane C: playing / dragging
     if (e->sequencer.Animating()) pending = std::max(pending, 2); // 7-2
+    if (AnimEditorActive(e) && e->animGraph.Animating()) pending = std::max(pending, 2); // 7-1: live graph in Play
     if (e->play.Playing()) pending = std::max(pending, 2);                         // the game runs every frame
     ++frames;
     if (idleMeasuring) {

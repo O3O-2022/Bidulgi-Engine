@@ -239,6 +239,11 @@ bool ParseAnimGraph(std::string_view json, AnimGraphDef& out, std::string* error
       AnimGraphDef::State st;
       st.name = yyjson_get_str(k);
       if (const char* p = yyjson_get_str(yyjson_obj_get(v, "play"))) st.clip = p;
+      if (const char* sm2 = yyjson_get_str(yyjson_obj_get(v, "machine"))) st.machine = sm2;
+      if (const char* sl = yyjson_get_str(yyjson_obj_get(v, "slot"))) st.slot = sl;
+      st.conduit = yyjson_get_bool(yyjson_obj_get(v, "conduit"));
+      if (yyjson_val* px = yyjson_obj_get(v, "x"); yyjson_is_num(px)) st.x = (float)yyjson_get_num(px);
+      if (yyjson_val* py = yyjson_obj_get(v, "y"); yyjson_is_num(py)) st.y = (float)yyjson_get_num(py);
       if (yyjson_val* b = yyjson_obj_get(v, "loop"); yyjson_is_bool(b)) st.loop = yyjson_get_bool(b);
       if (yyjson_val* s = yyjson_obj_get(v, "speed"); yyjson_is_num(s)) st.speed = (float)yyjson_get_num(s);
       if (yyjson_val* bs = yyjson_obj_get(v, "blendSpace")) {
@@ -289,10 +294,66 @@ bool ParseAnimGraph(std::string_view json, AnimGraphDef& out, std::string* error
             if (!out.FindVar(c.var)) return fail(std::format("transition {}: unknown variable '{}'", ti + 1, c.var));
         if (yyjson_val* b = yyjson_obj_get(tv, "blend"); yyjson_is_num(b)) t.blend = std::max(0.f, (float)yyjson_get_num(b));
         if (yyjson_val* x = yyjson_obj_get(tv, "exitTime"); yyjson_is_num(x)) t.exitTime = (float)yyjson_get_num(x);
+        if (yyjson_val* r = yyjson_obj_get(tv, "timeRemaining"); yyjson_is_num(r)) t.timeRemaining = (float)yyjson_get_num(r);
+        t.automatic = yyjson_get_bool(yyjson_obj_get(tv, "auto"));
+        if (const char* c = yyjson_get_str(yyjson_obj_get(tv, "curve"))) t.ease = std::string_view(c) == "ease";
         m.transitions.push_back(std::move(t));
       }
     }
     out.machines.push_back(std::move(m));
+  }
+  for (const AnimGraphDef::Machine& m : out.machines) // sub-machine states name machines that exist (and not themselves)
+    for (const AnimGraphDef::State& st : m.states)
+      if (st.IsMachine() && (out.FindMachine(st.machine) < 0 || st.machine == m.name))
+        return fail(std::format("state '{}': no state machine '{}' to run", st.name, st.machine));
+  // the pose graph
+  size_t pi, pn;
+  yyjson_val* pv;
+  yyjson_arr_foreach(yyjson_obj_get(root, "pose"), pi, pn, pv) {
+    AnimGraphDef::PoseNode nd;
+    const char* id = yyjson_get_str(yyjson_obj_get(pv, "id"));
+    const char* op = yyjson_get_str(yyjson_obj_get(pv, "op"));
+    if (!id || !op || !ParsePoseOp(op, nd.op)) return fail(std::format("pose node {}: needs an id and a known op", pi + 1));
+    nd.id = id;
+    auto str = [&](const char* k) { const char* x = yyjson_get_str(yyjson_obj_get(pv, k)); return std::string(x ? x : ""); };
+    nd.machine = str("machine");
+    nd.var = str("var");
+    nd.slot = str("slot");
+    nd.fromBone = str("fromBone");
+    nd.bone = str("bone");
+    nd.target = str("target");
+    nd.additive = str("mode") == "additive";
+    if (yyjson_val* b = yyjson_obj_get(pv, "blend"); yyjson_is_num(b)) nd.blend = std::max(0.f, (float)yyjson_get_num(b));
+    if (yyjson_val* a = yyjson_obj_get(pv, "maxAngle"); yyjson_is_num(a)) nd.maxAngle = (float)yyjson_get_num(a);
+    if (yyjson_val* px = yyjson_obj_get(pv, "x"); yyjson_is_num(px)) nd.x = (float)yyjson_get_num(px);
+    if (yyjson_val* py = yyjson_obj_get(pv, "y"); yyjson_is_num(py)) nd.y = (float)yyjson_get_num(py);
+    yyjson_val* w = yyjson_obj_get(pv, nd.op == AnimGraphDef::PoseNode::Op::Layered ? "weight" : "alpha");
+    if (yyjson_is_num(w)) nd.weight = std::clamp((float)yyjson_get_num(w), 0.f, 1.f);
+    else if (yyjson_is_str(w)) nd.weightVar = yyjson_get_str(w);
+    size_t bi, bn;
+    yyjson_val* bv;
+    yyjson_arr_foreach(yyjson_obj_get(pv, "bones"), bi, bn, bv)
+      if (const char* b = yyjson_get_str(bv)) nd.bones.push_back(b);
+    if (nd.op == AnimGraphDef::PoseNode::Op::BlendInt) {
+      yyjson_arr_foreach(yyjson_obj_get(pv, "poses"), bi, bn, bv) nd.inputs.push_back(yyjson_get_str(bv) ? yyjson_get_str(bv) : "");
+    } else
+      for (const std::string& pin : nd.InputPins()) nd.inputs.push_back(str(pin.c_str()));
+    out.pose.push_back(std::move(nd));
+  }
+  if (!out.pose.empty()) {
+    int outputs = 0;
+    for (AnimGraphDef::PoseNode& nd : out.pose) {
+      if (nd.op == AnimGraphDef::PoseNode::Op::Output) ++outputs;
+      if (nd.op == AnimGraphDef::PoseNode::Op::Machine) {
+        nd.machineIndex = out.FindMachine(nd.machine);
+        if (nd.machineIndex < 0) return fail(std::format("pose node '{}': no state machine '{}'", nd.id, nd.machine));
+      }
+      for (const std::string& v : {nd.var, nd.weightVar})
+        if (!v.empty() && !out.FindVar(v)) return fail(std::format("pose node '{}': unknown variable '{}'", nd.id, v));
+      for (const std::string& in : nd.inputs)
+        if (!in.empty() && out.FindPose(in) < 0) return fail(std::format("pose node '{}': no node '{}'", nd.id, in));
+    }
+    if (outputs != 1) return fail("the pose graph needs one Output node");
   }
   size_t li, ln;
   yyjson_val* lv;
@@ -336,7 +397,12 @@ std::string WriteAnimGraph(const AnimGraphDef& d) {
     for (size_t i = 0; i < m.states.size(); ++i) {
       const AnimGraphDef::State& s = m.states[i];
       o += (i ? ",\n     " : "\n     ") + Quote(s.name) + ":{";
-      if (s.IsBlend()) {
+      bool any = true;
+      if (s.conduit) o += "\"conduit\":true";
+      else if (s.IsMachine()) o += "\"machine\":" + Quote(s.machine);
+      else any = false;
+      if (any) {
+      } else if (s.IsBlend()) {
         o += "\"blendSpace\":{\"x\":" + Quote(s.blendX);
         if (!s.blendY.empty()) o += ", \"y\":" + Quote(s.blendY);
         o += ", \"samples\":[";
@@ -349,6 +415,8 @@ std::string WriteAnimGraph(const AnimGraphDef& d) {
       } else {
         o += "\"play\":" + Quote(s.clip.empty() ? s.name : s.clip);
       }
+      if (!s.slot.empty()) o += ", \"slot\":" + Quote(s.slot);
+      if (s.x != 0 || s.y != 0) o += ", \"x\":" + Num(s.x) + ", \"y\":" + Num(s.y);
       if (!s.loop) o += ", \"loop\":false";
       if (s.speed != 1.f) o += ", \"speed\":" + Num(s.speed);
       if (!s.events.empty()) {
@@ -364,6 +432,9 @@ std::string WriteAnimGraph(const AnimGraphDef& d) {
       o += (i ? ",\n     " : "\n     ") + std::string("{\"from\":") + Quote(t.from < 0 ? std::string("*") : m.states[t.from].name) + ", \"to\":" + Quote(m.states[t.to].name);
       if (!t.when.empty()) o += ", \"when\":" + Quote(t.when);
       if (t.exitTime >= 0) o += ", \"exitTime\":" + Num(t.exitTime);
+      if (t.timeRemaining >= 0) o += ", \"timeRemaining\":" + Num(t.timeRemaining);
+      if (t.automatic) o += ", \"auto\":true";
+      if (t.ease) o += ", \"curve\":\"ease\"";
       o += ", \"blend\":" + Num(t.blend) + "}";
     }
     o += "]}";
@@ -384,8 +455,88 @@ std::string WriteAnimGraph(const AnimGraphDef& d) {
     }
     o += "]";
   }
+  if (!d.pose.empty()) {
+    o += ",\n \"pose\":[";
+    for (size_t i = 0; i < d.pose.size(); ++i) {
+      const AnimGraphDef::PoseNode& n = d.pose[i];
+      using Op = AnimGraphDef::PoseNode::Op;
+      o += (i ? ",\n   " : "\n   ") + std::format("{{\"id\":{}, \"op\":\"{}\"", Quote(n.id), PoseOpName(n.op));
+      if (n.op == Op::Machine) o += ", \"machine\":" + Quote(n.machine);
+      if (n.op == Op::BlendInt) {
+        o += ", \"poses\":[";
+        for (size_t k = 0; k < n.inputs.size(); ++k) o += (k ? ", " : "") + Quote(n.inputs[k]);
+        o += "]";
+      } else {
+        const std::vector<std::string> pins = n.InputPins();
+        for (size_t k = 0; k < pins.size() && k < n.inputs.size(); ++k)
+          if (!n.inputs[k].empty()) o += ", " + Quote(pins[k]) + ":" + Quote(n.inputs[k]);
+      }
+      if (!n.var.empty()) o += ", \"var\":" + Quote(n.var);
+      if (n.op == Op::BlendBool || n.op == Op::BlendInt) o += ", \"blend\":" + Num(n.blend);
+      if (!n.slot.empty()) o += ", \"slot\":" + Quote(n.slot);
+      if (!n.fromBone.empty()) o += ", \"fromBone\":" + Quote(n.fromBone);
+      if (!n.bones.empty()) {
+        o += ", \"bones\":[";
+        for (size_t b = 0; b < n.bones.size(); ++b) o += (b ? ", " : "") + Quote(n.bones[b]);
+        o += "]";
+      }
+      if (n.op == Op::Layered) o += ", \"weight\":" + (n.weightVar.empty() ? Num(n.weight) : Quote(n.weightVar)) + (n.additive ? ", \"mode\":\"additive\"" : "");
+      if (n.op == Op::TwoBoneIK || n.op == Op::LookAt) {
+        o += ", \"bone\":" + Quote(n.bone) + ", \"target\":" + Quote(n.target) + ", \"alpha\":" + (n.weightVar.empty() ? Num(n.weight) : Quote(n.weightVar));
+        if (n.op == Op::LookAt) o += ", \"maxAngle\":" + Num(n.maxAngle);
+      }
+      o += ", \"x\":" + Num(n.x) + ", \"y\":" + Num(n.y) + "}";
+    }
+    o += "]";
+  }
   o += "}\n";
   return o;
+}
+
+const char* PoseOpName(AnimGraphDef::PoseNode::Op op) {
+  using Op = AnimGraphDef::PoseNode::Op;
+  switch (op) {
+    case Op::Machine: return "StateMachine";
+    case Op::BlendBool: return "BlendBool";
+    case Op::BlendInt: return "BlendInt";
+    case Op::Layered: return "LayeredBlend";
+    case Op::Slot: return "Slot";
+    case Op::TwoBoneIK: return "TwoBoneIK";
+    case Op::LookAt: return "LookAt";
+    default: return "Output";
+  }
+}
+bool ParsePoseOp(std::string_view s, AnimGraphDef::PoseNode::Op& out) {
+  using Op = AnimGraphDef::PoseNode::Op;
+  for (Op o : {Op::Machine, Op::BlendBool, Op::BlendInt, Op::Layered, Op::Slot, Op::TwoBoneIK, Op::LookAt, Op::Output})
+    if (s == PoseOpName(o)) {
+      out = o;
+      return true;
+    }
+  return false;
+}
+std::vector<std::string> AnimGraphDef::PoseNode::InputPins() const {
+  switch (op) {
+    case Op::Machine: return {};
+    case Op::BlendBool: return {"true", "false"};
+    case Op::Layered: return {"base", "blend"};
+    case Op::BlendInt: {
+      std::vector<std::string> pins;
+      for (size_t i = 0; i < std::max<size_t>(inputs.size(), 2); ++i) pins.push_back("pose" + std::to_string(i));
+      return pins;
+    }
+    default: return {"in"};
+  }
+}
+int AnimGraphDef::FindPose(std::string_view id) const {
+  for (size_t i = 0; i < pose.size(); ++i)
+    if (pose[i].id == id) return (int)i;
+  return -1;
+}
+int AnimGraphDef::OutputNode() const {
+  for (size_t i = 0; i < pose.size(); ++i)
+    if (pose[i].op == PoseNode::Op::Output) return (int)i;
+  return -1;
 }
 
 // ---- runtime ----
@@ -420,8 +571,16 @@ bool AnimatorRuntime::MakePlay(const std::string& name, Play& p) const {
     const int s = m->FindState(name);
     if (s >= 0) {
       const AnimGraphDef::State& st = m->states[s];
+      if (st.conduit) return false; // a conduit is passed through, never played
       p.state = s;
       p.loop = st.loop;
+      if (st.IsMachine()) { // the pose comes from the other machine's runtime
+        p.sub = def_->FindMachine(st.machine);
+        p.clip = st.machine;
+        p.duration = 1.f;
+        p.loop = true;
+        return p.sub >= 0;
+      }
       p.speed = st.speed;
       p.events = &st.events;
       if (st.IsBlend()) {
@@ -445,7 +604,8 @@ bool AnimatorRuntime::MakePlay(const std::string& name, Play& p) const {
   return p.duration >= 0;
 }
 
-void AnimatorRuntime::Begin(Play&& p, float fade) {
+void AnimatorRuntime::Begin(Play&& p, float fade, bool ease) {
+  fadeEase_ = ease;
   if (fade <= 0.f || !cur_.Valid()) {
     cur_ = std::move(p);
     next_ = {};
@@ -462,8 +622,17 @@ void AnimatorRuntime::Begin(Play&& p, float fade) {
 void AnimatorRuntime::Start(const std::string& name) {
   Play p;
   std::string n = name;
-  if (const AnimGraphDef::Machine* m = Machine(); n.empty() && m && !m->states.empty())
-    n = m->states[std::clamp(m->entry, 0, (int)m->states.size() - 1)].name;
+  if (const AnimGraphDef::Machine* m = Machine(); n.empty() && m && !m->states.empty()) {
+    int e = std::clamp(m->entry, 0, (int)m->states.size() - 1);
+    if (m->states[e].conduit) // an entry conduit: the first of its transitions whose rule holds (else the first)
+      for (int pass = 0; pass < 2 && m->states[e].conduit; ++pass)
+        for (const AnimGraphDef::Transition& t : m->transitions)
+          if (t.from == e && (pass == 1 || t.anyOf.empty() || CondTrue(t)) && !m->states[t.to].conduit) {
+            e = t.to;
+            break;
+          }
+    n = m->states[e].name;
+  }
   if (!n.empty() && MakePlay(n, p)) Begin(std::move(p), 0.f);
 }
 
@@ -513,10 +682,11 @@ void AnimatorRuntime::Consume(const AnimGraphDef::Transition& t) {
 void AnimatorRuntime::Samples(const Play& p, std::vector<ClipSample>& out) const {
   out.clear();
   if (!p.Valid()) return;
+  if (p.sub >= 0) return; // a machine state: the system samples that machine
   const AnimGraphDef::Machine* m = Machine();
   if (p.blend && m && p.state >= 0) {
     const AnimGraphDef::State& st = m->states[p.state];
-    std::vector<float> w;
+    std::vector<float>& w = weights_;
     BlendSpaceWeights(st.samples, !st.blendY.empty(), Get(st.blendX), st.blendY.empty() ? 0.f : Get(st.blendY), w);
     for (size_t i = 0; i < st.samples.size(); ++i) {
       if (w[i] <= 1e-5f) continue;
@@ -529,11 +699,33 @@ void AnimatorRuntime::Samples(const Play& p, std::vector<ClipSample>& out) const
 }
 
 float AnimatorRuntime::BlendDuration(const Play& p) const {
-  std::vector<ClipSample> s;
-  Samples(p, s);
+  const AnimGraphDef::Machine* m = Machine();
+  if (!p.blend || !m || p.state < 0) return p.duration;
+  const AnimGraphDef::State& st = m->states[p.state];
+  std::vector<float>& w = weights_;
+  BlendSpaceWeights(st.samples, !st.blendY.empty(), Get(st.blendX), st.blendY.empty() ? 0.f : Get(st.blendY), w);
   float d = 0;
-  for (const ClipSample& c : s) d += c.weight * c.duration;
+  for (size_t i = 0; i < st.samples.size(); ++i)
+    if (w[i] > 1e-5f) d += w[i] * std::max(duration_ ? duration_(st.samples[i].clip) : 0.f, 0.f);
   return d;
+}
+
+float AnimatorRuntime::Remaining(const Play& p) const {
+  if (!p.Valid() || p.duration <= 0.f) return 0.f;
+  const float speed = std::max(std::fabs(p.speed), 1e-3f);
+  if (p.blend) return (1.f - p.time) * BlendDuration(p) / speed;
+  return std::max(p.duration - p.time, 0.f) / speed;
+}
+
+bool AnimatorRuntime::Ready(const AnimGraphDef::Transition& t) const {
+  if (t.exitTime >= 0.f) {
+    const float norm = cur_.duration > 0 ? cur_.time / cur_.duration : 1.f;
+    const bool ended = !cur_.loop && cur_.time >= cur_.duration;
+    if (norm < t.exitTime && !ended) return false;
+  }
+  if (t.timeRemaining >= 0.f && Remaining(cur_) > t.timeRemaining) return false;
+  if (t.automatic && Remaining(cur_) > std::max(t.blend, 1.f / 120.f)) return false;
+  return t.anyOf.empty() || CondTrue(t);
 }
 
 void AnimatorRuntime::Advance(Play& p, float dt, std::vector<FiredEvent>& events) {
@@ -579,19 +771,31 @@ void AnimatorRuntime::Update(float dt, float speed, std::vector<FiredEvent>& eve
   const AnimGraphDef::Machine* m = Machine();
   if (fading_ || !m || cur_.state < 0) return;
   const int active = cur_.state;
-  for (const AnimGraphDef::Transition& t : m->transitions) {
+  for (size_t ti = 0; ti < m->transitions.size(); ++ti) {
+    const AnimGraphDef::Transition& t = m->transitions[ti];
     if (t.from >= 0 && t.from != active) continue;
     if (t.from < 0 && t.to == active) continue; // "any state" does not re-enter the state it would go to
-    if (t.exitTime >= 0.f) {
-      const float norm = cur_.duration > 0 ? cur_.time / cur_.duration : 1.f;
-      const bool ended = !cur_.loop && cur_.time >= cur_.duration;
-      if (norm < t.exitTime && !ended) continue;
+    if (!Ready(t)) continue;
+    // a conduit: its own rules pick where the transition really goes (none true: not taken)
+    int target = t.to;
+    const AnimGraphDef::Transition* via = nullptr;
+    for (int hop = 0; hop < 4 && m->states[target].conduit; ++hop) {
+      const int from = target;
+      for (const AnimGraphDef::Transition& c : m->transitions)
+        if (c.from == from && (c.anyOf.empty() || CondTrue(c))) {
+          target = c.to;
+          via = &c;
+          break;
+        }
+      if (target == from) break;
     }
-    if (!t.anyOf.empty() && !CondTrue(t)) continue;
+    if (m->states[target].conduit || target == active) continue;
     Play p;
-    if (!MakePlay(m->states[t.to].name, p)) continue;
+    if (!MakePlay(m->states[target].name, p)) continue;
     Consume(t);
-    Begin(std::move(p), t.blend);
+    if (via) Consume(*via);
+    Begin(std::move(p), t.blend, t.ease);
+    lastTransition_ = (int)ti;
     ++transitionsTaken;
     break;
   }

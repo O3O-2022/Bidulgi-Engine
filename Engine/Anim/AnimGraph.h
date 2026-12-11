@@ -28,8 +28,23 @@
 // blend state's `events` and `exitTime` are in normalised time 0..1; a clip state's `events` are in clip seconds.
 // `when`: `var op number` (> >= < <= == !=), a bare bool / trigger name, `!`, `&&`, `||` (no parentheses; && binds
 // tighter). A trigger is consumed by the transition that fires on it.
-// Left for later: blend space files (.blend1d / .blend2d), the `pipeline` / `update` sections, graph functions
-// (`{"fn":...}` in when), montages, sync groups.
+// 7-1 (Unreal's Animation Blueprint): a state can instead run another state machine ("machine":"Name"), be a conduit
+// ("conduit":true: no pose, its outgoing rules are checked the moment a transition reaches it) or pass its pose through
+// a montage slot ("slot":"UpperBody"). Transitions add "timeRemaining":x (seconds left in the state <= x), "auto":true
+// (when the state's clip is about to end: remaining <= the blend) and "curve":"ease" (blend in / out instead of linear).
+// "pose" (optional) is the AnimGraph: nodes wired by id, evaluated from the Output node; without it the first machine
+// plus "layers" is the graph (as before):
+//   "pose":[{"id":"loco", "op":"StateMachine", "machine":"Locomotion"},
+//           {"id":"arms", "op":"StateMachine", "machine":"Arms"},
+//           {"id":"upper", "op":"LayeredBlend", "base":"loco", "blend":"arms", "fromBone":"Spine", "weight":"Wave"},
+//           {"id":"aim", "op":"BlendBool", "var":"Aim", "true":"upper", "false":"loco", "blend":0.2},
+//           {"id":"gear", "op":"BlendInt", "var":"Weapon", "poses":["a","b"], "blend":0.2},
+//           {"id":"slot", "op":"Slot", "slot":"UpperBody", "in":"aim"},
+//           {"id":"reach", "op":"TwoBoneIK", "in":"slot", "bone":"RightHand", "target":"door", "alpha":"Reach"},
+//           {"id":"look", "op":"LookAt", "in":"reach", "bone":"Head", "target":"beacon", "alpha":1, "maxAngle":60},
+//           {"id":"out", "op":"Output", "in":"look"}]
+// Every node and state may carry "x" / "y" (editor position). Left for later: blend space files, graph functions in
+// `when`, sync groups.
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -51,7 +66,12 @@ struct AnimGraphDef {
     std::vector<Event> events;
     std::string blendX, blendY;         // blend space variables (blendY empty: 1D)
     std::vector<BlendSample> samples;   // non-empty: a blend space state
+    std::string machine;                // non-empty: runs that state machine (a sub-graph)
+    bool conduit = false;               // a branching point: no pose of its own
+    std::string slot;                   // montages on this slot play over the state's pose
+    float x = 0, y = 0;                 // editor position
     bool IsBlend() const { return !samples.empty(); }
+    bool IsMachine() const { return !machine.empty(); }
   };
   struct Cond {
     enum Op { Truthy, Gt, Ge, Lt, Le, Eq, Ne };
@@ -66,6 +86,9 @@ struct AnimGraphDef {
     std::vector<std::vector<Cond>> anyOf; // OR of ANDs (empty: no condition)
     float blend = 0.2f;                   // cross-fade seconds
     float exitTime = -1.f;                // < 0: none
+    float timeRemaining = -1.f;           // < 0: none; else seconds left in the state <= this
+    bool automatic = false;               // when the state is about to end (remaining <= blend)
+    bool ease = false;                    // blend curve: ease in / out (else linear)
   };
   struct Machine {
     std::string name = "Base";
@@ -83,13 +106,38 @@ struct AnimGraphDef {
     std::string weightVar; // "weight":"Var": the variable gives the weight (0..1) every frame
     bool additive = false;
   };
+  struct PoseNode {
+    enum class Op { Machine, BlendBool, BlendInt, Layered, Slot, TwoBoneIK, LookAt, Output };
+    std::string id;
+    Op op = Op::Output;
+    std::string machine;               // Machine
+    int machineIndex = -1;
+    std::vector<std::string> inputs;   // pins in order (see InputPins)
+    std::string var;                   // BlendBool / BlendInt
+    float blend = 0.2f;                // BlendBool / BlendInt: seconds to change over
+    std::string slot;                  // Slot
+    std::string fromBone;              // Layered
+    std::vector<std::string> bones;
+    float weight = 1.f;                // Layered: weight; IK: alpha
+    std::string weightVar;
+    bool additive = false;
+    std::string bone, target;          // IK: the end / head bone, the scene object aimed at
+    float maxAngle = 60.f;             // LookAt
+    float x = 0, y = 0;
+    std::vector<std::string> InputPins() const; // "base","blend" / "true","false" / "pose0".. / "in" / none
+  };
   std::string skeleton;
   std::vector<Var> vars;
   std::vector<Machine> machines; // [0] = the base layer's
-  std::vector<Layer> layers;     // over the base layer, in order
+  std::vector<Layer> layers;     // over the base layer, in order (when there is no pose graph)
+  std::vector<PoseNode> pose;    // the AnimGraph (optional)
   const Var* FindVar(std::string_view name) const;
   int FindMachine(std::string_view name) const;
+  int FindPose(std::string_view id) const;
+  int OutputNode() const;        // -1: no pose graph
 };
+const char* PoseOpName(AnimGraphDef::PoseNode::Op op); // "StateMachine", "BlendBool", ...
+bool ParsePoseOp(std::string_view s, AnimGraphDef::PoseNode::Op& out);
 
 bool ParseAnimGraph(std::string_view json, AnimGraphDef& out, std::string* error = nullptr);
 bool ParseAnimCondition(std::string_view text, std::vector<std::vector<AnimGraphDef::Cond>>& out, std::string* error = nullptr);
@@ -111,6 +159,7 @@ public:
     bool loop = true, blend = false, wrapped = false;
     const std::vector<AnimGraphDef::Event>* events = nullptr;
     bool fresh = true;    // events at time 0 fire on the first update
+    int sub = -1;         // a state that runs another machine: its index
     bool Valid() const { return duration >= 0 && (blend || !clip.empty()); }
   };
   struct FiredEvent { std::string name, state; };
@@ -134,7 +183,12 @@ public:
   const Play& Current() const { return cur_; }
   const Play& Next() const { return next_; }
   bool Fading() const { return fading_; }
-  float FadeWeight() const { return fading_ && fadeTime_ > 0 ? std::min(fade_ / fadeTime_, 1.f) : 0.f; } // weight of Next()
+  float FadeWeight() const { // weight of Next() (eased when the transition says so)
+    const float w = fading_ && fadeTime_ > 0 ? std::min(fade_ / fadeTime_, 1.f) : 0.f;
+    return fadeEase_ ? w * w * (3.f - 2.f * w) : w;
+  }
+  float Remaining(const Play& p) const;   // seconds left in a play (0 when it has no length)
+  int LastTransition() const { return lastTransition_; } // the transition taken last (index in the machine), -1 none
   std::string StateName() const;          // the state being played or faded into
   const Params& ParamsMap() const { return *params_; }
   const AnimGraphDef* Graph() const { return def_; }
@@ -149,10 +203,14 @@ private:
   Play cur_, next_;
   bool fading_ = false;
   float fade_ = 0, fadeTime_ = 0;
+  bool fadeEase_ = false;
+  int lastTransition_ = -1;
+  mutable std::vector<float> weights_; // blend space scratch (no allocation once warm)
   bool MakePlay(const std::string& name, Play& p) const;
   bool CondTrue(const AnimGraphDef::Transition& t) const;
   void Consume(const AnimGraphDef::Transition& t);
-  void Begin(Play&& p, float fade);
+  void Begin(Play&& p, float fade, bool ease = false);
+  bool Ready(const AnimGraphDef::Transition& t) const;   // timing rules (exit time, time remaining, automatic)
   void Advance(Play& p, float dt, std::vector<FiredEvent>& events);
   float BlendDuration(const Play& p) const; // weighted clip length of a blend state now
 };

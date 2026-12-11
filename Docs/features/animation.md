@@ -417,3 +417,57 @@ public class SwordTrail : AnimNotifyState {            // event 구간 "SwordTra
 - `BDG_ANIMEDIT_TEST`(CI, UI 배율 1과 2.5): 뷰포트에서 Head 관절 클릭 → 회전 기즈모 끌기 → 키 추가 버튼(좁으면 ») → Undo/Redo, Wave로 몽타주·반복 섹션·노티파이 4개(소리는 트랙 오른쪽 클릭 메뉴로), 겹친 구간이 다른 줄, 잘린 것 없음, 플레이(C# `PlayMontage`) → 구간 Begin·소리·이펙트·C# `SwordTrail` → `StopMontage`로 끊어도 모두 End.
 
 **남은 것**: 몽타주에 클립 여러 개(세그먼트), 몽타주 루트 모션, 커브(Anim Curve)·싱크 마커, 브랜칭 포인트, 노티파이 트리거 가중치 임계값, 빌드한 게임(플레이어)에서 `.montage`/`.animedit` 읽기 확인.
+
+---
+
+## 애니메이션 그래프 편집기 (7-1, 2026-12-11)
+
+언리얼 **Animation Blueprint**(AnimGraph + 상태 머신)처럼 `.animgraph`를 그림으로 편집합니다. 코드: `Anim/AnimGraph.*`(형식·런타임), `Anim/AnimationSystem.*`(포즈 그래프 평가), `Runtime/AnimGraphEditor.*`(편집기). 선 배치는 레인 B 그래프 편집기의 `RouteWires`(직각 선, 세로 구간마다 자기 차선)를 그대로 씁니다.
+
+### 언리얼 이름 대응표
+
+| 언리얼 | 비둘기 | 비고 |
+|---|---|---|
+| Animation Blueprint 편집기 | Animation 워크스페이스의 **Anim Graph** 탭 (Scene 옆) | 도구줄의 그래프 메뉴 또는 클립 메뉴의 "새 애님 그래프 만들기" (고른 캐릭터의 Animator에 바로 연결) |
+| AnimGraph | `"pose"` 노드 목록 (없으면 첫 상태 머신 + `layers`, 예전 그대로) | 노드를 끌어 옮기고, 출력 핀 → 입력 핀으로 선, 오른쪽 클릭 = 검색 메뉴 |
+| State Machine 노드 | `StateMachine` | 두 번 클릭하면 열림, 경로 표시줄 `AnimGraph > Locomotion` |
+| Blend Poses by bool / by int | `BlendBool` / `BlendInt` | `var`, `blend`(바뀔 때 섞는 초) |
+| Layered blend per bone | `LayeredBlend` | `fromBone`/`bones`, `weight`(숫자 또는 파라미터), `mode` additive |
+| Slot (DefaultSlot, UpperBody) | `Slot` 노드, 또는 상태의 `"slot"` | 그 슬롯의 몽타주가 그 자리에서 섞임 (그래프에 없는 슬롯은 마지막에) |
+| Two Bone IK / Look At | `TwoBoneIK` / `LookAt` | `bone`, `target`(장면 오브젝트), `alpha` |
+| Output Pose | `Output` | 그래프에 하나 |
+| State (Sequence Player / Blend Space) | 상태의 `play` / `blendSpace` | |
+| State Machine 안의 상태 머신 | 상태의 `"machine"` | 그 머신의 포즈를 씀, 두 번 클릭하면 열림 |
+| Conduit | `"conduit":true` | 들어오는 순간 자기 전환 규칙으로 목적지를 정함 (모두 거짓이면 그 전환은 안 일어남) |
+| Entry | 진입 상태 (초록 Entry 표시) | 오른쪽 클릭 → "진입 상태로" |
+| Transition Rule | `when`: `Speed > 1 && !Jump`, 트리거 이름 | 트리거는 그 전환이 일어날 때만 소비 |
+| Time Remaining (ratio) | `timeRemaining`(초) / `exitTime`(비율) | |
+| Automatic Rule Based on Sequence Player | `"auto":true` | 남은 시간 ≤ 섞는 시간 |
+| Blend Duration / Blend Logic(Standard, 커브) | `blend`, `"curve":"ease"` | |
+| Any State | `"from":"*"` (캔버스에 Any State) | |
+| AnimBP Variables | **Parameters** (실수·정수·참거짓·트리거) | C# `Animator.SetFloat/SetInteger/SetBool/SetTrigger`, Lua `go:Get("Animator"):SetFloat("Speed", 3)`, 그래프 `Animator.SetFloat` 노드 |
+| AnimBP 디버깅 (활성 상태 강조) | 플레이 중 캔버스 | 지금 상태(주황 + 진행 막대), 들어가는 상태, 타는 전환(굵은 선 + 섞기 진행), BlendBool의 True 비율, Details의 파라미터 값 |
+
+### 편집기
+
+- **도구줄 한 줄**: 그래프 드롭다운 · `AnimGraph` / `> 머신 이름` 경로 · **+ 상태**/**+ 노드** · 맞춤(F) · 자리가 모자라면 **»**.
+- **상태 머신**: 오른쪽 클릭 → 상태 추가 · 컨듀잇 추가 · 상태 머신 상태; 상태의 **가장자리에서 끌어** 다른 상태에 놓으면 전환; 전환 가운데 동그라미를 누르면 Details에 규칙(Rule)·Blend·Curve·Time Remaining·Exit Time·Automatic. 상태를 끌어 옮기면 위치가 파일에 저장(`x`,`y`).
+- **Details**: 고른 상태(Name·Clip·Machine·Loop·Speed·Slot), 전환, 노드(종류별 칸), 아무것도 안 고르면 **Parameters**(추가·삭제, 플레이 중에는 실시간 값).
+- 휠 = 확대/축소, 빈 곳 끌기·오른쪽 끌기 = 이동, Delete = 고른 것 삭제. 모든 편집은 `animasset` 명령 하나(Ctrl+Z), 엔진이 읽지 못하는 그래프는 저장하지 않고 이유를 보여 줌.
+
+### 평가와 메모리
+
+- 머신마다 런타임 하나(포즈 그래프가 있으면 모든 머신), 매 프레임 모두 갱신.
+- 포즈 노드는 입력부터 재귀로 평가하고, 섞기 가중치는 한 프레임에 한 번만 움직입니다.
+- **프레임당 힙 할당 0**: 포즈·샘플 목록은 캐릭터마다 재사용(스택처럼 빌려 씀), 실시간 표시 문자열도 용량을 재사용. 단위 테스트가 데운 뒤 240 프레임 동안 `operator new` 호출 0을 확인합니다(전환·블렌드·레이어 포함). 워커 스레드 평가는 아직 없음(같은 스레드).
+
+### 3인칭 템플릿
+
+`Locomotion`: Move(Idle·Walk·Run 블렌드 스페이스) ↔ Strafe, 아무 상태 → **JumpStart**(Jump 트리거) → **JumpLoop**(자동) → **JumpLand**(Grounded) → Move(자동, 이즈). 포즈 그래프: Locomotion → Wave 레이어(RightUpperArm, Wave 파라미터) → Lean 더하기 레이어(Spine) → **UpperBody 슬롯**(몽타주) → Output. 생성 휴머노이드에 JumpStart/JumpLoop/JumpLand 클립이 추가되었고, `ThirdPersonController`가 `Grounded`를 넣습니다.
+
+### 검사
+
+- 단위 테스트 `Tests/AnimGraphTests.cpp`: 전환 규칙(조건·컨듀잇·남은 시간·자동·트리거 소비/대기), 섞기 시간과 곡선(선형·이즈), 파일 왕복과 잘못된 그래프 거부, 포즈 그래프(뼈 기준 레이어·BlendBool 시간·머신 상태)와 할당 0.
+- `BDG_ANIMGRAPH_TEST`(CI, UI 배율 1과 2.5): 그래프 메뉴로 새로 만들기 → 머신 열기 → 캔버스 메뉴로 상태 2개 → 가장자리 끌기로 전환 → 규칙 → 플레이(Speed 1: 0.25 s 섞기 가중치 확인, 캔버스가 실행 중 상태 표시 → Speed 4: Run → Stop 트리거: Idle, 트리거 소비). `BDG_ANIMGRAPH_SHOT=1`은 스크린숏용으로 멈춤.
+
+**남은 것**: 워커 스레드 평가, 블렌드 스페이스 편집 화면(지금은 파일), 상태 안 포즈 그래프(지금은 클립·블렌드·머신·슬롯), 동기 그룹, 파라미터 이름 바꾸기, 캐시 포즈 노드.

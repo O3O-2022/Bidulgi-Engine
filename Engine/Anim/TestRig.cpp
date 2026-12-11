@@ -345,6 +345,16 @@ std::string MakeHumanoidGltf() {
     return 1.0f - 0.25f * crouch;
   };
   clip("Jump", 0.8f, 16, jump);
+  // the jump in three parts for a state machine (7-1): take-off, a looping airborne pose, the landing
+  auto part = [&jump](float a, float b) {
+    Motion m;
+    m.rot = [&jump, a, b](int j, float p) { return jump.rot(j, a + (b - a) * p); };
+    m.hipY = [&jump, a, b](float p) { return jump.hipY(a + (b - a) * p); };
+    return m;
+  };
+  clip("JumpStart", 0.3f, 8, part(0.f, 0.4f));
+  clip("JumpLoop", 0.6f, 8, part(0.55f, 0.62f));
+  clip("JumpLand", 0.35f, 8, part(0.8f, 1.f));
   Motion wave; // the right arm raised to the side, the forearm waving
   wave.rot = [&](int j, float p) {
     Key k;
@@ -384,26 +394,35 @@ std::string MakeHumanoidGltf() {
 
 std::string HumanoidAnimGraph() {
   return R"({"v":1, "skeleton":"Models/Hero.gltf",
- "vars":{"Speed":"float", "MoveX":"float", "MoveY":"float", "Strafe":"bool", "Jump":"trigger", "Wave":"float", "Lean":"float"},
+ "vars":{"Speed":"float", "MoveX":"float", "MoveY":"float", "Strafe":"bool", "Jump":"trigger", "Grounded":"bool", "Wave":"float", "Lean":"float"},
  "stateMachines":{
   "Locomotion":{
    "entry":"Move",
    "states":{
      "Move":{"blendSpace":{"x":"Speed", "samples":[{"clip":"Idle", "x":0}, {"clip":"Walk", "x":1.6}, {"clip":"Run", "x":5}]},
-             "events":[{"event":"Footstep", "at":0.25}, {"event":"Footstep", "at":0.75}]},
+             "events":[{"event":"Footstep", "at":0.25}, {"event":"Footstep", "at":0.75}], "x":0, "y":0},
      "Strafe":{"blendSpace":{"x":"MoveX", "y":"MoveY", "samples":[{"clip":"Idle", "x":0, "y":0}, {"clip":"Walk", "x":0, "y":1},
-               {"clip":"WalkBack", "x":0, "y":-1}, {"clip":"StrafeLeft", "x":-1, "y":0}, {"clip":"StrafeRight", "x":1, "y":0}]}},
-     "Jump":{"play":"Jump", "loop":false}},
+               {"clip":"WalkBack", "x":0, "y":-1}, {"clip":"StrafeLeft", "x":-1, "y":0}, {"clip":"StrafeRight", "x":1, "y":0}]}, "x":0, "y":160},
+     "JumpStart":{"play":"JumpStart", "loop":false, "x":260, "y":-80},
+     "JumpLoop":{"play":"JumpLoop", "x":480, "y":0},
+     "JumpLand":{"play":"JumpLand", "loop":false, "x":260, "y":80}},
    "transitions":[
      {"from":"Move", "to":"Strafe", "when":"Strafe", "blend":0.2},
      {"from":"Strafe", "to":"Move", "when":"!Strafe", "blend":0.2},
-     {"from":"*", "to":"Jump", "when":"Jump", "blend":0.08},
-     {"from":"Jump", "to":"Move", "exitTime":0.95, "blend":0.2}]},
+     {"from":"*", "to":"JumpStart", "when":"Jump", "blend":0.08},
+     {"from":"JumpStart", "to":"JumpLoop", "auto":true, "blend":0.1},
+     {"from":"JumpLoop", "to":"JumpLand", "when":"Grounded", "blend":0.08},
+     {"from":"JumpLand", "to":"Move", "auto":true, "blend":0.2, "curve":"ease"}]},
   "Arms":{"entry":"Wave", "states":{"Wave":{"play":"Wave"}}},
   "Lean":{"entry":"Lean", "states":{"Lean":{"play":"LeanAdd"}}}},
- "layers":[
-   {"name":"UpperBody", "machine":"Arms", "fromBone":"RightUpperArm", "weight":"Wave", "mode":"override"},
-   {"name":"Lean", "machine":"Lean", "fromBone":"Spine", "weight":"Lean", "mode":"additive"}]}
+ "pose":[
+   {"id":"loco", "op":"StateMachine", "machine":"Locomotion", "x":0, "y":0},
+   {"id":"arms", "op":"StateMachine", "machine":"Arms", "x":0, "y":120},
+   {"id":"lean", "op":"StateMachine", "machine":"Lean", "x":0, "y":240},
+   {"id":"wave", "op":"LayeredBlend", "base":"loco", "blend":"arms", "fromBone":"RightUpperArm", "weight":"Wave", "x":240, "y":40},
+   {"id":"leaned", "op":"LayeredBlend", "base":"wave", "blend":"lean", "fromBone":"Spine", "weight":"Lean", "mode":"additive", "x":460, "y":80},
+   {"id":"upper", "op":"Slot", "slot":"UpperBody", "in":"leaned", "x":680, "y":80},
+   {"id":"out", "op":"Output", "in":"upper", "x":880, "y":80}]}
 )";
 }
 }

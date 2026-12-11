@@ -184,7 +184,7 @@ void InjectThirdPersonTest(bdg_engine* e, int frame, float scale) {
         if (n == "Speed") maxSpeed = std::max(maxSpeed, v);
       const size_t r = anim->liveBlend.find("Run ");
       if (r != std::string::npos) maxRun = std::max(maxRun, std::strtof(anim->liveBlend.c_str() + r + 4, nullptr));
-      sawJump = sawJump || anim->liveState == "Jump";
+      sawJump = sawJump || anim->liveState.rfind("Jump", 0) == 0; // JumpStart / JumpLoop / JumpLand (7-1)
     }
     if (ik) maxLift = std::max({maxLift, std::fabs(ik->liveLeftLift), std::fabs(ik->liveRightLift)});
   }
