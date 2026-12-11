@@ -1,3 +1,4 @@
+#include "Tasks/GameTasks.h"
 #include "Scripting/ScriptApi.h"
 #include "Spline/SplineCurve.h"
 #include "GameUI/UIRuntime.h"
@@ -130,6 +131,13 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
   yyjson_val* r = doc ? yyjson_doc_get_root(doc.get()) : nullptr;
   if (!yyjson_is_obj(r)) return Fail("the request is not a JSON object");
   const std::string op = Str(r, "op"), target = Str(r, "target");
+  if (!CheckGameThread("the script API (Game, Transform, Find, Spawn ...)")) // 4-6c: from Task.Run / a worker
+    return Fail("game-thread-only API '" + op + "' called from a worker thread: use the result of RunOnWorker on the game thread");
+  if (op == "events.emit") { // 4-6b: one event list for every language (WaitForEvent)
+    GameTasks::Get().Emit(Str(r, "name"));
+    return Ok();
+  }
+  if (op == "events.count") return Ok(std::to_string(GameTasks::Get().EventCount(Str(r, "name"))));
   auto run = [&](const char* name, std::string args) {
     Command c;
     c.name = name;

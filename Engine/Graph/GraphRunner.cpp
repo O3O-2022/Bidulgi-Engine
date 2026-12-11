@@ -1,3 +1,4 @@
+#include "Tasks/GameTasks.h"
 #include "Graph/GraphRunner.h"
 #include "Assets/AssetDatabase.h"
 #include "Core/Log.h"
@@ -225,6 +226,23 @@ struct GraphExec : GraphEnv {
       return Chain(n, "then");
     }
     if (IsGraphValueOp(n.op) || IsGraphEventOp(n.op)) return Chain(n, "then");
+    if (const GraphApiInfo* api = FindGraphApi(n.op); api && api->request.rfind("wait.", 0) == 0) { // 4-6b: a latent node
+      for (const GraphRunner::Pending& p : in.pending)
+        if (p.node == n.id) return true; // already waiting there: like Unreal's Delay, a second start is ignored
+      GraphRunner::Pending p;
+      p.node = n.id;
+      p.frame = r.frame_;
+      if (api->request == "wait.time") {
+        if (!EvalInput(n, "seconds", v)) { Fail(n); return false; }
+        p.until = r.time_ + std::max(0.0, v.n);
+      } else if (api->request == "wait.event") {
+        if (!EvalInput(n, "name", v)) { Fail(n); return false; }
+        p.event = v.ToText();
+        p.seen = GameTasks::Get().EventCount(p.event);
+      } else if (api->request == "wait.until") p.condition = true;
+      in.pending.push_back(std::move(p));
+      return true; // this line stops here; the run's other lines go on
+    }
     if (const GraphApiInfo* api = FindGraphApi(n.op)) { // Game.Spawn, Audio.Play ...: exec nodes
       GValue res;
       if (!RunApi(n, *api, res)) { Fail(n); return false; }
@@ -302,6 +320,7 @@ void GraphRunner::Sync(Scene& scene) {
     }
     it->seen = true;
     it->enabled = gb.enabled;
+    if (!gb.enabled) it->pending.clear(); // 4-6b: a disabled graph's waits end
   }
   std::erase_if(insts_, [](const Inst& i) { return !i.seen; });
 }
@@ -334,6 +353,52 @@ void GraphRunner::Frame(Scene& scene, CommandBus& bus, double dt) {
     }
     if (i < insts_.size()) Run(scene, bus, insts_[i], "Event.Update", vals);
   }
+  for (size_t i = 0; i < insts_.size(); ++i) Resume(scene, bus, i); // 4-6b: after Update, like C# and Lua
+}
+
+void GraphRunner::Resume(Scene& scene, CommandBus& bus, size_t index) {
+  Inst& in = insts_[index];
+  if (in.pending.empty() || !in.enabled || !in.graph) return;
+  const std::map<std::string, GValue> vals = {{"time", GValue::Num(time_)}, {"frame", GValue::Num(frame_)}};
+  std::vector<Pending> due;
+  for (size_t k = 0; k < in.pending.size();) {
+    const Pending& p = in.pending[k];
+    bool ready = false;
+    if (p.frame < frame_) {
+      if (p.until >= 0) ready = time_ >= p.until;
+      else if (!p.event.empty()) ready = GameTasks::Get().EventCount(p.event) > p.seen;
+      else if (p.condition) {
+        const GraphNode* n = in.graph->Find(p.node);
+        GraphExec ex(*this, scene, bus, in, vals);
+        GValue v;
+        if (!n || !ex.EvalInput(*n, "condition", v)) {
+          if (n) ex.Fail(*n);
+          in.pending.erase(in.pending.begin() + (ptrdiff_t)k);
+          continue;
+        }
+        ready = v.Truthy();
+      } else ready = true;
+    }
+    if (ready) {
+      due.push_back(p);
+      in.pending.erase(in.pending.begin() + (ptrdiff_t)k);
+    } else ++k;
+  }
+  for (const Pending& p : due) {
+    if (index >= insts_.size() || insts_[index].object != in.object) return; // a run destroyed objects
+    Inst& cur = insts_[index];
+    const GraphNode* n = cur.graph->Find(p.node);
+    if (!n) continue;
+    ++runs_;
+    GraphExec ex(*this, scene, bus, cur, vals);
+    ex.Chain(*n, "then");
+  }
+}
+
+size_t GraphRunner::Waiting() const {
+  size_t n = 0;
+  for (const Inst& i : insts_) n += i.pending.size();
+  return n;
 }
 
 void GraphRunner::FixedStep(Scene& scene, CommandBus& bus, double step) {

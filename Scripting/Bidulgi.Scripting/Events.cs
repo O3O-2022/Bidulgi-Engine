@@ -14,6 +14,7 @@
 // in one is logged and the others still run. `Events.Send` is the same as Emit.
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Nodes;
 
 namespace Bidulgi;
 
@@ -53,6 +54,8 @@ public static class Events {
   public static int Count(string name) => s_handlers.TryGetValue(name, out var list) ? list.Count : 0;
 
   static int Raise(string name, object? value) {
+    // 4-6b: the engine's event list too, so WaitForEvent in any language (C#, Lua, graphs, C++) hears it
+    Engine.Request(new JsonObject { ["op"] = "events.emit", ["name"] = name });
     if (!s_handlers.TryGetValue(name, out var list) || list.Count == 0) return 0;
     if (++s_depth > 32) { // an event that keeps emitting itself
       --s_depth;

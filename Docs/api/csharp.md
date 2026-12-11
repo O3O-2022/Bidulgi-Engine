@@ -169,6 +169,9 @@ The easy functions, usable from any code (Behaviour has the same ones as members
 - `public static Waiting Wait(float seconds)` — await Wait(2): resumes 2 seconds of game time later (pause and time scale apply), never in the same frame.
 - `public static Waiting NextFrame()` — await NextFrame(): resumes after Update of the next frame.
 - `public static Waiting WaitUntil(Func<bool> condition)` — await WaitUntil(() => door.Open): checked once per frame after Update.
+- `public static Waiting WaitForEvent(string name)` — await WaitForEvent("DoorOpened"): resumes after Update once the event is emitted from any language (C# Events.Emit, Lua Events.Emit, the graph's Events.Emit node, C++ bdg::EmitEvent) after this call.
+- `public static async System.Threading.Tasks.Task<T> RunOnWorker<T>(Func<T> work)` — var path = await RunOnWorker(() => FindPath(a, b)): `work` runs on a worker thread (it must not touch the scene: engine calls there fail with a "game-thread-only" error); the method goes on on the game thread with its result. Cancelled like any wait when the behaviour is disabled or destroyed (the result is dropped).
+- `public static async System.Threading.Tasks.Task RunOnWorker(Action work)`
 - `public static Tween Tween(float from, float to, float seconds, Action<float> set, Ease ease = Ease.OutQuad, bool pingPong = false)` — Tweens any number: set(value) every frame from `from` to `to`.
 
 ### `public readonly struct TweenValue`
@@ -329,6 +332,23 @@ Entry points the engine calls (UnmanagedCallersOnly: plain C function pointers).
 - `public static bool Down(string action)`
 - `public static T Value<T>(string action)`
 - `public static void EnableContext(string name, bool on = true)` — Turns a mapping context (Input/Contexts/<file>.jsonl, by its "context" name) on or off.
+
+## Jobs.cs
+
+
+### `public readonly struct JobHandle`
+
+A job started with Jobs.Run: pass it as `after` to start another job when it is done.
+
+- `public bool IsDone`
+
+### `public static class Jobs`
+
+- `public static int Workers` — threads besides the game thread (cores - 1, at least 1)
+- `public static ulong Shuffle` — 0 = in order; another number: ParallelFor's indices in a random order made from it (the same each run)
+- `public static void ParallelFor(int count, Action<int> body)`
+- `public static JobHandle Run(Action work, params JobHandle[] after)`
+- `public static void Wait(JobHandle job)` — Blocks until the job is done; rethrows what it threw.
 
 ## Net.cs
 

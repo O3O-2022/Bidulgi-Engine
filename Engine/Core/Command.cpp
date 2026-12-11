@@ -1,3 +1,4 @@
+#include "Tasks/GameTasks.h"
 #include "Core/Command.h"
 #include "Spline/SplineCurve.h"
 #include "Scene/Prefab.h"
@@ -324,6 +325,8 @@ bool CommandBus::JumpTo(size_t depth, std::string* error) {
 }
 
 bool CommandBus::Execute(Command cmd, std::string* error) {
+  if (!CheckGameThread("CommandBus.Execute (scene edits: set, add, del ...)")) // 4-6c: a worker must not edit the scene
+    return Fail(error, "game-thread-only: the scene is edited on the game thread (not from a worker)");
   if (cmd.time < 0) cmd.time = Now();
   std::string label = Label(cmd); // before applying: a deleted object still has its name
   Command inv;

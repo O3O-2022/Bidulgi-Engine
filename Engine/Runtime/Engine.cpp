@@ -1850,6 +1850,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/animgraph.inl" // 7-1: the Anim Graph editor
 #include "Runtime/EditorTests/hub.inl"      // 1.0: the project hub, the first-run tutorial
 #include "Runtime/EditorTests/spline.inl"   // 6-5c: spline tools
+#include "Runtime/EditorTests/tasks.inl"    // 4-6b / 4-6c: waiting (C++, Lua, graphs), jobs, thread check
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)

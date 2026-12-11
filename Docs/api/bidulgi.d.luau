@@ -446,8 +446,12 @@ declare Game: {
   Every: (seconds: any, action: any, first: any) -> any,
   Find: (nameOrId: any) -> any,
   FindAll: (name: any) -> any,
+  NextFrame: () -> any,
   Quit: () -> any,
   Spawn: (original: any, position: any, rotation: any, parent: any) -> any,
+  Wait: (seconds: any) -> any,
+  WaitForEvent: (name: any) -> any,
+  WaitUntil: (condition: any) -> any,
 }
 
 declare Audio: {

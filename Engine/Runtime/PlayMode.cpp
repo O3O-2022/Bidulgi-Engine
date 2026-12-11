@@ -1,3 +1,4 @@
+#include "Tasks/GameTasks.h"
 #include "Runtime/PlayMode.h"
 #include "Spline/SplineCurve.h"
 #include "Core/Log.h"
@@ -46,6 +47,7 @@ bool PlayMode::Start(EditorModel& m) {
   physicsCounts_ = {};
   physicsAcc_ = 0;
   scripts_.beforeFixedStep = [this, &m](double step) { StepPhysics(m, step); };
+  GameTasks::Get().Begin(); // 4-6b: waits, events, posted worker results
   graphs_.Begin(m.scene, m.bus, m.assets);
   lua_.Begin(m.scene, m.bus, m.assets);
   uiRt_.sendEvent = [this, &m](const std::string& object, const std::string& method, const std::string& json) {
@@ -85,6 +87,7 @@ bool PlayMode::Start(EditorModel& m) {
 
 bool PlayMode::Stop(EditorModel& m) {
   if (!playing_) return false;
+  GameTasks::Get().End(); // every BTask wait cancelled (Stop)
   graphs_.End();
   uiRt_.End();
   DebugDraw::Instance().Clear();
@@ -199,6 +202,7 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     changed = true;
   }
   DebugDraw::Instance().Tick(dt); // what ran out goes; the scripts below add this frame's shapes
+  GameTasks::Get().Advance(dt);   // 4-6b: this frame's game time, before any Update
   if (graphs_.Active()) {
     graphs_.Frame(m.scene, m.bus, dt);
     changed = true;
@@ -244,6 +248,8 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     }
     notify_.Dispatch(anim_.TakeNotifies(), anim_.TakeMontageEvents(), &scripts_); // lane C: notifies, montage events
   }
+  if (GameTasks::Get().Waiting() > 0) changed = true;
+  GameTasks::Get().Tick(&m.scene); // 4-6b: C++ BTask waits, after every Update (game time; not while paused)
   sequences_.Tick(m.scene, m.bus, (float)dt, &scripts_, &graphs_); // 7-2: sequences drive the scene, fire events
   changed = TickSplineFollowers(m.scene, (float)dt) || changed;     // 6-5c: objects moving along splines
   audio_.Frame(m.scene, dt); // after the scripts: sounds they started or moved this frame

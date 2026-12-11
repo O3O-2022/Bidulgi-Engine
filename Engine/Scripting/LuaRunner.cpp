@@ -392,7 +392,13 @@ bool LuaRunner::CallMethod(Inst& in, const char* method, const std::string& payl
     return false;
   }
   lua_insert(L_, -2); // function, self
-  int nargs = 1;
+  // 4-6b: everything but the per-frame methods runs as a coroutine, so Start / events can wait (__invoke)
+  const bool frameMethod = hasDt;
+  if (!frameMethod) {
+    lua_getglobal(L_, "__invoke");
+    lua_insert(L_, -3); // __invoke, function, self
+  }
+  int nargs = frameMethod ? 1 : 2;
   if (hasDt) {
     lua_pushnumber(L_, dt);
     ++nargs;
@@ -407,6 +413,25 @@ bool LuaRunner::CallMethod(Inst& in, const char* method, const std::string& payl
     else { lua_settop(L_, lua_gettop(L_) - nargs - 1); return false; }
   }
   return Call(&in, method, nargs, 0);
+}
+
+int LuaRunner::CancelWaits(const std::string& object) {
+  if (!L_) return 0;
+  lua_getglobal(L_, "__cancelwaits");
+  lua_pushstring(L_, object.c_str());
+  if (!Call(nullptr, "cancel waits", 1, 1)) return 0;
+  const int n = (int)lua_tonumber(L_, -1);
+  lua_pop(L_, 1);
+  return n;
+}
+
+int LuaRunner::Waits() {
+  if (!L_) return 0;
+  lua_getglobal(L_, "__waitcount");
+  if (!Call(nullptr, "waits", 0, 1)) return 0;
+  const int n = (int)lua_tonumber(L_, -1);
+  lua_pop(L_, 1);
+  return n;
 }
 
 void LuaRunner::Sync(Scene& scene) {
@@ -424,6 +449,7 @@ void LuaRunner::Sync(Scene& scene) {
     if (it != insts_.end() && it->path != lb.script) { // another script: the old instance ends
       CallMethod(*it, "OnDisable", "", 0, false);
       CallMethod(*it, "OnDestroy", "", 0, false);
+      CancelWaits(it->object);
       if (it->selfRef) lua_unref(L_, it->selfRef);
       insts_.erase(it);
       it = insts_.end();
@@ -454,12 +480,14 @@ void LuaRunner::Sync(Scene& scene) {
     if (it->enabled != lb.enabled) {
       it->enabled = lb.enabled;
       CallMethod(*it, lb.enabled ? "OnEnable" : "OnDisable", "", 0, false);
+      if (!lb.enabled) CancelWaits(it->object); // 4-6b: a disabled behaviour's waits end
     }
   }
   for (Inst& i : insts_)
     if (!i.seen) {
       if (i.enabled) CallMethod(i, "OnDisable", "", 0, false);
       CallMethod(i, "OnDestroy", "", 0, false);
+      CancelWaits(i.object); // 4-6b: the object is gone
       if (i.selfRef) lua_unref(L_, i.selfRef);
     }
   std::erase_if(insts_, [](const Inst& i) { return !i.seen; });
@@ -488,6 +516,8 @@ void LuaRunner::Frame(Scene& scene, CommandBus& bus, double dt) {
     }
     if (i < insts_.size()) CallMethod(insts_[i], "Update", "", dt, true);
   }
+  lua_getglobal(L_, "__waits"); // 4-6b: wait / waitUntil / nextFrame / waitForEvent, after Update
+  Call(nullptr, "waits", 0, 0);
 }
 
 void LuaRunner::LateFrame(Scene&, CommandBus&, double dt) {
@@ -530,6 +560,7 @@ int LuaRunner::CheckReload() {
     LogInfo("lua: reloaded {}", p);
     for (Inst& in : insts_) {
       if (in.path != p || !in.selfRef) continue;
+      CancelWaits(in.object); // 4-6b: the old code's waits end (same as C# hot reload)
       lua_getglobal(L_, "__reload");
       lua_getref(L_, in.selfRef);
       lua_getref(L_, nm->classRef);

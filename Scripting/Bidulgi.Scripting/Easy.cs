@@ -134,6 +134,27 @@ public static class Game {
   public static Waiting NextFrame() => Scheduler.Wait(0);
   // await WaitUntil(() => door.Open): checked once per frame after Update.
   public static Waiting WaitUntil(Func<bool> condition) => Scheduler.Wait(0, condition);
+  // await WaitForEvent("DoorOpened"): resumes after Update once the event is emitted from any language (C#
+  // Events.Emit, Lua Events.Emit, the graph's Events.Emit node, C++ bdg::EmitEvent) after this call.
+  public static Waiting WaitForEvent(string name) {
+    long seen = EventCount(name);
+    return Scheduler.Wait(0, () => EventCount(name) > seen);
+  }
+  static long EventCount(string name) =>
+    Engine.Request(new JsonObject { ["op"] = "events.count", ["name"] = name }) is JsonValue v && v.TryGetValue(out long n) ? n : 0;
+  // var path = await RunOnWorker(() => FindPath(a, b)): `work` runs on a worker thread (it must not touch the scene:
+  // engine calls there fail with a "game-thread-only" error); the method goes on on the game thread with its result.
+  // Cancelled like any wait when the behaviour is disabled or destroyed (the result is dropped).
+  public static async System.Threading.Tasks.Task<T> RunOnWorker<T>(Func<T> work) {
+    var job = System.Threading.Tasks.Task.Run(work);
+    await Scheduler.Wait(0, () => job.IsCompleted);
+    return await job; // done: its result, or the worker's exception
+  }
+  public static async System.Threading.Tasks.Task RunOnWorker(Action work) {
+    var job = System.Threading.Tasks.Task.Run(work);
+    await Scheduler.Wait(0, () => job.IsCompleted);
+    await job;
+  }
 
   // Tweens any number: set(value) every frame from `from` to `to`.
   public static Tween Tween(float from, float to, float seconds, Action<float> set, Ease ease = Ease.OutQuad, bool pingPong = false) =>
@@ -276,6 +297,9 @@ public abstract partial class Behaviour {
   protected Waiting Wait(float seconds) => Game.Wait(seconds);
   protected Waiting NextFrame() => Game.NextFrame();
   protected Waiting WaitUntil(Func<bool> condition) => Game.WaitUntil(condition);
+  protected Waiting WaitForEvent(string name) => Game.WaitForEvent(name);
+  protected static System.Threading.Tasks.Task<T> RunOnWorker<T>(Func<T> work) => Game.RunOnWorker(work);
+  protected static System.Threading.Tasks.Task RunOnWorker(Action work) => Game.RunOnWorker(work);
   // physics queries (6-5b; Physics.Raycast / OverlapSphere)
   protected static bool Raycast(Vector3 origin, Vector3 direction, out RaycastHit hit, float maxDistance = 1000f, params GameObject[] ignore) =>
     Physics.Raycast(origin, direction, out hit, maxDistance, ignore);

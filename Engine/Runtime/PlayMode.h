@@ -53,6 +53,7 @@ public:
   // The variables of an object's behaviours: {"csharp":{"Type":{..}},"lua":{..},"graph":{..}} (the runtime state panel).
   std::string BehaviourVars(const std::string& object);
   LuaRunner& Lua() { return lua_; }               // Lua scripts (5-3): tests read their fields
+  GraphRunner& Graphs() { return graphs_; }       // graphs (5-1): tests read their variables and waits (4-6b)
   const AudioRunner& Audio() const { return audio_; } // AudioSource components (6-3)
   // Animators (7-1): updated after the scripts each frame (their Play / SetFloat / SetTrigger calls apply the same
   // frame); events reach the object's Behaviours as OnAnimationEvent(string name).

@@ -292,8 +292,87 @@ function UI.Open(screen) return obj(call("ui.open", { name = screen })) end
 function UI.Close(screen) return call("ui.close", { name = screen }) end
 function UI.IsOpen(screen) return call("ui.isopen", { name = screen }) end
 
+-- 4-6b waiting, the same rules as C# await and C++ BTask (Docs/architecture/scripting.md#기다리기): game time (pause,
+-- time scale, step), checked after Update, never finished in the frame it started, cancelled when the object is
+-- destroyed, its LuaBehaviour disabled, its script reloaded or Play stops. Waits work inside a coroutine: Start, Awake,
+-- OnEnable and event methods are one; in Update use self:StartCoroutine(function() ... end).
+local waits = {}
+local owners = setmetatable({}, { __mode = "k" }) -- coroutine -> object id
+local frame = 0
+local function park(w, what)
+  if not coroutine.isyieldable() then
+    error(what .. "() waits only inside a coroutine: Start, an event method or self:StartCoroutine(function() ... end), not Update", 3)
+  end
+  local co = coroutine.running()
+  w.co = co
+  w.owner = owners[co] or ""
+  w.frame = frame
+  waits[#waits + 1] = w
+  return coroutine.yield()
+end
+function Game.Wait(seconds) return park({ at = now + (seconds or 0) }, "wait") end
+function Game.NextFrame() return park({}, "nextFrame") end
+function Game.WaitUntil(condition) return park({ cond = condition }, "waitUntil") end
+function Game.WaitForEvent(name) return park({ event = name, seen = call("events.count", { name = name }) or 0 }, "waitForEvent") end
+wait, nextFrame, waitUntil, waitForEvent = Game.Wait, Game.NextFrame, Game.WaitUntil, Game.WaitForEvent
+Events = {}
+function Events.Emit(name) call("events.emit", { name = name }) end
+function Events.Send(name) call("events.emit", { name = name }) end
+local function begin(owner, fn, ...)
+  local co = coroutine.create(fn)
+  owners[co] = owner
+  local ok, err = coroutine.resume(co, ...)
+  if not ok then error(err, 0) end
+  return co
+end
+local function StartCoroutine(self, fn, ...) return begin(self.object and self.object.id or "", fn, ...) end
+function __invoke(fn, self, ...) begin(self and self.object and self.object.id or "", fn, self, ...) end
+function __waits()
+  local due = {}
+  local i = 1
+  while i <= #waits do
+    local w = waits[i]
+    local ready = false
+    if w.frame < frame then
+      if w.at then ready = now >= w.at
+      elseif w.cond then
+        local ok, r = pcall(w.cond)
+        if not ok then __logerr(tostring(r)) end
+        ready = ok and r and true or false
+      elseif w.event then ready = (call("events.count", { name = w.event }) or 0) > w.seen
+      else ready = true end
+    end
+    if ready then
+      table.remove(waits, i)
+      due[#due + 1] = w
+    else
+      i = i + 1
+    end
+  end
+  for _, w in ipairs(due) do
+    if not w.dead then
+      local ok, err = coroutine.resume(w.co)
+      if not ok then __logerr(tostring(err)) end
+    end
+  end
+  frame = frame + 1 -- after the resumes: what they start waiting for counts from this frame
+end
+function __cancelwaits(owner)
+  local n = 0
+  for i = #waits, 1, -1 do
+    if waits[i].owner == owner then
+      waits[i].dead = true
+      table.remove(waits, i)
+      n = n + 1
+    end
+  end
+  return n
+end
+function __waitcount() return #waits end
+
 function Behaviour(class)
   class.__behaviour = true
+  if class.StartCoroutine == nil then class.StartCoroutine = StartCoroutine end
   return class
 end
 local function deepcopy(v)
