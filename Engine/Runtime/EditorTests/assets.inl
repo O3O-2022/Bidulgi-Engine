@@ -2320,3 +2320,63 @@ void InjectGraphOpen(bdg_engine* e, int frame, float) {
   }
 }
 BDG_EDITOR_TEST("BDG_GRAPH_OPEN", InjectGraphOpen, nullptr)
+
+// Scripted check of Lua scripts (queue 5-3; BDG_LUA_TEST=1 with BDG_ASSETS=<a project's Assets>, --frames 130): a LuaBehaviour
+// runs Mover.lua in Play and moves its object along x; the file is edited while playing (it now moves along y); the
+// running instance reloads without losing its `counter`; stopping Play brings the object back.
+#include "Scripting/LuaComponents.h"
+namespace luatest {
+std::string moves = "-", reload = "-", state = "-", restored = "-", err = "-";
+double x1 = 0;
+std::string counter1;
+void Write(bdg::EditorModel* m, const std::string& text) {
+  std::FILE* f = bdg::OpenU8(m->assets->Root() + "/Mover.lua", "wb");
+  if (f) {
+    std::fwrite(text.data(), 1, text.size(), f);
+    std::fclose(f);
+  }
+}
+} // namespace luatest
+void InjectLuaTest(bdg_engine* e, int frame, float) {
+  using namespace luatest;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor || !m->assets) return;
+  auto pos = [&]() {
+    bdg::SceneObject* o = m->scene.Find("luahero");
+    return static_cast<bdg::Transform*>(o->Find("Transform")->data)->position;
+  };
+  if (frame == 3) {
+    Write(m,
+          "return Behaviour {\n  counter = 0,\n  Update = function(self, dt)\n    self.counter = self.counter + 1\n"
+          "    self.transform.position = self.transform.position + Vector3(dt * 10, 0, 0)\n  end,\n}\n");
+    m->scene.Create("luahero", "LuaHero", "");
+    m->scene.AddComponent("luahero", bdg::Transform::StaticType());
+    static_cast<bdg::LuaBehaviour*>(m->scene.AddComponent("luahero", bdg::LuaBehaviour::StaticType()))->script = "Mover.lua";
+  }
+  if (frame == 5) {
+    e->play.Lua().reloadCheckSeconds = 0.05;
+    TogglePlay(e);
+  }
+  if (frame == 35) {
+    x1 = pos().x;
+    counter1 = e->play.Lua().Field("luahero", "counter");
+    moves = x1 > 0.01 && !counter1.empty() && counter1 != "0" ? "1" : std::format("0(x {} counter {})", x1, counter1);
+    Write(m, "return Behaviour {\n  counter = 0,\n  Update = function(self, dt)\n    self.counter = self.counter + 1\n"
+             "    self.transform.position = self.transform.position + Vector3(0, dt * 10, 0)\n  end,\n}\n");
+  }
+  if (frame == 90) {
+    const bdg::Vec3 p = pos();
+    const std::string c2 = e->play.Lua().Field("luahero", "counter");
+    reload = e->play.Lua().Reloads() >= 1 && p.y > 0.01f ? "1" : std::format("0(reloads {} y {})", e->play.Lua().Reloads(), p.y);
+    state = !c2.empty() && std::stoi(c2) > std::stoi(counter1) ? "1" : "0(" + counter1 + " -> " + c2 + ")";
+    err = std::to_string(e->play.Lua().Errors());
+    TogglePlay(e);
+  }
+  if (frame == 94) {
+    const bdg::Vec3 p = pos();
+    restored = !e->play.Playing() && p.x == 0 && p.y == 0 ? "1" : std::format("0({} {})", p.x, p.y);
+    bdg::LogInfo("lua test: moves={} reload={} state={} restored={} errors={}", moves, reload, state, restored, err);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_LUA_TEST", InjectLuaTest, nullptr)

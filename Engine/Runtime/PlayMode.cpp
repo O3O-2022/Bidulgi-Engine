@@ -44,6 +44,7 @@ bool PlayMode::Start(EditorModel& m) {
   physicsAcc_ = 0;
   scripts_.beforeFixedStep = [this, &m](double step) { StepPhysics(m, step); };
   graphs_.Begin(m.scene, m.bus, m.assets);
+  lua_.Begin(m.scene, m.bus, m.assets);
   scripts_.Begin(m.scene, m.bus); // Awake / OnEnable of the C# Behaviours (no-op without C#)
   audio_.Begin(m.scene);          // AudioSource playOnStart (6-3)
   anim_.Begin(m.assets);          // Animators (7-1)
@@ -71,6 +72,7 @@ bool PlayMode::Start(EditorModel& m) {
 bool PlayMode::Stop(EditorModel& m) {
   if (!playing_) return false;
   graphs_.End();
+  lua_.End();
   anim_.EndNotifies(); // lane C: notify states still running end (scripts still hear it)
   notify_.Dispatch(anim_.TakeNotifies(), anim_.TakeMontageEvents(), &scripts_);
   notify_.StopAll();
@@ -183,6 +185,11 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     graphs_.Frame(m.scene, m.bus, dt);
     changed = true;
   }
+  if (lua_.Active()) {
+    lua_.Frame(m.scene, m.bus, dt);
+    lua_.LateFrame(m.scene, m.bus, dt);
+    changed = true;
+  }
   if (scripts_.Active()) { // physics runs inside its fixed steps (beforeFixedStep)
     scripts_.Frame(m.scene, m.bus, dt);
     changed = true;
@@ -222,12 +229,15 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
 void PlayMode::StepPhysics(EditorModel& m, double step) {
   if (!physics_.Active()) return;
   physics_.Step(m.scene, (float)step);
+  if (graphs_.Active()) graphs_.FixedStep(m.scene, m.bus, step); // FixedUpdate events (after the physics step)
+  if (lua_.Active()) lua_.FixedStep(m.scene, m.bus, step);
   for (const PhysicsWorld::Event& e : physics_.Events()) {
     using K = PhysicsWorld::EventKind;
     const char* method = e.kind == K::CollisionEnter ? "OnCollisionEnter" : e.kind == K::CollisionExit ? "OnCollisionExit"
                          : e.kind == K::TriggerEnter ? "OnTriggerEnter" : "OnTriggerExit";
     (e.kind == K::CollisionEnter ? physicsCounts_.collisionEnter : e.kind == K::CollisionExit ? physicsCounts_.collisionExit
      : e.kind == K::TriggerEnter ? physicsCounts_.triggerEnter : physicsCounts_.triggerExit)++;
+    if (lua_.Active()) lua_.SendEvent(m.scene, m.bus, e.self, method, std::format(R"({{"other":"{}","point":[{},{},{}],"normal":[{},{},{}]}})", e.other, e.point.x, e.point.y, e.point.z, e.normal.x, e.normal.y, e.normal.z));
     if (graphs_.Active()) graphs_.SendEvent(m.scene, m.bus, e.self, method, std::format(R"({{"other":"{}","point":[{},{},{}],"normal":[{},{},{}]}})", e.other, e.point.x, e.point.y, e.point.z, e.normal.x, e.normal.y, e.normal.z));
     if (scripts_.Active())
       scripts_.SendEvent(e.self, method, std::format(R"({{"other":"{}","point":[{},{},{}],"normal":[{},{},{}]}})", e.other, e.point.x,
