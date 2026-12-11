@@ -47,6 +47,10 @@ public:
   float Scroll() const { return scroll_; }
   static bool FindSource(const std::string& text, std::string& name, int& line); // "Scripts/A.cs:12" in a line
   static bool FindGraphNode(const std::string& text, std::string& graph, std::string& node);
+  // Errors logged after `seq` (a Play session's start) and a jump to the first of them: it is selected in the list and
+  // its source / Graph node opens (the Game view's red toast).
+  int ErrorsSince(uint64_t seq) const;
+  bool JumpToFirstError(uint64_t seq);
   bool Collapsed() const { return collapse_; }
   std::vector<int> ShownCounts() const { return shownCount_; } // how many identical lines each shown row stands for
 

@@ -2977,7 +2977,7 @@ BDG_EDITOR_TEST("BDG_RTDEBUG_TEST", InjectRtDebugTest, nullptr)
 namespace {
 void InjectPaletteTest(bdg_engine* e, int frame, float) {
   using T = bdg::InputEvent::Type;
-  static int found = 0, filtered = 0, ran = 0, cube = 0, asset = 0, object = 0, closed = 0, sheet = 0, tabbed = 0, undone = 0, hinted = 0, emptied = 0, luaDrop = 0, hEmpty = 0;
+  static int found = 0, filtered = 0, ran = 0, cube = 0, asset = 0, object = 0, closed = 0, sheet = 0, tabbed = 0, undone = 0, hinted = 0, emptied = 0, luaDrop = 0, hEmpty = 0, tabsOk = 0, csDrop = 0;
   bdg::EditorModel* m = e->model.get();
   if (!m || !e->editor) return;
   bdg::UIContext& ui = *e->editor;
@@ -3009,6 +3009,26 @@ void InjectPaletteTest(bdg_engine* e, int frame, float) {
     std::string err;
     m->bus.Execute(c, &err);
     if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("console");
+  }
+  if (frame == 5) { // a tab row that overflows (narrow window): the selected tab stays visible and "»" lists every tab
+    tabsOk = 1;
+    if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) {
+      const int leaf = dw->dock->FindLeaf("console");
+      const auto ov = dw->dock->overflowRects.find(leaf);
+      if (ov != dw->dock->overflowRects.end()) {
+        tabsOk = dw->dock->tabRects.count("console") ? 1 : 0;
+        const float cx = ov->second.x + ov->second.w * 0.5f, cy = ov->second.y + ov->second.h * 0.5f, sc = ui.Scale();
+        e->window.InjectEvent({T::MouseMove, cx * sc, cy * sc, 0});
+        e->window.InjectEvent({T::MouseDown, cx * sc, cy * sc, 1});
+        e->window.InjectEvent({T::MouseUp, cx * sc, cy * sc, 1});
+      }
+    }
+  }
+  if (frame == 6 && ui.MenuOpen()) {
+    bdg::Widget* dw = ui.Find("dock");
+    const int leaf = dw && dw->dock ? dw->dock->FindLeaf("console") : -1;
+    tabsOk = leaf >= 0 && ui.MenuCount() == dw->dock->nodes[(size_t)leaf].tabs.size() ? tabsOk : 0;
+    key(bdg::Key::Escape);
   }
   if (frame == 8) key(bdg::Key::K, true);
   if (frame == 10) found = ui.MenuOpen() && ui.MenuCount() > 40 && has("플레이 / 정지") && has("작업 공간 › Graph") ? 1 : 0;
@@ -3066,8 +3086,15 @@ void InjectPaletteTest(bdg_engine* e, int frame, float) {
     dropped.id = "p.item.Scripts/PaletteProbe.lua";
     if (row && row->onDrop) row->onDrop(dropped);
   }
+  if (frame == 62) { // a script file named like a component, dropped on the Inspector: that component is added to the selected object
+    bdg::Widget* insp = ui.Find("inspector");
+    bdg::Widget dropped;
+    dropped.id = "p.item.Scripts/Health.cs";
+    if (insp && insp->onDrop) insp->onDrop(dropped);
+  }
   if (frame == 64) {
     bdg::SceneObject* o = m->scene.Find(m->Selected());
+    csDrop = o && o->Find("Health") ? 1 : 0;
     const bdg::Component* c = o ? o->Find("LuaBehaviour") : nullptr;
     std::string script;
     if (c) bdg::Registry::Get(c->data, *c->type, "script", script);
@@ -3085,9 +3112,41 @@ void InjectPaletteTest(bdg_engine* e, int frame, float) {
   }
   if (frame == 70) hEmpty = m->scene.Roots().empty() && ui.Find("h.empty.cube") ? 1 : 0;
   if (frame == 72) {
-    bdg::LogInfo("palette test: opened={} filtered={} ran={} cube={} asset={} object={} closed={} sheet={} tab={} undo={} hint={} empty={} lua={} hempty={}", found, filtered, ran, cube, asset,
-                 object, closed ? 1 : 0, sheet, tabbed, undone, hinted, emptied, luaDrop, hEmpty);
+    bdg::LogInfo("palette test: opened={} filtered={} ran={} cube={} asset={} object={} closed={} sheet={} tab={} undo={} hint={} empty={} lua={} hempty={} tabs={} cs={}", found, filtered, ran, cube, asset,
+                 object, closed ? 1 : 0, sheet, tabbed, undone, hinted, emptied, luaDrop, hEmpty, tabsOk, csDrop);
   }
 }
 }
 BDG_EDITOR_TEST("BDG_PALETTE_TEST", InjectPaletteTest, nullptr)
+
+// Scripted check of the Game view's error toast (UI polish batch 4; BDG_TOAST_TEST=1): an error logged while playing shows a red
+// toast with the count over the Game view, a click on it opens the Console tab, and the toast goes away when Play stops.
+namespace {
+void InjectToastTest(bdg_engine* e, int frame, float scale) {
+  using T = bdg::InputEvent::Type;
+  static int shown = 0, clicked = 0, counted = 0, gone = 0;
+  if (!e->model || !e->editor) return;
+  bdg::UIContext& ui = *e->editor;
+  if (frame == 3) TogglePlay(e);
+  if (frame == 6) bdg::LogError("toast probe: Scripts/Probe.lua:3: boom");
+  if (frame == 9) {
+    shown = e->toast[2] > 0 ? 1 : 0;
+    counted = e->console.ErrorsSince(e->playLogBase) == 1 ? 1 : 0;
+    if (shown) {
+      const float cx = (e->toast[0] + e->toast[2] * 0.5f) * scale, cy = (e->toast[1] + e->toast[3] * 0.5f) * scale;
+      e->window.InjectEvent({T::MouseMove, cx, cy, 0});
+      e->window.InjectEvent({T::MouseDown, cx, cy, 1});
+      e->window.InjectEvent({T::MouseUp, cx, cy, 1});
+    }
+  }
+  if (frame == 12) {
+    bdg::Widget* dw = ui.Find("dock");
+    const int leaf = dw && dw->dock ? dw->dock->FindLeaf("console") : -1;
+    clicked = leaf >= 0 && dw->dock->nodes[(size_t)leaf].tabs[(size_t)dw->dock->nodes[(size_t)leaf].sel] == "console" ? 1 : 0;
+    TogglePlay(e);
+  }
+  if (frame == 15) gone = e->toast[2] == 0 && !e->play.Playing() ? 1 : 0;
+  if (frame == 16) bdg::LogInfo("toast test: shown={} count={} clicked={} gone={}", shown, counted, clicked, gone);
+}
+}
+BDG_EDITOR_TEST("BDG_TOAST_TEST", InjectToastTest, nullptr)

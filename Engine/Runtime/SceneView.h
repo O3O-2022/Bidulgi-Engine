@@ -96,6 +96,7 @@ public:
   bool SpeedPopupOpen() const { return speedPopup_; }
   float frameEaseSeconds = 0.25f; // FrameSmooth's ease (0 = jump at once; scripted checks)
   bool flyEasing = true;           // fly speeds up / glides to a stop (false = instant; scripted checks)
+  std::string PickAtHover(const EditorModel& model) const { return Pick(model, hoverX_, hoverY_); } // the object under the pointer (a drop)
   std::string Pick(const EditorModel& model, float x, float y) const; // UI point -> object id ("" = nothing)
   bool ProjectUI(const glm::vec3& world, float& x, float& y) const;   // world -> UI point in the last view
   bool ObjectCenter(const EditorModel& model, const std::string& id, glm::vec3& center, float& radius) const;

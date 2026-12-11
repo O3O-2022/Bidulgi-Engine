@@ -151,6 +151,9 @@ void EditorModel::Attach(UIContext& ui, Widget& hierarchy, Widget& inspector, Wi
   ui_ = &ui;
   hierarchy_ = &hierarchy;
   inspector_ = &inspector;
+  inspector_->onDrop = [this](Widget& w) { // a script from the Project panel dropped on the Inspector: a component on the selected object
+    if (w.id.starts_with("p.item.") && (w.id.ends_with(".lua") || w.id.ends_with(".cs")) && !selected_.empty()) DropScript(w.id.substr(7), selected_);
+  };
   history_ = history;
   Rebuild();
 }
@@ -583,19 +586,30 @@ void EditorModel::Update() {
     const auto drop = std::move(pendingLua_);
     pendingLua_ = {};
     if (scene.Find(drop.second)) {
-      bus.BeginGroup("Attach " + drop.first, "ui");
-      Command add;
-      add.name = "addcomp";
-      add.target = drop.second;
-      add.args = R"({"type":"LuaBehaviour"})";
-      std::string err;
-      Command set;
-      set.name = "set";
-      set.target = drop.second;
-      set.args = "{\"path\":\"LuaBehaviour.script\",\"value\":" + Q(drop.first) + "}";
-      if (!bus.Execute(add, &err) || !bus.Execute(set, &err)) LogWarn("attach script: {}", err);
-      bus.EndGroup();
-      Select(drop.second);
+      const bool cs = drop.first.ends_with(".cs");
+      const size_t slash = drop.first.find_last_of('/'), dot = drop.first.find_last_of('.');
+      const std::string stem = drop.first.substr(slash == std::string::npos ? 0 : slash + 1, dot - (slash == std::string::npos ? 0 : slash + 1));
+      if (cs && !Registry::Instance().Find(stem)) { // a C# script is a component named like its class: it exists once the scripts are built
+        LogWarn("attach script: no component {} yet (is the class named like the file? build the scripts first)", stem);
+      } else {
+        bus.BeginGroup("Attach " + drop.first, "ui");
+        Command add;
+        add.name = "addcomp";
+        add.target = drop.second;
+        add.args = cs ? "{\"type\":" + Q(stem) + "}" : R"({"type":"LuaBehaviour"})";
+        std::string err;
+        bool ok = bus.Execute(add, &err);
+        if (ok && !cs) {
+          Command set;
+          set.name = "set";
+          set.target = drop.second;
+          set.args = "{\"path\":\"LuaBehaviour.script\",\"value\":" + Q(drop.first) + "}";
+          ok = bus.Execute(set, &err);
+        }
+        if (!ok) LogWarn("attach script: {}", err);
+        bus.EndGroup();
+        Select(drop.second);
+      }
     }
   }
   if (!pendingPrefab_.first.empty()) { // a prefab dropped on the Hierarchy (never inside the drop itself: it rebuilds the rows)
@@ -863,7 +877,7 @@ void EditorModel::Rebuild() {
     row.onDrop = [this, id](Widget& w) {
       if (w.id.rfind("h.", 0) == 0) { moveSource_ = w.id.substr(2); moveTarget_ = id; pendingMove_ = true; }
       else if (w.id.starts_with("p.item.") && w.id.ends_with(".prefab")) pendingPrefab_ = {w.id.substr(7), id}; // dropped on an object: its child
-      else if (w.id.starts_with("p.item.") && w.id.ends_with(".lua")) pendingLua_ = {w.id.substr(7), id};      // a Lua script: becomes its LuaBehaviour
+      else if (w.id.starts_with("p.item.") && (w.id.ends_with(".lua") || w.id.ends_with(".cs"))) pendingLua_ = {w.id.substr(7), id}; // a script: becomes a component
     };
     row.onContext = [this, id](Widget&, float x, float y) { OpenHierarchyMenu(id, x, y); };
     if (folded_.count(id)) return;
