@@ -1,4 +1,5 @@
 #include "Runtime/Screens.h"
+#include "Runtime/ProfilerStats.h"
 #include "Render2D/Batch2D.h"
 #include "UI/Dock.h"
 #include "UI/IconAtlas.h"
@@ -144,7 +145,7 @@ void DrawBottomDock(Widget& w, UIContext& ui, const Widget* panel) {
   if (tab == 3) { // Profiler: frame time bars (real values from the engine loop)
     float maxMs = 16.7f;
     for (float v : g_frameTimes) maxMs = std::max(maxMs, v);
-    float gx = w.x + 50, gw = w.w - 70, gh = w.h - 40, gy = w.y + 12;
+    float gx = w.x + 50, gw = (w.w - 70) * 0.52f, gh = w.h - 40, gy = w.y + 12;
     b.Line(gx, gy + gh * (1 - 16.7f / maxMs), gx + gw, gy + gh * (1 - 16.7f / maxMs), 1, Alpha(t.C("warn"), 0.7f));
     ui.Text(w.x + 6, gy + gh * (1 - 16.7f / maxMs) - 7, t.FontSize("badge", 10), t.C("warn"), "16.7ms");
     float bw = gw / 240.f, avg = 0;
@@ -157,6 +158,7 @@ void DrawBottomDock(Widget& w, UIContext& ui, const Widget* panel) {
     char buf[96];
     std::snprintf(buf, sizeof buf, "frame avg %.2f ms  ·  %zu frames  ·  CPU main thread", avg, g_frameTimes.size());
     ui.Text(gx, w.y + w.h - 22, cap, t.C("fg-dim"), buf, true);
+    ProfilerStats::Instance().Draw(b, ui, w.x + w.w * 0.58f, w.y, w.w * 0.4f, w.h); // memory, allocations, biggest assets, captures (7-3b)
   }
 }
 }
@@ -305,9 +307,24 @@ std::unique_ptr<Widget> BuildEditorScreen() {
                                     std::tuple{"error", "오류 0", "오류 줄 보이기 / 숨기기"}})
         bar.Add(MakeButton(id + "." + key, text)).tooltip = tip;
       bar.Add(Spacer());
+      bar.Add(MakeButton(id + ".collapse", "묶기")).tooltip = "같은 메시지를 한 줄로 묶고 횟수를 표시합니다";
       bar.Add(MakeButton(id + ".follow", "자동 스크롤")).tooltip = "새 줄이 오면 끝으로 갑니다 (위로 스크롤하면 꺼짐)";
       bar.Add(MakeButton(id + ".clear", "지우기")).tooltip = "지금 있는 줄을 목록에서 지웁니다";
       panel.Add(MakeCustom(id + ".list", [](Widget&, UIContext&) {})).height = Length::Fill(); // drawn by ConsoleView
+      continue;
+    }
+    if (i == 3) { // Profiler: capture buttons above the graph and the memory columns (7-3b; handlers in Engine.cpp)
+      auto& prof = dock.Add(MakeBox(Axis::Column));
+      prof.id = "profiler";
+      auto& bar = prof.Add(MakeBox(Axis::Row, 6));
+      bar.height = Length::Px(30);
+      bar.padL = 8;
+      bar.padR = 8;
+      bar.crossAlign = Align::Center;
+      bar.Add(MakeButton("prof.capture", "캡처 저장")).tooltip = "지금 프레임 시간·메모리·할당을 프로젝트의 Captures 폴더에 저장합니다";
+      bar.Add(MakeButton("prof.compare", "마지막 캡처와 비교")).tooltip = "가장 최근에 저장한 캡처와 지금을 비교합니다";
+      auto& view = prof.Add(MakeCustom("prof.view", draw));
+      view.height = Length::Fill();
       continue;
     }
     dock.Add(MakeCustom(bottom[i], draw));

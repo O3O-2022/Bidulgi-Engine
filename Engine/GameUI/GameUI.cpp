@@ -1,5 +1,6 @@
 #include "GameUI/GameUI.h"
 #include "GameUI/GameUIComponents.h"
+#include "GameUI/UIRuntime.h"
 #include "Core/Image.h"
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
@@ -239,7 +240,7 @@ void GameUI::Input(Scene& scene, const Rect& view, const Pointer& p) {
     i.e->focused = i.object == focused_;
     i.e->open = i.object == openList_;
   }
-  if ((p.navX || p.navY || p.activate) && focused_.empty()) Navigate(scene, p);
+  if ((p.navX || p.navY || p.activate) && focused_.empty() && (navigateAlways || UIRuntime::AnyOpen(scene))) Navigate(scene, p);
   wasDown_ = p.down;
 }
 
@@ -258,7 +259,7 @@ void GameUI::Navigate(Scene& scene, const Pointer& p) {
     for (const Item& i : layout_)
       if (focusable(i)) { cur = &i; break; }
     navFocus_ = cur ? cur->object : std::string();
-    if (!cur || (!p.activate)) return; // the first press only shows where the focus is
+    return; // the first press only shows where the focus is
   }
   UIElement& e = *cur->e;
   if (p.activate) {

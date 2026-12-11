@@ -210,6 +210,23 @@ for _, kind in ipairs({ "Text", "Button", "Image", "Panel", "Bar", "Toggle", "Sl
   end
 end
 
+Debug = {}
+function Debug.Log(message) call("log", { level = "info", text = tostring(message) }) end
+function Debug.LogWarning(message) call("log", { level = "warn", text = tostring(message) }) end
+function Debug.LogError(message) call("log", { level = "error", text = tostring(message) }) end
+local function draw(op, t, color, duration)
+  t.color = color
+  t.duration = duration or 0
+  call(op, t)
+end
+function Debug.DrawLine(from, to, color, duration) draw("debug.line", { from = from, to = to }, color, duration) end
+function Debug.DrawRay(origin, direction, length, color, duration) draw("debug.ray", { origin = origin, dir = direction, length = length or 10 }, color, duration) end
+function Debug.DrawArrow(from, to, color, duration) draw("debug.arrow", { from = from, to = to }, color, duration) end
+function Debug.DrawBox(center, size, color, duration) draw("debug.box", { center = center, size = size }, color, duration) end
+function Debug.DrawSphere(center, radius, color, duration) draw("debug.sphere", { center = center, radius = radius }, color, duration) end
+function Debug.DrawCapsule(from, to, radius, color, duration) draw("debug.capsule", { from = from, to = to, radius = radius }, color, duration) end
+function Debug.DrawText(at, text, color, duration) draw("debug.text", { at = at, text = text }, color, duration) end
+
 Settings = {}
 function Settings.Get(key, fallback)
   local ok, v = req({ op = "settings.get", key = key })

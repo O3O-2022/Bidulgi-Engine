@@ -32,6 +32,7 @@ public:
   static std::string Open(Scene& scene, CommandBus& bus, const std::string& name, std::string* error = nullptr);
   static bool Close(Scene& scene, CommandBus& bus, const std::string& name);
   static bool IsOpen(const Scene& scene, const std::string& name);
+  static bool AnyOpen(const Scene& scene); // some screen opened by UIScreen / UI.Open is up: a menu is showing
 
   // "Object.Component.field" -> the value as JSON (false: not there). Exposed for tests and tools.
   static bool ReadBinding(Scene& scene, const std::string& path, std::string& json);

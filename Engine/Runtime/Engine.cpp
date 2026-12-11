@@ -17,6 +17,9 @@
 #include "Project/Projects.h"
 #include "Runtime/UIDesigner.h"
 #include "Runtime/GraphEditor.h"
+#include "Runtime/RuntimeStatePanel.h"
+#include "Runtime/ProfilerStats.h"
+#include "Debug/DebugDraw.h"
 #include "Scripting/ScriptApi.h"
 #include "Runtime/AnimEditor.h"
 #include "Runtime/AnimGraphEditor.h"
@@ -216,6 +219,7 @@ struct bdg_engine {
   std::string stressTestValues[10];
   std::unique_ptr<bdg::SceneView> sceneView; // Scene panel in 3D (queue 3-2)
   bdg::GraphEditor graphEditor; // the "Graph" workspace shows it in the Scene panel (5-2)
+  bdg::RuntimeStatePanel runtimeState; // "실행 중 상태": live values, behaviour variables, break condition (7-3b)
   bdg::UIDesigner uiDesigner;  // the "UI Designer" workspace shows it in the Scene panel (7-3)
   bdg::AnimEditor animEditor;  // the "Animation" workspace shows it over the Scene panel (lane C)
   std::shared_ptr<bdg::DockState> animDock; // lane C: the Animation workspace's dock layout while another is shown
@@ -1106,6 +1110,7 @@ void SetupShortcuts(bdg_engine* e) {
 // ---- Menu bar (UI review B2 / U1) ----------------------------------------------------------------------------
 // File, Edit, Assets, GameObject, Component, Build, Window, Help open lists of what the editor can do; an item with
 // a shortcut shows it at the right (from the shortcut table, so a changed binding shows its new keys).
+bdg::GameUI& GameViewUI(); // (defined below, outside the anonymous namespace)
 namespace {
 // A new file in the Project panel's current folder (unique name), then selected there.
 void NewAssetFile(bdg_engine* e, const std::string& stem, const std::string& ext, const std::string& content) {
@@ -1262,8 +1267,74 @@ void OpenToolbarMore(bdg_engine* e, bdg::Widget& more) {
   ui.OpenMenu(x, y, std::move(items));
 }
 
+// Profiler tab (7-3b): the memory numbers (twice a second), the biggest assets, and the capture / compare buttons.
+void RefreshProfilerMemory(bdg_engine* e) {
+  bdg::ProfilerStats& ps = bdg::ProfilerStats::Instance();
+  const bdg::RHI::MemoryStats& m = e->rhi.Memory();
+  ps.memory.textures = m.textures;
+  ps.memory.meshes = m.buffers;
+  ps.memory.targets = m.targets;
+  ps.memory.scripts = e->play.Lua().MemoryUsed();
+  ps.memory.ui = GameViewUI().ImageBytes();
+  ps.memory.process = (uint64_t)(RamMB() * 1048576.0);
+  ps.memory.audio = 0;
+  if (e->model && e->assetsOpen) { // the clips the scene's AudioSources use (their files: the decoded size is not tracked)
+    std::set<std::string> clips;
+    std::vector<std::string> stack(e->model->scene.Roots().begin(), e->model->scene.Roots().end());
+    while (!stack.empty()) {
+      bdg::SceneObject* o = e->model->scene.Find(stack.back());
+      stack.pop_back();
+      if (!o) continue;
+      for (const std::string& c : o->children) stack.push_back(c);
+      if (bdg::Component* c = o->Find("AudioSource")) {
+        std::string clip;
+        if (bdg::Registry::Get(c->data, *c->type, "clip", clip) && clip.size() > 2) clips.insert(clip.substr(1, clip.size() - 2));
+      }
+    }
+    for (const bdg::AssetRecord* a : e->assets.All()) {
+      const size_t slash = a->path.find_last_of('/');
+      const std::string file = slash == std::string::npos ? a->path : a->path.substr(slash + 1);
+      if (clips.count(a->path) || clips.count(file)) ps.memory.audio += a->size;
+    }
+  }
+  if (e->assetsOpen) { // the biggest files of the project
+    std::vector<std::pair<std::string, uint64_t>> all;
+    for (const bdg::AssetRecord* a : e->assets.All()) all.emplace_back(a->path, a->size);
+    const size_t n = std::min<size_t>(all.size(), 8);
+    std::partial_sort(all.begin(), all.begin() + (std::ptrdiff_t)n, all.end(), [](const auto& x, const auto& y) { return x.second > y.second; });
+    all.resize(n);
+    ps.topAssets = std::move(all);
+  }
+}
+std::string CapturesFolder(bdg_engine* e) {
+  const std::filesystem::path project = e->assetsOpen ? bdg::PathU8(e->assets.Root()).parent_path() : std::filesystem::current_path();
+  return bdg::PathToU8(project / "Captures");
+}
+void SetupProfilerButtons(bdg_engine* e) {
+  if (bdg::Widget* b = e->editor->Find("prof.capture"))
+    b->onClick = [e](bdg::Widget&) {
+      RefreshProfilerMemory(e);
+      std::string path, err;
+      bdg::ProfilerStats& ps = bdg::ProfilerStats::Instance();
+      if (ps.SaveCapture(CapturesFolder(e), &path, &err)) {
+        ps.note = "저장했습니다: " + std::filesystem::path(bdg::PathU8(path)).filename().string();
+        bdg::LogInfo("profiler: capture saved {}", path);
+      } else ps.note = "저장하지 못했습니다: " + err;
+    };
+  if (bdg::Widget* b = e->editor->Find("prof.compare"))
+    b->onClick = [e](bdg::Widget&) {
+      RefreshProfilerMemory(e);
+      bdg::ProfilerStats& ps = bdg::ProfilerStats::Instance();
+      const std::vector<std::string> list = bdg::ProfilerStats::ListCaptures(CapturesFolder(e));
+      bdg::ProfilerStats::Capture before;
+      if (list.empty() || !bdg::ProfilerStats::LoadCapture(list.front(), before)) ps.note = "저장된 캡처가 없습니다 (캡처 저장을 먼저)";
+      else ps.note = bdg::ProfilerStats::Compare(before, ps.Take());
+    };
+}
+
 // Console / Build Log (UI review B3): toolbars, the lists' drawing, opening "file:line" from a double-click.
 void SetupConsoles(bdg_engine* e) {
+  SetupProfilerButtons(e);
   e->console.prefix = "console";
   e->buildLog.prefix = "buildlog";
   e->buildLog.channel = "build";
@@ -1288,7 +1359,22 @@ void SetupConsoles(bdg_engine* e) {
     };
     v->open = [e](const std::string& path, int line) {
       bdg::LogInfo("console: open {}:{}", path, line);
-      if (!e->window.Hidden()) e->window.OpenURL("file:///" + path); // the system's editor for that file type
+      if (e->window.Hidden()) return;
+      if (const char* cmd = std::getenv("BDG_EDITOR"); cmd && *cmd) { // the configured editor: "code --goto {path}:{line}"
+        std::string c = cmd;
+        for (const char* key : {"{path}", "{line}"}) {
+          const std::string val = std::string(key) == "{path}" ? path : std::to_string(line);
+          for (size_t at = c.find(key); at != std::string::npos; at = c.find(key, at + val.size())) c.replace(at, std::strlen(key), val);
+        }
+        std::system(("start \"\" " + c).c_str());
+        return;
+      }
+      e->window.OpenURL("file:///" + path); // the system's editor for that file type
+    };
+    v->openGraphNode = [e](const std::string& graph, const std::string& node) { // a log line naming a node: the Graph editor on it
+      if (!e->model) return;
+      if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 1;
+      e->graphEditor.FocusNode(*e->model, graph, node);
     };
   }
 }
@@ -1648,6 +1734,16 @@ void EnsureSequencerTab(bdg_engine* e) {
   const int leaf = d.FindLeaf("project");
   if (leaf >= 0) d.nodes[leaf].tabs.push_back("sequencer");
 }
+// 7-3b: the "실행 중 상태" panel is a tab beside Profiler (also in a layout saved before it existed).
+void EnsureRuntimeStateTab(bdg_engine* e) {
+  bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
+  if (!dw || !dw->dock || dw->dock->FindLeaf("anim.timeline") >= 0) return;
+  bdg::DockState& d = *dw->dock;
+  d.titles["runtimestate"] = "실행 중 상태";
+  if (d.FindLeaf("runtimestate") >= 0) return;
+  const int leaf = d.FindLeaf("profiler");
+  if (leaf >= 0) d.nodes[leaf].tabs.push_back("runtimestate");
+}
 bool UIDesignerActive(bdg_engine* e) {
   const bdg::Widget* ws = e->editor ? e->editor->Find("ws.tabs") : nullptr;
   return ws && ws->selectedIndex == 3;
@@ -1667,6 +1763,11 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
     GameViewUI().Input(e->model->scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate});
   const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
   GameViewUI().Draw(e->model->scene, ui.Batch(), e->hasFont ? &e->font : nullptr, e->rhi, r, assets);
+  if (e->play.Playing() && e->sceneView) { // Debug.Draw* shapes over the game's picture (4-4b)
+    bdg::Camera3D cam;
+    int32_t pw = 0, ph = 0;
+    if (e->sceneView->GameCameraView(cam, pw, ph)) bdg::DebugDraw::Instance().Draw(ui.Batch(), &ui, cam, pw, ph, w.x, w.y, w.w, w.h);
+  }
 }
 
 // Play mode tools (queue 3-6b): pause (lights the button), one frame, the time scale field.
@@ -1980,8 +2081,10 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
           if (e->model && !e->animGraph.NewGraph(*e->model, e->animEditor.object).empty()) showGraph();
         };
       }
-      if (bdg::Widget* dw = e->editor->Find("dock")) // 7-2: the Sequencer panel
+      if (bdg::Widget* dw = e->editor->Find("dock")) { // 7-2: the Sequencer panel; 7-3b: the runtime state panel
         e->sequencer.InstallPanel(*dw, [e] { return e->model.get(); });
+        e->runtimeState.Install(*dw);
+      }
       if (bdg::Widget* scene = e->editor->Find("scene")) { // a .prefab dragged from the Project panel: an instance there (6-1)
         scene->onDraw = [e](bdg::Widget& w, bdg::UIContext& ui) {
           if (WorkspaceEmpty(e)) {
@@ -2600,6 +2703,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           e->animGraph.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1));
         }
         if (e->editor && &ui == e->editor.get()) EnsureSequencerTab(e);
+        if (e->editor && &ui == e->editor.get()) EnsureRuntimeStateTab(e);
+        if (e->model && e->editor && &ui == e->editor.get()) e->runtimeState.Tick(*e->editor, *e->model, e->play); // 7-3b
         if (e->model && e->editor && &ui == e->editor.get()) e->sequencer.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1)); // 7-2
         if (e->model) { // fields changed while playing: marked in the Inspector (3-6b)
           std::set<std::string> keys;
@@ -3014,6 +3119,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     // Live status bar + profiler feed.
     lastWorkMs = workMs;
     if (frames > 1) bdg::PushFrameTime((float)workMs);
+    bdg::ProfilerStats::Instance().FrameEnd(workMs);
     ++statFrames;
     statWorkMs += workMs;
     if (double sec = std::chrono::duration<double>(clock::now() - statStart).count(); sec >= 0.5) {
@@ -3022,6 +3128,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       statStart = clock::now();
       statFrames = 0;
       statWorkMs = 0;
+      RefreshProfilerMemory(e);
     }
     if (frames == 1) { // startup = engine create -> first frame on screen (target: < 1000 ms)
       double ms = msd(clock::now() - e->createdAt).count();

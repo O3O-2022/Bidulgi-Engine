@@ -48,7 +48,7 @@ def csharp_api():
 
 
 # Lua class -> where the same names live in C#
-CSHARP_CLASS = {'Game': 'Game', 'Audio': 'Audio', 'Physics': 'Physics', 'Input': 'Input', 'UI': 'UI', 'Vector3': 'Vector3', 'Settings': 'Settings', 'Subtitle': 'Subtitle', 'Save': 'Save',
+CSHARP_CLASS = {'Game': 'Game', 'Audio': 'Audio', 'Physics': 'Physics', 'Input': 'Input', 'UI': 'UI', 'Vector3': 'Vector3', 'Settings': 'Settings', 'Subtitle': 'Subtitle', 'Save': 'Save', 'Debug': 'Debug',
                 'GOm': 'GameObject', 'Sound': 'Sound'}
 # Lua-side conveniences with no C# twin (a Lua-only name is allowed only when listed here)
 LUA_ONLY = {

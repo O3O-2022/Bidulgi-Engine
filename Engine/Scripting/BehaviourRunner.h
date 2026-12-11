@@ -27,6 +27,8 @@ public:
   void End();
   bool Active() const { return active_; }
   size_t Instances() const { return insts_.size(); }
+  // The C# fields of the object's behaviours as {"Type":{"field":value,...},...} ("{}" = none): the runtime state panel (7-3b).
+  std::string FieldsOf(const std::string& object) const;
   int FixedStepsLastFrame() const { return lastFixed_; }
   // Calls `method` (OnCollisionEnter, OnTriggerEnter, ...) on the enabled behaviours of `object` (6-2).
   void SendEvent(const std::string& object, const char* method, const std::string& json);

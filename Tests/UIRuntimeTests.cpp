@@ -114,6 +114,7 @@ TEST_CASE("ui navigation: arrows move the focus to the nearest control, Enter pr
   Scene s;
   CHECK(ReadSceneText(s, text, nullptr, nullptr, nullptr));
   GameUI ui;
+  ui.navigateAlways = true; // (no screen was opened in this scene)
   const GameUI::Rect view{0, 0, 1000, 1000};
   auto nav = [&](int x, int y, bool act = false) {
     GameUI::Pointer p;
@@ -143,6 +144,14 @@ TEST_CASE("ui navigation: arrows move the focus to the nearest control, Enter pr
   CHECK(ui.NavFocus() == "a");
   nav(0, 0, true);                // Enter
   CHECK(El(s, "a").clicks == 1 && ui.Clicks() == 1);
+  // a HUD with no menu up is not taken over: Space / Enter / arrows in play do not press or focus its buttons
+  GameUI hud;
+  GameUI::Pointer p;
+  p.x = p.y = -1;
+  p.activate = true;
+  p.navY = 1;
+  hud.Input(s, view, p);
+  CHECK(hud.NavFocus().empty() && hud.Clicks() == 0 && El(s, "a").clicks == 1);
 }
 
 TEST_CASE("subtitles: a line for its time, at the player's subtitle size; driven by Show / Hide (game basics)") {

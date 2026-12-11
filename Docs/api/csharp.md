@@ -240,6 +240,13 @@ Random numbers for gameplay. One generator for all scripts; Seed(n) makes a run 
 - `public static void Log(string message)`
 - `public static void LogWarning(string message)`
 - `public static void LogError(string message)`
+- `public static void DrawLine(Vector3 from, Vector3 to, Vector4? color = null, float duration = 0)`
+- `public static void DrawRay(Vector3 origin, Vector3 direction, float length = 10, Vector4? color = null, float duration = 0)`
+- `public static void DrawArrow(Vector3 from, Vector3 to, Vector4? color = null, float duration = 0)`
+- `public static void DrawBox(Vector3 center, Vector3 size, Vector4? color = null, float duration = 0)`
+- `public static void DrawSphere(Vector3 center, float radius, Vector4? color = null, float duration = 0)`
+- `public static void DrawCapsule(Vector3 from, Vector3 to, float radius, Vector4? color = null, float duration = 0)`
+- `public static void DrawText(Vector3 at, string text, Vector4? color = null, float duration = 0)`
 
 ### `public sealed partial class GameObject`
 

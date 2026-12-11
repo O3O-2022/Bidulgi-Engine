@@ -123,6 +123,29 @@ bool GraphEditor::Open(EditorModel& model, const std::string& assetPath, bool cr
   return true;
 }
 
+bool GraphEditor::FocusNode(EditorModel& model, const std::string& graph, const std::string& nodeId) {
+  if (!model.assets) return false;
+  std::string path = graph;
+  if (!model.assets->ByPath(path)) { // a file name alone (GraphBehaviour.graph may hold one)
+    path.clear();
+    for (const AssetRecord* a : model.assets->All()) {
+      const size_t slash = a->path.find_last_of('/');
+      if ((slash == std::string::npos ? a->path : a->path.substr(slash + 1)) == graph) { path = a->path; break; }
+    }
+  }
+  if (path.empty()) return false;
+  if (doc_ != path && !Open(model, path)) return false;
+  GraphDoc* d = Doc();
+  const GraphNode* n = d ? d->graph->Find(nodeId) : nullptr;
+  if (!n) return false;
+  selected_ = {nodeId};
+  zoom = 1;
+  panX = std::max(viewW_, 400.f) * 0.5f - (n->x + kNodeW * 0.5f); // the node in the middle of the view
+  panY = std::max(viewH_, 300.f) * 0.5f - (n->y + 30);
+  fitted_ = true;
+  return true;
+}
+
 bool GraphEditor::Save(EditorModel& model) {
   if (doc_.empty()) return false;
   std::string err;
@@ -196,7 +219,7 @@ const GraphEditor::Spec& GraphEditor::SpecOf(const GraphNode& n) {
     if (!api->pure) s.execOut = {"then"};
     else s.kind = 3;
     for (const auto& [pin, def] : api->in) s.in.push_back(pin);
-    static const char* const noOut[] = {"audio.stopall", "audio.volume", "destroy", "settings.set", "settings.apply", "settings.save", "subtitle.show", "subtitle.hide", "game.quit", "ui.close"};
+    static const char* const noOut[] = {"audio.stopall", "audio.volume", "destroy", "settings.set", "settings.apply", "settings.save", "subtitle.show", "subtitle.hide", "game.quit", "ui.close", "debug.line", "debug.ray", "debug.arrow", "debug.box", "debug.sphere", "debug.capsule", "debug.text"};
     bool none = false;
     for (const char* nm : noOut) none |= api->request == nm;
     if (!none) s.out = {"out"};

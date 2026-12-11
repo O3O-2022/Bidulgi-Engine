@@ -76,6 +76,17 @@ void BehaviourRunner::Frame(Scene& scene, CommandBus& bus, double dt) {
   Pull(scene, bus);
 }
 
+std::string BehaviourRunner::FieldsOf(const std::string& object) const {
+  std::string out = "{";
+  for (const Inst& i : insts_) {
+    if (i.object != object) continue;
+    const std::string f = DotNetHost::Instance().GetBehaviourFields(i.handle);
+    if (f.empty()) continue;
+    out += std::format("{}\"{}\":{}", out.size() > 1 ? "," : "", i.type, f);
+  }
+  return out + "}";
+}
+
 void BehaviourRunner::SendEvent(const std::string& object, const char* method, const std::string& json) {
   for (const Inst& i : insts_)
     if (i.object == object && i.enabled) DotNetHost::Instance().SendBehaviourEvent(i.handle, method, json);

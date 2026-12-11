@@ -1,4 +1,5 @@
 #include "Runtime/SceneView.h"
+#include "Debug/DebugDraw.h"
 #include "Core/Utf8Path.h"
 #include "Anim/AnimationSystem.h"
 #include "Sequencer/SequencePlayback.h"
@@ -1811,6 +1812,9 @@ void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, cons
     c.target = c.position + f;
     c.fovY = std::clamp(c.fovY + gameShake.fov, 1.f, 179.f);
   }
+  gameCam_ = c;
+  gamePw_ = pw;
+  gamePh_ = ph;
   light_.post = PostAt(c.position);
   RenderExtras gameExtras;
   gameExtras.transparent = [this](const glm::mat4& view, const glm::mat4& proj) { // particles (6-VFX P-1)
@@ -1850,6 +1854,7 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
   b.Image(w.x, w.y, w.w, w.h, rhi_->RenderTargetColor(rt_), 0, 1, 1, 0);
   b.PushClip(w.x, w.y, w.w, w.h);
   if (model) DrawSelectionShapes(b, t, *model); // camera frustum, light range / cone / direction (E-3)
+  if (model && model->playing) DebugDraw::Instance().Draw(b, &ui, camera.ToCamera(), pw_, ph_, vx_, vy_, vw_, vh_); // Debug.DrawLine ... (4-4b)
   if (model && model->tool == "terrain") // the brush ring (round 6)
     terrainTool_->Draw(b, *model, [this](const glm::vec3& p, float& x, float& y) { return ProjectUI(p, x, y); });
   // Icons of objects without a surface (lights, cameras, probes, bookmarks), the same size at any distance (E-3).

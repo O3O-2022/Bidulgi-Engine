@@ -5,6 +5,7 @@
 // edits made in the editor. Objects are addressed by their persistent scene id (handles come with 4-2).
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -77,6 +78,30 @@ public static class Debug {
   public static void Log(string message) => Engine.Request(new JsonObject { ["op"] = "log", ["level"] = "info", ["text"] = message });
   public static void LogWarning(string message) => Engine.Request(new JsonObject { ["op"] = "log", ["level"] = "warn", ["text"] = message });
   public static void LogError(string message) => Engine.Request(new JsonObject { ["op"] = "log", ["level"] = "error", ["text"] = message });
+
+  // Debug draw (4-4b): shapes in the world for `duration` seconds (0 = one frame), over the Scene and Game views while playing;
+  // a built game draws none unless started with --debug-draw. color: r, g, b, a (0..1), default yellow.
+  static JsonNode? Col(Vector4? c) => c is { } v ? new JsonArray(v.X, v.Y, v.Z, v.W) : null;
+  static void Draw(string op, JsonObject o, Vector4? color, float duration) {
+    o["op"] = op;
+    o["duration"] = duration;
+    if (Col(color) is { } c) o["color"] = c;
+    Engine.Request(o);
+  }
+  public static void DrawLine(Vector3 from, Vector3 to, Vector4? color = null, float duration = 0) =>
+    Draw("debug.line", new JsonObject { ["from"] = Engine.ToNode(from), ["to"] = Engine.ToNode(to) }, color, duration);
+  public static void DrawRay(Vector3 origin, Vector3 direction, float length = 10, Vector4? color = null, float duration = 0) =>
+    Draw("debug.ray", new JsonObject { ["origin"] = Engine.ToNode(origin), ["dir"] = Engine.ToNode(direction), ["length"] = length }, color, duration);
+  public static void DrawArrow(Vector3 from, Vector3 to, Vector4? color = null, float duration = 0) =>
+    Draw("debug.arrow", new JsonObject { ["from"] = Engine.ToNode(from), ["to"] = Engine.ToNode(to) }, color, duration);
+  public static void DrawBox(Vector3 center, Vector3 size, Vector4? color = null, float duration = 0) =>
+    Draw("debug.box", new JsonObject { ["center"] = Engine.ToNode(center), ["size"] = Engine.ToNode(size) }, color, duration);
+  public static void DrawSphere(Vector3 center, float radius, Vector4? color = null, float duration = 0) =>
+    Draw("debug.sphere", new JsonObject { ["center"] = Engine.ToNode(center), ["radius"] = radius }, color, duration);
+  public static void DrawCapsule(Vector3 from, Vector3 to, float radius, Vector4? color = null, float duration = 0) =>
+    Draw("debug.capsule", new JsonObject { ["from"] = Engine.ToNode(from), ["to"] = Engine.ToNode(to), ["radius"] = radius }, color, duration);
+  public static void DrawText(Vector3 at, string text, Vector4? color = null, float duration = 0) =>
+    Draw("debug.text", new JsonObject { ["at"] = Engine.ToNode(at), ["text"] = text }, color, duration);
 }
 
 // An object of the open scene, by its persistent id.

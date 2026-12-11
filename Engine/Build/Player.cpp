@@ -13,6 +13,7 @@
 #include "Text/Font.h"
 #include "Input/GameInput.h"
 #include "Input/InputActions.h"
+#include "Debug/DebugDraw.h"
 #include "Scripting/GameSettings.h"
 #include "Scripting/ScriptApi.h"
 #include "Build/Pak.h"
@@ -247,6 +248,7 @@ static int RunDedicatedServer(const fs::path& content, const bdg::ProjectSetting
 
 extern "C" int bdg_player_main(int argc, const char* const* argv) {
   int maxFrames = 0;
+  bool debugDraw = std::getenv("BDG_DEBUG_DRAW") != nullptr;
   std::string project, title, logFile;
   // multiplayer (round 7): --server (a dedicated server: no window), --listen (host and play), --connect host[:port],
   // --port, --name, --title (window title: "Client 1"), --log (several games in one folder), --sim-latency / -jitter (ms),
@@ -276,6 +278,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     else if (!std::strcmp(argv[i], "--sim-latency") && more) net.sim.latencyMs = (float)std::atof(argv[++i]);
     else if (!std::strcmp(argv[i], "--sim-jitter") && more) net.sim.jitterMs = (float)std::atof(argv[++i]);
     else if (!std::strcmp(argv[i], "--sim-loss") && more) net.sim.lossPercent = (float)std::atof(argv[++i]);
+    else if (!std::strcmp(argv[i], "--debug-draw")) debugDraw = true; // Debug.Draw* shapes are drawn (off in a shipped game)
     else if (!std::strcmp(argv[i], "--net-timeout") && more) net.timeoutMs = (uint32_t)(std::atof(argv[++i]) * 1000); // seconds
   }
   if (!logFile.empty()) bdg::SetLogFile(bdg::PathToU8(fs::absolute(bdg::PathU8(logFile))));
@@ -401,6 +404,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     };
     gs.Apply();
   }
+  bdg::DebugDraw::Instance().enabled = debugDraw; // a shipped game shows no debug shapes unless asked
   int frames = 0;
   bdg::Widget area;
   int32_t shotW = 0, shotH = 0;
@@ -445,6 +449,11 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
       if (in.gameFocused)
         gameUi.Input(model.scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate});
       gameUi.Draw(model.scene, batch, haveFont ? &font : nullptr, rhi, r, U(content / "Assets"));
+    }
+    if (bdg::DebugDraw::Instance().enabled) { // Debug.Draw* lines, only when asked for (--debug-draw, BDG_DEBUG_DRAW=1)
+      bdg::Camera3D cam;
+      int32_t cw = 0, ch = 0;
+      if (view->GameCameraView(cam, cw, ch)) bdg::DebugDraw::Instance().Draw(batch, nullptr, cam, cw, ch, 0, 0, (float)w, (float)h);
     }
     batch.End();
     rhi.EndFrame();

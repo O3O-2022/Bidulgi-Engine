@@ -102,6 +102,12 @@ bool UIRuntime::IsOpen(const Scene& scene, const std::string& name) {
   return it != Opened().end() && scene.Find(it->second) != nullptr;
 }
 
+bool UIRuntime::AnyOpen(const Scene& scene) {
+  for (const auto& [name, id] : Opened())
+    if (scene.Find(id)) return true;
+  return false;
+}
+
 void UIRuntime::Begin(Scene& scene, CommandBus& bus) {
   End();
   std::vector<std::string> screens;
