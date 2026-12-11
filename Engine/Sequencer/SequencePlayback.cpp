@@ -1,4 +1,5 @@
 #include "Sequencer/SequencePlayback.h"
+#include "Spline/SplineCurve.h"
 #include "Anim/AnimAssets.h"
 #include "Anim/AnimationSystem.h"
 #include "Audio/Audio.h"
@@ -120,6 +121,24 @@ void SequenceApplier::Apply(Scene& scene, const SequenceDef& def, float t, const
       originals_[key] = before;
     }
     SetFieldJson(scene, w.object, w.path, w.json);
+  }
+  // path tracks (6-5c): objects (cameras) along splines, before the cut reads the camera
+  std::vector<SeqPathAt> paths;
+  EvalPaths(def, t, paths, load);
+  for (const SeqPathAt& pa : paths) {
+    SceneObject* so = scene.Find(pa.spline);
+    Component* sc = so ? so->Find("Spline") : nullptr;
+    if (!sc || !scene.Find(pa.object)) continue;
+    const SplineCurve curve = SplineCurve::Of(*static_cast<const Spline*>(sc->data), scene.WorldMatrix(pa.spline));
+    if (!curve.Valid()) continue;
+    for (const char* path : {"Transform.position", "Transform.rotation"}) {
+      const auto key = std::make_pair(pa.object, std::string(path));
+      std::string before;
+      if (!originals_.count(key) && GetFieldJson(scene, pa.object, path, before)) originals_[key] = before;
+    }
+    const SplineFrame f = curve.FrameAtDistance(pa.u * curve.Length());
+    const glm::quat q = FacingRotation(f.forward, f.up);
+    SetWorldPose(scene, pa.object, f.position, &q);
   }
   // camera cut (blended from the previous cut)
   const SeqCut cut = EvalCamera(def, t, load);

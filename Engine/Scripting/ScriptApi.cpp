@@ -1,4 +1,5 @@
 #include "Scripting/ScriptApi.h"
+#include "Spline/SplineCurve.h"
 #include "GameUI/UIRuntime.h"
 #include "Input/InputActions.h"
 #include "Scripting/GameSettings.h"
@@ -525,6 +526,7 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
       return Fail(std::format("{}.{} takes {} argument(s), got {}", type, function, fn->params.size(), list.size()));
     if (fn->flags & kPure) { // a value: read only, no command
       std::string v, err;
+      CallWorldScope world(scene.WorldMatrix(o->id)); // splines answer in world space (6-5c)
       if (!Registry::Call(c->data, *c->type, function, list, &v, &err)) return Fail(err);
       return Ok(v.empty() ? "null" : v);
     }

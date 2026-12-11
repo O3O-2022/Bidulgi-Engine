@@ -38,6 +38,7 @@ const PresetRow kTable[] = {
     {"tool.measure", "M", "M"},
     {"tool.blockout", "B", "B"},
     {"tool.terrain", "T", "T"}, // round 6: sculpt / paint terrains
+    {"tool.spline", "N", "N"},  // 6-5c: draw / edit splines
     {"view.focus", "F", "F"},
     {"view.gallery", "F1", "F1"},
     {"view.nextPanel", "Ctrl+F6", "Ctrl+F6"},

@@ -1,4 +1,5 @@
 #include "Core/Command.h"
+#include "Spline/SplineCurve.h"
 #include "Scene/Prefab.h"
 #include "Core/Utf8Path.h"
 #include "Scene/Components.h"
@@ -233,6 +234,7 @@ bool CommandBus::Apply(Command& cmd, Command& inv, std::string* error) {
         }
       }
       lastResult_.clear();
+      CallWorldScope world(scene_.WorldMatrix(o->id)); // splines answer in world space (6-5c)
       if (!Registry::Call(c->data, *c->type, a.Str("function"), args, &lastResult_, error)) return false;
       if (Registry::ToJson(c->data, vt) == before) { /* nothing changed: still a command (it ran) */ }
     }

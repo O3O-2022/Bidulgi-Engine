@@ -343,6 +343,53 @@
 | `intensity` | 강도 | float | `1` |
 | `sunSize` | 해 크기 | float | `1.5` |
 
+## Spline
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `closed` |  | bool | `false` |
+| `snapToGround` |  | bool | `true` |
+| `groundOffset` |  | float | `0` |
+
+## SplineFollower
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `spline` |  | string | — |
+| `speed` |  | float | `3` |
+| `mode` |  | SplineFollowMode | `Loop` |
+| `align` |  | bool | `true` |
+| `startAt` |  | float | `0` |
+| `heightOffset` |  | float | `0` |
+| `playing` |  | bool | `true` |
+
+## SplineMesh
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `shape` |  | SplineMeshShape | `Road` |
+| `mesh` |  | string | `bdg:Cube` |
+| `fit` |  | SplineMeshFit | `Repeat` |
+| `width` |  | float | `4` |
+| `thickness` |  | float | `0.2` |
+| `segmentLength` |  | float | `1` |
+| `material` |  | string | — |
+| `collider` |  | bool | `true` |
+
+## SplineScatter
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `prefab` |  | string | — |
+| `mesh` |  | string | `bdg:Cylinder` |
+| `spacing` |  | float | `3` |
+| `sideOffset` |  | float | `0` |
+| `randomOffset` |  | float | `0` |
+| `randomYaw` |  | float | `0` |
+| `align` |  | bool | `true` |
+| `scale` |  | vec3 | `1,1,1` |
+| `seed` |  | int | `1` |
+
 ## SubtitleText
 
 | 필드 | 한국어 | 타입 | 기본값 |

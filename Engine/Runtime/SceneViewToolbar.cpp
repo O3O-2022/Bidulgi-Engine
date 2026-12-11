@@ -58,7 +58,7 @@ std::string SceneView::ToolbarTooltip(const std::string& name) const {
   if (name == "show") return "표시: 와이어프레임, 경계 상자, 통계, 아이콘, 예산, 격자";
   if (name == "gi") return "GI 굽기 (한 번 더 튐)";
   if (name == "align") return "정렬 / 분배 (두 개 이상 선택)";
-  if (name == "tool") return "다른 도구: 선택 Q · 측정 M · 블록아웃 B · 지형 T";
+  if (name == "tool") return "다른 도구: 선택 Q · 측정 M · 블록아웃 B · 지형 T · 스플라인 N";
   if (name == "gz.move") return "이동 (W)";
   if (name == "gz.rotate") return "회전 (E)";
   if (name == "gz.scale") return "크기 (R)";
@@ -171,7 +171,7 @@ void SceneView::OpenChipMenu(const Chip& chip, EditorModel& model) {
   } else if (chip.name == "tool") {
     static const struct { const char* id; const char* label; } tools[] = {
         {"select", "Select (Q)"}, {"move", "Move (W)"}, {"rotate", "Rotate (E)"}, {"scale", "Scale (R)"},
-        {"measure", "Measure (M)"}, {"blockout", "Blockout (B)"}, {"terrain", "Terrain (T)"}, {"view", "View (pan)"}};
+        {"measure", "Measure (M)"}, {"blockout", "Blockout (B)"}, {"terrain", "Terrain (T)"}, {"spline", "Spline (N)"}, {"view", "View (pan)"}};
     EditorModel* m = &model;
     for (auto& tl : tools)
       items.push_back({tl.label, [m, id = std::string(tl.id)] { m->tool = id; LogInfo("tool: {}", id); }, true, model.tool == tl.id});

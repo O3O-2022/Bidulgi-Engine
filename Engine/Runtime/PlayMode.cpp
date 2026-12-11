@@ -1,4 +1,5 @@
 #include "Runtime/PlayMode.h"
+#include "Spline/SplineCurve.h"
 #include "Core/Log.h"
 #include "Runtime/EditorModel.h"
 #include "Scripting/GameSettings.h"
@@ -232,6 +233,7 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     notify_.Dispatch(anim_.TakeNotifies(), anim_.TakeMontageEvents(), &scripts_); // lane C: notifies, montage events
   }
   sequences_.Tick(m.scene, m.bus, (float)dt, &scripts_, &graphs_); // 7-2: sequences drive the scene, fire events
+  changed = TickSplineFollowers(m.scene, (float)dt) || changed;     // 6-5c: objects moving along splines
   audio_.Frame(m.scene, dt); // after the scripts: sounds they started or moved this frame
   net_.Send(m.scene, m.bus, netNow, dt); // after the scripts and physics: moves, spawns, fields, snapshots
   VfxWorld::Instance().Sync(m.scene); // particles (6-VFX P-1): ParticleSystem components, then the simulation

@@ -67,6 +67,7 @@ const char* KindTerm(SeqTrack::Kind k) { // engine terms (English)
     case SeqTrack::Kind::Camera: return "Camera Cut";
     case SeqTrack::Kind::Event: return "Event";
     case SeqTrack::Kind::Sub: return "Sub Sequence";
+    case SeqTrack::Kind::Path: return "Spline Path";
     default: return "Transform";
   }
 }
@@ -479,6 +480,7 @@ void SequencerEditor::OpenAddTrackMenu(EditorModel& model, UIContext& ui, float 
   items.push_back({"소리", add(simple(SeqTrack::Kind::Audio)), has});
   items.push_back({"이펙트", add(simple(SeqTrack::Kind::Effect)), has});
   items.push_back({"이벤트 (C#·그래프)", add(simple(SeqTrack::Kind::Event)), has});
+  items.push_back({"스플라인 경로 (카메라 이동)", add(simple(SeqTrack::Kind::Path)), has}); // 6-5c
   items.push_back({"시퀀스", {}, true, false, {}, true});
   SeqTrack cam;
   cam.kind = SeqTrack::Kind::Camera;
@@ -516,6 +518,14 @@ void SequencerEditor::OpenLaneMenu(EditorModel& model, UIContext& ui, float x, f
     }
     if (cams.empty()) cams.push_back({"장면에 카메라가 없습니다", {}, false});
     items.push_back({"카메라 컷 추가…", [u, x, y, cams] { u->OpenMenu(x, y, cams); }});
+  } else if (tr.kind == K::Path) { // 6-5c: a section riding a spline
+    std::vector<UIContext::MenuItem> splines;
+    for (const std::string& id : Objects(model.scene, "Spline")) {
+      const SceneObject* o = model.scene.Find(id);
+      splines.push_back({o ? o->name : id, sec({t, std::min(t + 5.f, d->length), "", "", id})});
+    }
+    if (splines.empty()) splines.push_back({"장면에 스플라인이 없습니다", {}, false});
+    items.push_back({"경로 구간 추가…", [u, x, y, splines] { u->OpenMenu(x, y, splines); }});
   } else if (tr.kind == K::Sub) {
     std::vector<UIContext::MenuItem> subs;
     for (const std::string& p : Sequences())
@@ -946,8 +956,9 @@ void SequencerEditor::DrawDope(UIContext& ui, EditorModel* model) {
         }
         const float x0 = XAt(sec.start), x1 = XAt(sec.end);
         const bool ss = sel == Sel::Section && track == (int)i && section == (int)s;
-        std::string lbl = tr.kind == SeqTrack::Kind::Event ? sec.name : tr.kind == SeqTrack::Kind::Camera ? sec.target : Stem(sec.asset);
-        if (tr.kind == SeqTrack::Kind::Camera && model)
+        const bool byTarget = tr.kind == SeqTrack::Kind::Camera || tr.kind == SeqTrack::Kind::Path;
+        std::string lbl = tr.kind == SeqTrack::Kind::Event ? sec.name : byTarget ? sec.target : Stem(sec.asset);
+        if (byTarget && model)
           if (const SceneObject* o = model->scene.Find(sec.target)) lbl = o->name;
         if (tr.kind == SeqTrack::Kind::Event || x1 - x0 < 6) {
           if (ss) Diamond(b, x0, cy, 8.5f, t.C("fg"));
@@ -1128,6 +1139,9 @@ void SequencerEditor::BuildDetails(EditorModel& model, UIContext& ui) {
       std::vector<std::string> cams = Objects(model.scene, "Camera");
       choice("target", "Target", cams, s.target, "카메라", set([](SeqSection& x, const std::string& v) { x.target = v; }));
       field("blend", "Blend", secs(s.blend), "블렌드 (초): 앞 컷에서 부드럽게", set([](SeqSection& x, const std::string& v) { x.blend = std::max(Num(v, x.blend), 0.f); }));
+    } else if (tr.kind == K::Path) { // 6-5c
+      std::vector<std::string> splines = Objects(model.scene, "Spline");
+      choice("target", "Spline", splines, s.target, "따라갈 스플라인", set([](SeqSection& x, const std::string& v) { x.target = v; }));
     } else {
       std::vector<std::string> assets;
       if (tr.kind == K::Audio) assets = AssetsWith(model, {".wav", ".ogg", ".mp3", ".flac"});

@@ -60,7 +60,7 @@ local function component(id, typ)
     __index = function(_, k)
       local ok, v = req({ op = "get", target = id, path = typ .. "." .. k })
       if ok then return tovec(v) end
-      return function(_, ...) return call("call", { target = id, type = typ, ["function"] = k, args = { ... } }) end
+      return function(_, ...) return tovec(call("call", { target = id, type = typ, ["function"] = k, args = { ... } })) end
     end,
     __newindex = function(_, k, v) call("set", { target = id, path = typ .. "." .. k, value = v }) end,
   })
