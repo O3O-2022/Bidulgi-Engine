@@ -18,14 +18,14 @@ Assets/Anim/Hero.animgraph            the animation graph (text): Move = blend s
                                       Strafe = 2D blend space on MoveX / MoveY, Jump; layers UpperBody (Wave, override
                                       from RightUpperArm, weight = Wave variable) and Lean (additive on the spine)
 Assets/Audio/Jump.wav                 generated sound (CC0)
-Input/Actions.jsonl, Input/Contexts/OnFoot.jsonl   Move, Look, Jump, Sprint, Wave and their keys / gamepad buttons
+Input/Actions.jsonl, Input/Contexts/OnFoot.jsonl   Move, Look, Jump, Sprint, Wave, Die and their keys / gamepad buttons
 ProjectSettings/Project.json          name, version, start scene, window
 Game.csproj                           builds Assets/**/*.cs into .cache/Scripts/
 ```
 
 The player is `Player` (Rigidbody **Character** + capsule Collider + `ThirdPersonController`) → child `Hero`
-(MeshRenderer + `Animator` + `AnimatorIK`). The capsule moves; `Hero` only turns and animates. `AnimatorIK` keeps the
-feet on the ground (stairs, ramp) with physics raycasts and turns the head towards `LookAt` (the controller sets it to
+(MeshRenderer + `Animator` + `AnimatorIK` + `Ragdoll`). The capsule moves; `Hero` only turns and animates. `AnimatorIK` keeps the
+feet on the ground (stairs, ramp; feet turned to the slope) with physics raycasts and turns the head towards `LookAt` (the controller sets it to
 the beacon when near). `Camera` has `FollowCamera` (target `Player`).
 
 ## 자주 하는 변경 (Common changes)

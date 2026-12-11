@@ -1,6 +1,8 @@
 #include "Runtime/AnimEditor.h"
+#include "Anim/RagdollSetup.h"
 #include "Assets/AssetDatabase.h"
 #include "Core/Command.h"
+#include "Core/Log.h"
 #include "Render2D/Batch2D.h"
 #include "Runtime/EditorModel.h"
 #include "Runtime/SceneView.h"
@@ -1016,6 +1018,59 @@ void AnimEditor::BuildDetails(EditorModel& model, UIContext& ui) {
     } else note("기즈모로 자세를 잡고 키를 넣으면 레이어가 생깁니다");
     buttons({{"키 추가", [this, m] { AddKey(*m); }}, {"키 삭제", [this, m] { DeleteKey(*m); }}});
     buttons({{"레이어 추가", [this, m] { AddLayer(*m); }}, {"새 클립으로 굽기", [this, m] { Bake(*m); }}});
+    // 7-1b: this bone's ragdoll body, when the previewed object has a Ragdoll (Ragdoll.bones, undoable "set")
+    SceneObject* ro = object.empty() ? nullptr : m->scene.Find(object);
+    Component* rc = ro ? ro->Find("Ragdoll") : nullptr;
+    if (rc && data_->skeleton.joints[bone].skinned) {
+      const Ragdoll& rag = *static_cast<const Ragdoll*>(rc->data);
+      const std::string name = data_->skeleton.joints[bone].name;
+      title("Ragdoll", "래그돌: 이 뼈의 물리 캡슐과 관절");
+      auto write = [this, m](std::vector<RagdollBoneSetup> list, const char* what) {
+        std::string v = "[";
+        for (size_t i = 0; i < list.size(); ++i) {
+          const RagdollBoneSetup& b = list[i];
+          v += std::format("{}{{\"bone\":\"{}\",\"enabled\":{},\"radius\":{},\"swing\":{},\"twist\":{},\"weight\":{}}}", i ? "," : "", b.bone,
+                           b.enabled ? "true" : "false", b.radius, b.swing, b.twist, b.weight);
+        }
+        Command c;
+        c.name = "set";
+        c.target = object;
+        c.args = "{\"path\":\"Ragdoll.bones\",\"value\":" + v + "]}";
+        std::string err;
+        if (!m->bus.Execute(c, &err)) LogWarn("{}: {}", what, err);
+      };
+      const RagdollBoneSetup* cur = nullptr;
+      for (const RagdollBoneSetup& b : rag.bones)
+        if (b.bone == name) cur = &b;
+      if (!cur) {
+        note(rag.bones.empty() ? "자동 설정 사용 중 (뼈마다 캡슐)" : "이 뼈는 설정에 없음: 자동 값");
+        buttons({{"뼈 설정 만들기", [this, m, write] {
+                    SceneObject* o = m->scene.Find(object);
+                    Component* c = o ? o->Find("Ragdoll") : nullptr;
+                    if (!c) return;
+                    Ragdoll copy = *static_cast<const Ragdoll*>(c->data);
+                    GenerateRagdollSetup(data_->skeleton, copy);
+                    write(copy.bones, "Generate ragdoll");
+                  }}});
+      } else {
+        auto edit = [this, m, write, name](const char* what, std::function<void(RagdollBoneSetup&)> fn) {
+          SceneObject* o = m->scene.Find(object);
+          Component* c = o ? o->Find("Ragdoll") : nullptr;
+          if (!c) return;
+          std::vector<RagdollBoneSetup> list = static_cast<const Ragdoll*>(c->data)->bones;
+          for (RagdollBoneSetup& b : list)
+            if (b.bone == name) fn(b);
+          write(list, what);
+        };
+        auto& on = details_->Add(MakeToggle("anim.d.ragon", "Simulate", cur->enabled));
+        on.tooltip = "물리로 움직임 (끄면 부모 뼈를 따라감)";
+        on.onChange = [edit](Widget& w) { const bool v = w.text2 == "true"; edit("Ragdoll bone", [v](RagdollBoneSetup& b) { b.enabled = v; }); };
+        field("ragr", "Radius", secs(cur->radius), "캡슐 반지름 (m, 0 = 자동)", [edit](const std::string& v) { const float f = std::max(Num(v, 0), 0.f); edit("Ragdoll radius", [f](RagdollBoneSetup& b) { b.radius = f; }); });
+        field("rags", "Swing", secs(cur->swing), "흔들림 한계 (도, -1 = 래그돌 기본값)", [edit](const std::string& v) { const float f = Num(v, -1); edit("Ragdoll swing", [f](RagdollBoneSetup& b) { b.swing = f; }); });
+        field("ragt", "Twist", secs(cur->twist), "비틀림 한계 (도, -1 = 래그돌 기본값)", [edit](const std::string& v) { const float f = Num(v, -1); edit("Ragdoll twist", [f](RagdollBoneSetup& b) { b.twist = f; }); });
+        field("ragw", "Weight", secs(cur->weight), "물리 비중 0..1 (섞일 때)", [edit](const std::string& v) { const float f = std::clamp(Num(v, 1), 0.f, 1.f); edit("Ragdoll weight", [f](RagdollBoneSetup& b) { b.weight = f; }); });
+      }
+    }
     return;
   }
   if (md) {

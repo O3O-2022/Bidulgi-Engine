@@ -325,6 +325,9 @@ bool ParseAnimGraph(std::string_view json, AnimGraphDef& out, std::string* error
     nd.additive = str("mode") == "additive";
     if (yyjson_val* b = yyjson_obj_get(pv, "blend"); yyjson_is_num(b)) nd.blend = std::max(0.f, (float)yyjson_get_num(b));
     if (yyjson_val* a = yyjson_obj_get(pv, "maxAngle"); yyjson_is_num(a)) nd.maxAngle = (float)yyjson_get_num(a);
+    else if (nd.op == AnimGraphDef::PoseNode::Op::FootPlacement) nd.maxAngle = 35.f;
+    if (yyjson_val* a = yyjson_obj_get(pv, "length"); yyjson_is_num(a)) nd.chainLength = std::clamp((int)yyjson_get_num(a), 2, 32);
+    if (yyjson_val* a = yyjson_obj_get(pv, "maxStep"); yyjson_is_num(a)) nd.maxStep = std::clamp((float)yyjson_get_num(a), 0.f, 2.f);
     if (yyjson_val* px = yyjson_obj_get(pv, "x"); yyjson_is_num(px)) nd.x = (float)yyjson_get_num(px);
     if (yyjson_val* py = yyjson_obj_get(pv, "y"); yyjson_is_num(py)) nd.y = (float)yyjson_get_num(py);
     yyjson_val* w = yyjson_obj_get(pv, nd.op == AnimGraphDef::PoseNode::Op::Layered ? "weight" : "alpha");
@@ -349,7 +352,8 @@ bool ParseAnimGraph(std::string_view json, AnimGraphDef& out, std::string* error
         if (nd.machineIndex < 0) return fail(std::format("pose node '{}': no state machine '{}'", nd.id, nd.machine));
       }
       for (const std::string& v : {nd.var, nd.weightVar})
-        if (!v.empty() && !out.FindVar(v)) return fail(std::format("pose node '{}': unknown variable '{}'", nd.id, v));
+        if (!v.empty() && v.rfind("curve:", 0) != 0 && !out.FindVar(v)) // "curve:<name>": a float curve of the clip
+          return fail(std::format("pose node '{}': unknown variable '{}'", nd.id, v));
       for (const std::string& in : nd.inputs)
         if (!in.empty() && out.FindPose(in) < 0) return fail(std::format("pose node '{}': no node '{}'", nd.id, in));
     }
@@ -485,6 +489,11 @@ std::string WriteAnimGraph(const AnimGraphDef& d) {
         o += ", \"bone\":" + Quote(n.bone) + ", \"target\":" + Quote(n.target) + ", \"alpha\":" + (n.weightVar.empty() ? Num(n.weight) : Quote(n.weightVar));
         if (n.op == Op::LookAt) o += ", \"maxAngle\":" + Num(n.maxAngle);
       }
+      if (n.op == Op::Fabrik)
+        o += ", \"bone\":" + Quote(n.bone) + ", \"length\":" + std::to_string(n.chainLength) + ", \"target\":" + Quote(n.target) +
+             ", \"alpha\":" + (n.weightVar.empty() ? Num(n.weight) : Quote(n.weightVar));
+      if (n.op == Op::FootPlacement)
+        o += ", \"maxStep\":" + Num(n.maxStep) + ", \"maxAngle\":" + Num(n.maxAngle) + ", \"alpha\":" + (n.weightVar.empty() ? Num(n.weight) : Quote(n.weightVar));
       o += ", \"x\":" + Num(n.x) + ", \"y\":" + Num(n.y) + "}";
     }
     o += "]";
@@ -503,12 +512,14 @@ const char* PoseOpName(AnimGraphDef::PoseNode::Op op) {
     case Op::Slot: return "Slot";
     case Op::TwoBoneIK: return "TwoBoneIK";
     case Op::LookAt: return "LookAt";
+    case Op::Fabrik: return "Fabrik";
+    case Op::FootPlacement: return "FootPlacement";
     default: return "Output";
   }
 }
 bool ParsePoseOp(std::string_view s, AnimGraphDef::PoseNode::Op& out) {
   using Op = AnimGraphDef::PoseNode::Op;
-  for (Op o : {Op::Machine, Op::BlendBool, Op::BlendInt, Op::Layered, Op::Slot, Op::TwoBoneIK, Op::LookAt, Op::Output})
+  for (Op o : {Op::Machine, Op::BlendBool, Op::BlendInt, Op::Layered, Op::Slot, Op::TwoBoneIK, Op::LookAt, Op::Fabrik, Op::FootPlacement, Op::Output})
     if (s == PoseOpName(o)) {
       out = o;
       return true;

@@ -3,4 +3,5 @@
 {"action":"Jump","type":"button"}
 {"action":"Sprint","type":"button"}
 {"action":"Wave","type":"button"}
+{"action":"Die","type":"button"}
 {"action":"Pause","type":"button"}

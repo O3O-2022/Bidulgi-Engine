@@ -3,8 +3,9 @@
 // 3인칭 플레이어: 카메라 기준 이동·달리기, 가는 쪽으로 몸 돌리기, 낮은 계단 오르기, 점프, 손 흔들기.
 //
 // Objects (Scenes/Main.scene): Player (Rigidbody Character + capsule Collider, this script)
-//   └ Hero (MeshRenderer Models/Hero.gltf + Animator Anim/Hero.animgraph + AnimatorIK: feet on the ground, look-at)
-// Input actions (Input/Contexts/OnFoot.jsonl): Move, Jump, Sprint, Wave. 키는 액션 파일에서 바꿉니다.
+//   └ Hero (MeshRenderer Models/Hero.gltf + Animator Anim/Hero.animgraph + AnimatorIK: feet on the ground and turned
+//          to slopes, look-at + Ragdoll: Die falls limp, Die again gets up)
+// Input actions (Input/Contexts/OnFoot.jsonl): Move, Jump, Sprint, Wave, Die (K). 키는 액션 파일에서 바꿉니다.
 using System;
 using System.Numerics;
 using Bidulgi;
@@ -26,18 +27,20 @@ public class ThirdPersonController : Behaviour {
   Transform? model;
   Animator? animator;
   AnimatorIK? ik;
-  GameObject? beacon;
+  GameObject? beacon, hero;
   float facing = 180, shownFacing = float.NaN, wave, speedShown = -1;
   string stateShown = "", lookShown = "";
-  bool grounded, jumpQueued;
+  bool grounded, jumpQueued, dead;
   bool? groundedShown;
   public bool Grounded => grounded;
+  public bool Dead => dead;
   public float Speed { get; private set; }
 
   void Start() {
     foreach (GameObject c in gameObject.Children()) {
       if (c.Name != "Hero") continue;
       model = c.transform;
+      hero = c;
       animator = Game.Get<Animator>(c);
       ik = Game.Get<AnimatorIK>(c);
     }
@@ -51,7 +54,7 @@ public class ThirdPersonController : Behaviour {
     Vector3 pos = gameObject.position; // the capsule's centre, 0.9 m above the feet
     grounded = Physics.Raycast(pos, -Vector3.UnitY, out _, 1.0f, gameObject);
     // Move relative to where the camera looks. 카메라가 보는 방향 기준으로 이동.
-    Vector2 move = Input.Value<Vector2>("Move");
+    Vector2 move = dead ? Vector2.Zero : Input.Value<Vector2>("Move"); // a ragdoll does not walk 쓰러지면 못 움직임
     float yaw = FollowCamera.Yaw * MathF.PI / 180;
     var forward = new Vector3(-MathF.Sin(yaw), 0, -MathF.Cos(yaw));
     var right = new Vector3(MathF.Cos(yaw), 0, -MathF.Sin(yaw));
@@ -84,7 +87,12 @@ public class ThirdPersonController : Behaviour {
 
   void Update() {
     if (body == null) return;
-    if (Input.Pressed("Jump")) jumpQueued = true; // used by the next fixed step (a frame may have none) 다음 고정 단계에서
+    if (Input.Pressed("Jump") && !dead) jumpQueued = true; // used by the next fixed step (a frame may have none) 다음 고정 단계에서
+    // Death: the skeleton blends into physics and falls; again: back to the animation. 쓰러짐 / 다시 일어남.
+    if (Input.Pressed("Die") && hero != null) {
+      dead = !dead;
+      if (dead) Ragdoll.Enable(hero); else Ragdoll.Disable(hero);
+    }
     if (model != null && facing != shownFacing) { model.Rotation = new Vector3(0, facing, 0); shownFacing = facing; }
     Vector3 v = body.Velocity;
     Speed = MathF.Sqrt(v.X * v.X + v.Z * v.Z);

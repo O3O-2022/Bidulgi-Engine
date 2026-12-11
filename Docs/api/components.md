@@ -35,6 +35,8 @@
 | `chainLength` | 체인 길이 | int | `3` |
 | `chainTarget` | 체인 대상 | string | — |
 | `smoothing` | 부드러움 | float | `14` |
+| `alignFeet` |  | bool | `true` |
+| `maxFootTilt` |  | float | `35` |
 
 ## AudioListener (오디오 리스너(귀))
 
@@ -282,6 +284,10 @@
 | `swingLimit` | 흔들림 한계 | float | `50` |
 | `twistLimit` | 비틀림 한계 | float | `25` |
 | `thickness` | 두께 | float | `1` |
+| `blendTime` |  | float | `0.2` |
+| `hitRoot` |  | string | `Spine` |
+| `hitWeight` |  | float | `0.8` |
+| `hitTime` |  | float | `0.35` |
 
 ## ReflectionProbe (반사 프로브)
 
@@ -389,6 +395,14 @@
 | `align` |  | bool | `true` |
 | `scale` |  | vec3 | `1,1,1` |
 | `seed` |  | int | `1` |
+
+## SpringBones
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `chains` |  | vector | — |
+| `colliders` |  | vector | — |
+| `weight` |  | float | `1` |
 
 ## SubtitleText
 

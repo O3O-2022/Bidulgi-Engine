@@ -929,6 +929,13 @@ jobs:
           & "$PWD/build/Release/bdg.exe" new $ik | Out-Null
           $log = Invoke-Editor 'Release' @{ BDG_IK_TEST = '1'; BDG_ASSETS = "$ik/Assets" } 100 # BDG_SCRIPT_ASSEMBLIES: set above
           if ($log -notmatch 'ik test: render=1 blend=1 footik=1 lookat=1 ragdoll=1 csharp=1') { $errors += 'IK / blend space / ragdoll test failed' }
+          # 7-1b part 2: a character on a 12 degree slope (feet on it, turned with it), a per-bone ragdoll setup written
+          # through the bus, Lua Ragdoll.Enable in Play (blends in, falls, settles), spring bones swing behind a slide and settle
+          foreach ($paScale in @('1', $narrowScale)) {
+            $log = Invoke-Editor 'Release' @{ BDG_PHYSANIM_TEST = '1'; BDG_ASSETS = "$ik/Assets"; BDG_UI_SCALE = $paScale } 185
+            if ($log -notmatch 'physanim test: feet=1 tilt=1 setup=1 ragdoll=1 settle=1 spring=1 springsettle=1') { $errors += "physics animation test failed (scale $paScale)" }
+            if ($log -match '(physanim test: feet [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+          }
           # lane C animation editing: in the Animation workspace click the hero's Head joint, drag the rotate gizmo, Add Key
           # (an additive layer over Idle; undo / redo); on Wave a new montage with a looping section and notifies; Play
           # (stepped): C# PlayMontage, the notify states begin (effect on the hand, sound, C# SwordTrail, HitWindow),
@@ -1062,7 +1069,7 @@ jobs:
           Write-Host "----- built platformer (exit $($p.ExitCode))"; Write-Host $pplog
           if ($platBuild -ne 0 -or $p.ExitCode -ne 0 -or $pplog -notmatch 'player: 90 frames, 1.50 s of game time, 13 C# behaviours, camera yes, ui elements 3' -or $pplog -notmatch 'box2d 20 bodies') { $errors += 'platformer template build / player failed' }
           # Third-person template (7-1b): generated humanoid with blend spaces and foot IK, follow camera; the editor plays it
-          # with injected keys (walk, jump, run up the stairs, the camera stops at a wall, mouse look), then the built game
+          # with injected keys (walk, jump, run up the stairs, the camera stops at a wall, mouse look, K = death ragdoll), then the built game
           $tp = Join-Path $env:RUNNER_TEMP 'bdg-thirdperson'
           Remove-Item -Recurse -Force $tp -ErrorAction SilentlyContinue
           & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" new $tp --template thirdperson --name 'Hero Test' | Out-String | Write-Host
@@ -1072,7 +1079,7 @@ jobs:
           Remove-Item Env:BDG_THIRDPERSON_TEST, Env:BDG_ASSETS
           $tlog = Get-Content "$tp/Bidulgi.log" -Raw -Encoding utf8
           Write-Host "----- thirdperson template in the editor (exit $($p.ExitCode))"; Write-Host $tlog
-          if ($p.ExitCode -ne 0 -or $tlog -notmatch 'third person test: moved=1 walk=1 run=1 jump=1 footik=1 hud=1 collide=1 look=1') { $errors += 'thirdperson template play test failed' }
+          if ($p.ExitCode -ne 0 -or $tlog -notmatch 'third person test: moved=1 walk=1 run=1 jump=1 footik=1 hud=1 collide=1 look=1 die=1') { $errors += 'thirdperson template play test failed' }
           Push-Location $tp
           & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" build | Out-String | Write-Host
           $tpBuild = $LASTEXITCODE

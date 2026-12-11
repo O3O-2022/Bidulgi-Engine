@@ -471,3 +471,68 @@ public class SwordTrail : AnimNotifyState {            // event 구간 "SwordTra
 - `BDG_ANIMGRAPH_TEST`(CI, UI 배율 1과 2.5): 그래프 메뉴로 새로 만들기 → 머신 열기 → 캔버스 메뉴로 상태 2개 → 가장자리 끌기로 전환 → 규칙 → 플레이(Speed 1: 0.25 s 섞기 가중치 확인, 캔버스가 실행 중 상태 표시 → Speed 4: Run → Stop 트리거: Idle, 트리거 소비). `BDG_ANIMGRAPH_SHOT=1`은 스크린숏용으로 멈춤.
 
 **남은 것**: 워커 스레드 평가, 블렌드 스페이스 편집 화면(지금은 파일), 상태 안 포즈 그래프(지금은 클립·블렌드·머신·슬롯), 동기 그룹, 파라미터 이름 바꾸기, 캐시 포즈 노드.
+
+## IK·래그돌·스프링 본 (7-1b 둘째 부분, 2026-12-11)
+
+첫 부분(`AnimatorIK`, `Ragdoll.Activate`) 위에 그래프 IK 노드, 경사에 맞춘 발, 래그돌 섞기·히트 반응·뼈별 설정, 스프링 본을 더했습니다.
+
+### 언리얼 이름 대응표
+
+| 비둘기 | 언리얼 | 유니티 |
+|---|---|---|
+| 포즈 노드 `TwoBoneIK` · `LookAt` · `Fabrik` · `FootPlacement` | Two Bone IK · Look At · FABRIK · Foot Placement (Control Rig) | Animation Rigging (Two Bone IK, Multi-Aim, Chain IK) |
+| IK 노드 `"alpha"`: 숫자 · 변수 · `"curve:이름"` | Alpha (Bool/Float/Curve) | Rig weight |
+| `.animedit`의 `curves` (클립 커브) | Anim Curve | Animation Curve (clip) |
+| `Ragdoll` 컴포넌트 + 뼈별 `bones` | Physics Asset (PhAT) | Ragdoll Wizard |
+| `Ragdoll.BlendTo` · `Hit` | Physical Animation 가중치 · Set All Bodies Below Simulate Physics | — |
+| `SpringBones` | AnimDynamics / Spring Controller | Spring Bone (VRM) / Dynamic Bone |
+
+### 그래프 IK 노드
+
+```json
+{"id":"tail", "op":"Fabrik", "in":"look", "bone":"Tail4", "length":4, "target":"ball", "alpha":"curve:TailReach"},
+{"id":"feet", "op":"FootPlacement", "in":"tail", "bones":["LeftFoot","RightFoot"], "maxStep":0.45, "maxAngle":35, "alpha":"FootIK"}
+```
+
+- **Fabrik**: `bone`이 체인 끝, `length`가 끝을 포함한 뼈 수, `target`은 씬 오브젝트.
+- **FootPlacement**: 발밑 물리 레이캐스트 → 발을 지면에(클립이 든 발 높이는 그대로), 낮은 발 쪽으로 골반 내림, 디딘 발을 지면 법선에 맞춰 기울임(`maxAngle`까지), 모두 부드럽게. `AnimatorIK.footIK`와 같은 코드(`AnimationSystem::FootPlace`).
+- 모든 IK 노드의 `alpha`는 숫자, 그래프 변수(C#·Lua·그래프에서 설정), 또는 `curve:이름` — 재생 중인 클립의 `.animedit`에 있는 float 커브(`"curves":[{"name":"FootIK","keys":[[0,1],[0.4,0],[1,1]]}]`, 선형, 섞이는 클립은 가중치대로).
+- 애니메이션 그래프 편집기 메뉴: **FABRIK 체인**, **발 디딤 (경사·계단)**. Details에서 뼈·목표·길이·Max Step·Max Tilt·Alpha.
+- `AnimatorIK`에도 `alignFeet`(기본 켬)·`maxFootTilt`(35°), 실행 중 값 `liveLeftTilt`·`liveRightTilt`.
+
+### 래그돌
+
+- **자동 생성**: 스킨 뼈마다 캡슐(뼈 → 첫 스킨 자식, 끝 뼈는 짧게), 가장 가까운 시뮬레이션 조상과 스윙/트위스트 관절, 질량은 뼈 길이 비율 (`Anim/RagdollSetup.*`).
+- **뼈별 설정** `Ragdoll.bones`: `enabled`(끄면 부모 바디를 따라감), `radius`(0 = 자동), `swing`·`twist`(-1 = 래그돌 기본값), `weight`(섞일 때 물리 비중). 애니메이션 편집기에서 뼈를 고르면 Details의 **Ragdoll** 칸에서 고칩니다(**뼈 설정 만들기**가 자동 값으로 채움: 손가락·발가락은 끔, 머리·척추·무릎·팔꿈치는 알맞은 한계). 모두 되돌리기 가능한 `set`.
+- **섞기**: `Enable()`·`Disable()`은 `blendTime`(기본 0.2 s) 동안 애니메이션 ↔ 물리 가중치를 옮김, `BlendTo(weight, seconds)`는 그 사이 어디든. 가중치 0이 되면 바디를 지움.
+- **히트 반응** `Hit(bone, impulse)`: `hitRoot`(기본 Spine)와 그 아래만 물리, 나머지 바디는 키네마틱으로 애니메이션 포즈를 따라감(`PhysicsWorld::DriveRagdollBone`). 맞은 뼈에 충격량, `hitWeight`까지 빠르게 섞고 `hitTime` 뒤 애니메이션으로 돌아감. 히트 중 `Enable()`이면 전신 래그돌로.
+- **API** (C#·Lua·그래프 같은 이름):
+
+```csharp
+Ragdoll.Enable(enemy);                 // 죽음: 물리로 섞여 쓰러짐
+Ragdoll.BlendTo(enemy, 0.5f, 0.3f);    // 반쯤 늘어짐
+Ragdoll.Disable(enemy);                // 애니메이션으로
+Ragdoll.Hit(enemy, "Spine2", dir * 40); // 히트 반응
+```
+
+```lua
+Ragdoll.Enable(self.gameObject)
+```
+
+그래프: `Api.Ragdoll.Enable` · `Disable` · `BlendTo` · `Hit` (요청 `ragdoll.enable` · `ragdoll.disable` · `ragdoll.blend` · `ragdoll.hit`). 실행 중 값: `liveWeight`, `liveSpeed`(가장 빠른 바디), `liveBodies`, `livePartial`.
+
+### 스프링 본
+
+`SpringBones` 컴포넌트(추가 메뉴 "애니메이션"): `chains`(루트 뼈, 길이, `stiffness` 1/s², `damping` 1/s, `gravity` g 비율, `radius`), `colliders`(뼈 기준 구/캡슐), `weight`. 루트 아래 뼈마다 월드 공간 입자가 애니메이션 위치로 당겨지고(강성) 느려지고(감쇠) 아래로 처짐(중력), 뼈 길이 유지, 콜라이더 밖으로. **고정 1/120 s 단계**(남은 시간은 다음 프레임으로, 한 프레임 최대 0.25 s)라 30·60·144 fps와 들쭉날쭉한 프레임에서 같은 움직임. 순간이동(2 m 넘게)하면 포즈에서 다시 시작. IK 뒤, 래그돌 앞에 적용.
+
+### 3인칭 템플릿
+
+Hero에 `Ragdoll`과 `AnimatorIK.alignFeet`. **K**(패드 X)로 쓰러짐(`Ragdoll.Enable`) · 다시 누르면 일어남(`Disable`), 쓰러진 동안은 이동·점프 안 함.
+
+### 검사
+
+- 단위 테스트 `Tests/PhysAnimTests.cpp`: 닿지 않는 목표에서 다리·팔이 곧게(뼈 길이 유지, FABRIK 오차 = 못 닿은 거리), 래그돌 자동 설정·뼈 끄기·한계·가중치·히트용 키네마틱 바디, 스프링 본이 30/60/144 fps·무작위 dt에서 같고 멈추며 NaN 없음, 커브와 새 노드 파일 왕복.
+- `BDG_PHYSANIM_TEST`(CI, UI 배율 1과 좁은 배율): 12° 경사 위 캐릭터(두 발이 경사면에, 12° 기울어짐), 버스로 쓴 뼈별 설정(손 끔), Lua `Ragdoll.Enable`로 쓰러져 멈춤, 옆으로 미끄러지는 캐릭터의 팔 스프링이 흔들리고 멈춤 → `physanim test: feet=1 tilt=1 setup=1 ragdoll=1 settle=1 spring=1 springsettle=1`. 스크린숏 `shots/ik/1.png`.
+- `BDG_THIRDPERSON_TEST`에 `die=1`(K로 래그돌).
+
+**남은 것**: 래그돌 바디·관절을 뷰포트에 겹쳐 그리기, 래그돌 자기 충돌 옵션, 액티브 래그돌(모터), 일어나기, 스프링 본 편집 화면(지금은 Inspector 목록), 그래프 노드 목표를 본/소켓으로, CCD 솔버, Box2D 레이캐스트.

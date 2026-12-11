@@ -88,12 +88,21 @@ struct AnimKeyLayer {
   size_t KeyCount() const;
 };
 
+// A float curve along the clip (7-1b): "curves":[{"name":"FootIK", "keys":[[0,1],[0.4,0],[0.6,0],[1,1]]}]. While the
+// clip plays its value is a graph variable "curve:<name>" (IK nodes' alpha, layer weights).
+struct AnimCurve {
+  std::string name;
+  std::vector<glm::vec2> keys; // (time, value), ascending time
+  float Sample(float time) const; // linear, held before the first and after the last key; 0 when empty
+};
 struct AnimClipEdit { // one .animedit
   std::string model, clip;
   std::vector<AnimKeyLayer> layers;
   std::vector<AnimNotify> notifies;
   std::vector<std::string> trackNames; // notify track names in the editor ("tracks"; missing: "Notify N")
-  bool Empty() const { return layers.empty() && notifies.empty(); }
+  std::vector<AnimCurve> curves;
+  bool Empty() const { return layers.empty() && notifies.empty() && curves.empty(); }
+  const AnimCurve* Curve(std::string_view name) const;
 };
 bool ParseAnimEdit(std::string_view json, AnimClipEdit& out, std::string* error = nullptr);
 std::string WriteAnimEdit(const AnimClipEdit& e);

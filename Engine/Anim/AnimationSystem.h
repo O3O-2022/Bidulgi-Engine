@@ -14,6 +14,8 @@
 #include "Anim/AnimGraph.h"
 #include "Anim/AnimEdit.h"
 #include "Anim/Montage.h"
+#include "Anim/RagdollSetup.h"
+#include "Anim/SpringBones.h"
 #include "Anim/Skeleton.h"
 #include <cstdint>
 #include <deque>
@@ -30,6 +32,7 @@ class Scene;
 struct SceneObject;
 struct AnimatorIK;
 struct Ragdoll;
+struct SpringBones;
 struct Animator;
 
 // Skeletal data of a project model by path (imported once without textures; the Scene view hands over what it
@@ -100,9 +103,16 @@ private:
     std::vector<glm::mat4> restModel;
     Pose pose;
     float lift[2] = {0, 0}, hipDrop = 0;           // foot IK, smoothed
+    glm::vec3 footNormal[2] = {{0, 1, 0}, {0, 1, 0}}; // ground normal under each foot (world), smoothed
     int ragdoll = -1;                              // PhysicsWorld handle
-    std::vector<int> ragdollBones;                 // joint -> bone index (-1: not simulated)
-    std::vector<glm::mat4> boneToJoint;            // per bone: body frame -> joint frame
+    RagdollBuild rag;                              // bodies <-> joints of the ragdoll
+    float ragWeight = 0, ragTarget = 0, ragRate = 0; // physics share now, where it is going, per second
+    bool ragPartial = false;                       // a hit reaction (bones above Ragdoll::hitRoot kinematic)
+    float ragHitTimer = 0;
+    std::vector<glm::mat4> animModel, ragModel;    // scratch: the animated pose, the ragdoll's
+    SpringState springs;
+    std::vector<SpringChainDef> springChains;
+    std::vector<SpringColliderDef> springColliders;
     bool seen = false;
     // lane C
     std::shared_ptr<std::vector<AnimClip>> extraClips; // .anim clips made for this model
@@ -160,8 +170,19 @@ private:
   void Evaluate(Inst& in, Scene& scene, const std::string& id, bool rootMotion, float dt, PhysicsWorld* physics);
   void ApplyIK(Inst& in, Scene& scene, const std::string& id, AnimatorIK& ik, LocalPose& pose, std::vector<glm::mat4>& model, float dt,
                PhysicsWorld* physics);
-  bool ApplyRagdoll(Inst& in, Scene& scene, const std::string& id, const Ragdoll& rag, const LocalPose& pose, std::vector<glm::mat4>& model,
-                    PhysicsWorld* physics);
+  struct FootSettings {
+    std::string left = "LeftFoot", right = "RightFoot";
+    float maxStep = 0.45f, footHeight = 0.f, smoothing = 14.f, maxTilt = 35.f, alpha = 1.f;
+    bool align = true;
+  };
+  // Feet on the ground under them (raycasts), hips lowered for the lower foot, feet turned to the slope. tilt: degrees.
+  void FootPlace(Inst& in, Scene& scene, const std::string& id, const FootSettings& fs, LocalPose& pose, std::vector<glm::mat4>& model, float dt,
+                 PhysicsWorld* physics, float lift[2], float tilt[2]);
+  bool ApplyRagdoll(Inst& in, Scene& scene, const std::string& id, Ragdoll& rag, const LocalPose& pose, std::vector<glm::mat4>& model,
+                    float dt, PhysicsWorld* physics);
+  void ApplySprings(Inst& in, Scene& scene, const std::string& id, SpringBones& sb, LocalPose& pose, std::vector<glm::mat4>& model, float dt);
+  float CurveValue(const Inst& in, const std::string& name) const; // a float curve of the base layer's clips (weighted)
+  PhysicsWorld* physics_ = nullptr; // during Tick (FootPlacement nodes)
 };
 
 // The Animation editor's pose for an object outside play (the views skin with it when no system runs).

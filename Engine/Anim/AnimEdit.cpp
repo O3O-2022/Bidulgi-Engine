@@ -349,7 +349,38 @@ bool ParseAnimEdit(std::string_view json, AnimClipEdit& out, std::string* error)
   }
   ParseNotifies(yyjson_obj_get(root, "notifies"), out.notifies);
   ParseTrackNames(yyjson_obj_get(root, "tracks"), out.trackNames);
+  size_t ci, cn;
+  yyjson_val* cv;
+  yyjson_arr_foreach(yyjson_obj_get(root, "curves"), ci, cn, cv) {
+    AnimCurve c;
+    if (const char* nm = yyjson_get_str(yyjson_obj_get(cv, "name"))) c.name = nm;
+    size_t ki, kn;
+    yyjson_val* kv;
+    yyjson_arr_foreach(yyjson_obj_get(cv, "keys"), ki, kn, kv) {
+      if (yyjson_arr_size(kv) >= 2) c.keys.push_back({(float)yyjson_get_num(yyjson_arr_get(kv, 0)), (float)yyjson_get_num(yyjson_arr_get(kv, 1))});
+    }
+    std::sort(c.keys.begin(), c.keys.end(), [](const glm::vec2& a, const glm::vec2& b) { return a.x < b.x; });
+    if (!c.name.empty()) out.curves.push_back(std::move(c));
+  }
   return true;
+}
+
+float AnimCurve::Sample(float time) const {
+  if (keys.empty()) return 0.f;
+  if (time <= keys.front().x) return keys.front().y;
+  if (time >= keys.back().x) return keys.back().y;
+  for (size_t i = 1; i < keys.size(); ++i)
+    if (time <= keys[i].x) {
+      const float span = keys[i].x - keys[i - 1].x;
+      return span > 1e-6f ? glm::mix(keys[i - 1].y, keys[i].y, (time - keys[i - 1].x) / span) : keys[i].y;
+    }
+  return keys.back().y;
+}
+
+const AnimCurve* AnimClipEdit::Curve(std::string_view name) const {
+  for (const AnimCurve& c : curves)
+    if (c.name == name) return &c;
+  return nullptr;
 }
 
 std::string WriteAnimEdit(const AnimClipEdit& e) {
@@ -369,7 +400,17 @@ std::string WriteAnimEdit(const AnimClipEdit& e) {
     }
     o += "]}";
   }
-  o += "],\n \"notifies\":" + WriteNotifies(e.notifies) + WriteTrackNames(e.trackNames) + "}\n";
+  o += "],\n \"notifies\":" + WriteNotifies(e.notifies) + WriteTrackNames(e.trackNames);
+  if (!e.curves.empty()) {
+    o += ",\n \"curves\":[";
+    for (size_t c = 0; c < e.curves.size(); ++c) {
+      o += std::string(c ? ", " : "") + "{\"name\":" + Quote(e.curves[c].name) + ", \"keys\":[";
+      for (size_t k = 0; k < e.curves[c].keys.size(); ++k) o += std::format("{}[{},{}]", k ? "," : "", Num(e.curves[c].keys[k].x), Num(e.curves[c].keys[k].y));
+      o += "]}";
+    }
+    o += "]";
+  }
+  o += "}\n";
   return o;
 }
 
