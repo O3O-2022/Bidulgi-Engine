@@ -192,6 +192,12 @@ void InputSystem::Feed(const InputEvent& ev) {
       if (ev.key != Key::None) keys_.insert(ev.key);
       if (ev.key == Key::Backspace) ++uiKeys_.backspaces;
       if (ev.key == Key::Enter) uiKeys_.enter = true;
+      if (ev.key == Key::Left) uiKeys_.navX = -1;
+      if (ev.key == Key::Right) uiKeys_.navX = 1;
+      if (ev.key == Key::Up) uiKeys_.navY = -1;
+      if (ev.key == Key::Down) uiKeys_.navY = 1;
+      if (ev.key == Key::Tab) uiKeys_.navY = ev.shift ? -1 : 1;
+      if (ev.key == Key::Enter || ev.key == Key::Space) uiKeys_.activate = true;
       break;
     case T::Text: uiKeys_.text += ev.text; break;
     case T::KeyUp: keys_.erase(ev.key); break;
@@ -275,6 +281,21 @@ glm::vec2 InputSystem::VectorValue(const std::string& key, const GamepadState& p
 void InputSystem::Update(double dt, const GamepadState* padIn) {
   const GamepadState none;
   const GamepadState& pad = padIn ? *padIn : none;
+  { // menu navigation from the pad (edges): d-pad or left stick moves the focus, A presses
+    const uint32_t edges = pad.buttons & ~padPrev_;
+    auto bit = [](PadButton b) { return 1u << (uint32_t)b; };
+    if (edges & bit(PadButton::DPadUp)) uiKeys_.navY = -1;
+    if (edges & bit(PadButton::DPadDown)) uiKeys_.navY = 1;
+    if (edges & bit(PadButton::DPadLeft)) uiKeys_.navX = -1;
+    if (edges & bit(PadButton::DPadRight)) uiKeys_.navX = 1;
+    if (edges & bit(PadButton::South)) uiKeys_.activate = true;
+    const int sx = pad.leftX > 0.6f ? 1 : pad.leftX < -0.6f ? -1 : 0, sy = pad.leftY > 0.6f ? -1 : pad.leftY < -0.6f ? 1 : 0; // Y is up
+    if (sx != 0 && sx != stickPrevX_) uiKeys_.navX = sx;
+    if (sy != 0 && sy != stickPrevY_) uiKeys_.navY = sy;
+    padPrev_ = pad.buttons;
+    stickPrevX_ = sx;
+    stickPrevY_ = sy;
+  }
   std::vector<const InputContext*> order;
   for (const InputContext& c : contexts_)
     if (c.enabled) order.push_back(&c);

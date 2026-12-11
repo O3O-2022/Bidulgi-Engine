@@ -210,6 +210,10 @@ for _, kind in ipairs({ "Text", "Button", "Image", "Panel", "Bar", "Toggle", "Sl
   end
 end
 
+function UI.Open(screen) return obj(call("ui.open", { name = screen })) end
+function UI.Close(screen) return call("ui.close", { name = screen }) end
+function UI.IsOpen(screen) return call("ui.isopen", { name = screen }) end
+
 function Behaviour(class)
   class.__behaviour = true
   return class

@@ -45,7 +45,7 @@ bool Load(const std::string& ref, std::string& canonical, std::string& text, std
     for (const AssetRecord* a : g_db->All()) {
       if (a->importer != "prefab") continue;
       const std::string p = Lower(a->path), file = p.substr(p.find_last_of('/') + 1);
-      if (file == want || file == want + ".prefab" || p == want || p == want + ".prefab") { r = a; break; }
+      if (file == want || file == want + ".prefab" || file == want + ".ui" || p == want || p == want + ".prefab" || p == want + ".ui") { r = a; break; }
     }
   }
   if (!r) return Fail(error, "no prefab \"" + ref + "\" in the project");

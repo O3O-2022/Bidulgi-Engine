@@ -45,6 +45,12 @@ bool PlayMode::Start(EditorModel& m) {
   scripts_.beforeFixedStep = [this, &m](double step) { StepPhysics(m, step); };
   graphs_.Begin(m.scene, m.bus, m.assets);
   lua_.Begin(m.scene, m.bus, m.assets);
+  uiRt_.sendEvent = [this, &m](const std::string& object, const std::string& method, const std::string& json) {
+    if (scripts_.Active()) scripts_.SendEvent(object, method.c_str(), json);
+    if (lua_.Active()) lua_.SendEvent(m.scene, m.bus, object, method, json);
+    if (graphs_.Active()) graphs_.SendEvent(m.scene, m.bus, object, method, json);
+  };
+  uiRt_.Begin(m.scene, m.bus); // UIScreens that open on start
   scripts_.Begin(m.scene, m.bus); // Awake / OnEnable of the C# Behaviours (no-op without C#)
   audio_.Begin(m.scene);          // AudioSource playOnStart (6-3)
   anim_.Begin(m.assets);          // Animators (7-1)
@@ -73,6 +79,7 @@ bool PlayMode::Start(EditorModel& m) {
 bool PlayMode::Stop(EditorModel& m) {
   if (!playing_) return false;
   graphs_.End();
+  uiRt_.End();
   lua_.End();
   anim_.EndNotifies(); // lane C: notify states still running end (scripts still hear it)
   notify_.Dispatch(anim_.TakeNotifies(), anim_.TakeMontageEvents(), &scripts_);
@@ -192,6 +199,7 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     lua_.LateFrame(m.scene, m.bus, dt);
     changed = true;
   }
+  uiRt_.Frame(m.scene, m.bus); // bindings, then clicks / changes since the last frame
   if (scripts_.Active()) { // physics runs inside its fixed steps (beforeFixedStep)
     scripts_.Frame(m.scene, m.bus, dt);
     changed = true;

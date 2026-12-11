@@ -365,6 +365,18 @@ export type UIElement = {
   cellSize: Vector3,
   visible: boolean,
   interactable: boolean,
+  bind: string,
+  bindMax: string,
+  bindFormat: string,
+  onClick: string,
+  onChanged: string,
+  navigable: boolean,
+  [string]: any,
+}
+
+export type UIScreen = {
+  screen: string,
+  openOnStart: boolean,
   [string]: any,
 }
 
@@ -412,9 +424,12 @@ declare Input: {
 declare UI: {
   Bar: (name: any) -> any,
   Button: (name: any) -> any,
+  Close: (screen: any) -> any,
   Dropdown: (name: any) -> any,
   Image: (name: any) -> any,
   Input: (name: any) -> any,
+  IsOpen: (screen: any) -> any,
+  Open: (screen: any) -> any,
   Panel: (name: any) -> any,
   ScrollView: (name: any) -> any,
   Slider: (name: any) -> any,

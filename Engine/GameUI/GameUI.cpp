@@ -239,7 +239,56 @@ void GameUI::Input(Scene& scene, const Rect& view, const Pointer& p) {
     i.e->focused = i.object == focused_;
     i.e->open = i.object == openList_;
   }
+  if ((p.navX || p.navY || p.activate) && focused_.empty()) Navigate(scene, p);
   wasDown_ = p.down;
+}
+
+// Keyboard / gamepad navigation: the arrows move the focus to the nearest control in that direction, Enter / Space / A
+// presses it. A focused slider takes left / right as changes. The first press of any of them focuses the first control.
+void GameUI::Navigate(Scene& scene, const Pointer& p) {
+  auto focusable = [](const Item& i) {
+    const UIElement& e = *i.e;
+    const bool control = e.kind == UIKind::Button || e.kind == UIKind::Toggle || e.kind == UIKind::Slider || e.kind == UIKind::InputField || e.kind == UIKind::Dropdown;
+    return control && e.visible && e.interactable && e.navigable && i.r.w > 0 && i.r.h > 0;
+  };
+  const Item* cur = nullptr;
+  for (const Item& i : layout_)
+    if (i.object == navFocus_ && focusable(i)) cur = &i;
+  if (!cur) {
+    for (const Item& i : layout_)
+      if (focusable(i)) { cur = &i; break; }
+    navFocus_ = cur ? cur->object : std::string();
+    if (!cur || (!p.activate)) return; // the first press only shows where the focus is
+  }
+  UIElement& e = *cur->e;
+  if (p.activate) {
+    switch (e.kind) {
+      case UIKind::Toggle: e.value = e.value >= 0.5f ? 0.f : 1.f; break;
+      case UIKind::InputField: focused_ = cur->object; break;
+      case UIKind::Dropdown: openList_ = cur->object; break;
+      default: break;
+    }
+    ++e.clicks;
+    ++clicks_;
+    LogInfo("ui: {} pressed", scene.Find(cur->object) ? scene.Find(cur->object)->name : cur->object);
+    return;
+  }
+  if (e.kind == UIKind::Slider && p.navX != 0) {
+    e.value = std::clamp(e.value + (float)p.navX * 0.05f, 0.f, 1.f);
+    return;
+  }
+  const float cx = cur->r.x + cur->r.w * 0.5f, cy = cur->r.y + cur->r.h * 0.5f;
+  const Item* best = nullptr;
+  float bestScore = 1e30f;
+  for (const Item& i : layout_) {
+    if (&i == cur || !focusable(i)) continue;
+    const float dx = i.r.x + i.r.w * 0.5f - cx, dy = i.r.y + i.r.h * 0.5f - cy;
+    const float along = p.navX ? dx * (float)p.navX : dy * (float)p.navY, across = std::fabs(p.navX ? dy : dx);
+    if (along <= 1.f) continue;               // not in that direction
+    const float score = along + 2.f * across; // near and in line first
+    if (score < bestScore) { bestScore = score; best = &i; }
+  }
+  if (best) navFocus_ = best->object;
 }
 
 void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& view, const std::string& assetsDir) {
@@ -400,6 +449,9 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
       textIn(i, row, opts[(size_t)k], UITextAlign::Left, i.e->textColor);
     }
   }
+  if (!navFocus_.empty()) // where keyboard / gamepad navigation is
+    for (const Item& i : layout_)
+      if (i.object == navFocus_ && i.r.w > 0 && i.e->visible) b.Rect(i.r.x - 4 * i.scale, i.r.y - 4 * i.scale, i.r.w + 8 * i.scale, i.r.h + 8 * i.scale, {0, 0, 0, 0}, (i.e->cornerRadius + 4) * i.scale, 2 * i.scale, Color{1.f, 0.8f, 0.25f, 1.f});
   b.PopClip();
 }
 

@@ -543,6 +543,9 @@ Controls (round 7). Each OnChanged calls `action` with the new value whenever it
 
 ### `public static class UI`
 
+- `public static GameObject Open(string screen)` — <summary>Opens a UI screen (a .ui asset made in the UI Designer) by name; returns its canvas object.</summary>
+- `public static bool Close(string screen)` — <summary>Closes a screen opened with Open (or by a UIScreen component).</summary>
+- `public static bool IsOpen(string screen)`
 - `public static UIText Text(string name)`
 - `public static UIButton Button(string name)`
 - `public static UIImage Image(string name)`

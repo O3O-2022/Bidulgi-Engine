@@ -110,7 +110,7 @@ std::string AssetDatabase::ImporterFor(const std::string& path) {
   if (any({".wav", ".ogg", ".mp3", ".flac"})) return "audio";
   if (any({".ttf", ".otf"})) return "font";
   if (any({".scene"})) return "scene";
-  if (any({".prefab"})) return "prefab";
+  if (any({".prefab", ".ui"})) return "prefab"; // a .ui screen is a UI prefab (7-3)
   if (any({".material", ".matinst"})) return "material";
   if (any({".cs", ".lua", ".py", ".cpp", ".h"})) return "script";
   if (any({".graph", ".animgraph", ".anim", ".widget"})) return "graph";

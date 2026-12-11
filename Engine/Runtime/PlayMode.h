@@ -15,6 +15,7 @@
 #include "Scripting/BehaviourRunner.h"
 #include "Graph/GraphRunner.h"
 #include "Scripting/LuaRunner.h"
+#include "GameUI/UIRuntime.h"
 #include "Audio/AudioRunner.h"
 #include "Net/NetWorld.h"
 #include <map>
@@ -46,6 +47,7 @@ public:
   size_t ShakesPlaying() const { return shaker_.Active(); }
   const BehaviourRunner& Scripts() const { return scripts_; }
   BehaviourRunner& Scripts() { return scripts_; } // fixed step from the project settings
+  UIRuntime& UiRuntime() { return uiRt_; }
   LuaRunner& Lua() { return lua_; }               // Lua scripts (5-3): tests read their fields
   const AudioRunner& Audio() const { return audio_; } // AudioSource components (6-3)
   // Animators (7-1): updated after the scripts each frame (their Play / SetFloat / SetTrigger calls apply the same
@@ -84,6 +86,7 @@ private:
   BehaviourRunner scripts_; // C# Behaviours (4-2)
   GraphRunner graphs_;      // GraphBehaviour components (5-1)
   LuaRunner lua_;           // LuaBehaviour components (5-3)
+  UIRuntime uiRt_;          // UI screens, bindings, events (7-3)
   PhysicsWorld physics_;    // 6-2
   PhysicsCounts physicsCounts_;
   double physicsAcc_ = 0;   // fixed-step clock when no C# runs

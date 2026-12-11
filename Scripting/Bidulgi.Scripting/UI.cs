@@ -105,6 +105,11 @@ public static class UI {
   static readonly Dictionary<string, GameObject> s_byName = new();
   static readonly Dictionary<string, int> s_seen = new();
 
+  /// <summary>Opens a UI screen (a .ui asset made in the UI Designer) by name; returns its canvas object.</summary>
+  public static GameObject Open(string screen) => new(Engine.Request(new JsonObject { ["op"] = "ui.open", ["name"] = screen })?.GetValue<string>() ?? "");
+  /// <summary>Closes a screen opened with Open (or by a UIScreen component).</summary>
+  public static bool Close(string screen) => Engine.Request(new JsonObject { ["op"] = "ui.close", ["name"] = screen })?.GetValue<bool>() ?? false;
+  public static bool IsOpen(string screen) => Engine.Request(new JsonObject { ["op"] = "ui.isopen", ["name"] = screen })?.GetValue<bool>() ?? false;
   public static UIText Text(string name) => new(Get(name));
   public static UIButton Button(string name) => new(Get(name));
   public static UIImage Image(string name) => new(Get(name));
