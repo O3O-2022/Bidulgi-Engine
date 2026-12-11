@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <iterator>
 #include <glm/gtc/matrix_transform.hpp>
 #include <mutex>
 
@@ -210,7 +211,34 @@ void AnimationSystem::SetUp(Inst& in, const SceneObject& o, const std::string& i
   in.layers[0].Init(in.graph.get(), duration, 0, in.params);
   in.layers[0].Start(clip.empty() && !in.graph && data && !data->clips.empty() ? data->clips[0].name : clip);
   in.masks.clear();
-  if (in.graph && data)
+  in.poseNodes.clear();
+  in.graphSlots.clear();
+  const bool poseGraph = in.graph && in.graph->OutputNode() >= 0;
+  if (in.graph && data && poseGraph) {
+    // 7-1: one runtime per state machine (layers[i] runs machine i: pose nodes and machine states sample them)
+    for (size_t m = 1; m < in.graph->machines.size(); ++m) {
+      AnimatorRuntime rt;
+      rt.Init(in.graph.get(), duration, (int)m, in.params);
+      rt.Start("");
+      in.layers.push_back(std::move(rt));
+    }
+    for (const AnimGraphDef::PoseNode& n : in.graph->pose) {
+      Inst::PoseNodeState ps;
+      for (const std::string& input : n.inputs) ps.in.push_back(input.empty() ? -1 : in.graph->FindPose(input));
+      if (n.op == AnimGraphDef::PoseNode::Op::Layered) {
+        std::vector<std::string> roots = n.bones;
+        if (!n.fromBone.empty()) roots.push_back(n.fromBone);
+        ps.mask = BoneMask(data->skeleton, roots, std::format("pose node '{}' of {}", n.id, in.mesh));
+      }
+      if (n.op == AnimGraphDef::PoseNode::Op::BlendInt) ps.ws.assign(n.inputs.size(), 0.f);
+      if (n.op == AnimGraphDef::PoseNode::Op::BlendBool) ps.w = 1.f; // starts on the "true" side until the first update
+      if (n.op == AnimGraphDef::PoseNode::Op::Slot) in.graphSlots.push_back(n.slot);
+      in.poseNodes.push_back(std::move(ps));
+    }
+    for (const AnimGraphDef::Machine& m : in.graph->machines)
+      for (const AnimGraphDef::State& st : m.states)
+        if (!st.slot.empty()) in.graphSlots.push_back(st.slot);
+  } else if (in.graph && data)
     for (const AnimGraphDef::Layer& l : in.graph->layers) {
       AnimatorRuntime rt;
       rt.Init(in.graph.get(), duration, l.machine, in.params);
@@ -229,19 +257,20 @@ void AnimationSystem::SetUp(Inst& in, const SceneObject& o, const std::string& i
 
 void AnimationSystem::Tick(Scene& scene, float dt, std::vector<Event>& events, PhysicsWorld* physics) {
   if (!running_) return;
+  ++tick_;
   for (auto& [id, in] : insts_) in.seen = false;
-  std::vector<std::string> stack(scene.Roots().rbegin(), scene.Roots().rend());
-  while (!stack.empty()) {
-    const std::string id = stack.back();
-    stack.pop_back();
+  stack_.assign(scene.Roots().rbegin(), scene.Roots().rend());
+  while (!stack_.empty()) {
+    const std::string id = std::move(stack_.back());
+    stack_.pop_back();
     SceneObject* o = scene.Find(id);
     if (!o) continue;
-    for (auto c = o->children.rbegin(); c != o->children.rend(); ++c) stack.push_back(*c);
+    for (auto c = o->children.rbegin(); c != o->children.rend(); ++c) stack_.push_back(*c);
     Component* ac = o->Find("Animator");
     Component* mc = ac ? o->Find("MeshRenderer") : nullptr;
     if (!ac) continue;
     Animator& anim = *static_cast<Animator*>(ac->data);
-    const std::string mesh = mc ? static_cast<const MeshRenderer*>(mc->data)->mesh : std::string();
+    const std::string& mesh = mc ? static_cast<const MeshRenderer*>(mc->data)->mesh : emptyString_;
     auto it = insts_.find(id);
     if (it == insts_.end() || it->second.mesh != mesh || it->second.graphPath != anim.graph) {
       if (it != insts_.end() && it->second.ragdoll >= 0 && physics) physics->RemoveRagdoll(it->second.ragdoll);
@@ -266,10 +295,10 @@ void AnimationSystem::Tick(Scene& scene, float dt, std::vector<Event>& events, P
       else if (op.kind == AnimatorOp::LayerWeight) in.layerWeights[op.name] = std::clamp(op.value, 0.f, 1.f);
       else (*in.params)[op.name] = op.value;
     }
-    std::vector<AnimatorRuntime::FiredEvent> fired;
-    for (AnimatorRuntime& rt : in.layers) rt.Update(dt, std::max(anim.speed, 0.f), fired);
-    for (AnimatorRuntime::FiredEvent& f : fired) events.push_back({id, std::move(f.name), std::move(f.state)});
-    eventsSent_ += fired.size();
+    fired_.clear();
+    for (AnimatorRuntime& rt : in.layers) rt.Update(dt, std::max(anim.speed, 0.f), fired_);
+    for (AnimatorRuntime::FiredEvent& f : fired_) events.push_back({id, std::move(f.name), std::move(f.state)});
+    eventsSent_ += fired_.size();
     const size_t firstNotify = notifies_.size();
     TickNotifiesAndMontages(in, id, anim, dt * std::max(anim.speed, 0.f));
     anim.pending.clear();
@@ -278,13 +307,15 @@ void AnimationSystem::Tick(Scene& scene, float dt, std::vector<Event>& events, P
     const AnimatorRuntime& base = in.layers[0];
     anim.liveState = base.StateName();
     anim.liveFade = base.FadeWeight();
-    anim.liveParams.assign(in.params->begin(), in.params->end());
+    if (anim.liveParams.size() == in.params->size()) { // same variables: copy the values in place (no allocation)
+      size_t k = 0;
+      for (const auto& [n, v] : *in.params) anim.liveParams[k++].second = v;
+    } else anim.liveParams.assign(in.params->begin(), in.params->end());
     anim.liveBlend.clear();
-    std::vector<AnimatorRuntime::ClipSample> samples;
-    base.Samples(base.Fading() ? base.Next() : base.Current(), samples);
-    if (samples.size() > 1 || ((base.Fading() ? base.Next() : base.Current()).blend && !samples.empty()))
-      for (const AnimatorRuntime::ClipSample& s : samples)
-        anim.liveBlend += std::format("{}{} {:.2f}", anim.liveBlend.empty() ? "" : " · ", s.clip, s.weight);
+    base.Samples(base.Fading() ? base.Next() : base.Current(), in.liveSamples);
+    if (in.liveSamples.size() > 1 || ((base.Fading() ? base.Next() : base.Current()).blend && !in.liveSamples.empty()))
+      for (const AnimatorRuntime::ClipSample& s : in.liveSamples)
+        std::format_to(std::back_inserter(anim.liveBlend), "{}{} {:.2f}", anim.liveBlend.empty() ? "" : " · ", s.clip, s.weight);
   }
   for (auto it = insts_.begin(); it != insts_.end();) {
     if (it->second.seen) { ++it; continue; }
@@ -310,87 +341,28 @@ void AnimationSystem::Tick(Scene& scene, float dt, std::vector<Event>& events, P
   }
 }
 
-// One layer's pose: its clip samples mixed by weight, then cross-faded into the state it goes to. atStart: every clip
-// at time 0 (the reference an additive layer's motion is measured from).
-void AnimationSystem::SampleLayer(const Inst& in, const AnimatorRuntime& rt, bool atStart, LocalPose& pose) const {
-  const Skeleton& sk = in.data->skeleton;
-  auto mix = [&](const AnimatorRuntime::Play& p, LocalPose& out) {
-    RestPose(sk, out);
-    std::vector<AnimatorRuntime::ClipSample> samples;
-    rt.Samples(p, samples);
-    float sum = 0;
-    LocalPose tmp;
-    for (const AnimatorRuntime::ClipSample& s : samples) {
-      const AnimClip* c = ClipOf(in, s.clip);
-      if (!c || s.weight <= 0) continue;
-      const AnimClipEdit* edit = EditOf(in, s.clip); // lane C: the clip's key layers on top
-      const float t = atStart ? 0.f : s.time;
-      if (sum <= 0) {
-        SampleClip(*c, t, out);
-        if (edit) ApplyKeyLayers(sk, edit->layers, t, out);
-        sum = s.weight;
-        continue;
-      }
-      RestPose(sk, tmp);
-      SampleClip(*c, t, tmp);
-      if (edit) ApplyKeyLayers(sk, edit->layers, t, tmp);
-      sum += s.weight;
-      BlendPose(out, tmp, s.weight / sum);
-    }
-  };
-  mix(rt.Current(), pose);
-  if (rt.Fading()) {
-    LocalPose other;
-    mix(rt.Next(), other);
-    BlendPose(pose, other, rt.FadeWeight());
-  }
+// Scratch poses and sample lists, reused frame after frame (a deque keeps references stable as it grows).
+LocalPose& AnimationSystem::AcquirePose(const Inst& in) const {
+  if (in.poolTop == in.pool.size()) in.pool.emplace_back();
+  return in.pool[in.poolTop++];
+}
+std::vector<AnimatorRuntime::ClipSample>& AnimationSystem::AcquireSamples(const Inst& in) const {
+  if (in.sampleTop == in.samplePool.size()) in.samplePool.emplace_back();
+  return in.samplePool[in.sampleTop++];
 }
 
-void AnimationSystem::Evaluate(Inst& in, Scene& scene, const std::string& id, bool rootMotion, float dt, PhysicsWorld* physics) {
-  if (!in.data || in.data->skeleton.Empty() || in.layers.empty()) return;
+// Montages playing on `slot` ("" = those whose slot no Slot node or state takes) over the pose, oldest first.
+void AnimationSystem::ApplyMontages(const Inst& in, LocalPose& pose, const std::string* slot) const {
   const Skeleton& sk = in.data->skeleton;
-  SceneObject* obj = scene.Find(id);
-  Component* rc = obj ? obj->Find("Ragdoll") : nullptr;
-  const Ragdoll* rag = rc ? static_cast<const Ragdoll*>(rc->data) : nullptr;
-  const bool limp = rag && rag->active && physics;
-  LocalPose pose;
-  SampleLayer(in, in.layers[0], false, pose);
-  // layers over the base: override (masked bones move towards the layer's pose) or additive (the layer's motion
-  // from its clips' first frame added on top)
-  for (size_t l = 1; l < in.layers.size() && in.graph; ++l) {
-    const AnimGraphDef::Layer& def = in.graph->layers[l - 1];
-    float w = def.weight;
-    if (auto it = in.layerWeights.find(def.name); it != in.layerWeights.end()) w = it->second;
-    if (!def.weightVar.empty()) w = std::clamp(in.layers[l].Get(def.weightVar), 0.f, 1.f);
-    if (w <= 0.f) continue;
-    LocalPose lp;
-    SampleLayer(in, in.layers[l], false, lp);
-    const std::vector<char>& mask = in.masks[l - 1];
-    if (def.additive) {
-      LocalPose ref;
-      SampleLayer(in, in.layers[l], true, ref);
-      for (size_t j = 0; j < pose.Size(); ++j) {
-        if (!mask[j]) continue;
-        pose.t[j] += (lp.t[j] - ref.t[j]) * w;
-        const glm::quat delta = glm::normalize(glm::inverse(ref.r[j]) * lp.r[j]);
-        pose.r[j] = glm::normalize(pose.r[j] * glm::slerp(glm::quat(1, 0, 0, 0), delta, w));
-      }
-    } else {
-      for (size_t j = 0; j < pose.Size(); ++j) {
-        if (!mask[j]) continue;
-        pose.t[j] = glm::mix(pose.t[j], lp.t[j], w);
-        pose.s[j] = glm::mix(pose.s[j], lp.s[j], w);
-        pose.r[j] = glm::normalize(glm::slerp(pose.r[j], glm::dot(pose.r[j], lp.r[j]) < 0 ? -lp.r[j] : lp.r[j], w));
-      }
-    }
-  }
-  // lane C: montages on their slots, oldest first (one blending out under a newer one blending in)
   for (size_t m = 0; m < in.montages.size(); ++m) {
     const MontageInstance& mi = in.montages[m];
     const float w = mi.Weight();
-    const AnimClip* c = mi.Def() ? ClipOf(in, mi.Def()->clip) : nullptr;
-    if (w <= 0.f || !c) continue;
-    LocalPose mp;
+    if (w <= 0.f || !mi.Def()) continue;
+    const std::string& ms = mi.Def()->slot;
+    if (slot ? ms != *slot : std::find(in.graphSlots.begin(), in.graphSlots.end(), ms) != in.graphSlots.end()) continue;
+    const AnimClip* c = ClipOf(in, mi.Def()->clip);
+    if (!c) continue;
+    LocalPose& mp = AcquirePose(in);
     RestPose(sk, mp);
     SampleClip(*c, mi.ClipTime(), mp);
     if (const AnimClipEdit* edit = EditOf(in, mi.Def()->clip)) ApplyKeyLayers(sk, edit->layers, mi.ClipTime(), mp);
@@ -401,8 +373,225 @@ void AnimationSystem::Evaluate(Inst& in, Scene& scene, const std::string& id, bo
       pose.s[j] = glm::mix(pose.s[j], mp.s[j], w);
       pose.r[j] = glm::normalize(glm::slerp(pose.r[j], glm::dot(pose.r[j], mp.r[j]) < 0 ? -mp.r[j] : mp.r[j], w));
     }
+    --in.poolTop;
   }
-  std::vector<glm::mat4> model;
+}
+
+// One layer's pose: its clip samples mixed by weight, then cross-faded into the state it goes to. atStart: every clip
+// at time 0 (the reference an additive layer's motion is measured from). A state that runs another machine samples
+// that machine's runtime; a state with a slot gets the slot's montages over its pose.
+void AnimationSystem::SampleLayer(const Inst& in, const AnimatorRuntime& rt, bool atStart, LocalPose& pose, int depth) const {
+  const Skeleton& sk = in.data->skeleton;
+  auto mix = [&](const AnimatorRuntime::Play& p, LocalPose& out) {
+    RestPose(sk, out);
+    if (p.sub >= 0) {
+      if (depth < 4 && (size_t)p.sub < in.layers.size()) SampleLayer(in, in.layers[p.sub], atStart, out, depth + 1);
+    } else {
+      std::vector<AnimatorRuntime::ClipSample>& samples = AcquireSamples(in);
+      rt.Samples(p, samples);
+      float sum = 0;
+      LocalPose& tmp = AcquirePose(in);
+      for (const AnimatorRuntime::ClipSample& s : samples) {
+        const AnimClip* c = ClipOf(in, s.clip);
+        if (!c || s.weight <= 0) continue;
+        const AnimClipEdit* edit = EditOf(in, s.clip); // lane C: the clip's key layers on top
+        const float t = atStart ? 0.f : s.time;
+        if (sum <= 0) {
+          SampleClip(*c, t, out);
+          if (edit) ApplyKeyLayers(sk, edit->layers, t, out);
+          sum = s.weight;
+          continue;
+        }
+        RestPose(sk, tmp);
+        SampleClip(*c, t, tmp);
+        if (edit) ApplyKeyLayers(sk, edit->layers, t, tmp);
+        sum += s.weight;
+        BlendPose(out, tmp, s.weight / sum);
+      }
+      --in.poolTop;
+      --in.sampleTop;
+    }
+    if (const AnimGraphDef::Machine* m = rt.Machine(); m && p.state >= 0 && !m->states[p.state].slot.empty() && !atStart)
+      ApplyMontages(in, out, &m->states[p.state].slot);
+  };
+  mix(rt.Current(), pose);
+  if (rt.Fading()) {
+    LocalPose& other = AcquirePose(in);
+    mix(rt.Next(), other);
+    BlendPose(pose, other, rt.FadeWeight());
+    --in.poolTop;
+  }
+}
+
+// 7-1: a node of the pose graph into `out` (inputs first). Weights of blend nodes move once per update.
+void AnimationSystem::EvalPose(Inst& in, Scene& scene, const std::string& id, int node, float dt, LocalPose& out, int depth) {
+  using Op = AnimGraphDef::PoseNode::Op;
+  const Skeleton& sk = in.data->skeleton;
+  if (node < 0 || depth > 32) {
+    RestPose(sk, out);
+    return;
+  }
+  const AnimGraphDef::PoseNode& n = in.graph->pose[node];
+  Inst::PoseNodeState& ps = in.poseNodes[node];
+  const bool step = ps.tick != tick_; // a node read by two others still moves once
+  ps.tick = tick_;
+  auto param = [&](const std::string& name) {
+    auto it = in.params->find(name);
+    return it == in.params->end() ? 0.f : it->second;
+  };
+  auto input = [&](size_t k, LocalPose& dst) { EvalPose(in, scene, id, k < ps.in.size() ? ps.in[k] : -1, dt, dst, depth + 1); };
+  const float rate = [&] { return n.blend > 0 ? dt / n.blend : 1.f; }();
+  switch (n.op) {
+    case Op::Machine:
+      if (n.machineIndex >= 0 && (size_t)n.machineIndex < in.layers.size()) SampleLayer(in, in.layers[n.machineIndex], false, out);
+      else RestPose(sk, out);
+      break;
+    case Op::BlendBool: {
+      const float target = param(n.var) != 0.f ? 1.f : 0.f; // weight of the "true" pose
+      if (step) ps.w = ps.w < target ? std::min(ps.w + rate, target) : std::max(ps.w - rate, target);
+      if (ps.w >= 1.f - 1e-4f) input(0, out);
+      else if (ps.w <= 1e-4f) input(1, out);
+      else {
+        input(1, out);
+        LocalPose& b = AcquirePose(in);
+        input(0, b);
+        BlendPose(out, b, ps.w);
+        --in.poolTop;
+      }
+      break;
+    }
+    case Op::BlendInt: {
+      const int pick = std::clamp((int)std::lround(param(n.var)), 0, std::max((int)n.inputs.size() - 1, 0));
+      if (step)
+        for (size_t k = 0; k < ps.ws.size(); ++k) {
+          const float target = (int)k == pick ? 1.f : 0.f;
+          ps.ws[k] = ps.ws[k] < target ? std::min(ps.ws[k] + rate, target) : std::max(ps.ws[k] - rate, target);
+        }
+      float sum = 0;
+      LocalPose& b = AcquirePose(in);
+      RestPose(sk, out);
+      for (size_t k = 0; k < ps.ws.size(); ++k) {
+        if (ps.ws[k] <= 1e-4f) continue;
+        if (sum <= 0) {
+          input(k, out);
+          sum = ps.ws[k];
+          continue;
+        }
+        input(k, b);
+        sum += ps.ws[k];
+        BlendPose(out, b, ps.ws[k] / sum);
+      }
+      --in.poolTop;
+      break;
+    }
+    case Op::Layered: {
+      input(0, out);
+      const float w = std::clamp(n.weightVar.empty() ? n.weight : param(n.weightVar), 0.f, 1.f);
+      if (w <= 0.f || ps.mask.empty()) break;
+      LocalPose& lp = AcquirePose(in);
+      input(1, lp);
+      if (n.additive) { // the blend pose's motion from its first frame (a machine input) or from the rest pose
+        LocalPose& ref = AcquirePose(in);
+        const int src = ps.in.size() > 1 ? ps.in[1] : -1;
+        if (src >= 0 && in.graph->pose[src].op == Op::Machine && (size_t)in.graph->pose[src].machineIndex < in.layers.size())
+          SampleLayer(in, in.layers[in.graph->pose[src].machineIndex], true, ref);
+        else RestPose(sk, ref);
+        for (size_t j = 0; j < out.Size(); ++j) {
+          if (!ps.mask[j]) continue;
+          out.t[j] += (lp.t[j] - ref.t[j]) * w;
+          const glm::quat delta = glm::normalize(glm::inverse(ref.r[j]) * lp.r[j]);
+          out.r[j] = glm::normalize(out.r[j] * glm::slerp(glm::quat(1, 0, 0, 0), delta, w));
+        }
+        --in.poolTop;
+      } else
+        for (size_t j = 0; j < out.Size(); ++j) {
+          if (!ps.mask[j]) continue;
+          out.t[j] = glm::mix(out.t[j], lp.t[j], w);
+          out.s[j] = glm::mix(out.s[j], lp.s[j], w);
+          out.r[j] = glm::normalize(glm::slerp(out.r[j], glm::dot(out.r[j], lp.r[j]) < 0 ? -lp.r[j] : lp.r[j], w));
+        }
+      --in.poolTop;
+      break;
+    }
+    case Op::Slot:
+      input(0, out);
+      ApplyMontages(in, out, &n.slot);
+      break;
+    case Op::TwoBoneIK:
+    case Op::LookAt: {
+      input(0, out);
+      const float alpha = std::clamp(n.weightVar.empty() ? n.weight : param(n.weightVar), 0.f, 1.f);
+      const int end = sk.Find(n.bone);
+      if (alpha <= 0.f || end < 0 || n.target.empty() || !scene.Find(n.target) || !scene.Find(id)) break;
+      const glm::vec3 target = glm::vec3(glm::inverse(scene.WorldMatrix(id)) * glm::vec4(glm::vec3(scene.WorldMatrix(n.target)[3]), 1.f));
+      PoseToModel(sk, out, ps.model);
+      if (n.op == Op::TwoBoneIK) {
+        const int mid = sk.joints[end].parent, upper = mid >= 0 ? sk.joints[mid].parent : -1;
+        if (upper >= 0) TwoBoneIK(sk, out, ps.model, upper, mid, end, target, glm::vec3(0, -0.3f, -1.f), alpha);
+      } else {
+        ps.chain.assign(1, {end, 1.f});
+        LookAt(sk, out, ps.model, ps.chain, glm::vec3(0, 0, 1), target, alpha, n.maxAngle);
+      }
+      break;
+    }
+    case Op::Output: input(0, out); break;
+  }
+}
+
+float AnimationSystem::PoseNodeWeight(std::string_view id, int node) const {
+  auto it = insts_.find(id);
+  if (it == insts_.end() || node < 0 || (size_t)node >= it->second.poseNodes.size()) return -1.f;
+  return it->second.poseNodes[node].w;
+}
+
+void AnimationSystem::Evaluate(Inst& in, Scene& scene, const std::string& id, bool rootMotion, float dt, PhysicsWorld* physics) {
+  if (!in.data || in.data->skeleton.Empty() || in.layers.empty()) return;
+  const Skeleton& sk = in.data->skeleton;
+  SceneObject* obj = scene.Find(id);
+  Component* rc = obj ? obj->Find("Ragdoll") : nullptr;
+  const Ragdoll* rag = rc ? static_cast<const Ragdoll*>(rc->data) : nullptr;
+  const bool limp = rag && rag->active && physics;
+  in.poolTop = in.sampleTop = 0;
+  LocalPose& pose = in.pose0;
+  if (in.graph && !in.poseNodes.empty()) {
+    EvalPose(in, scene, id, in.graph->OutputNode(), dt, pose); // 7-1: the AnimGraph
+  } else {
+    SampleLayer(in, in.layers[0], false, pose);
+    // layers over the base: override (masked bones move towards the layer's pose) or additive (the layer's motion
+    // from its clips' first frame added on top)
+    for (size_t l = 1; l < in.layers.size() && in.graph && l - 1 < in.graph->layers.size(); ++l) {
+      const AnimGraphDef::Layer& def = in.graph->layers[l - 1];
+      float w = def.weight;
+      if (auto it = in.layerWeights.find(def.name); it != in.layerWeights.end()) w = it->second;
+      if (!def.weightVar.empty()) w = std::clamp(in.layers[l].Get(def.weightVar), 0.f, 1.f);
+      if (w <= 0.f) continue;
+      LocalPose& lp = AcquirePose(in);
+      SampleLayer(in, in.layers[l], false, lp);
+      const std::vector<char>& mask = in.masks[l - 1];
+      if (def.additive) {
+        LocalPose& ref = AcquirePose(in);
+        SampleLayer(in, in.layers[l], true, ref);
+        for (size_t j = 0; j < pose.Size(); ++j) {
+          if (!mask[j]) continue;
+          pose.t[j] += (lp.t[j] - ref.t[j]) * w;
+          const glm::quat delta = glm::normalize(glm::inverse(ref.r[j]) * lp.r[j]);
+          pose.r[j] = glm::normalize(pose.r[j] * glm::slerp(glm::quat(1, 0, 0, 0), delta, w));
+        }
+        --in.poolTop;
+      } else {
+        for (size_t j = 0; j < pose.Size(); ++j) {
+          if (!mask[j]) continue;
+          pose.t[j] = glm::mix(pose.t[j], lp.t[j], w);
+          pose.s[j] = glm::mix(pose.s[j], lp.s[j], w);
+          pose.r[j] = glm::normalize(glm::slerp(pose.r[j], glm::dot(pose.r[j], lp.r[j]) < 0 ? -lp.r[j] : lp.r[j], w));
+        }
+      }
+      --in.poolTop;
+    }
+  }
+  // lane C: montages on slots the graph does not take, oldest first (one blending out under a newer one blending in)
+  ApplyMontages(in, pose, nullptr);
+  std::vector<glm::mat4>& model = in.pose.model;
   PoseToModel(sk, pose, model);
   const int root = sk.root;
   if (rootMotion && root >= 0 && !limp) {
@@ -412,7 +601,7 @@ void AnimationSystem::Evaluate(Inst& in, Scene& scene, const std::string& id, bo
     const glm::mat3 parent = sk.joints[root].parent >= 0 ? glm::mat3(model[sk.joints[root].parent]) : glm::mat3(1.f);
     glm::vec3 offset(0.f), delta(0.f);
     auto addPlay = [&](const AnimatorRuntime::Play& p, float weight) {
-      std::vector<AnimatorRuntime::ClipSample> samples;
+      std::vector<AnimatorRuntime::ClipSample>& samples = AcquireSamples(in);
       rt.Samples(p, samples);
       for (const AnimatorRuntime::ClipSample& s : samples) {
         const AnimClip* c = ClipOf(in, s.clip);
@@ -425,6 +614,7 @@ void AnimationSystem::Evaluate(Inst& in, Scene& scene, const std::string& id, bo
         offset += parent * (now - start) * w;
         delta += parent * d * w;
       }
+      --in.sampleTop;
     };
     addPlay(rt.Current(), rt.Fading() ? 1.f - rt.FadeWeight() : 1.f);
     if (rt.Fading()) addPlay(rt.Next(), rt.FadeWeight());
@@ -446,9 +636,8 @@ void AnimationSystem::Evaluate(Inst& in, Scene& scene, const std::string& id, bo
   }
   if (limp) ApplyRagdoll(in, scene, id, *rag, pose, model, physics);
   else if (Component* ic = obj ? obj->Find("AnimatorIK") : nullptr) ApplyIK(in, scene, id, *static_cast<AnimatorIK*>(ic->data), pose, model, dt, physics);
-  in.pose.model = model;
   ModelToSkin(sk, model, in.pose.skin);
-  in.pose.mesh = in.mesh;
+  if (in.pose.mesh != in.mesh) in.pose.mesh = in.mesh;
   in.pose.serial = ++g_poseSerial; // never repeats, across play sessions too
 }
 
@@ -645,7 +834,7 @@ void AnimationSystem::TickNotifiesAndMontages(Inst& in, const std::string& id, A
   }
   // clip notifies, per layer: those of the clip with the most weight (Unreal: the highest weighted animation)
   in.clipNotifies.resize(in.layers.size());
-  std::vector<AnimatorRuntime::ClipSample> samples;
+  std::vector<AnimatorRuntime::ClipSample>& samples = in.notifySamples; // reused (no allocation once warm)
   for (size_t l = 0; l < in.layers.size(); ++l) {
     const AnimatorRuntime& rt = in.layers[l];
     rt.Samples(rt.Fading() && rt.FadeWeight() >= 0.5f ? rt.Next() : rt.Current(), samples);

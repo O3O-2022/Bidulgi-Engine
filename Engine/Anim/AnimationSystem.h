@@ -16,6 +16,7 @@
 #include "Anim/Montage.h"
 #include "Anim/Skeleton.h"
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <string>
@@ -76,6 +77,9 @@ public:
   std::vector<MontageEvent> TakeMontageEvents();
   void EndNotifies(); // every active notify state of every object ends now (play stops); take them after
   const std::vector<MontageInstance>* MontagesOf(std::string_view objectId) const;
+  // 7-1: a BlendBool node's weight of its "true" pose (-1: no such object / node); the runtime of machine m is
+  // RuntimeOf(object, m) when the graph has a pose graph.
+  float PoseNodeWeight(std::string_view objectId, int node) const;
   uint64_t NotifiesSent() const { return notifiesSent_; }
   const AnimatorRuntime* RuntimeOf(std::string_view objectId, size_t layer = 0) const;
   size_t Count() const { return insts_.size(); }
@@ -109,6 +113,25 @@ private:
     std::vector<MontageInstance> montages;           // oldest first (older ones blend out under newer)
     std::vector<std::vector<char>> montageMasks;     // per montage: its slot's joints
     std::vector<std::string> montagePaths;
+    // 7-1: the pose graph's per-node state, and scratch reused every frame (no allocation once warm)
+    struct PoseNodeState {
+      float w = 0;                            // BlendBool: weight of "true"
+      std::vector<float> ws;                  // BlendInt: per pose
+      std::vector<char> mask;                 // LayeredBlend
+      std::vector<int> in;                    // input nodes
+      std::vector<glm::mat4> model;           // IK scratch
+      std::vector<std::pair<int, float>> chain;
+      uint64_t tick = 0;
+    };
+    std::vector<PoseNodeState> poseNodes;
+    std::vector<std::string> graphSlots;      // slots a Slot node or a state takes
+    LocalPose pose0;
+    std::vector<AnimatorRuntime::ClipSample> liveSamples;
+    std::vector<AnimatorRuntime::ClipSample> notifySamples;
+    mutable std::deque<LocalPose> pool;
+    mutable size_t poolTop = 0;
+    mutable std::deque<std::vector<AnimatorRuntime::ClipSample>> samplePool;
+    mutable size_t sampleTop = 0;
   };
   std::map<std::string, Inst, std::less<>> insts_;
   std::map<std::string, std::shared_ptr<AnimGraphDef>> graphs_; // by path; null = could not be read (warned once)
@@ -125,7 +148,15 @@ private:
   void TickNotifiesAndMontages(Inst& in, const std::string& id, Animator& anim, float dt);
   void PlaceNotifies(const Inst& in, Scene& scene, const std::string& id, size_t from);
   void SetUp(Inst& in, const SceneObject& o, const std::string& id, const std::string& clip);
-  void SampleLayer(const Inst& in, const AnimatorRuntime& rt, bool atStart, LocalPose& pose) const;
+  void SampleLayer(const Inst& in, const AnimatorRuntime& rt, bool atStart, LocalPose& pose, int depth = 0) const;
+  void EvalPose(Inst& in, Scene& scene, const std::string& id, int node, float dt, LocalPose& out, int depth = 0);
+  void ApplyMontages(const Inst& in, LocalPose& pose, const std::string* slot) const;
+  LocalPose& AcquirePose(const Inst& in) const;
+  std::vector<AnimatorRuntime::ClipSample>& AcquireSamples(const Inst& in) const;
+  std::vector<std::string> stack_;
+  std::vector<AnimatorRuntime::FiredEvent> fired_;
+  uint64_t tick_ = 0;
+  const std::string emptyString_;
   void Evaluate(Inst& in, Scene& scene, const std::string& id, bool rootMotion, float dt, PhysicsWorld* physics);
   void ApplyIK(Inst& in, Scene& scene, const std::string& id, AnimatorIK& ik, LocalPose& pose, std::vector<glm::mat4>& model, float dt,
                PhysicsWorld* physics);

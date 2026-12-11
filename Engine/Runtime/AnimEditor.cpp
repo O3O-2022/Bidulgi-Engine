@@ -598,6 +598,11 @@ void AnimEditor::OpenAssetMenu(EditorModel& model, UIContext& ui, float x, float
   for (const std::string& p : Montages()) items.push_back({Stem(p), [this, p] { OpenMontage(p); }, true, p == montage});
   EditorModel* m = &model;
   items.push_back({"새 몽타주 만들기", [this, m] { NewMontage(*m); }, Clip() != nullptr});
+  if (openGraph) { // 7-1
+    items.push_back({"애님 그래프", {}, true, false, {}, true});
+    for (const std::string& p : AnimAssets::Instance().List(".animgraph")) items.push_back({Stem(p), [this, p] { openGraph(p); }});
+    if (newGraph) items.push_back({"새 애님 그래프 만들기", [this] { newGraph(); }, !object.empty()});
+  }
   ui.OpenMenu(x, y, std::move(items), items.size() > 14);
 }
 
@@ -803,12 +808,13 @@ std::shared_ptr<DockState> AnimEditor::MakeLayout(const DockState& level) {
   d->titles["anim.skeleton"] = "Skeleton";
   d->titles["anim.timeline"] = "Timeline";
   d->titles["anim.details"] = "Details";
+  d->titles["anim.graph"] = "Anim Graph";
   d->minWidth = level.minWidth;
   d->minWidth["anim.skeleton"] = 150.f;
   d->minWidth["anim.details"] = 220.f;
   d->minWidth["anim.timeline"] = 320.f;
   const int skel = d->AddLeaf({"anim.skeleton"});
-  const int view = d->AddLeaf({"scene", "game"});
+  const int view = d->AddLeaf({"scene", "anim.graph", "game"});
   const int bottom = d->AddLeaf({"anim.timeline", "project", "console"});
   const int det = d->AddLeaf({"anim.details", "inspector"});
   const int centre = d->AddSplit(Axis::Column, 0.68f, view, bottom);
@@ -820,6 +826,10 @@ std::shared_ptr<DockState> AnimEditor::MakeLayout(const DockState& level) {
 // ---- Details ----
 void AnimEditor::BuildDetails(EditorModel& model, UIContext& ui) {
   if (!details_) return;
+  if (graphDetails) { // the Anim Graph editor fills it
+    detailsKey_.clear();
+    return;
+  }
   if (Widget* f = ui.Focused(); f && f->id.rfind("anim.d.", 0) == 0) return; // typing: rebuild after the edit
   const std::string key = std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", (int)sel, notify, section, track, bone, layer, montage, clip,
                                       AnimAssets::Instance().Revision(), (const void*)data_.get());

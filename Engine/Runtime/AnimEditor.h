@@ -49,6 +49,11 @@ public:
 
   // Dock: the panels (hidden outside the layout) and the layout itself (built from the level layout's titles)
   void InstallPanels(Widget& dock, std::function<EditorModel*()> model);
+  // 7-1: the asset menu also lists anim graphs; these open one (and show the Anim Graph tab) or make a new one
+  std::function<void(const std::string& path)> openGraph;
+  std::function<void()> newGraph;
+  bool graphDetails = false; // the Anim Graph tab is showing: it owns the Details panel
+  Widget* DetailsPanel() const { return details_; }
   static std::shared_ptr<DockState> MakeLayout(const DockState& level);
 
   void Tick(EditorModel& model, UIContext& ui, double dt); // picks the object, plays, preview pose, Details

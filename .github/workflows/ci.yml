@@ -851,6 +851,16 @@ jobs:
             $log = Invoke-Editor 'Release' @{ BDG_ANIMEDIT_TEST = '1'; BDG_ASSETS = "$ae/Assets"; BDG_UI_SCALE = $aeScale } 170 # BDG_SCRIPT_ASSEMBLIES: set above
             if ($log -notmatch 'animedit test: select=1 gizmo=1 key=1 undo=1 notifies=1 montage=1 menu=1 stack=1 fit=1 begin=1 end=1 sound=1 effect=1 interrupted=1 csharp=1') { $errors += "animation editing test failed (scale $aeScale)" }
           }
+          # 7-1 Anim Graph editor: a new graph from the Anim Graph tab's menu, open its state machine, two states from the
+          # canvas menu, a transition dragged from Idle's rim, rules (Speed > 0.5, Speed > 3, the Stop trigger); Play
+          # (stepped): Walk with the 0.25 s blend at the right weights, the canvas shows the running state, Run, Stop -> Idle
+          $ag = Join-Path $env:RUNNER_TEMP 'bdg-animgraph'
+          foreach ($agScale in '1', '2.5') {
+            Remove-Item -Recurse -Force $ag -ErrorAction SilentlyContinue
+            & "$PWD/build/Release/bdg.exe" new $ag | Out-Null
+            $log = Invoke-Editor 'Release' @{ BDG_ANIMGRAPH_TEST = '1'; BDG_ASSETS = "$ag/Assets"; BDG_UI_SCALE = $agScale } 200
+            if ($log -notmatch 'animgraph test: create=1 open=1 states=1 link=1 fit=1 walk=1 blend=1 run=1 trigger=1 debug=1') { $errors += "anim graph test failed (scale $agScale)" }
+          }
           # 7-2 Sequencer: new sequence from the panel's menu, K at 0 s and at 2 s (moved like the Inspector), camera cut
           # (A then B blended) and event tracks (the event section added with a right-click on its lane); scrubbing moves
           # the object and blends the Game camera; a SequencePlayer plays it (event at 1.5 s); closing restores the scene

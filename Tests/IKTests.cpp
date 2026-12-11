@@ -70,7 +70,8 @@ TEST_CASE("blend spaces and layers: 1D / 2D weights, normalised time, override a
   auto g = HumanoidGraph();
   CHECK(g != nullptr);
   if (!g) return;
-  CHECK(g->machines.size() == 3 && g->layers.size() == 2 && g->layers[0].weightVar == "Wave" && g->layers[1].additive);
+  // the humanoid's layers are now pose graph nodes (7-1): Wave over the arm, the additive lean on the spine
+  CHECK(g->machines.size() == 3 && g->pose.size() == 7 && g->pose[3].weightVar == "Wave" && g->pose[4].additive && g->pose[4].fromBone == "Spine");
   CHECK(g->machines[0].states[0].IsBlend() && g->machines[0].states[1].blendY == "MoveY");
   AnimGraphDef g2;
   std::string err;
@@ -278,7 +279,7 @@ TEST_CASE("third-person template: generated character, its graph, files (queue 7
   TemplateResult out;
   CHECK(CreateFromTemplate("thirdperson", dir.string(), "Hero Test", out, &err, false));
   ImportedModel m;
-  CHECK(ImportGltf(dir / "Assets" / "Models" / "Hero.gltf", m, &err) && m.skinned && m.skinned->clips.size() == 9);
+  CHECK(ImportGltf(dir / "Assets" / "Models" / "Hero.gltf", m, &err) && m.skinned && m.skinned->clips.size() == 12); // + JumpStart, JumpLoop, JumpLand (7-1)
   for (const char* f : {"Scenes/Main.scene", "Assets/Player/ThirdPersonController.cs", "Assets/Camera/FollowCamera.cs", "Input/Actions.jsonl",
                         "Assets/Audio/Jump.wav", "ProjectSettings/Project.json"})
     CHECK(fs::exists(dir / f));

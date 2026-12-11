@@ -30,6 +30,7 @@ public class ThirdPersonController : Behaviour {
   float facing = 180, shownFacing = float.NaN, wave, speedShown = -1;
   string stateShown = "", lookShown = "";
   bool grounded, jumpQueued;
+  bool? groundedShown;
   public bool Grounded => grounded;
   public float Speed { get; private set; }
 
@@ -89,6 +90,8 @@ public class ThirdPersonController : Behaviour {
     Speed = MathF.Sqrt(v.X * v.X + v.Z * v.Z);
     // The blend space picks Idle / Walk / Run from Speed. 블렌드 스페이스가 Speed로 대기·걷기·달리기를 섞음.
     animator?.SetFloat("Speed", grounded ? Speed : Math.Min(Speed, 1.6f));
+    // The state machine lands the jump when the feet find ground. 발이 땅에 닿으면 상태 머신이 착지로.
+    if (grounded != groundedShown) { animator?.SetBool("Grounded", grounded); groundedShown = grounded; }
     float waveTo = Input.Down("Wave") ? 1 : 0;
     if (wave != waveTo) {
       wave = Math.Clamp(wave + Math.Sign(waveTo - wave) * 4 * Time.deltaTime, 0, 1);
