@@ -324,6 +324,15 @@
 |---|---|---|---|
 | `speed` | 속도 | vec3 | `0,45,0` |
 
+## SequencePlayer
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `sequence` |  | string | — |
+| `playOnStart` |  | bool | `true` |
+| `loop` |  | bool | `false` |
+| `speed` |  | float | `1` |
+
 ## Sky (하늘)
 
 | 필드 | 한국어 | 타입 | 기본값 |
