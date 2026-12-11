@@ -113,12 +113,13 @@ const char* TrackKindName(SeqTrack::Kind k) {
     case SeqTrack::Kind::Camera: return "camera";
     case SeqTrack::Kind::Event: return "event";
     case SeqTrack::Kind::Sub: return "sub";
+    case SeqTrack::Kind::Path: return "path";
     default: return "transform";
   }
 }
 bool ParseTrackKind(std::string_view s, SeqTrack::Kind& out) {
   using K = SeqTrack::Kind;
-  for (K k : {K::Transform, K::Field, K::Anim, K::Audio, K::Effect, K::Camera, K::Event, K::Sub})
+  for (K k : {K::Transform, K::Field, K::Anim, K::Audio, K::Effect, K::Camera, K::Event, K::Sub, K::Path})
     if (s == TrackKindName(k)) {
       out = k;
       return true;
@@ -374,7 +375,7 @@ SeqCut EvalCamera(const SequenceDef& s, float t, const SequenceLoader& load, int
 
 void CrossedSections(const SequenceDef& s, float t0, float t1, bool first, std::vector<SeqFire>& out, const SequenceLoader& load, int depth, float shift) {
   for (const SeqTrack& tr : s.tracks) {
-    if (tr.mute || tr.Keyed() || tr.kind == SeqTrack::Kind::Camera) continue;
+    if (tr.mute || tr.Keyed() || tr.kind == SeqTrack::Kind::Camera || tr.kind == SeqTrack::Kind::Path) continue;
     for (const SeqSection& sec : tr.sections) {
       if (tr.kind == SeqTrack::Kind::Sub) {
         if (!load || depth >= 4 || sec.end <= t0 || sec.start > t1) continue;
@@ -406,6 +407,25 @@ void EvalAnims(const SequenceDef& s, float t, std::vector<SeqAnimAt>& out, const
       } else if (tr.kind == SeqTrack::Kind::Anim && !tr.object.empty())
         out.push_back({tr.object, sec.asset, t - sec.start + sec.offset});
     }
+  }
+}
+
+void EvalPaths(const SequenceDef& s, float t, std::vector<SeqPathAt>& out, const SequenceLoader& load, int depth) {
+  for (const SeqTrack& tr : s.tracks) {
+    if (tr.mute) continue;
+    if (tr.kind == SeqTrack::Kind::Sub && load && depth < 4) {
+      for (const SeqSection& sec : tr.sections)
+        if (t >= sec.start && t < sec.end)
+          if (const SequenceDef* sub = load(sec.asset)) EvalPaths(*sub, t - sec.start + sec.offset, out, load, depth + 1);
+      continue;
+    }
+    if (tr.kind != SeqTrack::Kind::Path || tr.object.empty()) continue;
+    const SeqSection* at = nullptr; // the last section started
+    for (const SeqSection& sec : tr.sections)
+      if (sec.start <= t) at = &sec;
+    if (!at || at->target.empty()) continue;
+    const float len = at->end - at->start;
+    out.push_back({tr.object, at->target, len > 0 ? std::clamp((t - at->start) / len, 0.f, 1.f) : 1.f});
   }
 }
 }

@@ -26,6 +26,8 @@
 #include <format>
 #include <glm/gtc/matrix_transform.hpp>
 #include "VFX/VfxRender.h"
+#include "Spline/SplineCurve.h"
+#include "Spline/SplineTool.h"
 #include "Terrain/TerrainTool.h"
 #include "Terrain/TerrainView.h"
 #include "VFX/VfxWorld.h"
@@ -92,6 +94,7 @@ bool SceneView::Init(RHI& rhi, Renderer3D& r) {
   r_ = &r;
   terrain_ = std::make_shared<TerrainView>();
   terrainTool_ = std::make_shared<TerrainTool>();
+  splineTool_ = std::make_shared<SplineTool>();
   auto add = [&](const char* name, MeshData d) {
     MeshEntry e;
     e.cpu = std::move(d);
@@ -132,6 +135,8 @@ void SceneView::Shutdown() {
   for (auto& [name, e] : meshes_) DestroyEntry(e);
   for (auto& [id, s] : skinInsts_) DestroySkinInst(s);
   skinInsts_.clear();
+  for (auto& [id, e] : splineMeshes_) r_->DestroyMesh(e.mesh);
+  splineMeshes_.clear();
   builtins_.clear();
   meshes_.clear();
   rhi_->DestroyRenderTarget(rt_);
@@ -283,9 +288,13 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
     glm::mat4 world = scene.WorldMatrix(id);
     const MeshRenderer* mr = nullptr;
     const Blockout* bo = nullptr;
+    const Spline* spl = nullptr;
+    const SplineMesh* sm = nullptr;
     for (const Component& c : o->components) {
       if (c.type == &MeshRenderer::StaticType()) mr = static_cast<const MeshRenderer*>(c.data);
       if (c.type == &Blockout::StaticType()) bo = static_cast<const Blockout*>(c.data);
+      if (c.type == &Spline::StaticType()) spl = static_cast<const Spline*>(c.data);
+      if (c.type == &SplineMesh::StaticType()) sm = static_cast<const SplineMesh*>(c.data);
       if (c.type == &Light::StaticType()) {
         const Light& l = *static_cast<const Light*>(c.data);
         bool directional = l.type == LightType::Directional;
@@ -448,6 +457,23 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
       bool any = false;
       Bounds(be->cpu, world, info_.back().lo, info_.back().hi, any);
     }
+    if (spl && sm) { // 6-5c: a road, pipe or deformed mesh along the spline
+      if (const MeshEntry* se = SplineMeshFor(id, *spl, *sm, assets)) {
+        Material3D smat;
+        if (!sm->material.empty()) smat = MaterialFor(sm->material);
+        else {
+          smat.baseColor = {0.62f, 0.63f, 0.66f, 1};
+          smat.roughness = 0.9f;
+          smat.baseMap = gridTex_;
+        }
+        if (isSelected(id)) extras_.outlined.push_back(items_.size());
+        items_.push_back({&se->mesh, world, smat});
+        info_.push_back({id, &se->cpu});
+        info_.back().ownerWorld = world;
+        bool any = false;
+        Bounds(se->cpu, world, info_.back().lo, info_.back().hi, any);
+      }
+    }
     if (!mr) continue;
     const MeshEntry* e = Resolve(mr->mesh, assets);
     if (!e) continue;
@@ -518,6 +544,10 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
     }
   }
   if (skinnedThisBuild) r_->SkinBarrier(); // the posed vertices are written before any pass reads them
+  for (auto it = splineMeshes_.begin(); it != splineMeshes_.end();) { // spline meshes no longer drawn (6-5c)
+    if (it->second.gen + 4 < builds_) { r_->DestroyMesh(it->second.mesh); it = splineMeshes_.erase(it); }
+    else ++it;
+  }
   for (auto it = skinInsts_.begin(); it != skinInsts_.end();) { // objects gone or no longer skinned (kept a few builds: two views)
     if (it->second.used + 4 < builds_) { DestroySkinInst(it->second); it = skinInsts_.erase(it); }
     else ++it;
@@ -872,6 +902,62 @@ const SceneView::MeshEntry* SceneView::BlockMesh(int shape, const glm::vec3& siz
   return &it->second;
 }
 
+const SceneView::MeshEntry* SceneView::SplineMeshFor(const std::string& id, const Spline& spline, const SplineMesh& sm, const AssetDatabase* assets) {
+  ValueType sv, mv;
+  sv.type = mv.type = FieldType::Struct;
+  sv.structType = &Spline::StaticType();
+  mv.structType = &SplineMesh::StaticType();
+  const MeshEntry* src = sm.shape == SplineMeshShape::Mesh ? Resolve(sm.mesh, assets) : nullptr;
+  MeshData merged; // a model: every placed primitive in model space
+  const MeshData* source = nullptr;
+  if (src && !src->isModel) source = &src->cpu;
+  else if (src) {
+    for (const Model3D::Instance& in : src->model.instances) {
+      if (in.mesh < 0 || in.mesh >= (int)src->cpuPrims.size()) continue;
+      const uint32_t base = (uint32_t)merged.vertices.size();
+      for (Vertex3D v : src->cpuPrims[in.mesh].vertices) {
+        const glm::vec3 p = glm::vec3(in.world * glm::vec4(v.px, v.py, v.pz, 1));
+        v.px = p.x; v.py = p.y; v.pz = p.z;
+        merged.vertices.push_back(v);
+      }
+      for (uint32_t i : src->cpuPrims[in.mesh].indices) merged.indices.push_back(base + i);
+    }
+    source = &merged;
+  }
+  const uint64_t hash = std::hash<std::string>{}(Registry::ToJson(&spline, sv) + Registry::ToJson(&sm, mv)) ^ (uint64_t)(uintptr_t)src ^ (src ? src->gen * 31 + src->hash : 0);
+  MeshEntry& e = splineMeshes_[id];
+  e.gen = builds_;
+  if (e.hash != hash) {
+    if (e.mesh.indexCount) r_->DestroyMesh(e.mesh);
+    e.mesh = {};
+    e.cpu = BuildSplineMesh(sm, SplineCurve::Of(spline), source);
+    e.hash = hash;
+    if (!e.cpu.indices.empty()) e.mesh = r_->CreateMesh(e.cpu);
+  }
+  return e.mesh.indexCount ? &e : nullptr;
+}
+
+// The Spline tool's snapping (6-5c): the nearest mesh or terrain surface under a UI point, skipping the spline itself.
+std::function<bool(float, float, const std::string&, glm::vec3&)> SceneView::SplineSurface(const EditorModel& model, const Widget& v) const {
+  return [this, &model, &v](float x, float y, const std::string& skip, glm::vec3& hit) {
+    const Camera3D cam = camera.ToCamera();
+    std::set<std::string> sk;
+    if (!skip.empty()) sk.insert(skip);
+    glm::vec3 h, n;
+    bool any = RaycastUI(model, x, y, sk, h, n);
+    if (any) hit = h;
+    std::string tid;
+    TerrainData* td = nullptr;
+    glm::vec3 local;
+    if (TerrainTool::Pick(model, v, cam, x, y, tid, td, local)) {
+      const glm::vec3 w = local + glm::vec3(model.scene.WorldMatrix(tid)[3]);
+      if (!any || glm::distance(cam.position, w) < glm::distance(cam.position, hit)) hit = w;
+      any = true;
+    }
+    return any;
+  };
+}
+
 std::vector<SceneView::FaceHandle> SceneView::FaceHandles(const EditorModel& model) const {
   std::vector<FaceHandle> out;
   if (model.tool != "blockout" || model.Selected().empty()) return out;
@@ -1213,6 +1299,12 @@ void SceneView::HandleEvents(std::vector<InputEvent>& events, const Widget& v, E
     if (mouseEvent && ui_ && ui_->MenuOpen() && drag_ == Drag::None) { ++i; continue; } // an open list owns the mouse
     if (mouseEvent && model.tool == "terrain" && drag_ == Drag::None && e.type != T::Wheel && // the Terrain tool (round 6)
         terrainTool_->Handle(e, v, camera.ToCamera(), model)) {
+      events.erase(events.begin() + (std::ptrdiff_t)i);
+      continue;
+    }
+    const bool onChip = std::any_of(chips_.begin(), chips_.end(), [&](const Chip& c) { return e.x >= c.x && e.y >= c.y && e.x < c.x + c.w && e.y < c.y + c.h; });
+    if (mouseEvent && model.tool == "spline" && drag_ == Drag::None && e.type != T::Wheel && !(onChip && e.type == T::MouseDown) && // the Spline tool (6-5c)
+        splineTool_->Handle(e, v, camera.ToCamera(), model, SplineSurface(model, v), [this](const glm::vec3& p, float& x, float& y) { return ProjectUI(p, x, y); })) {
       events.erase(events.begin() + (std::ptrdiff_t)i);
       continue;
     }
@@ -1857,6 +1949,12 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
   if (model && model->playing) DebugDraw::Instance().Draw(b, &ui, camera.ToCamera(), pw_, ph_, vx_, vy_, vw_, vh_); // Debug.DrawLine ... (4-4b)
   if (model && model->tool == "terrain") // the brush ring (round 6)
     terrainTool_->Draw(b, *model, [this](const glm::vec3& p, float& x, float& y) { return ProjectUI(p, x, y); });
+  if (model && model->tool == "spline") // curves, points, handles and the point panel (6-5c)
+    splineTool_->Draw(ui, w, *model, [this](const glm::vec3& p, float& x, float& y) { return ProjectUI(p, x, y); },
+                      w.x + w.w - 18 - ui.Measure(t.FontSize("overlay", 11), std::format("Draw {}  ·  Tris {}  ·  {:.2f} ms", r_->DrawsLastFrame(), r_->TrianglesLastFrame(), renderMs_)) - 18); // the stats chip
+
+  else if (model)
+    SplineTool::DrawSelected(ui, *model, [this](const glm::vec3& p, float& x, float& y) { return ProjectUI(p, x, y); });
   // Icons of objects without a surface (lights, cameras, probes, bookmarks), the same size at any distance (E-3).
   const float isz = IconPixels(iconSize), ir = isz * 0.5f;
   for (const Icon& ic : icons_) {

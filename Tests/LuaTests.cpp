@@ -3,6 +3,7 @@
 #include "Scene/SampleComponents.h"
 #include "Scripting/LuaComponents.h"
 #include "Scripting/LuaRunner.h"
+#include "Spline/SplineComponents.h"
 #include "bdg_test.h"
 #include <chrono>
 
@@ -174,4 +175,28 @@ TEST_CASE("lua calls the Graph operator nodes' math (5-3b)") {
   LuaRunner r;
   CHECK(RunOk(r, "return tostring(GraphOp('Op.>=', 3, 2)) .. tostring(GraphOp('Op.Clamp', 9, 0, 3)) .. tostring(GraphOp('Op.And', true, false))") == "130");
   CHECK(RunOk(r, "return tostring(pcall(GraphOp, 'Op.Nope', 1))") == "false");
+}
+
+TEST_CASE("lua: Spline.Evaluate / ClosestPoint / Length in world space (6-5c)") {
+  LuaFixture f;
+  std::string err;
+  static_cast<Transform*>(f.scene.Find("hero")->Find("Transform")->data)->position = {0, 1, 0};
+  CHECK(f.scene.AddComponent("hero", Spline::StaticType(), R"({"points":[{"position":[0,0,0]},{"position":[10,0,0]}]})", &err));
+  f.files["s.lua"] =
+      "return Behaviour { Start = function(self)\n"
+      "  local s = self.object:Get('Spline')\n"
+      "  self.len = s:Length()\n"
+      "  local p = s:Evaluate(0.5)\n"
+      "  self.px = math.floor(p.x * 100 + 0.5) / 100\n"
+      "  self.py = math.floor(p.y * 100 + 0.5) / 100\n"
+      "  local q = s:ClosestPoint(Vector3(3, 9, 0))\n"
+      "  self.qx = math.floor(q.x * 100 + 0.5) / 100\n"
+      "end }\n";
+  f.Attach("s.lua");
+  f.lua.Begin(f.scene, f.bus, nullptr);
+  f.lua.Frame(f.scene, f.bus, 0.016);
+  CHECK(f.lua.Field("hero", "len") == "10");
+  CHECK(f.lua.Field("hero", "px") == "5" && f.lua.Field("hero", "py") == "1"); // world: the object is 1 m up
+  CHECK(f.lua.Field("hero", "qx") == "3");
+  f.lua.End();
 }

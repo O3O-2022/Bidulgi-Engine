@@ -1,6 +1,8 @@
 // C API hub implementation: every bdg_api.h function forwards into the C++ engine here.
 #include "bdg/bdg_api.h"
 #include "Core/Crash.h"
+#include "Spline/SplineCurve.h"
+#include "Spline/SplineTool.h"
 #include "Core/Guard.h"
 #include "Core/Image.h"
 #include "Core/ImageCompare.h"
@@ -1076,7 +1078,7 @@ void SetupShortcuts(bdg_engine* e) {
   s.Register("play.toggle", "Play / Stop", [e, m] { TogglePlay(e); });
   s.Register("play.pause", "Pause", [e] { SetPlayPaused(e, !e->play.Paused()); });
   s.Register("play.step", "Step One Frame", [e] { StepPlay(e); });
-  for (const char* t : {"view", "select", "move", "rotate", "scale", "measure", "blockout", "terrain"})
+  for (const char* t : {"view", "select", "move", "rotate", "scale", "measure", "blockout", "terrain", "spline"})
     s.Register(std::string("tool.") + t, std::string("Tool: ") + t, [m, t] { m->tool = t; bdg::LogInfo("tool: {}", t); });
   s.Register("view.focus", "Focus Selected", [e, m] { if (e->sceneView) e->sceneView->FrameSmooth(*m); });
   s.Register("view.gallery", "Component Gallery", [e] { e->showGallery = !e->showGallery; });
@@ -1847,6 +1849,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/sequencer.inl" // 7-2: the Sequencer
 #include "Runtime/EditorTests/animgraph.inl" // 7-1: the Anim Graph editor
 #include "Runtime/EditorTests/hub.inl"      // 1.0: the project hub, the first-run tutorial
+#include "Runtime/EditorTests/spline.inl"   // 6-5c: spline tools
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
@@ -2696,6 +2699,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           bdg::RouteGameInput(events, &ui == e->editor.get() ? ui.Find("game") : nullptr, e->play.Playing(), std::clamp(dt, 0.0, 0.1), root);
         }
         if (e->play.Playing() && e->model) e->play.Tick(*e->model, std::clamp(dt, 0.0, 0.1)); // game time (3-6)
+        else if (e->model) bdg::SplineTool::RunPendingScatters(*e->model); // 6-5c: SplineScatter.Scatter pressed in the Inspector
         if (bdg::ConsumeGameQuit() && e->play.Playing()) TogglePlay(e); // Game.Quit() in the editor: Stop
         if (AnimEditorActive(e) && e->model && e->editor) {
           e->animEditor.graphDetails = e->animGraph.Shown(); // 7-1: the graph tab owns the Details panel while shown

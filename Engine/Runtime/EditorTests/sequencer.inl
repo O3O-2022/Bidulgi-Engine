@@ -82,8 +82,10 @@ void InjectSequencerTest(bdg_engine* e, int frame, float scale) {
     if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) {
       bdg::DockState& d = *dw->dock;
       d.SelectPanel("sequencer");
-      const int leaf = d.FindLeaf("sequencer"); // a short window (UI scale 2.5): give the timeline room, as a user drags the splitter
-      if (leaf >= 0 && d.nodes[leaf].parent >= 0 && scale >= 2.f) d.nodes[d.nodes[leaf].parent].ratio = 0.35f;
+      // a short window (768 x 432 UI units: 1920 px at 2.5, CI's 1280 px at 1.6667): give the timeline room, as a user
+      // drags the splitter. By the dock's height in UI units, not the scale: the same scale fits on a taller window.
+      const int leaf = d.FindLeaf("sequencer");
+      if (leaf >= 0 && d.nodes[leaf].parent >= 0 && dw->h < 600.f) d.nodes[d.nodes[leaf].parent].ratio = 0.35f;
     }
     phase = 1;
     phaseFrame = frame;

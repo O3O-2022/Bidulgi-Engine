@@ -16,8 +16,8 @@
 ## 레퍼런스
 
 - [api/cli.md](api/cli.md): `bdg` 명령 12개
-- [api/components.md](api/components.md): 장면 컴포넌트 40개와 필드·타입·기본값
-- [api/csharp.md](api/csharp.md): C# 공개 API 368개
+- [api/components.md](api/components.md): 장면 컴포넌트 44개와 필드·타입·기본값
+- [api/csharp.md](api/csharp.md): C# 공개 API 361개
 - [QUEUE.md](QUEUE.md): 작업 큐, 빌드 방법, 자동 검사 환경 변수(`BDG_*_TEST`), 코드 지도
 
 ## 기능 문서
@@ -43,6 +43,7 @@
 - [프로젝트 설정](features/project-settings.md): 화면과 구조는 **언리얼 Project Settings 방식**, 저장은 텍스트입니다.
 - [프로젝트 생성 · 열기 · 엔진 버전 · 템플릿](features/projects-and-templates.md): 작성 2026-11-21.
 - [시퀀서 (컷신·연출 타임라인)](features/sequencer.md): 큐 7-2. 언리얼 **Level Sequencer**처럼 장면 오브젝트에 묶인 트랙으로 컷신과 연출을 만듭니다. 코드: `Engine/Sequencer/`(형식·평가·재생), `Engine/Runtime/SequencerEditor.*`(패널), C# `Scripting/Bidu…
+- [스플라인 도구 (길·울타리·레일·카메라 경로)](features/spline.md): 큐 6-5c. 레벨 디자인에서 곡선을 그리고 그 곡선을 따라 길을 깔고, 기둥을 세우고, 물체를 움직입니다. 언리얼 **Spline Component / Spline Mesh**와 유니티 **Splines** 패키지를 따랐습니다. 코드: `Engine/Spline/`(컴포넌트·수학…
 - [지형과 풀·나무 (6라운드, 2026-11-25)](features/terrain.md): 넓은 바깥 장면의 바닥과 그 위의 풀·나무. 유니티 Terrain(높이맵·레이어 칠하기·나무/디테일 칠하기)과 언리얼 Landscape(청크 LOD·레이어·스컬프트 도구)를 따라, 처음 쓰는 사람도 **컴포넌트 하나 + 브러시**로 만들 수 있게 했습니다. 코드는 `Engine/T…
 - [UI 위젯 시스템](features/ui-widgets.md): **언리얼 UMG 방식**의 위젯 에셋을 만들고, 어디에 띄울지는 컴포넌트에서 고릅니다.
 - [비주얼 스크립팅 (그래프)](features/visual-scripting.md): 목표: **언리얼 블루프린트의 문제를 고친, 훨씬 빠른 차세대 그래프.**

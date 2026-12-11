@@ -313,6 +313,49 @@ export type Sky = {
   [string]: any,
 }
 
+export type Spline = {
+  closed: boolean,
+  snapToGround: boolean,
+  groundOffset: number,
+  [string]: any,
+}
+
+export type SplineFollower = {
+  spline: string,
+  speed: number,
+  mode: any,
+  align: boolean,
+  startAt: number,
+  heightOffset: number,
+  playing: boolean,
+  [string]: any,
+}
+
+export type SplineMesh = {
+  shape: any,
+  mesh: string,
+  fit: any,
+  width: number,
+  thickness: number,
+  segmentLength: number,
+  material: string,
+  collider: boolean,
+  [string]: any,
+}
+
+export type SplineScatter = {
+  prefab: string,
+  mesh: string,
+  spacing: number,
+  sideOffset: number,
+  randomOffset: number,
+  randomYaw: number,
+  align: boolean,
+  scale: Vector3,
+  seed: number,
+  [string]: any,
+}
+
 export type SubtitleText = {
   baseSize: number,
   hideWhenEmpty: boolean,

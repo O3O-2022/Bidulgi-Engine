@@ -41,6 +41,7 @@ class AssetDatabase;
 class EditorModel;
 class TerrainView;
 class TerrainTool;
+class SplineTool;
 class UIContext;
 struct Widget;
 
@@ -210,6 +211,8 @@ public:
   // Terrains and foliage (round 6, Terrain/): drawn in both renders; the Terrain tool (T) sculpts and paints.
   TerrainView& Terrains() const { return *terrain_; }
   TerrainTool& TerrainBrushTool() const { return *terrainTool_; }
+  SplineTool& SplineEditTool() const { return *splineTool_; } // 6-5c
+  std::function<bool(float, float, const std::string&, glm::vec3&)> SplineSurface(const EditorModel& model, const Widget& v) const;
 
 private:
   struct MeshEntry {
@@ -247,12 +250,14 @@ private:
   Renderer3D* r_ = nullptr;
   std::shared_ptr<TerrainView> terrain_; // round 6
   std::shared_ptr<TerrainTool> terrainTool_;
+  std::shared_ptr<SplineTool> splineTool_; // 6-5c
   MaterialLibrary* materials_ = nullptr;
   RenderTargetHandle rt_;
   int32_t pw_ = 0, ph_ = 0;
   float vx_ = 0, vy_ = 0, vw_ = 1, vh_ = 1; // last view rect (UI units)
   std::unordered_map<std::string, MeshEntry> meshes_;
   std::unordered_map<std::string, MeshEntry> builtins_;
+  std::unordered_map<std::string, MeshEntry> splineMeshes_; // 6-5c: by object id (gen = last build that used it)
   std::unordered_map<std::string, MeshEntry> blocks_; // greybox meshes by shape and size (unused ones are dropped)
   TextureHandle gridTex_;                             // the greybox 1 m grid
   RenderTargetHandle gameRT_;                         // Game view (3-6)
@@ -264,6 +269,8 @@ private:
   Camera3D gameCam_;               // the Game view's camera of the last RenderGame (debug draw overlay)
   int32_t gamePw_ = 0, gamePh_ = 0;
   const MeshEntry* BlockMesh(int shape, const glm::vec3& size, int steps);
+  // 6-5c: the mesh a SplineMesh draws (rebuilt when the spline or its settings change); null: nothing to draw.
+  const MeshEntry* SplineMeshFor(const std::string& id, const struct Spline& spline, const struct SplineMesh& sm, const AssetDatabase* assets);
   struct FaceHandle { int face; glm::vec3 center, normal; };
   std::vector<FaceHandle> FaceHandles(const EditorModel& model) const; // of the primary selection's block
   struct FaceStart { std::string id; int face = 0; Vec3 size, position; glm::mat4 world{1.f}, parentWorld{1.f}; } face_;

@@ -536,6 +536,14 @@ jobs:
           $log = Invoke-Editor 'Release' @{ BDG_FOLIAGE_TEST = '1'; BDG_ASSETS = "$tr/FoliageAssets" } 40
           if ($log -notmatch 'foliage test: plants=1 lods=1 wind=1 calm=1 fade=1 culled=1 budget=1') { $errors += 'foliage test failed' }
           if ($log -match '(foliage test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+          # 6-5c splines: N + four clicks draw a spline on the ground, Alt+drag inserts a point (undo / redo), a point drags;
+          # a SplineMesh road and SplineScatter posts (the row's 배치 button); in Play a SplineFollower cart drives along it
+          # and a crate lands on the road's mesh collider; the point row fits the Scene view (normal and narrow)
+          foreach ($spScale in '1', $narrowScale) {
+            $log = Invoke-Editor 'Release' @{ BDG_SPLINE_TEST = '1'; BDG_UI_SCALE = $spScale } 120
+            if ($log -notmatch 'spline test: draw=1 shortcut=1 insert=1 undo=1 drag=1 road=1 scatter=1 panel=1 collider=1 follow=1 crate=1') { $errors += "spline test failed (scale $spScale)" }
+            if ($log -match '(spline test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+          }
 
           # 3-6 play mode: a copy of the world runs (Rotator), edits inside play undo among themselves, Stop restores
           # the edited world and its history, the kept values are one undo step, the Game view renders the camera

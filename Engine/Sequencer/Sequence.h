@@ -50,7 +50,7 @@ struct SeqSection {
 };
 
 struct SeqTrack {
-  enum class Kind { Transform, Field, Anim, Audio, Effect, Camera, Event, Sub };
+  enum class Kind { Transform, Field, Anim, Audio, Effect, Camera, Event, Sub, Path }; // Path: along a spline (6-5c)
   Kind kind = Kind::Transform;
   std::string object;        // bound scene object (camera / sub: none)
   std::string field;         // Field: "Component.field" path
@@ -62,7 +62,7 @@ struct SeqTrack {
   std::vector<SeqSection> sections;
   bool Keyed() const { return kind == Kind::Transform || kind == Kind::Field; }
 };
-const char* TrackKindName(SeqTrack::Kind k); // "transform", "field", "anim", "audio", "effect", "camera", "event", "sub"
+const char* TrackKindName(SeqTrack::Kind k); // "transform", "field", "anim", "audio", "effect", "camera", "event", "sub", "path"
 bool ParseTrackKind(std::string_view s, SeqTrack::Kind& out);
 SeqTrack MakeTransformTrack(const std::string& object);
 SeqTrack MakeFieldTrack(const std::string& object, const std::string& field, const std::string& currentJson); // channels from the value
@@ -98,6 +98,10 @@ void CrossedSections(const SequenceDef& s, float t0, float t1, bool first, std::
 // The anim sections playing at t (for posing in the editor): object, asset, time into the asset.
 struct SeqAnimAt { std::string object, asset; float time = 0; };
 void EvalAnims(const SequenceDef& s, float t, std::vector<SeqAnimAt>& out, const SequenceLoader& load = {}, int depth = 0);
+// Path tracks (6-5c, camera paths): the object rides the section's spline (target) from its start (at the section's
+// start) to its end (at the section's end) and stays there until the next section. u: 0..1 along the spline.
+struct SeqPathAt { std::string object, spline; float u = 0; };
+void EvalPaths(const SequenceDef& s, float t, std::vector<SeqPathAt>& out, const SequenceLoader& load = {}, int depth = 0);
 
 // JSON helpers shared with the applier
 std::vector<float> JsonNumbers(std::string_view json); // 1.5 -> {1.5}; true -> {1}; [1,2,3] -> {1,2,3}

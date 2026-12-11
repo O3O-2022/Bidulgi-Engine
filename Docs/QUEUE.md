@@ -454,7 +454,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [ ] **6-5. MCP 서버 + AGENTS.md 자동 생성** — [agent-integration](features/agent-integration.md).
 - [x] **6-5b. 세이브·로드, 이벤트, Raycast·Overlap·Audio·Vfx 쉬운 API** [easy-api](features/easy-api.md)
 - [ ] **6-VFX. 파티클 P-1~P-5** — CPU 시뮬·모듈 스택·`.vfx` → 편집기 → GPU 경로 → 메시·리본·라이트·이벤트 → Graph 커스텀 모듈 ([particles](features/particles.md), 설계 검토 후 시작)
-- [ ] **6-5c. 스플라인 도구** [convenience-features](planning/convenience-features.md)
+- [x] **6-5c. 스플라인 도구** — `Spline`(점: Auto·Bezier·Linear 탄젠트, roll·scale, 닫힌 곡선), Scene 뷰 **Spline 도구(N)**: 클릭 추가·Alt+드래그 끼워 넣기·점/핸들 드래그·땅/지형에 붙이기, 도구줄 아래 점 줄(»), 명령 버스로 실행 취소. `SplineMesh`(Road·Pipe·Mesh 늘이기/반복, Jolt 정적 메시 충돌), `SplineScatter`(간격·무작위·시드), `SplineFollower`(Once·Loop·PingPong), 시퀀서 `path` 트랙(카메라 경로), C#·Lua·그래프 `Spline.Evaluate/ClosestPoint/Length`(월드 좌표). 단위 테스트 8개 + Lua 1개, `BDG_SPLINE_TEST`(배율 1·2.5) → CI. 확인: `spline test: draw=1 shortcut=1 insert=1 undo=1 drag=1 road=1 scatter=1 panel=1 collider=1 follow=1 crate=1`, `tests: 200 cases, 0 failures`, 경고 0 (레인 C) [spline](features/spline.md)
 - [ ] **6-6. 에디터 안 AI 패널** — 요청 → diff 미리 보기 → 승인 시 명령 버스로 적용, 콘솔 오류 "AI에게 설명", AI 끄기·사용 기록 [convenience-features](planning/convenience-features.md)
 
 ## M7 — 애니메이션·UI 디자이너·빌드
