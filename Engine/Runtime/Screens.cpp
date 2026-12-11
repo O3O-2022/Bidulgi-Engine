@@ -386,8 +386,9 @@ std::unique_ptr<Widget> BuildEditorScreen() {
   status.Add(MakeBadge("Build OK", 1));
   auto& perf = status.Add(DimLabel("— fps", 10.5f));
   perf.id = "status.perf";
+  status.Add(DimLabel("", 10.5f)).id = "status.msg"; // what the last undo / redo / save did (UI polish)
   status.Add(Spacer());
-  status.Add(DimLabel("main  ·  UTF-8  ·  F1 갤러리", 10.5f));
+  status.Add(DimLabel("main  ·  UTF-8  ·  ? 단축키", 10.5f)).id = "status.hint"; // the palette key is added by the editor (preset)
   auto& crash = status.Add(MakeButton("status.crash", "지난 실행이 비정상 종료됨 — 제보하기"));
   crash.height = Length::Px(20);
   crash.hidden = true; // shown by the engine when the previous session crashed

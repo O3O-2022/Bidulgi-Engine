@@ -579,6 +579,11 @@ void EditorModel::Update() {
   selection_.erase(std::remove_if(selection_.begin(), selection_.end(), [&](const std::string& id) { return !scene.Find(id); }), selection_.end());
   if (!selected_.empty() && !scene.Find(selected_)) selected_ = selection_.empty() ? "" : selection_.back();
   if (selection_.size() != before) needRebuild_ = true;
+  if (!pendingPrefab_.first.empty()) { // a prefab dropped on the Hierarchy (never inside the drop itself: it rebuilds the rows)
+    const auto drop = std::move(pendingPrefab_);
+    pendingPrefab_ = {};
+    AddPrefabInstance(drop.first, drop.second);
+  }
   if (pendingMove_) { // Hierarchy drop: reparent and keep the object where it is in the world (Unity's default)
     pendingMove_ = false;
     Command mv;
@@ -809,6 +814,7 @@ void EditorModel::Rebuild() {
   auto& sceneRow = hierarchy_->Add(MakeListRow("h.scene", "Main", "Scene"));
   sceneRow.onDrop = [this](Widget& w) { // drop on the scene row: back to the top level
     if (w.id.rfind("h.", 0) == 0) { moveSource_ = w.id.substr(2); moveTarget_.clear(); pendingMove_ = true; }
+    else if (w.id.starts_with("p.item.") && w.id.ends_with(".prefab")) pendingPrefab_ = {w.id.substr(7), {}}; // a prefab from the Project panel
   };
   std::function<void(const std::string&, int, const std::vector<uint8_t>&, bool)> addRow = [&](const std::string& id, int depth,
                                                                                               const std::vector<uint8_t>& lines, bool last) {
@@ -837,6 +843,7 @@ void EditorModel::Rebuild() {
     row.draggable = true;
     row.onDrop = [this, id](Widget& w) {
       if (w.id.rfind("h.", 0) == 0) { moveSource_ = w.id.substr(2); moveTarget_ = id; pendingMove_ = true; }
+      else if (w.id.starts_with("p.item.") && w.id.ends_with(".prefab")) pendingPrefab_ = {w.id.substr(7), id}; // dropped on an object: its child
     };
     row.onContext = [this, id](Widget&, float x, float y) { OpenHierarchyMenu(id, x, y); };
     if (folded_.count(id)) return;
@@ -885,6 +892,11 @@ void EditorModel::Rebuild() {
     BuildAssetInspector();
   } else if (!o || targets.empty()) {
     inspector_->Add(MakeLabel("선택한 것이 없습니다")).variant = 1;
+    inspector_->Add(MakeLabel("Hierarchy나 Scene에서 오브젝트를 누르면 속성이 여기에 보입니다")).variant = 1;
+    auto& next = inspector_->Add(MakeBox(Axis::Row, 8)); // the next step as buttons (UI polish: empty states say what to do)
+    next.padT = 8; next.padL = 2;
+    next.Add(MakeButton("insp.empty.object", "빈 오브젝트 만들기")).onClick = [this](Widget&) { CreateObject("empty"); };
+    next.Add(MakeButton("insp.empty.cube", "큐브 만들기")).onClick = [this](Widget&) { CreateObject("cube"); };
   } else {
     bool multi = targets.size() > 1;
     auto& searchRow = inspector_->Add(MakeBox(Axis::Row, 8));

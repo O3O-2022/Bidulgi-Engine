@@ -588,6 +588,7 @@ void UIDesigner::HandleEvents(std::vector<InputEvent>& events, const Widget& vie
           if (n.starts_with("pal.")) { drag_ = Drag::Place; placeKind_ = n.substr(4); break; } // dragged onto the screen
           if (n == "preset") OpenPresetMenu(hit->x, hit->y + hit->h + 3);
           else if (n == "zoom") OpenZoomMenu(hit->x, hit->y + hit->h + 3);
+          else if (n == "empty.canvas") AddElement(model, "Panel", screen_.x + screen_.w * 0.5f, screen_.y + screen_.h * 0.5f);
           else if (n == "preview") preview = !preview;
           else if (n == "screen") OpenScreenMenu(model, hit->x, hit->y + hit->h + 3);
           else if (n == "anchor") anchorOpen_ = !anchorOpen_;
@@ -664,6 +665,7 @@ void UIDesigner::HandleEvents(std::vector<InputEvent>& events, const Widget& vie
         break;
       case T::KeyDown:
         if (e.key == Key::Space) { spaceHeld_ = true; used = true; break; }
+        if (e.key == Key::F && !e.ctrl && !e.alt && drag_ == Drag::None) { zoom = 1; panX = panY = 0; used = true; break; } // fit (F fits in every editor)
         if (e.key == Key::Escape && (drag_ == Drag::Move || drag_ == Drag::Resize)) {
           std::string err;
           model.bus.CancelGroup(&err);
@@ -754,6 +756,14 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     const char* msg = "UICanvas가 없습니다: 왼쪽 팔레트에서 끌어다 놓으면 만들어집니다";
     const float fs = t.FontSize("label", 12);
     ui.Text(screen_.x + (screen_.w - ui.Measure(fs, msg)) * 0.5f, screen_.y + screen_.h * 0.5f - 8, fs, t.C("fg-dim"), msg);
+    const char* label = "Panel로 첫 화면 만들기"; // the next step as a button (UI polish: empty states say what to do)
+    const float bw = ui.Measure(fs, label) + 28, bh = 26, bx = screen_.x + (screen_.w - bw) * 0.5f, by = screen_.y + screen_.h * 0.5f + 16;
+    const bool hot = mouseX_ >= bx && mouseY_ >= by && mouseX_ < bx + bw && mouseY_ < by + bh;
+    b.Rect(bx, by, bw, bh, t.C("accent"), 4, hot ? 1.5f : 1.f, hot ? t.C("fg") : t.C("accent"));
+    ui.Text(bx + 14, by + (bh - fs) * 0.5f - 1, fs, t.C("on-accent"), label);
+    emptyBtn_[0] = bx, emptyBtn_[1] = by, emptyBtn_[2] = bw, emptyBtn_[3] = bh;
+  } else {
+    emptyBtn_[2] = 0;
   }
   if (preview) b.Rect(screen_.x - 2, screen_.y - 2, screen_.w + 4, screen_.h + 4, {0, 0, 0, 0}, 0, 2, t.C("accent")); // running (D3)
   if (!preview) {
@@ -793,6 +803,7 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
       }
   }
   controls_.clear();
+  if (emptyBtn_[2] > 0) controls_.push_back({"empty.canvas", emptyBtn_[0], emptyBtn_[1], emptyBtn_[2], emptyBtn_[3]});
   const float fsChip = t.FontSize("caption", 11);
   const bool idle = drag_ == Drag::None && !ui.MenuOpen();
   auto hover = [&](float x, float y, float cw, float ch) { return idle && mouseX_ >= x && mouseY_ >= y && mouseX_ < x + cw && mouseY_ < y + ch; };

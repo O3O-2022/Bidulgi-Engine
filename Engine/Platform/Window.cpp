@@ -98,6 +98,7 @@ Key MapKey(SDL_Keycode k) {
     case SDLK_DOWN: return Key::Down;     case SDLK_HOME: return Key::Home;     case SDLK_END: return Key::End;
     case SDLK_MINUS: case SDLK_KP_MINUS: return Key::Minus;
     case SDLK_EQUALS: case SDLK_KP_PLUS: return Key::Equals;
+    case SDLK_SLASH: case SDLK_KP_DIVIDE: return Key::Slash;
     default: return Key::None;
   }
 }
@@ -275,7 +276,7 @@ namespace {
 const char* kKeyNames[] = {"", "Tab", "Enter", "Space", "Escape", "Backspace", "Delete", "Left", "Right", "Up", "Down", "Home",
                            "End", "PageUp", "PageDown", "Insert", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10",
                            "F11", "F12", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q",
-                           "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "-", "="};
+                           "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "-", "=", "/"};
 }
 const char* KeyName(Key k) { return (size_t)k < sizeof kKeyNames / sizeof *kKeyNames ? kKeyNames[(int)k] : ""; }
 Key KeyFromName(std::string_view name) {

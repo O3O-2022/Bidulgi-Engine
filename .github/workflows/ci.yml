@@ -494,6 +494,17 @@ jobs:
           $log = Invoke-Editor 'Release' @{ BDG_RTDEBUG_TEST = '1'; BDG_ASSETS = "$rt/Assets"; BDG_UI_SCALE = $narrowScale } 64
           if ($log -notmatch 'rtdebug test: rows=1 lua=1 watch=1 break=1 frozen=1 mem=1 allocs=1 top=1 capture=1 compare=1') { $errors += 'runtime state / profiler test (7-3b) failed' }
           Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
+          # UI polish: the command palette (Ctrl+K: commands, menu items, GameObject kinds, scene objects, assets; words narrow it, Enter runs),
+          # the shortcut list (?), undo / redo say what they did in the status bar, an empty Inspector offers buttons
+          $pal = Join-Path $env:RUNNER_TEMP 'bdg-palette'
+          Remove-Item -Recurse -Force $pal -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$pal/Assets" | Out-Null
+          $env:BDG_LAYOUT = "$PWD/ci-layout-none.jsonl"
+          foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScale" })) {
+            $log = Invoke-Editor 'Release' @{ BDG_PALETTE_TEST = '1'; BDG_ASSETS = "$pal/Assets"; BDG_UI_SCALE = $ui.v } 64
+            if ($log -notmatch 'palette test: opened=1 filtered=1 ran=1 cube=1 asset=1 object=1 closed=1 sheet=1 tab=1 undo=1 hint=1 empty=1') { $errors += "command palette test failed ($($ui.n))" }
+          }
+          Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
           # 4-4b: Debug.DrawLine / Box / Sphere / Capsule / Arrow / Ray / Text from a Lua behaviour in Play: segments over the Scene view and
           # the Game view (the scene's camera), gone when Play stops
           $dd = Join-Path $env:RUNNER_TEMP 'bdg-debugdraw'

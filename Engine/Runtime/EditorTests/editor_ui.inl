@@ -563,7 +563,8 @@ void InjectShortcutTest(bdg_engine* e, int frame, float scale) {
   if (frame == 7) // the preset buttons sit below the project settings: scroll them into view
     if (bdg::Widget* b = e->editor->Find("shortcut.preset.unreal")) e->editor->ScrollIntoView(*b);
   if (frame == 8) click("shortcut.preset.unreal");
-  if (frame == 10) { key(bdg::Key::P, false, true); key(bdg::Key::P, true, false); key(bdg::Key::W, true, false); }
+  if (frame == 10) { key(bdg::Key::P, false, true); key(bdg::Key::W, true, false); key(bdg::Key::P, true, false); } // Unreal: Ctrl+P opens the command palette, not Play
+  if (frame == 11) key(bdg::Key::Escape, false, false);
   if (frame == 12) e->shortcutTestValues[1] = e->model->playing ? 1 : 0;
 }
 

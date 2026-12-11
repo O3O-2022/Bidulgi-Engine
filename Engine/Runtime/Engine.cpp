@@ -188,6 +188,8 @@ struct bdg_engine {
   std::string a11yResult, a11yNextPanel;
   bdg::Shortcuts shortcuts;  // named actions <-> keys (queue 1-5)
   std::string shortcutsPath; // ProjectSettings/Shortcuts.jsonl
+  std::string statusMsg;     // status bar message ("실행 취소: ...") and when it was set; cleared after a few seconds
+  std::chrono::steady_clock::time_point statusMsgAt{};
   int shortcutTestValues[2] = {-1, -1}; // playing after the Unity keys / after the Unreal keys
   bool shortcutBannerShown = false;
   bool dragTest = false;
@@ -985,15 +987,28 @@ void RebuildShortcutList(bdg_engine* e) {
     std::string keys = e->shortcuts.KeysOf(a.name);
     list->Add(bdg::MakeListRow("shortcut." + a.name, a.label, keys.empty() ? "-" : keys));
   }
+  if (bdg::Widget* hint = e->editor->Find("status.hint")) { // the status bar names the palette and the list with this preset's keys
+    const std::string k = e->shortcuts.KeysOf("palette.open"), first = k.substr(0, k.find(','));
+    hint->text = std::format("main  ·  UTF-8  ·  {} 명령 팔레트  ·  ? 단축키", first.empty() ? "(키 없음)" : first);
+  }
   for (auto& c : e->shortcuts.Conflicts()) // the same keys on two actions: only the first one runs
     list->Add(bdg::MakeLabel(std::format("충돌: {} = {} / {}", c.combo, c.first, c.second))).variant = 1;
   e->editor->ForgetRemovedWidgets();
+}
+
+void ShowStatusMessage(bdg_engine* e, const std::string& text) {
+  e->statusMsg = text;
+  e->statusMsgAt = std::chrono::steady_clock::now();
+  if (bdg::Widget* w = e->editor ? e->editor->Find("status.msg") : nullptr) w->text = text;
 }
 
 void TogglePlay(bdg_engine* e); // play mode (3-6), below
 void SetPlayPaused(bdg_engine* e, bool paused);
 void StepPlay(bdg_engine* e);
 void SetToolbarTips(bdg_engine* e); // tooltips with the preset's keys, below
+void ShowStatusMessage(bdg_engine* e, const std::string& text); // status bar, gone after a few seconds
+void OpenPalette(bdg_engine* e, bool assetsFirst);   // command palette, below (UI polish)
+void OpenCheatSheet(bdg_engine* e);                  // shortcut list, below
 void SetTimeScale(bdg_engine* e, float scale);
 
 void UsePreset(bdg_engine* e, const char* preset) {
@@ -1054,8 +1069,19 @@ void SetupShortcuts(bdg_engine* e) {
   bdg::EditorModel* m = e->model.get();
   auto log = [](const char* what) { return [what] { bdg::LogInfo("{}", what); }; };
   auto& s = e->shortcuts;
-  s.Register("edit.undo", "Undo", [m] { std::string err; if (!m->bus.Undo(&err)) bdg::LogInfo("undo: {}", err); });
-  s.Register("edit.redo", "Redo", [m] { std::string err; if (!m->bus.Redo(&err)) bdg::LogInfo("redo: {}", err); });
+  // Undo / Redo say what they did in the status bar ("실행 취소: 이동"), and when there is nothing left
+  auto undoRedo = [e, m](bool redo) {
+    std::string label;
+    const auto history = m->bus.History();
+    if (redo) { for (const auto& h : history) if (h.future) { label = h.label; break; } }
+    else for (auto it = history.rbegin(); it != history.rend(); ++it) if (!it->future) { label = it->label; break; }
+    std::string err;
+    const bool ok = redo ? m->bus.Redo(&err) : m->bus.Undo(&err);
+    if (!ok) bdg::LogInfo("{}: {}", redo ? "redo" : "undo", err);
+    ShowStatusMessage(e, ok ? std::string(redo ? "다시 실행: " : "실행 취소: ") + label : std::string(redo ? "다시 실행할 것이 없습니다" : "실행 취소할 것이 없습니다"));
+  };
+  s.Register("edit.undo", "Undo", [undoRedo] { undoRedo(false); });
+  s.Register("edit.redo", "Redo", [undoRedo] { undoRedo(true); });
   s.Register("edit.duplicate", "Duplicate", [m] { m->Duplicate(); });
   s.Register("edit.delete", "Delete", [m] { m->DeleteSelected(); });
   s.Register("edit.createEmpty", "Create Empty", [m] { m->CreateObject("empty"); }); // UI review B1 (lane B)
@@ -1084,6 +1110,9 @@ void SetupShortcuts(bdg_engine* e) {
   s.Register("view.gallery", "Component Gallery", [e] { e->showGallery = !e->showGallery; });
   s.Register("view.nextPanel", "Next Panel", [e] { FocusNextPanel(e); }); // keyboard users jump between docked panels
   s.Register("help.bug", "Report a Bug", [e] { e->bugRequested = true; }); // F12 is Windows' debugger break key
+  s.Register("palette.open", "Command Palette", [e] { OpenPalette(e, true); });
+  s.Register("palette.commands", "Command Palette (commands)", [e] { OpenPalette(e, false); });
+  s.Register("help.shortcuts", "Shortcut List", [e] { OpenCheatSheet(e); });
 
   const char* custom = std::getenv("BDG_SHORTCUTS");
   e->shortcutsPath = custom ? custom : bdg::PathToU8((std::filesystem::current_path() / "ProjectSettings" / "Shortcuts.jsonl"));
@@ -1626,6 +1655,7 @@ void SetupMenuBar(bdg_engine* e) {
             {"복제", action("edit.duplicate"), selected, false, keys("edit.duplicate")},
             {"삭제", action("edit.delete"), selected, false, keys("edit.delete")},
             {"이름 바꾸기", action("edit.rename"), selected, false, keys("edit.rename")},
+            {"명령 팔레트…", action("palette.open"), true, false, keys("palette.open")},
             {"Project Settings…", panel("settings")}};
     } else if (name == "assets") {
       const bool open = e->assetsOpen;
@@ -1662,7 +1692,8 @@ void SetupMenuBar(bdg_engine* e) {
             {"UI 축소", action("view.zoomOut"), true, false, keys("view.zoomOut")},
             {"UI 100%", action("view.zoomReset"), true, false, keys("view.zoomReset")}};
     } else if (name == "help") {
-      it = {{"갤러리", action("view.gallery"), true, false, keys("view.gallery")},
+      it = {{"단축키 목록", action("help.shortcuts"), true, false, keys("help.shortcuts")},
+            {"갤러리", action("view.gallery"), true, false, keys("view.gallery")},
             {"문서", [e] { e->window.OpenURL("https://github.com/O3O-2022/Bidulgi-Engine/tree/main/Docs"); }},
             {"버그 제보", action("help.bug"), true, false, keys("help.bug")}};
     }
@@ -1675,6 +1706,131 @@ void SetupMenuBar(bdg_engine* e) {
         ui->OpenMenu(x, y, menus(n, x, y));
       };
   if (bdg::Widget* b = e->editor->Find("tool.build")) b->onClick = [e](bdg::Widget&) { RunBuild(e, false); }; // was a dead button
+}
+
+
+// ---- Command palette and shortcut list (UI polish round) ------------------------------------------------------
+// One search box over everything the editor can do: every shortcut action, the menu items that have none, the
+// GameObject kinds, panels and workspaces, the scene's objects and the project's assets. Words narrow the list (all
+// must match), Up / Down / Enter pick, Esc closes. The shortcut list is the same popup with only the keys.
+namespace {
+struct ActionLabel { const char* action; const char* group; const char* label; };
+const ActionLabel kActionLabels[] = {
+    {"edit.undo", "편집", "실행 취소"}, {"edit.redo", "편집", "다시 실행"}, {"edit.duplicate", "편집", "복제"},
+    {"edit.delete", "편집", "삭제"}, {"edit.rename", "편집", "이름 바꾸기"}, {"edit.createEmpty", "GameObject", "빈 오브젝트 만들기"},
+    {"file.save", "파일", "장면 저장"}, {"file.saveAll", "파일", "모두 저장"}, {"file.new", "파일", "새 장면"},
+    {"file.hub", "파일", "프로젝트 허브"}, {"file.quit", "파일", "종료"},
+    {"view.zoomIn", "보기", "UI 확대"}, {"view.zoomOut", "보기", "UI 축소"}, {"view.zoomReset", "보기", "UI 100%"},
+    {"view.focus", "보기", "선택한 오브젝트로 이동"}, {"view.nextPanel", "보기", "다음 패널로 이동"}, {"view.gallery", "도움말", "컴포넌트 갤러리"},
+    {"play.toggle", "플레이", "플레이 / 정지"}, {"play.pause", "플레이", "일시정지"}, {"play.step", "플레이", "한 프레임 진행"},
+    {"tool.view", "도구", "View 도구"}, {"tool.select", "도구", "Select 도구"}, {"tool.move", "도구", "Move 도구"},
+    {"tool.rotate", "도구", "Rotate 도구"}, {"tool.scale", "도구", "Scale 도구"}, {"tool.measure", "도구", "Measure 도구"},
+    {"tool.blockout", "도구", "Blockout 도구"}, {"tool.terrain", "도구", "Terrain 도구"}, {"tool.spline", "도구", "Spline 도구"},
+    {"help.bug", "도움말", "버그 제보"}, {"palette.open", "도움말", "명령 팔레트"}, {"palette.commands", "도움말", "명령 팔레트 (명령만)"},
+    {"help.shortcuts", "도움말", "단축키 목록"},
+};
+const ActionLabel* LabelFor(const std::string& action) {
+  for (const ActionLabel& l : kActionLabels) if (action == l.action) return &l;
+  return nullptr;
+}
+} // namespace
+
+void OpenPalette(bdg_engine* e, bool assetsFirst) {
+  using Item = bdg::UIContext::MenuItem;
+  if (!e->editor || e->showGallery) return;
+  bdg::EditorModel* m = e->model.get();
+  std::vector<Item> commands, objects, assets;
+  for (const bdg::Shortcuts::Action& a : e->shortcuts.Actions()) {
+    if (!a.run) continue;
+    const ActionLabel* l = LabelFor(a.name);
+    commands.push_back({std::string(l ? l->group : "명령") + " › " + (l ? l->label : a.label.c_str()),
+                        [e, name = a.name] {
+                          for (const bdg::Shortcuts::Action& x : e->shortcuts.Actions())
+                            if (x.name == name && x.run) { std::function<void()> run = x.run; run(); return; }
+                        }, true, false, e->shortcuts.KeysOf(a.name)});
+  }
+  auto panel = [e](const char* id) { return [e, id] { if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel(id); }; };
+  for (auto [id, label] : {std::pair{"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Inspector"}, {"project", "Project"},
+                           {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"},
+                           {"settings", "Project Settings"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}})
+    if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock && dw->dock->FindLeaf(id) >= 0)
+      commands.push_back({std::string("창 › ") + label + " 열기", panel(id)});
+  int wsIndex = 0;
+  for (const char* name : {"Level", "Graph", "Animation", "UI Designer", "Scripting"}) {
+    commands.push_back({std::string("작업 공간 › ") + name, [e, wsIndex] {
+                          if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = wsIndex;
+                        }});
+    ++wsIndex;
+  }
+  if (m) {
+    for (const bdg::EditorModel::CreateKind& k : bdg::EditorModel::CreateKinds())
+      commands.push_back({std::string("GameObject › ") + (*k.group ? std::string(k.group) + " › " : std::string()) + k.label + " (" + k.key + ")", // the key: English words find it too
+                          [m, key = std::string(k.key)] { m->CreateObject(key); }});
+    commands.push_back({"Component › 컴포넌트 추가…", [e] { if (e->model) e->model->OpenAddComponentMenu(e->editor->Root()->w * 0.5f - 120, 90); }, !m->Selected().empty()});
+  }
+  if (e->assetsOpen) {
+    commands.push_back({"에셋 › 가져오기…", [e] { e->window.OpenFileDialog(); }});
+    commands.push_back({"에셋 › 새 폴더", [e] { NewAssetFile(e, "New Folder", "", ""); }});
+    commands.push_back({"에셋 › 새 C# 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".cs", "using Bidulgi;\n\npublic class NewBehaviour : Behaviour {\n  void Update() {\n  }\n}\n"); }});
+    commands.push_back({"에셋 › 새 머티리얼", [e] { NewAssetFile(e, "NewMaterial", ".material", bdg::SaveMaterial(bdg::MaterialDef{})); }});
+  }
+  commands.push_back({"빌드 › 빌드", [e] { RunBuild(e, false); }});
+  commands.push_back({"빌드 › 검사만", [e] { RunBuild(e, true); }});
+  if (m) { // the scene's objects, in hierarchy order
+    std::vector<std::string> stack(m->scene.Roots().rbegin(), m->scene.Roots().rend());
+    while (!stack.empty() && objects.size() < 400) {
+      bdg::SceneObject* o = m->scene.Find(stack.back());
+      stack.pop_back();
+      if (!o) continue;
+      for (auto it = o->children.rbegin(); it != o->children.rend(); ++it) stack.push_back(*it);
+      objects.push_back({"오브젝트 › " + o->name, [m, id = o->id] { m->Select(id); }});
+    }
+  }
+  if (e->assetsOpen) {
+    for (const bdg::AssetRecord* a : e->assets.All()) {
+      if (assets.size() >= 3000) break;
+      const bool scene = a->path.size() > 6 && a->path.compare(a->path.size() - 6, 6, ".scene") == 0;
+      assets.push_back({"에셋 › " + a->path, [e, m, path = a->path, scene] {
+                          if (scene && m) { m->OpenScene(bdg::PathToU8(bdg::PathU8(e->assets.Root()) / bdg::PathU8(path))); return; }
+                          if (!m) return;
+                          m->SelectProjectItem(path);
+                          if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel("project");
+                        }});
+    }
+  }
+  std::vector<Item> all;
+  auto append = [&all](std::vector<Item>& v) { for (Item& i : v) all.push_back(std::move(i)); };
+  if (assetsFirst) { append(assets); append(commands); append(objects); }
+  else { append(commands); append(objects); append(assets); }
+  const float w = std::min(e->editor->Root()->w - 40, 620.f);
+  e->editor->OpenMenu((e->editor->Root()->w - w) * 0.5f, 72, std::move(all), true, w, 12);
+}
+
+void OpenCheatSheet(bdg_engine* e) {
+  using Item = bdg::UIContext::MenuItem;
+  if (!e->editor || e->showGallery) return;
+  std::vector<Item> items;
+  for (const char* group : {"파일", "편집", "GameObject", "보기", "플레이", "도구", "도움말"}) {
+    bool first = true;
+    for (const bdg::Shortcuts::Action& a : e->shortcuts.Actions()) {
+      const ActionLabel* l = LabelFor(a.name);
+      const std::string keys = e->shortcuts.KeysOf(a.name);
+      if (!l || keys.empty() || std::string_view(l->group) != group) continue;
+      if (first) items.push_back({group, nullptr, false, false, "", true});
+      first = false;
+      items.push_back({l->label, [e, name = a.name] {
+                         for (const bdg::Shortcuts::Action& x : e->shortcuts.Actions())
+                           if (x.name == name && x.run) { std::function<void()> run = x.run; run(); return; }
+                       }, true, false, keys});
+    }
+  }
+  items.push_back({"에디터 안에서", nullptr, false, false, "", true});
+  for (auto [label, keys] : {std::pair{"기즈모 드래그 취소", "Esc"}, {"기즈모 스냅", "Ctrl"}, {"기즈모 로컬 축", "X"},
+                             {"UI 확대 / 축소 (휠)", "Ctrl+휠"}, {"입력란에서 취소", "Esc"}})
+    items.push_back({label, nullptr, false, false, keys});
+  items.push_back({"프리셋은 Project Settings > Shortcuts 에서 바꿉니다", nullptr, false, false, ""});
+  const float w = std::min(e->editor->Root()->w - 40, 520.f);
+  e->editor->OpenMenu((e->editor->Root()->w - w) * 0.5f, 72, std::move(items), true, w, 16);
 }
 
 
@@ -2390,6 +2546,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
   // OpenGL takes seconds for the first frames) cannot use up the window before anything is measured
   if (idleTestSec > 0) idleEnd = t0 + std::chrono::seconds(60);
   for (;;) {
+    if (!e->statusMsg.empty() && std::chrono::steady_clock::now() - e->statusMsgAt > std::chrono::seconds(4)) ShowStatusMessage(e, std::string());
     bdg::UIContext& active = Screen(e);
     int32_t waitMs = 0;
     caretDue = {};

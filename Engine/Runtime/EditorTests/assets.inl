@@ -2969,3 +2969,101 @@ void InjectRtDebugTest(bdg_engine* e, int frame, float scale) {
   }
 }
 BDG_EDITOR_TEST("BDG_RTDEBUG_TEST", InjectRtDebugTest, nullptr)
+
+// Scripted check of the command palette and the shortcut list (UI polish round; BDG_PALETTE_TEST=1 with BDG_ASSETS=<a project's Assets>):
+// Ctrl+K opens the palette over every command / asset / object, typed words narrow it (all words must match), Enter runs the first match
+// ("build log" opens that tab), "Cube" finds the GameObject kind, an asset and a scene object are found by name, Esc closes it, "?" opens
+// the shortcut list with the keys of the current preset.
+namespace {
+void InjectPaletteTest(bdg_engine* e, int frame, float) {
+  using T = bdg::InputEvent::Type;
+  static int found = 0, filtered = 0, ran = 0, cube = 0, asset = 0, object = 0, closed = 0, sheet = 0, tabbed = 0, undone = 0, hinted = 0, emptied = 0;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor) return;
+  bdg::UIContext& ui = *e->editor;
+  auto key = [&](bdg::Key k, bool ctrl = false, bool shift = false) {
+    bdg::InputEvent ev{T::KeyDown};
+    ev.key = k, ev.ctrl = ctrl, ev.shift = shift;
+    e->window.InjectEvent(ev);
+  };
+  auto type = [&](const char* s) { bdg::InputEvent ev{T::Text}; ev.text = s; e->window.InjectEvent(ev); };
+  auto has = [&](const char* needle) {
+    for (size_t i = 0; i < ui.MenuCount(); ++i)
+      if (ui.MenuLabel(i).find(needle) != std::string::npos) return true;
+    return false;
+  };
+  auto tab = [&](const char* id) {
+    bdg::Widget* dw = ui.Find("dock");
+    if (!dw || !dw->dock) return false;
+    const int leaf = dw->dock->FindLeaf(id);
+    return leaf >= 0 && !dw->dock->nodes[(size_t)leaf].tabs.empty() && dw->dock->nodes[(size_t)leaf].tabs[(size_t)dw->dock->nodes[(size_t)leaf].sel] == id;
+  };
+  if (frame == 3) {
+    if (m->assets) {
+      std::filesystem::create_directories(std::filesystem::path(bdg::PathU8(m->assets->Root())) / "Scripts");
+      std::ofstream(std::filesystem::path(bdg::PathU8(m->assets->Root())) / "Scripts" / "PaletteProbe.lua") << "return Behaviour {}\n";
+    }
+    bdg::Command c;
+    c.name = "add";
+    c.args = R"({"id":"hero7","name":"HeroSeven"})";
+    std::string err;
+    m->bus.Execute(c, &err);
+    if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("console");
+  }
+  if (frame == 8) key(bdg::Key::K, true);
+  if (frame == 10) found = ui.MenuOpen() && ui.MenuCount() > 40 && has("플레이 / 정지") && has("작업 공간 › Graph") ? 1 : 0;
+  if (frame == 11) type("build log");
+  if (frame == 13) filtered = ui.MenuCount() >= 1 && ui.MenuCount() < 6 && has("Build Log") ? 1 : 0;
+  if (frame == 14) key(bdg::Key::Enter);
+  if (frame == 16) { ran = !ui.MenuOpen() && tab("buildlog") ? 1 : 0; tabbed = tab("buildlog") ? 1 : 0; }
+  if (frame == 18) key(bdg::Key::K, true);
+  if (frame == 20) type("cube");
+  if (frame == 22) cube = has("GameObject › ") && has("큐브") ? 1 : 0;
+  if (frame == 23) key(bdg::Key::Escape);
+  if (frame == 25) closed = !ui.MenuOpen() ? 1 : 0;
+  if (frame == 26) key(bdg::Key::K, true);
+  if (frame == 28) type("palette probe");
+  if (frame == 30) asset = has("에셋 › Scripts/PaletteProbe.lua") ? 1 : 0;
+  if (frame == 31) key(bdg::Key::Escape);
+  if (frame == 33) key(bdg::Key::K, true);
+  if (frame == 35) type("heroseven");
+  if (frame == 37) object = has("오브젝트 › HeroSeven") ? 1 : 0;
+  if (frame == 38) key(bdg::Key::Enter);
+  if (frame == 40) object = object && m->Selected() == "hero7" ? 1 : 0;
+  if (frame == 42) key(bdg::Key::Slash, false, true);
+  if (frame == 44) {
+    sheet = ui.MenuOpen() && has("실행 취소") && has("플레이 / 정지") ? 1 : 0;
+    bool keys = false;
+    for (size_t i = 0; i < ui.MenuCount(); ++i) keys = keys || (ui.MenuLabel(i) == "실행 취소" && ui.MenuKeys(i).find("Ctrl+Z") != std::string::npos);
+    sheet = sheet && keys ? 1 : 0;
+  }
+  if (frame == 46) key(bdg::Key::Escape);
+  if (frame == 48) key(bdg::Key::Z, true);
+  if (frame == 50) {
+    const bdg::Widget* msg = ui.Find("status.msg");
+    undone = msg && msg->text.rfind("실행 취소: ", 0) == 0 && m->scene.Find("hero7") == nullptr ? 1 : 0; // the status bar says what was undone
+    const bdg::Widget* hint = ui.Find("status.hint");
+    hinted = hint && hint->text.find("명령 팔레트") != std::string::npos ? 1 : 0;                           // and names the palette key
+  }
+  static size_t before = 0;
+  if (frame == 52) {
+    m->SetSelection({}); // nothing selected: the Inspector offers what to do next
+    before = m->scene.Roots().size();
+  }
+  if (frame == 55) {
+    bdg::Widget* b = ui.Find("insp.empty.cube");
+    if (b && b->w > 0) {
+      const float cx = b->x + b->w * 0.5f, cy = b->y + b->h * 0.5f, sc = ui.Scale();
+      e->window.InjectEvent({T::MouseMove, cx * sc, cy * sc, 0});
+      e->window.InjectEvent({T::MouseDown, cx * sc, cy * sc, 1});
+      e->window.InjectEvent({T::MouseUp, cx * sc, cy * sc, 1});
+    }
+  }
+  if (frame == 58) emptied = m->scene.Roots().size() == before + 1 && !m->Selected().empty() ? 1 : 0;
+  if (frame == 60) {
+    bdg::LogInfo("palette test: opened={} filtered={} ran={} cube={} asset={} object={} closed={} sheet={} tab={} undo={} hint={} empty={}", found, filtered, ran, cube, asset,
+                 object, closed ? 1 : 0, sheet, tabbed, undone, hinted, emptied);
+  }
+}
+}
+BDG_EDITOR_TEST("BDG_PALETTE_TEST", InjectPaletteTest, nullptr)

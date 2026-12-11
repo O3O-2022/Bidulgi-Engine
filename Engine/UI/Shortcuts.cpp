@@ -43,6 +43,11 @@ const PresetRow kTable[] = {
     {"view.gallery", "F1", "F1"},
     {"view.nextPanel", "Ctrl+F6", "Ctrl+F6"},
     {"help.bug", "Ctrl+Shift+B", "Ctrl+Shift+B"},
+    // UI polish round: the command palette (every command, menu item, asset and scene object) and the shortcut cheat sheet.
+    // Unity's Ctrl+P / Ctrl+Shift+P are Play / Pause, so there the palette is Ctrl+K; Unreal's play is Alt+P, which frees both.
+    {"palette.open", "Ctrl+K", "Ctrl+P, Ctrl+K"},
+    {"palette.commands", "Ctrl+Shift+K", "Ctrl+Shift+K"}, // (Unreal's Ctrl+Shift+P stays Pause)
+    {"help.shortcuts", "Shift+/, Ctrl+/", "Shift+/, Ctrl+/"},
 };
 
 std::string Trim(std::string_view s) {

@@ -68,6 +68,7 @@ private:
   std::vector<GameUI::Placed> placed_;
   std::vector<std::string> selected_; // the model's selection, UI elements only
   std::vector<Control> controls_;
+  float emptyBtn_[4] = {0, 0, 0, 0}; // the "첫 화면 만들기" button of an empty screen (x, y, w, h; w = 0: none)
   std::vector<Guide> guides_;
   Drag drag_ = Drag::None;
   int handle_ = -1;

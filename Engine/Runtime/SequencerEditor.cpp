@@ -566,6 +566,7 @@ void SequencerEditor::Press(const std::string& name, EditorModel& model, UIConte
   for (const Control& c : controls_)
     if (c.name == name) cx = c.x, cy = c.y + c.h;
   if (name == "seq") OpenSequenceMenu(model, ui, cx, cy);
+  else if (name == "seq.new") NewSequence(model);
   else if (name == "track.add") OpenAddTrackMenu(model, ui, cx, cy);
   else if (name == "play") {
     if (!playing && time >= Length()) time = 0;
@@ -778,6 +779,7 @@ void SequencerEditor::HandleEvents(std::vector<InputEvent>& events, EditorModel&
       auto d = Doc();
       switch (ev.key) {
         case Key::Space: Press("play", model, ui); return true;
+        case Key::F: viewStart_ = 0, viewLen_ = 0; return true; // fit: the whole length (F fits in every editor)
         case Key::Left: SetTime(time - 1.f / (d ? d->fps : 30.f)); return true;
         case Key::Right: SetTime(time + 1.f / (d ? d->fps : 30.f)); return true;
         case Key::Delete:
@@ -871,7 +873,15 @@ void SequencerEditor::Draw(Widget& w, UIContext& ui) {
   trW_ = std::max(w.w - listW_ - 20, 10.f);
   laneY_ = w.y + barH_ + rulerH_;
   if (!d) {
-    ui.Text(w.x + 12, w.y + barH_ + 14, fs, t.C("fg-dim"), ui.FitText(fs, "열린 시퀀스가 없습니다 · 시퀀스 메뉴에서 새로 만드세요", w.w - 24));
+    ui.Text(w.x + 12, w.y + barH_ + 14, fs, t.C("fg-dim"), ui.FitText(fs, "열린 시퀀스가 없습니다 · 컷신이나 카메라 연출은 시퀀스로 만듭니다", w.w - 24));
+    { // the next step as a button (UI polish: empty states say what to do)
+      const char* label = "새 시퀀스 만들기";
+      const float bw = ui.Measure(fs, label) + 28, bh = 26, bx = w.x + 12, by = w.y + barH_ + 40;
+      const bool hot = hover_ == "seq.new";
+      b.Rect(bx, by, bw, bh, t.C("accent"), 4, hot ? 1.5f : 1.f, hot ? t.C("fg") : t.C("accent"));
+      ui.Text(bx + 14, by + (bh - fs) * 0.5f - 1, fs, t.C("on-accent"), label);
+      controls_.push_back({"seq.new", "", bx, by, bw, bh});
+    }
     rows_.clear(), boxes_.clear(), curvePts_.clear();
   } else {
     // ruler
