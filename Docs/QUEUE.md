@@ -430,19 +430,19 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [ ] **4-6. 빠른 C++ 반복** — 엔진 SDK(헤더+라이브러리) 배포 형태, 얇은 게임용 헤더, 헤더 도구 증분, 작은 모듈·PCH·유니티 빌드 자동, 모듈 DLL 라이브 리로드(실패 시 이전 DLL 복귀), sccache 옵션. 목표: `.cpp` 수정 반영 5초, 클린 빌드 60초, CI 측정 [pain-points](planning/pain-points.md)
 - [ ] **4-6b. 기다리기(코루틴) — C++20 `BTask`·C# `async`·Lua `wait`** — `Wait`/`WaitUntil`/`NextFrame`/`WaitForEvent`/`RunOnWorker`, 오브젝트·씬·플레이 모드에 묶여 자동 취소, 시간 배율 반영. 완료 조건: 오브젝트를 지운 뒤 대기 중 코루틴이 크래시 없이 취소되는 테스트 [pain-points](planning/pain-points.md)
 - [ ] **4-6c. 멀티스레드 게임 코드** — `RunOnWorker`, `Jobs.ParallelFor`, `[Parallel] Update`, 잡 의존성, 워커에서 게임 스레드 전용 API 호출 시 오류(스레드 검사), 순서 섞기 디버그 모드, 프로파일러 스레드 타임라인. 완료 조건: 총알 1만 개 `[Parallel]` Update가 단일 스레드보다 코어 수에 비례해 빨라지고, 워커에서 Transform 쓰기를 하면 크래시 없이 오류 [scripting](architecture/scripting.md#멀티스레드-2026-11-23)
-- [ ] **4-4b. 디버그 그리기 API + 콘솔 개선** — `Debug.Draw*`(모든 언어), 오류 클릭 → 코드 줄·Graph 노드로 이동, 같은 메시지 묶기, 필터·검색 [convenience-features](planning/convenience-features.md)
+- [x] **4-4b. 디버그 그리기 API + 콘솔 개선** — `Debug.Draw*`(모든 언어), 오류 클릭 → 코드 줄·Graph 노드로 이동, 같은 메시지 묶기, 필터·검색 [convenience-features](planning/convenience-features.md)
 - [x] **4-4c. 쉬운 API (C#)** — `Get`/`Find`/`Spawn`/`Destroy`/`After`/`Every`/`await Wait`/`Tween`/`Random`, `[Auto]`, 태그·액션·씬 상수 자동 생성 [easy-api](features/easy-api.md)
 - [x] **4-4d. 데이터 테이블** — `.table.jsonl`, 스프레드시트 편집, CSV, `Data.Get<T>` [convenience-features](planning/convenience-features.md)
 - [x] **4-5. 디버깅** — DAP 연결 문서화 (VS Code / Rider).
 
 ## M5 — Graph·Lua·Python
 
-- [ ] **5-1. Graph 텍스트 형식 + VM** — [visual-scripting](features/visual-scripting.md), JSONL 저장, 식 노드(`"in":{"y":"speed*dt"}`).
+- [x] **5-1. Graph 텍스트 형식 + VM** — [visual-scripting](features/visual-scripting.md), JSONL 저장, 식 노드(`"in":{"y":"speed*dt"}`).
 - [ ] **5-1b. 열다가 튕기지 않는 Graph** — 불러오기 전 구조 검사(깨진 노드는 빨갛게 표시하고 나머지는 열기), VM 명령 수·호출 깊이·메모리 제한, `bdg validate --fix`, 에셋을 열다 크래시 나면 다음 실행에서 그 에셋 격리(안전 모드). 완료 조건: 무한 루프·재귀·순환 참조·깨진 연결 그래프를 열어도 에디터가 살아 있음 [pain-points](planning/pain-points.md)
 - [ ] **5-2b. 머티리얼 그래프 에디터** — 그래프 에디터 공통 화면 재사용, 출력 노드·파라미터 노드·미리보기, 셰이더 캐시, 순열 수 표시
-- [ ] **5-2. 그래프 에디터** — 노드 그래프 위젯(줌·팬·박스 선택·와이어·미니맵), 목표: 노드 5천 개 60fps.
-- [ ] **5-3. Lua(Luau)** — 샌드박스, `Behaviour{}` 선언, 핫 리로드, 타입 정의 자동 생성.
-- [ ] **5-3b. 쉬운 API를 Lua·Graph·Python에 노출** — 생성 코드, 언어 간 이름 일치 검사 CI [easy-api](features/easy-api.md)
+- [x] **5-2. 그래프 에디터** — 노드 그래프 위젯(줌·팬·박스 선택·와이어·미니맵), 목표: 노드 5천 개 60fps.
+- [x] **5-3. Lua(Luau)** — 샌드박스, `Behaviour{}` 선언, 핫 리로드, 타입 정의 자동 생성.
+- [x] **5-3b. 쉬운 API를 Lua·Graph·Python에 노출** — 생성 코드, 언어 간 이름 일치 검사 CI [easy-api](features/easy-api.md)
 - [ ] **5-4. Python 에디터 도구** — CPython 임베드, `@bdg.menu`, `@bdg.validator`, `bdg.undo()`가 명령 버스와 연결.
 
 ## M6 — 게임 기능
@@ -451,7 +451,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **6-2. 물리** (2026-11-25) — PHI 추상 계층 + Jolt(3D) + Box2D(2D), `Rigidbody`·`Collider`·`PhysicsMaterial`, "물리 추가" 원클릭, Rigidbody별 Simulation 백엔드 선택, Collider Auto(정적 메시·볼록 분해·뼈 캡슐) + 충돌 오차 표시 ([physics](architecture/physics.md#컴포넌트와-사용법-2026-11-23-확정))
 - [x] **6-3. 오디오** (2026-11-25) — miniaudio, 3D 소리, 믹서.
 - [x] **6-4. 입력 액션** (2026-11-25) — [input](features/input.md): `Input/Actions.jsonl`, 매핑 컨텍스트, 패드.
-- [ ] **6-5. MCP 서버 + AGENTS.md 자동 생성** — [agent-integration](features/agent-integration.md).
+- [x] **6-5. MCP 서버 + AGENTS.md 자동 생성** — [agent-integration](features/agent-integration.md).
 - [x] **6-5b. 세이브·로드, 이벤트, Raycast·Overlap·Audio·Vfx 쉬운 API** [easy-api](features/easy-api.md)
 - [ ] **6-VFX. 파티클 P-1~P-5** — CPU 시뮬·모듈 스택·`.vfx` → 편집기 → GPU 경로 → 메시·리본·라이트·이벤트 → Graph 커스텀 모듈 ([particles](features/particles.md), 설계 검토 후 시작)
 - [x] **6-5c. 스플라인 도구** — `Spline`(점: Auto·Bezier·Linear 탄젠트, roll·scale, 닫힌 곡선), Scene 뷰 **Spline 도구(N)**: 클릭 추가·Alt+드래그 끼워 넣기·점/핸들 드래그·땅/지형에 붙이기, 도구줄 아래 점 줄(»), 명령 버스로 실행 취소. `SplineMesh`(Road·Pipe·Mesh 늘이기/반복, Jolt 정적 메시 충돌), `SplineScatter`(간격·무작위·시드), `SplineFollower`(Once·Loop·PingPong), 시퀀서 `path` 트랙(카메라 경로), C#·Lua·그래프 `Spline.Evaluate/ClosestPoint/Length`(월드 좌표). 단위 테스트 8개 + Lua 1개, `BDG_SPLINE_TEST`(배율 1·2.5) → CI. 확인: `spline test: draw=1 shortcut=1 insert=1 undo=1 drag=1 road=1 scatter=1 panel=1 collider=1 follow=1 crate=1`, `tests: 200 cases, 0 failures`, 경고 0 (레인 C) [spline](features/spline.md)
@@ -462,8 +462,8 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **7-1. 애니메이션 그래프** — Graph 상위호환 ([animation](features/animation.md)): 포즈 그래프, 상태 머신, 노티파이, 워커 스레드 평가. 언리얼 AnimBP식 **Anim Graph** 탭: 포즈 그래프(StateMachine·BlendBool·BlendInt·LayeredBlend·Slot·TwoBoneIK·LookAt·Output, 직각 선), 상태 머신(클립·블렌드 스페이스·하위 머신·컨듀잇·진입, 전환 규칙·남은 시간·자동·섞는 곡선), 파라미터(실수·정수·참거짓·트리거; C#·Lua·그래프), 플레이 중 실시간 강조, 프레임당 할당 0(테스트로 확인), 3인칭 템플릿을 JumpStart→Loop→Land 상태 머신 + UpperBody 슬롯으로. 단위 테스트 4개, `BDG_ANIMGRAPH_TEST`(배율 1·2.5) → CI. 확인: `animgraph test: create=1 open=1 states=1 link=1 fit=1 walk=1 blend=1 run=1 trigger=1 debug=1`, `tests: 178 cases, 0 failures`, 3인칭·IK·animedit 검사 그대로. **남은 것**: 워커 스레드 평가, 블렌드 스페이스 편집 화면, 동기 그룹
 - [ ] **7-1b. IK·래그돌·스프링 본** — Two-Bone IK, Look-At/Aim Offset, 발 IK(경사·계단), FABRIK/CCD, 래그돌 자동 생성·편집·죽을 때 전환, 머리카락·옷자락 스프링 본, 디버그 겹쳐 보기 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)
 - [x] **7-2. 타임라인 (시퀀서)** — 키프레임·커브 편집. 언리얼 Level Sequencer식: `.sequence`(JSONL) 트랙 — transform·필드(숫자·색·참거짓)·애니메이션/몽타주·소리·이펙트·카메라 컷(블렌드)·이벤트(C#·그래프)·하위 시퀀스. Level의 **Sequencer** 패널(아이콘 도구줄 한 줄 + »·도프시트·커브 편집기(자동·선형·상수·베지어 탄젠트)·레인 오른쪽 클릭 메뉴·Details), 오브젝트를 고르고 K, 미리보기는 닫기·플레이·저장 때 원래 값으로(restore state), 카메라 컷은 Game 뷰 카메라만. `SequencePlayer` 컴포넌트(playOnStart·loop·speed) + C# `Sequence.Play/Stop/Pause/SetTime`, `OnSequenceFinished`. 단위 테스트 6개, `BDG_SEQUENCER_TEST`(배율 1·2.5) → CI. 확인: `sequencer test: new=1 key=1 tracks=1 menu=1 scrub=1 camera=1 fit=1 play=1 event=1 restored=1`, `tests: 165 cases, 0 failures`, 경고 0 [sequencer](features/sequencer.md)
-- [ ] **7-3. UI 위젯 디자이너** — 런타임 게임 UI(월드·카메라 공간) ([ui-widgets](features/ui-widgets.md)).
-- [ ] **7-3b. 실행 중 상태 디버거·메모리 프로파일러** [convenience-features](planning/convenience-features.md)
+- [x] **7-3. UI 위젯 디자이너** — 런타임 게임 UI(월드·카메라 공간) ([ui-widgets](features/ui-widgets.md)).
+- [x] **7-3b. 실행 중 상태 디버거·메모리 프로파일러** [convenience-features](planning/convenience-features.md)
 - [x] **7-4b. 빌드 실패를 설명하는 빌드** — `bdg build --check` 사전 검사, 단계·에셋·원인·고치는 법을 한 줄로, 오류를 끝까지 모아 한 번에 표시. 완료 조건: 일부러 깨뜨린 에셋 10종이 모두 원인과 함께 보고됨 [pain-points](planning/pain-points.md)
 - [x] **7-4. 빌드·패키징** — `bdg build`, 쿠킹, `.bpak`, `build-report.txt` ([libraries-and-packaging](architecture/libraries-and-packaging.md)).
 
@@ -477,15 +477,15 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [ ] **애니메이션 보강** — 손 IK·IK 리그 편집기, 부분 래그돌·히트 리액션 블렌드 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)
 - [ ] **패키지 시스템** — `bdgpkg.json`, `Packages/manifest.json`·`lock.json`, git 출처
 - [ ] **디자인 일치 검사 CI**, 성능 회귀 CI
-- [ ] **게임 기본 기능** — 설정 메뉴(품질·해상도·키 재설정·음량·언어·자막), 게임 접근성(자막·색각 필터·글자 크기), 원클릭 빌드 프로필, CI 템플릿 [convenience-features](planning/convenience-features.md)
+- [x] **게임 기본 기능** — 설정 메뉴(품질·해상도·키 재설정·음량·언어·자막), 게임 접근성(자막·색각 필터·글자 크기), 원클릭 빌드 프로필, CI 템플릿 [convenience-features](planning/convenience-features.md)
 - [ ] **편의 도구 묶음** — git 상태 표시, 모바일 기기 미리보기, 녹화·캡처(필름크래프트 내보내기), `bdg doctor` 상태 점검 화면, "?" 문서 버튼(첫 실행 튜토리얼은 허브와 함께 완료) [convenience-features](planning/convenience-features.md)
 
 ## 1.0 이후 — 멀티플레이와 공동 편집 (로블록스 스튜디오식)
 
-- [ ] **N-1. 전송 계층** — GameNetworkingSockets(BSD). 리슨 서버·전용 서버(`bdg build --server`, 렌더링 없음).
-- [ ] **N-2. 복제·RPC** — `[Replicated]` 필드(리플렉션 변경 추적 사용), `[Server]`/`[Client]`/`[Multicast]` RPC, 관심 영역.
-- [ ] **N-3. 캐릭터 이동 예측 + 서버 보정**, 슈팅용 지연 보상.
-- [ ] **N-4. 멀티 클라이언트 Play** — 에디터에서 클라이언트 2~4개 동시 실행, `bdg net simulate --lag --loss`, `bdg net stats`.
+- [x] **N-1. 전송 계층** — GameNetworkingSockets(BSD). 리슨 서버·전용 서버(`bdg build --server`, 렌더링 없음).
+- [x] **N-2. 복제·RPC** — `[Replicated]` 필드(리플렉션 변경 추적 사용), `[Server]`/`[Client]`/`[Multicast]` RPC, 관심 영역.
+- [x] **N-3. 캐릭터 이동 예측 + 서버 보정**, 슈팅용 지연 보상.
+- [x] **N-4. 멀티 클라이언트 Play** — 에디터에서 클라이언트 2~4개 동시 실행, `bdg net simulate --lag --loss`, `bdg net stats`.
 - [ ] **N-5. "멀티플레이 기본" 프로젝트 옵션** — 스크립트 실행 위치 `[ServerOnly]`/`[ClientOnly]`.
 - [ ] **C-1. 공동 편집 세션 서버** — `bdg collab host`. 명령 버스의 명령을 세션 서버로 중계해 모든 에디터에 같은 순서로 적용.
 - [ ] **C-2. 충돌 처리** — 오브젝트·속성 단위 잠금 또는 나중 값 우선, 스크립트 파일은 편집 중 잠금.
