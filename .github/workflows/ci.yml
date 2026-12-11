@@ -865,7 +865,7 @@ jobs:
           # canvas menu, a transition dragged from Idle's rim, rules (Speed > 0.5, Speed > 3, the Stop trigger); Play
           # (stepped): Walk with the 0.25 s blend at the right weights, the canvas shows the running state, Run, Stop -> Idle
           $ag = Join-Path $env:RUNNER_TEMP 'bdg-animgraph'
-          foreach ($agScale in '1', '2.5') {
+          foreach ($agScale in '1', $narrowScale) {
             Remove-Item -Recurse -Force $ag -ErrorAction SilentlyContinue
             & "$PWD/build/Release/bdg.exe" new $ag | Out-Null
             $log = Invoke-Editor 'Release' @{ BDG_ANIMGRAPH_TEST = '1'; BDG_ASSETS = "$ag/Assets"; BDG_UI_SCALE = $agScale } 200
@@ -875,7 +875,7 @@ jobs:
           # (A then B blended) and event tracks (the event section added with a right-click on its lane); scrubbing moves
           # the object and blends the Game camera; a SequencePlayer plays it (event at 1.5 s); closing restores the scene
           $sq = Join-Path $env:RUNNER_TEMP 'bdg-seq'
-          foreach ($sqScale in '1', '2.5') {
+          foreach ($sqScale in '1', $narrowScale) {
             Remove-Item -Recurse -Force $sq -ErrorAction SilentlyContinue
             & "$PWD/build/Release/bdg.exe" new $sq | Out-Null
             $log = Invoke-Editor 'Release' @{ BDG_SEQUENCER_TEST = '1'; BDG_ASSETS = "$sq/Assets"; BDG_UI_SCALE = $sqScale } 170
