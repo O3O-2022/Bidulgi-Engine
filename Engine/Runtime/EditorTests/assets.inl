@@ -2977,7 +2977,7 @@ BDG_EDITOR_TEST("BDG_RTDEBUG_TEST", InjectRtDebugTest, nullptr)
 namespace {
 void InjectPaletteTest(bdg_engine* e, int frame, float) {
   using T = bdg::InputEvent::Type;
-  static int found = 0, filtered = 0, ran = 0, cube = 0, asset = 0, object = 0, closed = 0, sheet = 0, tabbed = 0, undone = 0, hinted = 0, emptied = 0, luaDrop = 0;
+  static int found = 0, filtered = 0, ran = 0, cube = 0, asset = 0, object = 0, closed = 0, sheet = 0, tabbed = 0, undone = 0, hinted = 0, emptied = 0, luaDrop = 0, hEmpty = 0;
   bdg::EditorModel* m = e->model.get();
   if (!m || !e->editor) return;
   bdg::UIContext& ui = *e->editor;
@@ -3073,9 +3073,20 @@ void InjectPaletteTest(bdg_engine* e, int frame, float) {
     if (c) bdg::Registry::Get(c->data, *c->type, "script", script);
     luaDrop = c && script.find("PaletteProbe.lua") != std::string::npos ? 1 : 0;
   }
-  if (frame == 66) {
-    bdg::LogInfo("palette test: opened={} filtered={} ran={} cube={} asset={} object={} closed={} sheet={} tab={} undo={} hint={} empty={} lua={}", found, filtered, ran, cube, asset,
-                 object, closed ? 1 : 0, sheet, tabbed, undone, hinted, emptied, luaDrop);
+  if (frame == 66) { // an emptied scene: the Hierarchy offers to create the first object
+    const std::vector<std::string> roots = m->scene.Roots();
+    for (const std::string& id : roots) {
+      bdg::Command del;
+      del.name = "del";
+      del.target = id;
+      std::string err;
+      m->bus.Execute(del, &err);
+    }
+  }
+  if (frame == 70) hEmpty = m->scene.Roots().empty() && ui.Find("h.empty.cube") ? 1 : 0;
+  if (frame == 72) {
+    bdg::LogInfo("palette test: opened={} filtered={} ran={} cube={} asset={} object={} closed={} sheet={} tab={} undo={} hint={} empty={} lua={} hempty={}", found, filtered, ran, cube, asset,
+                 object, closed ? 1 : 0, sheet, tabbed, undone, hinted, emptied, luaDrop, hEmpty);
   }
 }
 }

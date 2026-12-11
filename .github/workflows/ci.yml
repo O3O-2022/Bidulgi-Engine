@@ -501,8 +501,8 @@ jobs:
           New-Item -ItemType Directory -Force "$pal/Assets" | Out-Null
           $env:BDG_LAYOUT = "$PWD/ci-layout-none.jsonl"
           foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScale" })) {
-            $log = Invoke-Editor 'Release' @{ BDG_PALETTE_TEST = '1'; BDG_ASSETS = "$pal/Assets"; BDG_UI_SCALE = $ui.v } 70
-            if ($log -notmatch 'palette test: opened=1 filtered=1 ran=1 cube=1 asset=1 object=1 closed=1 sheet=1 tab=1 undo=1 hint=1 empty=1 lua=1') { $errors += "command palette test failed ($($ui.n))" }
+            $log = Invoke-Editor 'Release' @{ BDG_PALETTE_TEST = '1'; BDG_ASSETS = "$pal/Assets"; BDG_UI_SCALE = $ui.v } 76
+            if ($log -notmatch 'palette test: opened=1 filtered=1 ran=1 cube=1 asset=1 object=1 closed=1 sheet=1 tab=1 undo=1 hint=1 empty=1 lua=1 hempty=1') { $errors += "command palette test failed ($($ui.n))" }
           }
           Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
           # 4-4b: Debug.DrawLine / Box / Sphere / Capsule / Arrow / Ray / Text from a Lua behaviour in Play: segments over the Scene view and

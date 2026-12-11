@@ -188,6 +188,7 @@ struct bdg_engine {
   std::string a11yResult, a11yNextPanel;
   bdg::Shortcuts shortcuts;  // named actions <-> keys (queue 1-5)
   std::string shortcutsPath; // ProjectSettings/Shortcuts.jsonl
+  std::string lastBuildDir;  // where the last successful build went (Build > 빌드 폴더 열기)
   std::string statusMsg;     // status bar message ("실행 취소: ...") and when it was set; cleared after a few seconds
   std::chrono::steady_clock::time_point statusMsgAt{};
   int shortcutTestValues[2] = {-1, -1}; // playing after the Unity keys / after the Unreal keys
@@ -1093,7 +1094,7 @@ void SetupShortcuts(bdg_engine* e) {
       f->cursor = f->text2.size();
     }
   });
-  s.Register("file.save", "Save Scene", [m] { m->SaveScene(); });
+  s.Register("file.save", "Save Scene", [e, m] { m->SaveScene(); ShowStatusMessage(e, "장면을 저장했습니다"); });
   s.Register("file.quit", "Quit", [e] { if (RequestQuit(e)) e->quitNow = true; });
   s.Register("file.hub", "Project Hub", [e] { ShowHub(e); }); // 1.0
   s.Register("file.saveAll", "Save All", [e] { SaveAllDialog(e); });
@@ -1170,8 +1171,19 @@ void RunBuild(bdg_engine* e, bool checkOnly) {
   const bdg::BuildResult r = checkOnly ? bdg::CheckBuild(o) : bdg::BuildGame(o);
   for (const bdg::BuildProblem& p : r.problems) (p.error ? bdg::LogError("{}", p.Line()) : bdg::LogWarn("{}", p.Line()));
   if (checkOnly) bdg::LogInfo("build: check {} — {} error(s), {} warning(s)", r.Errors() ? "failed" : "passed", r.Errors(), r.Warnings());
-  else if (r.ok) bdg::LogInfo("build: {} ({} files)", r.exePath, r.files);
+  else if (r.ok) {
+    bdg::LogInfo("build: {} ({} files)", r.exePath, r.files);
+    e->lastBuildDir = r.outDir;
+    ShowStatusMessage(e, "빌드 완료: 메뉴 Build > 빌드 폴더 열기");
+  }
   else bdg::LogError("build: failed — {} error(s)", r.Errors());
+}
+
+void OpenBuildFolder(bdg_engine* e) {
+  if (e->lastBuildDir.empty()) return;
+  std::string url = "file:///" + e->lastBuildDir;
+  std::replace(url.begin(), url.end(), '\\', '/');
+  e->window.OpenURL(url);
 }
 
 bool AutomatedRun(const bdg_engine* e) { return e->maxFrames > 0 || std::getenv("BDG_IDLE_TEST") != nullptr; }
@@ -1681,7 +1693,8 @@ void SetupMenuBar(bdg_engine* e) {
     } else if (name == "component") { // the Inspector's Add Component list (EditorModel): grouped, searchable
       it = {{"컴포넌트 추가…", [e, x, y] { if (e->model) e->model->OpenAddComponentMenu(x, y); }, selected}};
     } else if (name == "build") {
-      it = {{"빌드", [e] { RunBuild(e, false); }}, {"검사만", [e] { RunBuild(e, true); }}};
+      it = {{"빌드", [e] { RunBuild(e, false); }}, {"검사만", [e] { RunBuild(e, true); }},
+            {"빌드 폴더 열기", [e] { OpenBuildFolder(e); }, !e->lastBuildDir.empty()}};
     } else if (name == "window") {
       static const struct { const char* id; const char* label; } panels[] = {
           {"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Inspector"}, {"project", "Project"},
@@ -1778,6 +1791,7 @@ void OpenPalette(bdg_engine* e, bool assetsFirst) {
   }
   commands.push_back({"빌드 › 빌드", [e] { RunBuild(e, false); }});
   commands.push_back({"빌드 › 검사만", [e] { RunBuild(e, true); }});
+  commands.push_back({"빌드 › 빌드 폴더 열기", [e] { OpenBuildFolder(e); }, !e->lastBuildDir.empty()});
   if (m) { // the scene's objects, in hierarchy order
     std::vector<std::string> stack(m->scene.Roots().rbegin(), m->scene.Roots().rend());
     while (!stack.empty() && objects.size() < 400) {
