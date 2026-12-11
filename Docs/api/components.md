@@ -177,6 +177,13 @@
 | `countZ` | Z 개수 | int | `4` |
 | `intensity` | 강도 | float | `1` |
 
+## LuaBehaviour
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `enabled` |  | bool | `true` |
+| `script` |  | string | — |
+
 ## MeshRenderer (메시 렌더러)
 
 | 필드 | 한국어 | 타입 | 기본값 |

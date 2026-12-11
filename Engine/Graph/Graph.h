@@ -101,7 +101,19 @@ const std::vector<GraphOpInfo>& GraphOps();
 const GraphOpInfo* FindGraphOp(const std::string& op);
 bool ApplyGraphOp(const std::string& op, const std::vector<GValue>& args, GValue& out, std::string* error);
 
-// Built-in ops (not from reflection): Event.*, Branch, For, Set, Log, Expr, Op.*.
+// Easy-API nodes (queue 5-3b): the same names as the C# / Lua API ("Api.Game.Spawn", "Api.Audio.Play", ...), run through the
+// script request channel (Scripting/ScriptApi.h), so an edit is a command like any other. pure = a value node (no exec pins).
+struct GraphApiInfo {
+  std::string op, name;                                      // "Api.Game.Spawn", "Game.Spawn"
+  std::string request;                                       // the channel's "op"
+  std::vector<std::pair<std::string, std::string>> in;       // pin (= the request's key) and the text a new node starts with
+  bool pure = false;
+  std::string result;                                        // how the answer becomes the output: "" as is, "distance", "count", "pressed", "released", "down"
+};
+const std::vector<GraphApiInfo>& GraphApiNodes();
+const GraphApiInfo* FindGraphApi(const std::string& op);
+
+// Built-in ops (not from reflection): Event.*, Branch, For, Set, Log, Expr, Op.*, Api.*.
 bool IsBuiltinGraphOp(const std::string& op);
 bool IsGraphEventOp(const std::string& op);
 // Pure value ops: nothing to execute, only a value to read ("Expr").

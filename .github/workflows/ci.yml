@@ -250,6 +250,18 @@ jobs:
           $log = Invoke-Editor 'Release' @{ BDG_GRAPH_TEST = '1'; BDG_ASSETS = "$gr/Assets" } 200
           if ($log -notmatch 'graph test: open=1 add=1 wire=1 edit=1 undo=1 select=1 move=1 zoom=1 bad=1 save=1 play=1 lanes=1 hover=1 bool=1 symbol=1 gt=1') { $errors += 'graph editor test (5-2) failed' }
           Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
+          # Queue 5-3: Lua (Luau) scripts: a LuaBehaviour moves its object in Play, the file is edited while playing and the
+          # instance reloads keeping its state; stopping Play restores the object. (Sandbox, time / memory limits and the
+          # easy API are in the unit tests: BidulgiTests 'lua'.) 5-3b: the Lua and C# API names must match.
+          $lu = Join-Path $env:RUNNER_TEMP 'bdg-lua'
+          Remove-Item -Recurse -Force $lu -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$lu/Assets" | Out-Null
+          $env:BDG_LAYOUT = "$PWD/ci-layout-none.jsonl"
+          $log = Invoke-Editor 'Release' @{ BDG_LUA_TEST = '1'; BDG_ASSETS = "$lu/Assets" } 130
+          if ($log -notmatch 'lua test: moves=1 reload=1 state=1 restored=1 errors=0') { $errors += 'lua script test (5-3) failed' }
+          Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
+          $names = (& python tools/check_api_names.py 2>&1) -join "`n"
+          if ($LASTEXITCODE -ne 0) { $errors += "Lua / C# API names differ: $names" }
           # UI review B8: search boxes with real clicks and typing: Hierarchy (name, t:Light), Inspector (the Korean field name),
           # Project (every folder, t:texture; the ⋯ view menu), Project Settings (중력 opens the physics card)
           $sa = Join-Path $PWD 'ci-search'

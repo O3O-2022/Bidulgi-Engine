@@ -122,6 +122,28 @@ end
 return Coin
 ```
 
+#### 구현 상태 (5-3, 2026-12)
+
+`LuaBehaviour` 컴포넌트(`script` = `.lua`/`.luau` 에셋)가 플레이 모드에서 Luau 스크립트를 돌립니다(`Engine/Scripting/LuaRunner.*`, MIT, FetchContent).
+
+```lua
+local Coin = Behaviour {
+    spin = 90,                                   -- 값 필드: 인스턴스마다 복사됨
+    Update = function(self, dt)
+        self.transform.rotation = self.transform.rotation + Vector3(0, self.spin * dt, 0)
+    end,
+    OnTriggerEnter = function(self, info) Game.Destroy(self.object) end,
+}
+return Coin
+```
+
+- **생명주기**는 C#과 같은 이름: `Awake, OnEnable, Start, Update(dt), FixedUpdate(dt), LateUpdate(dt), OnDisable, OnDestroy, OnCollisionEnter/Exit(info), OnTriggerEnter/Exit(info)`, 핫 리로드 때 `OnReload`.
+- **핫 리로드**: 파일이 바뀌면 다음 확인(0.25초)에 새 코드로 바뀌고, 인스턴스의 필드(상태)는 그대로 남고 새 기본 필드만 추가됩니다. 문법 오류면 잘 돌던 코드가 남고 오류만 표시됩니다.
+- **샌드박스**(모드 시스템 MOD-3가 그대로 씀): `io`·`os`·`debug`·`require`·`loadstring`·`getfenv/setfenv` 없음, 표준 테이블은 읽기 전용, 스크립트마다 자기 전역 테이블. 호출 하나에 **시간 제한**(`callMs`, 기본 50ms)과 상태 전체에 **메모리 제한**(`memoryBytes`, 기본 64MB): 넘으면 그 호출만 오류로 끝나고 에디터는 계속 돕니다. 모드용으로는 `deniedOps`로 요청 종류(`save.`, `net.` ...)를 더 막을 수 있습니다.
+- **오류**는 콘솔에 `경로:줄: 메시지`로(같은 메시지는 한 번만).
+- **쉬운 API(5-3b)**는 C#과 같은 이름: `Game.Find/FindAll/Spawn/Destroy/After/Every`, `Audio.Play/SetGroupVolume/GroupVolume/StopAll`, `Physics.Raycast/OverlapSphere`, `Input.Pressed/Released/Down/Value`, `UI.Text/Button/...`, `Vector3`, 물체의 `transform`·`name`·`Get/Has/Call/Children`, 컴포넌트 필드와 함수(`go:Get("Animator"):PlayMontage("Attack", 1, "")`). 모두 C#과 같은 JSON 요청 채널(`ScriptApi.h`)을 지나므로 편집이 명령 버스를 거쳐 Undo·로그가 됩니다. 이름이 어긋나면 CI(`tools/check_api_names.py`)가 실패합니다.
+- 타입 정의: `Docs/api/bidulgi.d.luau`(`tools/gen_llms.py`가 컴포넌트와 API에서 생성).
+
 ### Python — AI용, 그리고 여러 용도로
 
 Python은 게임 로직의 주 언어가 아니라 **엔진을 다루는 언어**입니다. AI 에이전트가 가장 잘 쓰고, 도구를 만들기 쉬워서 용도를 넓게 열어 둡니다.
