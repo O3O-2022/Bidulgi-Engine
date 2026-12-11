@@ -132,6 +132,26 @@ size_t ConsoleView::RowAt(float y) const {
   return r >= 0 && r < (float)shown_.size() ? (size_t)r : kNone;
 }
 
+int ConsoleView::ErrorsSince(uint64_t seq) const {
+  int n = 0;
+  for (const LogLine& l : lines_)
+    if (l.seq > seq && l.level == LogLevel::Error) ++n;
+  return n;
+}
+
+bool ConsoleView::JumpToFirstError(uint64_t seq) {
+  for (const LogLine& l : lines_)
+    if (l.seq > seq && l.level == LogLevel::Error) {
+      selected_ = l.seq;
+      follow_ = false;
+      for (size_t i = 0; i < shown_.size(); ++i)
+        if (lines_[shown_[i]].text == l.text) { scroll_ = (float)i; break; }
+      OpenLine(l);
+      return true;
+    }
+  return false;
+}
+
 void ConsoleView::OpenLine(const LogLine& l) {
   std::string name;
   int line = 0;

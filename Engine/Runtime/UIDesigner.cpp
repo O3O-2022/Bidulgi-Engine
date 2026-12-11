@@ -575,6 +575,11 @@ void UIDesigner::HandleEvents(std::vector<InputEvent>& events, const Widget& vie
               selected_ = {top->object};
             }
             OpenElementMenu(model, top->object, e.x, e.y);
+          } else if (Inside(screen_, e.x, e.y)) { // empty screen: the same search popup as the Graph's (type to narrow, Enter adds)
+            std::vector<UIContext::MenuItem> items{{"요소 추가", {}, true, false, {}, true}};
+            const float px = e.x, py = e.y;
+            for (const std::string& k : PaletteKinds()) items.push_back({Spaced(k), [this, &model, k, px, py] { AddElement(model, k, px, py); }});
+            ui.OpenMenu(e.x, e.y, std::move(items), true);
           }
           break;
         }

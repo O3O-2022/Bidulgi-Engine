@@ -1216,7 +1216,15 @@ bool AnimEditor::HandleTimeline(const InputEvent& ev, EditorModel& model, UICont
     } else if (right) {
       EditorModel* m = &model;
       SetTime(t);
-      ui.OpenMenu(ev.x, ev.y, {{"키 추가", [this, m] { AddKey(*m); }, bone >= 0, false, "K"}, {"키 삭제", [this, m] { DeleteKey(*m); }, bone >= 0}});
+      // the same search popup as the Graph's: sections, type to narrow
+      ui.OpenMenu(ev.x, ev.y, {{"키", {}, true, false, {}, true},
+                               {"키 추가", [this, m] { AddKey(*m); }, bone >= 0, false, "K"},
+                               {"키 삭제", [this, m] { DeleteKey(*m); }, bone >= 0},
+                               {"구간", {}, true, false, {}, true},
+                               {"여기에 섹션 추가", [this, m, t] { SetTime(t); AddSection(*m); }},
+                               {"화면", {}, true, false, {}, true},
+                               {"전체 보기", [this] { viewStart_ = 0, viewLen_ = 0; }, true, false, "F"}},
+                  true);
     }
     return true;
   }

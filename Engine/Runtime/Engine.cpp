@@ -189,6 +189,8 @@ struct bdg_engine {
   std::string a11yResult, a11yNextPanel;
   bdg::Shortcuts shortcuts;  // named actions <-> keys (queue 1-5)
   std::string shortcutsPath; // ProjectSettings/Shortcuts.jsonl
+  uint64_t playLogBase = 0;  // log sequence at the start of Play: errors after it show as the Game view's red toast
+  float toast[4] = {0, 0, 0, 0}; // the toast's rectangle (UI units; w = 0: none)
   std::string lastBuildDir;  // where the last successful build went (Build > 빌드 폴더 열기)
   std::string statusMsg;     // status bar message ("실행 취소: ...") and when it was set; cleared after a few seconds
   std::chrono::steady_clock::time_point statusMsgAt{};
@@ -1947,6 +1949,19 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
     int32_t pw = 0, ph = 0;
     if (e->sceneView->GameCameraView(cam, pw, ph)) bdg::DebugDraw::Instance().Draw(ui.Batch(), &ui, cam, pw, ph, w.x, w.y, w.w, w.h);
   }
+  e->toast[2] = 0;
+  if (e->play.Playing()) { // errors since Play started: a small red toast, a click opens the Console on the first one
+    const int n = e->console.ErrorsSince(e->playLogBase);
+    if (n > 0) {
+      const bdg::Theme& t = ui.Tokens();
+      const float fs = t.FontSize("label", 12);
+      const std::string text = std::format("오류 {}  ·  눌러서 Console 열기", n);
+      const float tw = ui.Measure(fs, text) + 24, th = fs + 14, tx = w.x + w.w - tw - 12, ty = w.y + 12;
+      ui.Batch().Rect(tx, ty, tw, th, t.C("err"), t.N("radius-md", 4), 1, t.C("fg"));
+      ui.Text(tx + 12, ty + (th - fs) * 0.5f - 1, fs, t.C("on-accent"), text);
+      e->toast[0] = tx, e->toast[1] = ty, e->toast[2] = tw, e->toast[3] = th;
+    }
+  }
 }
 
 // Play mode tools (queue 3-6b): pause (lights the button), one frame, the time scale field.
@@ -1993,11 +2008,13 @@ void TogglePlay(bdg_engine* e) {
     if (banner) banner->hidden = true;
     e->sequencer.Restore(*m); // 7-2: the game starts from the scene's own values, not the Sequencer preview
     bdg::PlaySession::Instance().BeforePlay(e->play, *m); // round 7: net mode, other players
+    e->playLogBase = bdg::LogLatestSeq();
     e->play.Start(*m);
     bdg::PlaySession::Instance().AfterPlay(e->play);
     if (dw && dw->dock) dw->dock->SelectPanel("game");
   } else {
     bdg::PlaySession::Instance().Stop(); // the other players' processes
+    e->toast[2] = 0;
     e->play.Stop(*m);
     if (dw && dw->dock) dw->dock->SelectPanel("scene");
     const auto& pending = e->play.Pending();
@@ -2287,6 +2304,10 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
         };
         scene->onDrop = [e](bdg::Widget& dropped) {
           if (e->model && dropped.id.starts_with("p.item.") && dropped.id.ends_with(".prefab")) e->sceneView->PlacePrefab(*e->model, dropped.id.substr(7));
+          else if (e->model && dropped.id.starts_with("p.item.") && (dropped.id.ends_with(".lua") || dropped.id.ends_with(".cs"))) {
+            const std::string target = e->sceneView->PickAtHover(*e->model); // a script dropped on an object in the Scene view
+            if (!target.empty()) e->model->DropScript(dropped.id.substr(7), target);
+          }
         };
       }
       if (const char* ws = std::getenv("BDG_WORKSPACE")) // the workspace tab to start in (screenshots): 3 = UI Designer
@@ -2870,6 +2891,18 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       std::vector<bdg::InputEvent> events = e->window.Events();
       for (bdg::InputEvent& ev : events) { ev.x /= scale; ev.y /= scale; }
       if (&ui == e->editor.get()) e->tutorial.HandleEvents(events); // its box is over the Scene view: first
+      if (&ui == e->editor.get() && e->toast[2] > 0) { // the Game view's error toast: a click opens the Console on the first error
+        for (size_t i = 0; i < events.size(); ++i) { // (events are in UI units here)
+          const bdg::InputEvent& ev = events[i];
+          if (ev.type == bdg::InputEvent::Type::MouseDown && ev.button == 1 && ev.x >= e->toast[0] && ev.y >= e->toast[1] &&
+              ev.x < e->toast[0] + e->toast[2] && ev.y < e->toast[1] + e->toast[3]) {
+            if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("console");
+            e->console.JumpToFirstError(e->playLogBase);
+            events.erase(events.begin() + (std::ptrdiff_t)i);
+            break;
+          }
+        }
+      }
       bdg::Widget* sceneWidget = e->sceneView && e->model && &ui == e->editor.get() ? ui.Find("scene") : nullptr;
       if (sceneWidget && (sceneWidget->hidden || sceneWidget->w < 2 || sceneWidget->h < 2)) sceneWidget = nullptr;
       HandleDrops(e, events, &ui == e->editor.get() ? sceneWidget : nullptr);

@@ -297,15 +297,39 @@ void UIContext::ArrangeDock(Widget& w) {
   LayoutNode(d, d.root, {w.x, w.y, w.w, w.h});
   const float head = theme_.N("size-panel-header", 30), fs = theme_.FontSize("label", 12), s6 = theme_.N("space-6", 12);
   d.tabRects.clear();
+  d.overflowRects.clear();
   d.bodyRects.clear();
-  for (auto& n : d.nodes) {
+  for (int ni = 0; ni < (int)d.nodes.size(); ++ni) {
+    const DockNode& n = d.nodes[ni];
     if (!n.alive || n.split) continue;
-    float x = n.rect.x + 1;
+    std::vector<float> widths;
+    float total = 0;
     for (auto& t : n.tabs) {
       auto it = d.titles.find(t);
-      float tw = Measure(fs, it != d.titles.end() ? it->second : t) + s6 * 2;
-      d.tabRects[t] = {x, n.rect.y + 1, tw, head - 1};
-      x += tw;
+      widths.push_back(Measure(fs, it != d.titles.end() ? it->second : t) + s6 * 2);
+      total += widths.back();
+    }
+    // tabs that do not fit are not shown: a "»" button lists them (the selected tab always stays visible)
+    const float room = n.rect.w - 2, btnW = 28;
+    size_t first = 0, last = n.tabs.size(); // shown: [first, last)
+    if (total > room) {
+      const float avail = room - btnW;
+      float used = 0;
+      last = 0;
+      while (last < n.tabs.size() && used + widths[last] <= avail) used += widths[last++];
+      const size_t sel = (size_t)std::clamp(n.sel, 0, (int)n.tabs.size() - 1);
+      if (sel >= last) { // the selected tab is hidden: show it as the last one, dropping tabs from the left
+        last = sel + 1;
+        used = 0;
+        first = last;
+        while (first > 0 && used + widths[first - 1] <= avail) used += widths[--first];
+      }
+      d.overflowRects[ni] = {n.rect.x + n.rect.w - btnW - 1, n.rect.y + 1, btnW, head - 1};
+    }
+    float x = n.rect.x + 1;
+    for (size_t k = first; k < last; ++k) {
+      d.tabRects[n.tabs[k]] = {x, n.rect.y + 1, widths[k], head - 1};
+      x += widths[k];
     }
   }
   for (auto& c : w.children) {
@@ -342,6 +366,10 @@ void UIContext::DrawDock(Widget& w) {
     b.Rect(r.x, r.y, r.w, r.h, t.C("panel"), t.N("radius-sm", 3), 1, t.C("line"));
     b.Rect(r.x + 1, r.y + 1, r.w - 2, head - 1, t.C("win"));
     b.Rect(r.x + 1, r.y + head - 1, r.w - 2, 1, t.C("line"));
+    if (auto ov = d.overflowRects.find(i); ov != d.overflowRects.end()) { // "»": the hidden tabs
+      const DockRect& o = ov->second;
+      Text(o.x + (o.w - Measure(fs, "»")) * 0.5f, o.y + (o.h - fs) * 0.5f - 1, fs, t.C("fg-dim"), "»");
+    }
     for (int k = 0; k < (int)n.tabs.size(); ++k) {
       auto rt = d.tabRects.find(n.tabs[k]);
       if (rt == d.tabRects.end()) continue;
@@ -421,6 +449,17 @@ bool UIContext::DockMouse(const InputEvent& e) {
           if (window_) window_->SetMouseCapture(true); // keep tracking outside the window
           return true;
         }
+        for (auto& [leaf, r] : d.overflowRects)
+          if (r.Contains(e.x, e.y)) { // the hidden tabs as a list
+            std::vector<MenuItem> items;
+            for (const std::string& t : d.nodes[leaf].tabs) {
+              auto title = d.titles.find(t);
+              items.push_back({title != d.titles.end() ? title->second : t, [pd = &d, t] { pd->SelectPanel(t); }, true,
+                               d.nodes[leaf].tabs[(size_t)d.nodes[leaf].sel] == t});
+            }
+            OpenMenu(r.x, r.y + r.h + 2, std::move(items));
+            return true;
+          }
         for (auto& [panel, r] : d.tabRects)
           if (r.Contains(e.x, e.y)) {
             d.SelectPanel(panel);

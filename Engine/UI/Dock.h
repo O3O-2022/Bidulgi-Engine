@@ -30,7 +30,8 @@ struct DockState {
   std::vector<DockNode> nodes;
   int root = -1;
   std::unordered_map<std::string, std::string> titles; // panel id -> tab label
-  std::unordered_map<std::string, DockRect> tabRects;  // computed each layout
+  std::unordered_map<std::string, DockRect> tabRects;  // computed each layout (only the tabs that fit)
+  std::unordered_map<int, DockRect> overflowRects;     // leaf -> its "»" button when some tabs do not fit (computed each layout)
   std::unordered_map<std::string, DockRect> bodyRects; // visible content area of each shown panel
   std::string layoutPath;                              // changes are saved here ("" = not saved)
   // Narrowest a panel may get (UI units, by panel id; others kMinPane). Side-by-side panes keep these while the

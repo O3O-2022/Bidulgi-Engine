@@ -79,6 +79,7 @@ private:
   struct CurvePt { int ch; float t, v, x, y; };
   std::function<EditorModel*()> modelOf_;
   Widget* panel_ = nullptr;
+  bool detailsToggle_ = false; // the 상세 button: flips the default (shown when the panel is wide, hidden when narrow)
   Widget* details_ = nullptr;
   std::string detailsKey_;
   bool dirty_ = true;
