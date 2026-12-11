@@ -145,10 +145,14 @@ public:
   // keys: the item's shortcut, shown dimmed at the right ("Ctrl+S"); "" = none. header: a group title row (caption
   // style, not an item; hidden while a search filter is typed).
   struct MenuItem { std::string label; std::function<void()> run; bool enabled = true; bool checked = false; std::string keys = {}; bool header = false; };
+  // minWidth / maxRows: a palette is wide and shows a fixed number of rows (the rest scroll); 0 rows = as many as fit
   // search: a filter box on top (type to narrow the list; Up/Down/Enter pick). Long combo lists use it.
-  void OpenMenu(float x, float y, std::vector<MenuItem> items, bool search = false);
+  void OpenMenu(float x, float y, std::vector<MenuItem> items, bool search = false, float minWidth = 160, int maxRows = 0);
   void CloseMenu() { menu_.clear(); menuAll_.clear(); menuFilter_.clear(); }
   bool MenuOpen() const { return !menu_.empty(); }
+  size_t MenuCount() const { return menu_.size(); }                                   // test hooks: the shown (filtered) list
+  std::string MenuLabel(size_t i) const { return i < menu_.size() ? menu_[i].label : std::string(); }
+  std::string MenuKeys(size_t i) const { return i < menu_.size() ? menu_[i].keys : std::string(); }
   bool MenuItemRect(size_t i, float& x, float& y, float& w, float& h) const; // test hook
   // Modal dialog: a box in the middle over a dimmed window; nothing else takes input until a button closes it.
   // Enter = the primary button, Esc = the cancel button. check: an optional checkbox ("다시 묻지 않기").

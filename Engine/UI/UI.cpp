@@ -1130,7 +1130,7 @@ namespace {
 constexpr float kMenuRow = 26, kMenuPad = 4;
 }
 
-void UIContext::OpenMenu(float x, float y, std::vector<MenuItem> items, bool search) {
+void UIContext::OpenMenu(float x, float y, std::vector<MenuItem> items, bool search, float minWidth, int maxRows) {
   menuSearch_ = search;
   menuFilter_.clear();
   menuAll_ = search ? items : std::vector<MenuItem>{};
@@ -1139,12 +1139,13 @@ void UIContext::OpenMenu(float x, float y, std::vector<MenuItem> items, bool sea
   menuTop_ = 0;
   for (size_t i = 0; i < menu_.size(); ++i) if (menu_[i].checked) menuHot_ = (int)i; // keyboard starts on the current value
   const float fs = theme_.FontSize("control", 12.5f);
-  menuW_ = 160;
+  menuW_ = minWidth;
   for (const MenuItem& it : menu_)
     menuW_ = std::max(menuW_, Measure(fs, it.label) + 32 + (it.keys.empty() ? 0.f : Measure(fs, it.keys) + 28));
   // as many rows as fit in the window (at least 4); the rest scroll
   const float room = root_ ? root_->h - 4 - kMenuPad * 2 - (search ? kMenuRow : 0) : 1e9f;
   menuRows_ = std::max(1, std::min((int)menu_.size(), std::max(4, (int)(room / kMenuRow))));
+  if (maxRows > 0) menuRows_ = std::min(menuRows_, maxRows);
   const float h = (menuRows_ + (search ? 1 : 0)) * kMenuRow + kMenuPad * 2;
   menuX_ = root_ ? std::max(2.f, std::min(x, root_->w - menuW_ - 2)) : x; // keep it on screen
   menuY_ = root_ ? std::max(2.f, std::min(y, root_->h - h - 2)) : y;
@@ -1235,9 +1236,29 @@ bool UIContext::MenuEvent(const InputEvent& e) {
 void UIContext::FilterMenu() {
   auto lower = [](std::string v) { for (char& c : v) c = (char)std::tolower((unsigned char)c); return v; };
   const std::string f = lower(menuFilter_);
+  // every space-separated word must appear (so "build log" finds "Window > Build Log"); entries whose label starts
+  // with the first word come first, then the rest in their original order
+  std::vector<std::string> words;
+  for (size_t a = 0; a < f.size();) {
+    const size_t sp = f.find(' ', a);
+    if (sp != a) words.push_back(f.substr(a, sp == std::string::npos ? std::string::npos : sp - a));
+    a = sp == std::string::npos ? f.size() : sp + 1;
+  }
   menu_.clear();
-  for (const MenuItem& it : menuAll_)
-    if (f.empty() ? true : !it.header && lower(it.label + " " + it.keys).find(f) != std::string::npos) menu_.push_back(it);
+  std::vector<MenuItem> later;
+  for (const MenuItem& it : menuAll_) {
+    if (words.empty()) {
+      menu_.push_back(it);
+      continue;
+    }
+    if (it.header) continue;
+    const std::string hay = lower(it.label + " " + it.keys);
+    bool all = true;
+    for (const std::string& w : words) all = all && hay.find(w) != std::string::npos;
+    if (!all) continue;
+    (lower(it.label).rfind(words[0], 0) == 0 ? menu_ : later).push_back(it);
+  }
+  for (MenuItem& it : later) menu_.push_back(std::move(it));
   menuHot_ = -1;
   for (size_t i = 0; i < menu_.size() && menuHot_ < 0; ++i)
     if (menu_[i].enabled && !menu_[i].header) menuHot_ = (int)i; // Enter runs the first match

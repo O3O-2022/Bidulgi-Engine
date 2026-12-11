@@ -511,7 +511,8 @@ void AnimGraphEditor::Press(const std::string& name, EditorModel& model, UIConte
   float cx = vx_, cy = vy_ + barH_;
   for (const Control& c : controls_)
     if (c.name == name) cx = c.x, cy = c.y + c.h;
-  if (name == "graph") {
+  if (name == "graph.new") NewGraph(model, debugObject_ ? debugObject_() : std::string());
+  else if (name == "graph") {
     std::vector<UIContext::MenuItem> items{{"애님 그래프", {}, true, false, {}, true}};
     for (const std::string& p : AnimAssets::Instance().List(".animgraph")) items.push_back({Stem(p), [this, p] { Open(p); }, true, p == path});
     EditorModel* m = &model;
@@ -708,7 +709,15 @@ void AnimGraphEditor::Draw(Widget& w, UIContext& ui) {
     else DrawPose(ui, *d);
   } else {
     boxes_.clear(), arrows_.clear();
-    ui.Text(w.x + 14, w.y + barH_ + 14, fs, t.C("fg-dim"), ui.FitText(fs, "열린 애님 그래프가 없습니다 · 그래프 메뉴에서 새로 만드세요", w.w - 28));
+    ui.Text(w.x + 14, w.y + barH_ + 14, fs, t.C("fg-dim"), ui.FitText(fs, "열린 애님 그래프가 없습니다 · 캐릭터의 상태 전환(걷기 → 점프)은 여기서 만듭니다", w.w - 28));
+    { // the next step as a button (UI polish: empty states say what to do)
+      const char* label = "새 애님 그래프 만들기";
+      const float bw = ui.Measure(fs, label) + 28, bh = 26, bx = w.x + 14, by = w.y + barH_ + 40;
+      const bool hot = hover_ == "graph.new";
+      b.Rect(bx, by, bw, bh, t.C("accent"), 4, hot ? 1.5f : 1.f, hot ? t.C("fg") : t.C("accent"));
+      ui.Text(bx + 14, by + (bh - fs) * 0.5f - 1, fs, t.C("on-accent"), label);
+      controls_.push_back({"graph.new", "", bx, by, bw, bh});
+    }
   }
   // toolbar: graph dropdown, breadcrumb, add, fit; "»" for what does not fit
   b.Rect(w.x, w.y, w.w, barH_, t.C("win"));

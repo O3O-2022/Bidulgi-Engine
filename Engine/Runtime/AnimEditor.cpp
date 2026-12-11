@@ -1283,6 +1283,7 @@ void AnimEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& vie
           else if (sel == Sel::Section && section > 0) RemoveSection(model, section);
           else DeleteKey(model);
           return true;
+        case Key::F: viewStart_ = 0, viewLen_ = 0; return true; // fit: the whole clip (F fits in every editor)
         case Key::W: mode = GizmoMode::Move; return true;
         case Key::E: mode = GizmoMode::Rotate; return true;
         case Key::Left: SetTime(time - 1.f / 30.f); return true;

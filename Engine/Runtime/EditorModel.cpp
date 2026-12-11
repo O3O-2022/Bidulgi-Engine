@@ -579,6 +579,30 @@ void EditorModel::Update() {
   selection_.erase(std::remove_if(selection_.begin(), selection_.end(), [&](const std::string& id) { return !scene.Find(id); }), selection_.end());
   if (!selected_.empty() && !scene.Find(selected_)) selected_ = selection_.empty() ? "" : selection_.back();
   if (selection_.size() != before) needRebuild_ = true;
+  if (!pendingLua_.first.empty()) { // a Lua script dropped on an object: add a LuaBehaviour that runs it (one undo step)
+    const auto drop = std::move(pendingLua_);
+    pendingLua_ = {};
+    if (scene.Find(drop.second)) {
+      bus.BeginGroup("Attach " + drop.first, "ui");
+      Command add;
+      add.name = "addcomp";
+      add.target = drop.second;
+      add.args = R"({"type":"LuaBehaviour"})";
+      std::string err;
+      Command set;
+      set.name = "set";
+      set.target = drop.second;
+      set.args = "{\"path\":\"LuaBehaviour.script\",\"value\":" + Q(drop.first) + "}";
+      if (!bus.Execute(add, &err) || !bus.Execute(set, &err)) LogWarn("attach script: {}", err);
+      bus.EndGroup();
+      Select(drop.second);
+    }
+  }
+  if (!pendingPrefab_.first.empty()) { // a prefab dropped on the Hierarchy (never inside the drop itself: it rebuilds the rows)
+    const auto drop = std::move(pendingPrefab_);
+    pendingPrefab_ = {};
+    AddPrefabInstance(drop.first, drop.second);
+  }
   if (pendingMove_) { // Hierarchy drop: reparent and keep the object where it is in the world (Unity's default)
     pendingMove_ = false;
     Command mv;
@@ -809,6 +833,7 @@ void EditorModel::Rebuild() {
   auto& sceneRow = hierarchy_->Add(MakeListRow("h.scene", "Main", "Scene"));
   sceneRow.onDrop = [this](Widget& w) { // drop on the scene row: back to the top level
     if (w.id.rfind("h.", 0) == 0) { moveSource_ = w.id.substr(2); moveTarget_.clear(); pendingMove_ = true; }
+    else if (w.id.starts_with("p.item.") && w.id.ends_with(".prefab")) pendingPrefab_ = {w.id.substr(7), {}}; // a prefab from the Project panel
   };
   std::function<void(const std::string&, int, const std::vector<uint8_t>&, bool)> addRow = [&](const std::string& id, int depth,
                                                                                               const std::vector<uint8_t>& lines, bool last) {
@@ -837,6 +862,8 @@ void EditorModel::Rebuild() {
     row.draggable = true;
     row.onDrop = [this, id](Widget& w) {
       if (w.id.rfind("h.", 0) == 0) { moveSource_ = w.id.substr(2); moveTarget_ = id; pendingMove_ = true; }
+      else if (w.id.starts_with("p.item.") && w.id.ends_with(".prefab")) pendingPrefab_ = {w.id.substr(7), id}; // dropped on an object: its child
+      else if (w.id.starts_with("p.item.") && w.id.ends_with(".lua")) pendingLua_ = {w.id.substr(7), id};      // a Lua script: becomes its LuaBehaviour
     };
     row.onContext = [this, id](Widget&, float x, float y) { OpenHierarchyMenu(id, x, y); };
     if (folded_.count(id)) return;
@@ -846,6 +873,13 @@ void EditorModel::Rebuild() {
   };
   if (Trim(hierarchySearch).empty()) {
     for (size_t i = 0; i < scene.Roots().size(); ++i) addRow(scene.Roots()[i], 1, {}, i + 1 == scene.Roots().size());
+    if (scene.Roots().empty()) { // an empty scene: say what to do next (UI polish)
+      hierarchy_->Add(MakeLabel("장면이 비어 있습니다")).variant = 1;
+      auto& next = hierarchy_->Add(MakeBox(Axis::Row, 8));
+      next.padT = 6; next.padL = 8;
+      next.Add(MakeButton("h.empty.object", "빈 오브젝트")).onClick = [this](Widget&) { CreateObject("empty"); };
+      next.Add(MakeButton("h.empty.cube", "큐브")).onClick = [this](Widget&) { CreateObject("cube"); };
+    }
   } else { // searching: every matching object as one flat row (its parent path at the right), in tree order
     std::vector<std::string> words, comps; // "t:Light" asks for a component
     std::istringstream in(hierarchySearch);
@@ -885,6 +919,11 @@ void EditorModel::Rebuild() {
     BuildAssetInspector();
   } else if (!o || targets.empty()) {
     inspector_->Add(MakeLabel("선택한 것이 없습니다")).variant = 1;
+    inspector_->Add(MakeLabel("Hierarchy나 Scene에서 오브젝트를 누르면 속성이 여기에 보입니다")).variant = 1;
+    auto& next = inspector_->Add(MakeBox(Axis::Row, 8)); // the next step as buttons (UI polish: empty states say what to do)
+    next.padT = 8; next.padL = 2;
+    next.Add(MakeButton("insp.empty.object", "빈 오브젝트 만들기")).onClick = [this](Widget&) { CreateObject("empty"); };
+    next.Add(MakeButton("insp.empty.cube", "큐브 만들기")).onClick = [this](Widget&) { CreateObject("cube"); };
   } else {
     bool multi = targets.size() > 1;
     auto& searchRow = inspector_->Add(MakeBox(Axis::Row, 8));
