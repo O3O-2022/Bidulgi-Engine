@@ -475,6 +475,15 @@ jobs:
           if ($log -notmatch 'narrow test: mode=wide rows=1 vector=1 wrap=1') { $errors += 'narrow panels test failed' }
           $log = Invoke-Editor 'Release' @{ BDG_NARROW_TEST = '1'; BDG_UI_SCALE = $narrowScale } 10
           if ($log -notmatch 'narrow test: mode=narrow stacked=1 toolbar=1 title=1 vector=1 more=1') { $errors += 'narrow window test failed' }
+          # 4-4b console: identical errors collapse into one row with a count (the 묶기 button shows all), a click on a Lua error
+          # opens its file at the line, a click on an error naming a Graph node opens the Graph editor on that node
+          $cj = Join-Path $env:RUNNER_TEMP 'bdg-consolejump'
+          Remove-Item -Recurse -Force $cj -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$cj/Assets" | Out-Null
+          $env:BDG_LAYOUT = "$PWD/ci-layout-none.jsonl"
+          $log = Invoke-Editor 'Release' @{ BDG_CONSOLEJUMP_TEST = '1'; BDG_ASSETS = "$cj/Assets"; BDG_UI_SCALE = $narrowScale } 40
+          if ($log -notmatch 'consolejump test: collapse=1 toggle=1 lua=1 graph=1') { $errors += 'console collapse / jump test (4-4b) failed' }
+          Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
           # 4-4b: Debug.DrawLine / Box / Sphere / Capsule / Arrow / Ray / Text from a Lua behaviour in Play: segments over the Scene view and
           # the Game view (the scene's camera), gone when Play stops
           $dd = Join-Path $env:RUNNER_TEMP 'bdg-debugdraw'

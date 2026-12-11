@@ -34,6 +34,8 @@ public:
   // missing or empty file becomes a new graph. false: it could not be read.
   bool Open(EditorModel& model, const std::string& assetPath, bool create = false);
   bool Save(EditorModel& model);
+  // Opens the graph (an asset path or a file name) if another is open, selects the node and brings it into view; false: not found.
+  bool FocusNode(EditorModel& model, const std::string& graph, const std::string& node);
   bool Dirty() const;
   const std::string& DocKey() const { return doc_; }
   GraphDoc* Doc() const { return doc_.empty() ? nullptr : GraphDocs::Instance().Get(doc_); }

@@ -1289,7 +1289,22 @@ void SetupConsoles(bdg_engine* e) {
     };
     v->open = [e](const std::string& path, int line) {
       bdg::LogInfo("console: open {}:{}", path, line);
-      if (!e->window.Hidden()) e->window.OpenURL("file:///" + path); // the system's editor for that file type
+      if (e->window.Hidden()) return;
+      if (const char* cmd = std::getenv("BDG_EDITOR"); cmd && *cmd) { // the configured editor: "code --goto {path}:{line}"
+        std::string c = cmd;
+        for (const char* key : {"{path}", "{line}"}) {
+          const std::string val = std::string(key) == "{path}" ? path : std::to_string(line);
+          for (size_t at = c.find(key); at != std::string::npos; at = c.find(key, at + val.size())) c.replace(at, std::strlen(key), val);
+        }
+        std::system(("start \"\" " + c).c_str());
+        return;
+      }
+      e->window.OpenURL("file:///" + path); // the system's editor for that file type
+    };
+    v->openGraphNode = [e](const std::string& graph, const std::string& node) { // a log line naming a node: the Graph editor on it
+      if (!e->model) return;
+      if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 1;
+      e->graphEditor.FocusNode(*e->model, graph, node);
     };
   }
 }

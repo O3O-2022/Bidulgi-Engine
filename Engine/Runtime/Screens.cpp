@@ -305,6 +305,7 @@ std::unique_ptr<Widget> BuildEditorScreen() {
                                     std::tuple{"error", "오류 0", "오류 줄 보이기 / 숨기기"}})
         bar.Add(MakeButton(id + "." + key, text)).tooltip = tip;
       bar.Add(Spacer());
+      bar.Add(MakeButton(id + ".collapse", "묶기")).tooltip = "같은 메시지를 한 줄로 묶고 횟수를 표시합니다";
       bar.Add(MakeButton(id + ".follow", "자동 스크롤")).tooltip = "새 줄이 오면 끝으로 갑니다 (위로 스크롤하면 꺼짐)";
       bar.Add(MakeButton(id + ".clear", "지우기")).tooltip = "지금 있는 줄을 목록에서 지웁니다";
       panel.Add(MakeCustom(id + ".list", [](Widget&, UIContext&) {})).height = Length::Fill(); // drawn by ConsoleView

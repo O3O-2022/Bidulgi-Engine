@@ -2776,3 +2776,88 @@ void InjectDebugDrawTest(bdg_engine* e, int frame, float) {
   }
 }
 BDG_EDITOR_TEST("BDG_DEBUGDRAW_TEST", InjectDebugDrawTest, nullptr)
+
+// Scripted check of the Console's debugging helpers (queue 4-4b; BDG_CONSOLEJUMP_TEST=1 with BDG_ASSETS=<a project's Assets>,
+// --frames 40): identical errors collapse into one row with a count (the "묶기" button shows them all), a click on a Lua error
+// opens that file at its line, a click on an error naming a Graph node opens the Graph editor with the node selected.
+namespace conjump {
+std::string collapse = "-", toggle = "-", lua = "-", graph = "-";
+std::string openedPath;
+int openedLine = 0;
+}
+void InjectConsoleJumpTest(bdg_engine* e, int frame, float scale) {
+  using namespace conjump;
+  using T = bdg::InputEvent::Type;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor || !m->assets) return;
+  bdg::ConsoleView& c = e->console;
+  auto at = [&](T type, float x, float y, int button = 0) { e->window.InjectEvent({type, x * scale, y * scale, button}); };
+  auto clickRow = [&](const std::string& part) {
+    const auto texts = c.ShownTexts();
+    for (size_t i = 0; i < texts.size(); ++i)
+      if (texts[i].find(part) != std::string::npos) {
+        float x, y, w, h;
+        if (c.RowRect(i, x, y, w, h)) {
+          at(T::MouseMove, x + 60, y + h * 0.5f);
+          at(T::MouseDown, x + 60, y + h * 0.5f, 1);
+          at(T::MouseUp, x + 60, y + h * 0.5f, 1);
+          return true;
+        }
+      }
+    return false;
+  };
+  auto rowCount = [&](const std::string& part) {
+    const auto texts = c.ShownTexts();
+    const auto counts = c.ShownCounts();
+    for (size_t i = 0; i < texts.size(); ++i)
+      if (texts[i].find(part) != std::string::npos) return counts[i];
+    return 0;
+  };
+  namespace fs = std::filesystem;
+  if (frame == 3) {
+    const fs::path assets = bdg::PathU8(m->assets->Root());
+    std::FILE* f = bdg::OpenU8(m->assets->Root() + "/jump.graph", "wb");
+    const std::string g = "{\"v\":1}\n{\"id\":\"up\",\"op\":\"Event.Update\",\"pos\":[0,0]}\n{\"id\":\"dmg\",\"op\":\"Health.Damage\",\"after\":\"up\",\"in\":{\"amount\":3},\"pos\":[300,40]}\n";
+    if (f) { std::fwrite(g.data(), 1, g.size(), f); std::fclose(f); }
+    std::FILE* l = bdg::OpenU8(m->assets->Root() + "/Hero.lua", "wb");
+    const std::string luaSrc = "return Behaviour {}\n";
+    if (l) { std::fwrite(luaSrc.data(), 1, luaSrc.size(), l); std::fclose(l); }
+    m->assets->Refresh();
+    c.open = [](const std::string& path, int line) { openedPath = path; openedLine = line; };
+    if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel("console");
+  }
+  if (frame == 5)
+    for (int i = 0; i < 3; ++i) bdg::LogError("lua: [hero.Update] Hero.lua:12: attempt to index nil with 'y'");
+  if (frame == 6) bdg::LogError("graph jump.graph on hero: node dmg (Health.Damage): input amount: unknown name \"x\"");
+  if (frame == 10) {
+    collapse = rowCount("Hero.lua:12") == 3 && c.Collapsed() ? "1" : "0(" + std::to_string(rowCount("Hero.lua:12")) + ")";
+    if (bdg::Widget* b = e->editor->Find("console.collapse")) {
+      at(T::MouseMove, (b->x + b->w * 0.5f), (b->y + b->h * 0.5f));
+      at(T::MouseDown, (b->x + b->w * 0.5f), (b->y + b->h * 0.5f), 1);
+      at(T::MouseUp, (b->x + b->w * 0.5f), (b->y + b->h * 0.5f), 1);
+    }
+  }
+  if (frame == 14) {
+    int n = 0;
+    for (const std::string& t : c.ShownTexts()) n += t.find("Hero.lua:12") != std::string::npos;
+    toggle = !c.Collapsed() && n == 3 ? "1" : "0(" + std::to_string(n) + ")";
+    if (bdg::Widget* b = e->editor->Find("console.collapse")) { // back to collapsed
+      at(T::MouseMove, (b->x + b->w * 0.5f), (b->y + b->h * 0.5f));
+      at(T::MouseDown, (b->x + b->w * 0.5f), (b->y + b->h * 0.5f), 1);
+      at(T::MouseUp, (b->x + b->w * 0.5f), (b->y + b->h * 0.5f), 1);
+    }
+  }
+  if (frame == 18 && !clickRow("Hero.lua:12")) bdg::LogError("console jump test: the Lua row is not visible");
+  if (frame == 22) {
+    lua = openedPath.size() > 8 && openedPath.find("Hero.lua") != std::string::npos && openedLine == 12 ? "1" : "0(" + openedPath + ":" + std::to_string(openedLine) + ")";
+    if (!clickRow("node dmg")) bdg::LogError("console jump test: the Graph row is not visible");
+  }
+  if (frame == 26) {
+    const bdg::Widget* tabs = e->editor->Find("ws.tabs");
+    graph = tabs && tabs->selectedIndex == 1 && e->graphEditor.DocKey() == "jump.graph" && e->graphEditor.Selected().count("dmg") ? "1"
+            : std::format("0(tab {} doc {})", tabs ? tabs->selectedIndex : -1, e->graphEditor.DocKey());
+    bdg::LogInfo("consolejump test: collapse={} toggle={} lua={} graph={}", collapse, toggle, lua, graph);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_CONSOLEJUMP_TEST", InjectConsoleJumpTest, nullptr)

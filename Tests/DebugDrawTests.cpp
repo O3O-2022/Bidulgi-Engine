@@ -46,3 +46,14 @@ TEST_CASE("debug draw: requests from scripts add every kind of shape (4-4b)") {
   CHECK(HandleScriptRequest(s, bus, R"({"op":"debug.nothing"})").find("\"ok\":false") != std::string::npos);
   d.Clear();
 }
+
+#include "Runtime/ConsoleView.h"
+TEST_CASE("console: a log line names its source, a Lua line or a Graph node (4-4b)") {
+  std::string name, graph, node;
+  int line = 0;
+  CHECK(ConsoleView::FindSource("lua: [hero.Update] Menus.lua:144: attempt to index nil", name, line) && name == "Menus.lua" && line == 144);
+  CHECK(ConsoleView::FindSource("Scripts/Player.cs(40,7): error CS1002", name, line) && name == "Scripts/Player.cs" && line == 40);
+  CHECK(ConsoleView::FindGraphNode("graph Menus.graph on hero: node dmg (Health.Damage): input amount: unknown name", graph, node) && graph == "Menus.graph" && node == "dmg");
+  CHECK(ConsoleView::FindGraphNode("graph NewGraph.graph: node broken: unknown op \"No.Such\"", graph, node) && graph == "NewGraph.graph" && node == "broken");
+  CHECK(!ConsoleView::FindGraphNode("lua: Hero.lua:3: boom", graph, node) && !ConsoleView::FindGraphNode("graph x.graph not found", graph, node));
+}
