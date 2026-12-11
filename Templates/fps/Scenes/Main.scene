@@ -3,6 +3,7 @@
 {"id":"sky","name":"Sky","Sky":{}}
 {"id":"world","name":"World Settings","WorldSettings":{}}
 {"id":"rules","name":"Game Rules","ScoreKeeper":{}}
+{"id":"menus","name":"Menus","LuaBehaviour":{"script":"Menus.lua"}}
 {"id":"hud","name":"HUD","UICanvas":{}}
 {"id":"ui_score","name":"score","parent":"hud","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,28],"size":[460,70],"text":"점수 0","fontSize":48,"align":"Left","color":[0,0,0,0.35],"cornerRadius":12}}
 {"id":"ui_best","name":"best","parent":"hud","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,106],"size":[460,44],"text":"최고 0","fontSize":30,"align":"Left","textColor":[1,0.85,0.5,1]}}

@@ -4,7 +4,9 @@
 #include "GameUI/GameUIComponents.h"
 #include "Render2D/Batch2D.h"
 #include "Runtime/EditorModel.h"
+#include "Scene/Prefab.h"
 #include "Scene/Scene.h"
+#include "Assets/AssetDatabase.h"
 #include "UI/Theme.h"
 #include "UI/UI.h"
 #include <algorithm>
@@ -55,12 +57,12 @@ const std::vector<UIDesigner::Preset>& UIDesigner::Presets() {
 }
 
 const std::vector<std::string>& UIDesigner::PaletteKinds() {
-  static const std::vector<std::string> k = {"Panel", "Text", "Image", "Button", "ProgressBar", "Toggle", "Slider", "InputField", "ScrollView", "Dropdown"};
+  static const std::vector<std::string> k = {"Panel", "Text", "Image", "Button", "ProgressBar", "Toggle", "Slider", "InputField", "ScrollView", "Dropdown", "HBox", "VBox", "Grid"};
   return k;
 }
 
 std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, float x, float y) {
-  struct Look { const char* kind; float w, h; const char* extra; };
+  struct Look { const char* kind; float w, h; const char* extra; const char* uik = nullptr; }; // uik: the UIKind when it is not the name (layout boxes are Panels)
   static const Look looks[] = {
       {"Panel", 400, 300, R"(,"color":[0.15,0.17,0.22,0.9])"},
       {"Text", 320, 60, R"(,"text":"Text")"},
@@ -71,7 +73,10 @@ std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, 
       {"Slider", 400, 40, R"(,"value":0.5)"},
       {"InputField", 400, 64, R"(,"text":"","placeholder":"Enter text...","align":"Left")"},
       {"ScrollView", 500, 400, R"(,"color":[0.1,0.11,0.14,0.85])"},
-      {"Dropdown", 320, 64, R"(,"options":"Option A|Option B|Option C","value":0)"}};
+      {"Dropdown", 320, 64, R"(,"options":"Option A|Option B|Option C","value":0)"},
+      {"HBox", 560, 90, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Horizontal","spacing":16,"padding":12)", "Panel"},
+      {"VBox", 320, 380, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Vertical","spacing":16,"padding":12)", "Panel"},
+      {"Grid", 440, 320, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Grid","spacing":12,"padding":12,"cellSize":[120,120])", "Panel"}};
   const Look* look = nullptr;
   for (const Look& l : looks)
     if (kind == l.kind) look = &l;
@@ -129,7 +134,7 @@ std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, 
   const float w = look->w, h = look->h;
   const float px = (x - parentRect.x) / s - w * 0.5f, py = (y - parentRect.y) / s - h * 0.5f; // top-left anchor
   run("add", "", std::format(R"({{"id":"{}","name":"{}","parent":"{}"}})", id, kind, parent));
-  run("addcomp", id, std::format(R"({{"type":"UIElement","value":{{"kind":"{}","anchor":"TopLeft","position":[{},{}],"size":[{},{}]{}}}}})", kind,
+  run("addcomp", id, std::format(R"({{"type":"UIElement","value":{{"kind":"{}","anchor":"TopLeft","position":[{},{}],"size":[{},{}]{}}}}})", look->uik ? look->uik : kind.c_str(),
                                  Num(px), Num(py), Num(w), Num(h), look->extra));
   model.bus.EndGroup();
   model.Select(id);
@@ -379,6 +384,50 @@ void UIDesigner::OpenAnchorMenu(EditorModel& model, float x, float y) {
   ui_->OpenMenu(x, y, std::move(items));
 }
 
+// The screen files (.ui assets, UI prefabs): a new screen, open one, save the open one, save a canvas as a new .ui.
+// A screen being edited is an instance in the scene: "저장" applies it to its file (every use follows).
+void UIDesigner::OpenScreenMenu(EditorModel& model, float x, float y) {
+  if (!ui_) return;
+  std::vector<UIContext::MenuItem> items;
+  std::string canvas; // the canvas of the selection
+  for (std::string id = model.Selected(); !id.empty();) {
+    SceneObject* o = model.scene.Find(id);
+    if (!o) break;
+    if (o->Find("UICanvas")) { canvas = id; break; }
+    id = o->parent;
+  }
+  const std::string root = canvas.empty() ? std::string() : InstanceRootOf(model.scene, canvas);
+  const bool editing = !root.empty() && model.scene.Find(root) && model.scene.Find(root)->prefabRef.size() > 0;
+  items.push_back({"새 화면", [this, &model] { NewScreen(model); }});
+  if (model.assets)
+    for (const AssetRecord* r : model.assets->All()) {
+      const std::string p = r->path;
+      if (p.size() > 3 && p.compare(p.size() - 3, 3, ".ui") == 0) items.push_back({"열기: " + p, [&model, p] { model.AddPrefabInstance(p, "", nullptr); }});
+    }
+  items.push_back({"저장 (이 화면의 파일에 적용)", [&model, canvas] { model.ApplyPrefab(canvas); }, editing});
+  items.push_back({"선택한 캔버스를 .ui 파일로 저장", [&model, canvas] { model.CreatePrefab(canvas, "UI", ".ui"); }, !canvas.empty() && !editing});
+  ui_->OpenMenu(x, y, std::move(items));
+}
+
+void UIDesigner::NewScreen(EditorModel& model) { // an empty canvas at the preview's size
+  const Preset& p = Presets()[(size_t)std::clamp(preset, 0, (int)Presets().size() - 1)];
+  std::string id = "screen";
+  for (int n = 2; model.scene.Find(id); ++n) id = std::format("screen{}", n);
+  model.bus.BeginGroup("새 UI 화면", "ui");
+  Command c;
+  c.name = "add";
+  c.args = std::format(R"({{"id":"{}","name":"Screen"}})", id);
+  std::string err;
+  model.bus.Execute(c, &err);
+  Command u;
+  u.name = "addcomp";
+  u.target = id;
+  u.args = std::format(R"({{"type":"UICanvas","value":{{"referenceSize":[{},{}]}}}})", p.w, p.h);
+  model.bus.Execute(u, &err);
+  model.bus.EndGroup();
+  model.Select(id);
+}
+
 void UIDesigner::OpenMoreMenu(EditorModel& model, float x, float y) { // the toolbar controls that did not fit (D4)
   if (!ui_) return;
   std::vector<UIContext::MenuItem> items;
@@ -386,6 +435,7 @@ void UIDesigner::OpenMoreMenu(EditorModel& model, float x, float y) { // the too
     if (n == "preset") items.push_back({"화면 크기 ▸", [this, x, y] { OpenPresetMenu(x, y); }});
     else if (n == "zoom") items.push_back({"확대 ▸", [this, x, y] { OpenZoomMenu(x, y); }});
     else if (n == "preview") items.push_back({"미리보기", [this] { preview = !preview; }, true, preview});
+    else if (n == "screen") items.push_back({"화면 파일 ▸", [this, &model, x, y] { OpenScreenMenu(model, x, y); }});
     else if (n == "anchor") items.push_back({"앵커 ▸", [this, &model, x, y] { OpenAnchorMenu(model, x, y); }});
     else if (n == "align") items.push_back({"정렬 ▸", [this, &model, x, y] { OpenAlignMenu(model, x, y); }});
   }
@@ -426,6 +476,7 @@ std::string UIDesigner::Tooltip(const std::string& name) {
   if (name == "preset") return "화면 크기 (기기 프리셋)";
   if (name == "zoom") return "확대 (휠: 포인터 기준, 가운데 끌기: 이동)";
   if (name == "preview") return "미리보기: 게임처럼 눌러 봅니다 (끝나면 값이 되돌아감)";
+  if (name == "screen") return "화면 파일(.ui): 새 화면, 열기, 저장";
   if (name == "anchor") return "앵커: 부모의 어느 점에 붙을지";
   if (name == "align") return "정렬 (둘 이상 선택)";
   if (name == "more") return "더 보기";
@@ -538,6 +589,7 @@ void UIDesigner::HandleEvents(std::vector<InputEvent>& events, const Widget& vie
           if (n == "preset") OpenPresetMenu(hit->x, hit->y + hit->h + 3);
           else if (n == "zoom") OpenZoomMenu(hit->x, hit->y + hit->h + 3);
           else if (n == "preview") preview = !preview;
+          else if (n == "screen") OpenScreenMenu(model, hit->x, hit->y + hit->h + 3);
           else if (n == "anchor") anchorOpen_ = !anchorOpen_;
           else if (n == "align") OpenAlignMenu(model, hit->x, hit->y + hit->h + 3);
           else if (n == "more") OpenMoreMenu(model, hit->x, hit->y + hit->h + 3);
@@ -791,7 +843,8 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
   struct Spec { std::string name, label; bool on, menu; };
   std::vector<Spec> specs = {{"preset", Presets()[(size_t)std::clamp(preset, 0, (int)Presets().size() - 1)].name, false, true},
                              {"zoom", zoom == 1 && panX == 0 && panY == 0 ? std::string("맞춤") : std::format("{}%", (int)std::lround(zoom * 100)), false, true},
-                             {"preview", "미리보기", preview, false}};
+                             {"preview", "미리보기", preview, false},
+                             {"screen", "화면", false, true}};
   if (!selected_.empty()) {
     UIElement* e = ElementOf(model, selected_.back());
     specs.push_back({"anchor", std::string("앵커: ") + (e ? kAnchorKo[(int)e->anchor] : "-"), anchorOpen_, true});

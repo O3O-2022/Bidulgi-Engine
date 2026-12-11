@@ -2380,3 +2380,204 @@ void InjectLuaTest(bdg_engine* e, int frame, float) {
   }
 }
 BDG_EDITOR_TEST("BDG_LUA_TEST", InjectLuaTest, nullptr)
+
+// Scripted check of the UI widget designer workflow (queue 7-3; BDG_UIMENU_TEST=1 with BDG_ASSETS=<a project's Assets>,
+// --frames 160): in the UI Designer tab, "화면 > 새 화면", a Text and a Button dragged from the palette, the Text bound to
+// Hero.Health.current, the Button's onClick a component call and a second Button's onClick an event for a Lua behaviour,
+// "선택한 캔버스를 .ui 파일로 저장"; then a UIScreen opens that file in Play: the text shows "HP 50", a click on the
+// button calls Revive (HP 100, the text follows), a click on the other fires the event (a Lua function sets 7), arrow
+// keys + Enter navigate to a button and press it; stopping Play restores the scene.
+#include "GameUI/GameUIComponents.h"
+#include "Scripting/LuaComponents.h"
+namespace uimenutest {
+std::string designer = "-", palette = "-", saved = "-", bound = "-", clicked = "-", event = "-", nav = "-", restored = "-";
+std::string textId, btnId, goId;
+}
+void InjectUiMenuTest(bdg_engine* e, int frame, float scale) {
+  using namespace uimenutest;
+  using T = bdg::InputEvent::Type;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor || !m->assets) return;
+  bdg::UIContext& ui = *e->editor;
+  bdg::UIDesigner& d = e->uiDesigner;
+  auto at = [&](T type, float x, float y, int button = 0) { e->window.InjectEvent({type, x * scale, y * scale, button}); };
+  auto click = [&](float x, float y) {
+    at(T::MouseMove, x, y);
+    at(T::MouseDown, x, y, 1);
+    at(T::MouseUp, x, y, 1);
+  };
+  auto drag = [&](float x0, float y0, float x1, float y1) {
+    at(T::MouseMove, x0, y0);
+    at(T::MouseDown, x0, y0, 1);
+    for (int i = 1; i <= 4; ++i) at(T::MouseMove, x0 + (x1 - x0) * (float)i / 4, y0 + (y1 - y0) * (float)i / 4);
+    at(T::MouseUp, x1, y1, 1);
+  };
+  auto clickItem = [&](const std::string& label) {
+    const auto& items = ui.Menu();
+    for (size_t i = 0; i < items.size(); ++i)
+      if (items[i].label == label) {
+        float x, y, w, h;
+        if (ui.MenuItemRect(i, x, y, w, h)) { click(x + w * 0.5f, y + h * 0.5f); return true; }
+      }
+    return false;
+  };
+  auto byName = [&](const std::string& name) {
+    std::string found;
+    std::vector<std::string> stack(m->scene.Roots().begin(), m->scene.Roots().end());
+    while (!stack.empty()) {
+      bdg::SceneObject* o = m->scene.Find(stack.back());
+      stack.pop_back();
+      if (!o) continue;
+      if (o->name == name) found = o->id;
+      for (const std::string& c : o->children) stack.push_back(c);
+    }
+    return found;
+  };
+  auto set = [&](const std::string& id, const std::string& path, const std::string& value) {
+    bdg::Command c;
+    c.name = "set";
+    c.target = id;
+    c.args = std::format(R"({{"path":"{}","value":{}}})", path, value);
+    std::string err;
+    if (!m->bus.Execute(c, &err)) bdg::LogError("ui menu test: {}", err);
+  };
+  float x = 0, y = 0;
+  if (frame == 3) {
+    if (bdg::Widget* tabs = ui.Find("ws.tabs")) tabs->selectedIndex = 3;
+    m->scene.Create("hero", "Hero", "");
+    m->scene.AddComponent("hero", bdg::Transform::StaticType());
+    m->scene.AddComponent("hero", bdg::Health::StaticType());
+    static_cast<bdg::Health*>(m->scene.Find("hero")->Find("Health")->data)->current = 50;
+    m->scene.AddComponent("hero", bdg::LuaBehaviour::StaticType());
+    static_cast<bdg::LuaBehaviour*>(m->scene.Find("hero")->Find("LuaBehaviour")->data)->script = "Hero.lua";
+    std::FILE* f = bdg::OpenU8(m->assets->Root() + "/Hero.lua", "wb");
+    const std::string lua = "return Behaviour { OnGo = function(self) self.object:Get('Health').current = 7 end }\n";
+    if (f) { std::fwrite(lua.data(), 1, lua.size(), f); std::fclose(f); }
+  }
+  if (frame == 6 && d.ControlCenter("screen", x, y)) click(x, y);
+  if (frame == 8) {
+    if (!clickItem("새 화면")) bdg::LogError("ui menu test: no screen menu");
+  }
+  if (frame == 11) {
+    const bdg::GameUI::Rect s = d.Screen();
+    float px = 0, py = 0;
+    if (d.ControlCenter("pal.Text", px, py)) drag(px, py, s.x + s.w * 0.5f, s.y + s.h * 0.2f);
+    else bdg::LogError("ui menu test: no palette");
+  }
+  if (frame == 14) {
+    const bdg::GameUI::Rect s = d.Screen();
+    float px = 0, py = 0;
+    if (d.ControlCenter("pal.Button", px, py)) drag(px, py, s.x + s.w * 0.5f, s.y + s.h * 0.5f);
+  }
+  if (frame == 17) {
+    const bdg::GameUI::Rect s = d.Screen();
+    float px = 0, py = 0;
+    if (d.ControlCenter("pal.Button", px, py)) drag(px, py, s.x + s.w * 0.5f, s.y + s.h * 0.75f);
+  }
+  if (frame == 20) {
+    textId = byName("Text");
+    const std::string canvas = byName("Screen");
+    std::vector<std::string> buttons;
+    if (!canvas.empty())
+      for (const std::string& c : m->scene.Find(canvas)->children)
+        if (m->scene.Find(c)->name == "Button") buttons.push_back(c);
+    palette = !textId.empty() && buttons.size() == 2 ? "1" : std::format("0(text {} buttons {})", textId.empty() ? 0 : 1, buttons.size());
+    designer = !canvas.empty() && m->scene.Find(canvas)->Find("UICanvas") ? "1" : "0";
+    if (buttons.size() == 2) {
+      btnId = buttons[0];
+      goId = buttons[1];
+      set(textId, "UIElement.bind", "\"Hero.Health.current\"");
+      set(textId, "UIElement.bindFormat", "\"HP {}\"");
+      set(btnId, "UIElement.onClick", "\"Hero.Health.Revive\"");
+      set(btnId, "UIElement.text", "\"회복\"");
+      set(goId, "UIElement.onClick", "\"Hero:OnGo\"");
+      set(goId, "UIElement.text", "\"이벤트\"");
+      m->Select(canvas);
+    }
+  }
+  if (frame == 22 && d.ControlCenter("screen", x, y)) click(x, y);
+  if (frame == 24) {
+    if (!clickItem("선택한 캔버스를 .ui 파일로 저장")) bdg::LogError("ui menu test: no save item ({} items)", ui.Menu().size());
+  }
+  if (frame == 28) {
+    std::string text;
+    saved = bdg::ReadTextU8(m->assets->Root() + "/UI/Screen.ui", text) && text.find("Hero.Health.current") != std::string::npos && text.find("Hero:OnGo") != std::string::npos ? "1" : "0";
+    // the instance used for editing goes; a UIScreen opens the file when play starts
+    const std::string canvas = byName("Screen");
+    if (!canvas.empty()) {
+      bdg::Command c;
+      c.name = "del";
+      c.target = canvas;
+      std::string err;
+      m->bus.Execute(c, &err);
+    }
+    m->scene.Create("loader", "Loader", "");
+    static_cast<bdg::UIScreen*>(m->scene.AddComponent("loader", bdg::UIScreen::StaticType()))->screen = "Screen";
+    TogglePlay(e);
+    if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("game"); // the Game view shows the UI
+  }
+  const bdg::GameUI::Rect view{0, 0, 1920, 1080};
+  bdg::GameUI& gu = GameViewUI();
+  auto elementCenter = [&](const std::string& name, float& cx, float& cy) {
+    const std::string id = byName(name);
+    bdg::GameUI::Rect r;
+    gu.Layout(m->scene, view);
+    if (id.empty() || !gu.ElementRect(id, r)) return false;
+    cx = r.x + r.w * 0.5f;
+    cy = r.y + r.h * 0.5f;
+    return true;
+  };
+  auto uiText = [&](const std::string& name) {
+    const std::string id = byName(name);
+    bdg::SceneObject* o = id.empty() ? nullptr : m->scene.Find(id);
+    return o && o->Find("UIElement") ? static_cast<bdg::UIElement*>(o->Find("UIElement")->data)->text : std::string("?");
+  };
+  auto hp = [&]() { return static_cast<bdg::Health*>(m->scene.Find("hero")->Find("Health")->data)->current; };
+  if (frame == 34) {
+    bound = e->play.Playing() && uiText("Text") == "HP 50" ? "1" : "0(" + uiText("Text") + ")";
+    const std::string id = byName("Button"); // the first button, with a real click in the Game view
+    bdg::GameUI::Rect r;
+    if (!id.empty() && gu.ElementRect(id, r)) { // the game UI samples the mouse once a frame: press now, release next frame
+      at(T::MouseMove, r.x + r.w * 0.5f, r.y + r.h * 0.5f);
+      at(T::MouseDown, r.x + r.w * 0.5f, r.y + r.h * 0.5f, 1);
+    } else bdg::LogError("ui menu test: the button is not in the Game view");
+  }
+  if (frame == 36) {
+    const std::string id = byName("Button");
+    bdg::GameUI::Rect r;
+    if (!id.empty() && gu.ElementRect(id, r)) at(T::MouseUp, r.x + r.w * 0.5f, r.y + r.h * 0.5f, 1);
+  }
+  if (frame == 40) clicked = hp() == 100 && uiText("Text") == "HP 100" ? "1" : std::format("0(hp {} text {} guiClicks {} btnClicks {} elems {} focus {} game {}x{}@{},{} {})", hp(), uiText("Text"), gu.Clicks(), static_cast<bdg::UIElement*>(m->scene.Find(byName("Button"))->Find("UIElement")->data)->clicks, gu.Elements(), bdg::InputSystem::Instance().gameFocused ? 1 : 0, ui.Find("game") ? ui.Find("game")->w : -1.f, ui.Find("game") ? ui.Find("game")->h : -1.f, ui.Find("game") ? ui.Find("game")->x : -1.f, ui.Find("game") ? ui.Find("game")->y : -1.f, ui.Find("game") && ui.Find("game")->hidden ? "hidden" : "shown");
+  if (frame == 41) { // the second button, by keyboard: arrows move the focus, Enter presses
+    bdg::GameUI::Pointer p;
+    p.x = p.y = -1;
+    p.navY = 1;
+    gu.Input(m->scene, view, p); // focus the first control
+    p.navY = 1;
+    gu.Input(m->scene, view, p); // the one below
+    p.navY = 0;
+    p.activate = true;
+    gu.Input(m->scene, view, p);
+  }
+  if (frame == 46) {
+    event = hp() == 7 ? "1" : std::format("0(hp {})", hp());
+    nav = !gu.NavFocus().empty() ? "1" : "0";
+    TogglePlay(e);
+  }
+  if (frame == 50) {
+    restored = !e->play.Playing() && hp() == 50 && byName("Screen").empty() ? "1" : std::format("0(hp {} screen '{}')", hp(), byName("Screen"));
+    bdg::LogInfo("uimenu test: designer={} palette={} saved={} bound={} click={} event={} nav={} restored={}", designer, palette, saved, bound, clicked, event, nav, restored);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_UIMENU_TEST", InjectUiMenuTest, nullptr)
+
+// BDG_UI_OPEN=<.ui asset> (with BDG_ASSETS): opens the UI Designer on that screen, nothing else (a README screenshot).
+void InjectUiOpen(bdg_engine* e, int frame, float) {
+  if (!e->model || !e->editor || !e->model->assets) return;
+  if (frame == 3)
+    if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 3;
+  if (frame == 4)
+    if (const char* path = std::getenv("BDG_UI_OPEN")) e->model->AddPrefabInstance(path, "", nullptr);
+}
+BDG_EDITOR_TEST("BDG_UI_OPEN", InjectUiOpen, nullptr)

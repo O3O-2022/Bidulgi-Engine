@@ -91,6 +91,8 @@ private:
   GameUI::Rect Snap(EditorModel& model, const GameUI::Rect& r, bool moving, bool snapX0, bool snapX1, bool snapY0, bool snapY1);
   void Align(EditorModel& model, const std::string& how);
   void OpenPresetMenu(float x, float y);
+  void OpenScreenMenu(EditorModel& model, float x, float y);
+  void NewScreen(EditorModel& model);
   void OpenZoomMenu(float x, float y);
   void OpenAlignMenu(EditorModel& model, float x, float y);
   void OpenAnchorMenu(EditorModel& model, float x, float y);
