@@ -839,6 +839,16 @@ jobs:
             $log = Invoke-Editor 'Release' @{ BDG_ANIMEDIT_TEST = '1'; BDG_ASSETS = "$ae/Assets"; BDG_UI_SCALE = $aeScale } 170 # BDG_SCRIPT_ASSEMBLIES: set above
             if ($log -notmatch 'animedit test: select=1 gizmo=1 key=1 undo=1 notifies=1 montage=1 menu=1 stack=1 fit=1 begin=1 end=1 sound=1 effect=1 interrupted=1 csharp=1') { $errors += "animation editing test failed (scale $aeScale)" }
           }
+          # 7-2 Sequencer: new sequence from the panel's menu, K at 0 s and at 2 s (moved like the Inspector), camera cut
+          # (A then B blended) and event tracks (the event section added with a right-click on its lane); scrubbing moves
+          # the object and blends the Game camera; a SequencePlayer plays it (event at 1.5 s); closing restores the scene
+          $sq = Join-Path $env:RUNNER_TEMP 'bdg-seq'
+          foreach ($sqScale in '1', '2.5') {
+            Remove-Item -Recurse -Force $sq -ErrorAction SilentlyContinue
+            & "$PWD/build/Release/bdg.exe" new $sq | Out-Null
+            $log = Invoke-Editor 'Release' @{ BDG_SEQUENCER_TEST = '1'; BDG_ASSETS = "$sq/Assets"; BDG_UI_SCALE = $sqScale } 170
+            if ($log -notmatch 'sequencer test: new=1 key=1 tracks=1 menu=1 scrub=1 camera=1 fit=1 play=1 event=1 restored=1') { $errors += "sequencer test failed (scale $sqScale)" }
+          }
           Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
           # 6-3 audio (no device: mixed and measured): a 3D AudioSource plays, fades with distance, pauses; C# Audio API
           $log = Invoke-Editor 'Release' @{ BDG_AUDIO_TEST = '1' } 30

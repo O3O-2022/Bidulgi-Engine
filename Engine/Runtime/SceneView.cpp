@@ -1,6 +1,7 @@
 #include "Runtime/SceneView.h"
 #include "Core/Utf8Path.h"
 #include "Anim/AnimationSystem.h"
+#include "Sequencer/SequencePlayback.h"
 #include "Assets/AssetImport.h"
 #include "Assets/ModelImport.h"
 #include "Assets/AssetDatabase.h"
@@ -1797,6 +1798,7 @@ void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, cons
   c.fovY = std::clamp(cam->fov, 1.f, 179.f);
   c.nearZ = std::max(cam->nearClip, 0.001f);
   c.farZ = std::max(cam->farClip, c.nearZ * 2);
+  if (const SequenceCameraState& sq = SequenceCamera(); sq.on) c = sq.camera; // 7-2: a sequence's camera cut
   if (gameShake.Size() > 0) { // camera shake (E-9): offset along the camera's own axes, small turns, FOV
     glm::vec3 f = glm::normalize(c.target - c.position), u = c.up, r = glm::normalize(glm::cross(f, u));
     u = glm::normalize(glm::cross(r, f));

@@ -212,7 +212,10 @@ int EditorModel::RetargetAssetPath(const std::string& from, const std::string& t
 bool EditorModel::SaveScene() {
   std::string err;
   if (scenePath.empty()) { LogWarn("save: no scene file path"); return false; }
-  if (!SaveSceneFile(scene, sceneName, scenePath, &err)) { LogError("save: {}", err); return false; }
+  if (beforeSave) beforeSave(); // 7-2: no Sequencer preview values in the file
+  const bool saved = SaveSceneFile(scene, sceneName, scenePath, &err);
+  if (afterSave) afterSave();
+  if (!saved) { LogError("save: {}", err); return false; }
   LogInfo("scene: saved {} ({} objects)", scenePath, scene.ObjectCount());
   savedRevision_ = bus.Revision();
   DeleteBackup(); // the file has everything now

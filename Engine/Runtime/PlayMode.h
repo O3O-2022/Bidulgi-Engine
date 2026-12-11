@@ -8,6 +8,7 @@
 // (behaviours such as Rotator) is never kept.
 #include "Anim/AnimationSystem.h"
 #include "Anim/NotifyRunner.h"
+#include "Sequencer/SequencePlayback.h"
 #include "Core/Command.h"
 #include "Physics/PhysicsWorld.h"
 #include "Scene/CameraShake.h"
@@ -49,6 +50,7 @@ public:
   // frame); events reach the object's Behaviours as OnAnimationEvent(string name).
   const AnimationSystem& Animation() const { return anim_; }
   const NotifyRunner& Notifies() const { return notify_; } // lane C: what notifies played
+  const SequenceRunner& Sequences() const { return sequences_; } // 7-2: SequencePlayer components
   uint64_t Frames() const { return frames_; } // ticks since Start
   // Physics (6-2): stepped on the fixed step (Scripts().fixedStep / maxFixedSteps), before C# FixedUpdate; collision
   // and trigger events go to the object's Behaviours right after each step. Gravity from the project settings.
@@ -86,6 +88,7 @@ private:
   AudioRunner audio_;       // AudioSource / AudioListener (6-3)
   AnimationSystem anim_;    // 7-1
   NotifyRunner notify_;     // lane C: notify sounds, effects, script calls
+  SequenceRunner sequences_; // 7-2
   NetWorld net_;            // round 7
   bool StartNet(EditorModel& m, const NetSettings& s, std::string* error);
   bool shakesStarted_ = false;

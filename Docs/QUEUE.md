@@ -461,7 +461,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 
 - [ ] **7-1. 애니메이션 그래프** — Graph 상위호환 ([animation](features/animation.md)): 포즈 그래프, 상태 머신, 노티파이, 워커 스레드 평가.
 - [ ] **7-1b. IK·래그돌·스프링 본** — Two-Bone IK, Look-At/Aim Offset, 발 IK(경사·계단), FABRIK/CCD, 래그돌 자동 생성·편집·죽을 때 전환, 머리카락·옷자락 스프링 본, 디버그 겹쳐 보기 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)
-- [ ] **7-2. 타임라인 (블렌더식)** — 키프레임·커브 편집.
+- [x] **7-2. 타임라인 (시퀀서)** — 키프레임·커브 편집. 언리얼 Level Sequencer식: `.sequence`(JSONL) 트랙 — transform·필드(숫자·색·참거짓)·애니메이션/몽타주·소리·이펙트·카메라 컷(블렌드)·이벤트(C#·그래프)·하위 시퀀스. Level의 **Sequencer** 패널(아이콘 도구줄 한 줄 + »·도프시트·커브 편집기(자동·선형·상수·베지어 탄젠트)·레인 오른쪽 클릭 메뉴·Details), 오브젝트를 고르고 K, 미리보기는 닫기·플레이·저장 때 원래 값으로(restore state), 카메라 컷은 Game 뷰 카메라만. `SequencePlayer` 컴포넌트(playOnStart·loop·speed) + C# `Sequence.Play/Stop/Pause/SetTime`, `OnSequenceFinished`. 단위 테스트 6개, `BDG_SEQUENCER_TEST`(배율 1·2.5) → CI. 확인: `sequencer test: new=1 key=1 tracks=1 menu=1 scrub=1 camera=1 fit=1 play=1 event=1 restored=1`, `tests: 165 cases, 0 failures`, 경고 0 [sequencer](features/sequencer.md)
 - [ ] **7-3. UI 위젯 디자이너** — 런타임 게임 UI(월드·카메라 공간) ([ui-widgets](features/ui-widgets.md)).
 - [ ] **7-3b. 실행 중 상태 디버거·메모리 프로파일러** [convenience-features](planning/convenience-features.md)
 - [x] **7-4b. 빌드 실패를 설명하는 빌드** — `bdg build --check` 사전 검사, 단계·에셋·원인·고치는 법을 한 줄로, 오류를 끝까지 모아 한 번에 표시. 완료 조건: 일부러 깨뜨린 에셋 10종이 모두 원인과 함께 보고됨 [pain-points](planning/pain-points.md)

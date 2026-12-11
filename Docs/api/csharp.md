@@ -454,6 +454,18 @@ A running After / Every: Cancel() stops it. Cancelled by itself when its behavio
 - `public Ease Ease`
 - `public bool PingPong`
 
+## Sequence.cs
+
+
+### `public static class Sequence`
+
+- `public static void Play(GameObject player)`
+- `public static void Stop(GameObject player)` — back to the start
+- `public static void Pause(GameObject player)`
+- `public static void SetTime(GameObject player, float seconds)`
+- `public static bool IsPlaying(GameObject player)`
+- `public static float GetTime(GameObject player)`
+
 ## Terrain.cs
 
 

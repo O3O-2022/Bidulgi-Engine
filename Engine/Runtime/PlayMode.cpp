@@ -48,6 +48,7 @@ bool PlayMode::Start(EditorModel& m) {
   audio_.Begin(m.scene);          // AudioSource playOnStart (6-3)
   anim_.Begin(m.assets);          // Animators (7-1)
   notify_ = {};                   // lane C
+  sequences_.Begin(m.scene, m.assets); // 7-2: SequencePlayer
   { // particles (6-VFX P-1): effects are looked for in the project's Assets
     std::vector<std::string> folders;
     if (m.assets) folders.push_back(m.assets->Root());
@@ -81,6 +82,7 @@ bool PlayMode::Stop(EditorModel& m) {
   NetWorld::SetGame(nullptr, {});
   physics_.End();
   audio_.End();
+  sequences_.End(m.scene);
   anim_.End();
   VfxWorld::Instance().End();
   shaker_.StopAll(true);
@@ -211,6 +213,7 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     }
     notify_.Dispatch(anim_.TakeNotifies(), anim_.TakeMontageEvents(), &scripts_); // lane C: notifies, montage events
   }
+  sequences_.Tick(m.scene, m.bus, (float)dt, &scripts_, &graphs_); // 7-2: sequences drive the scene, fire events
   audio_.Frame(m.scene, dt); // after the scripts: sounds they started or moved this frame
   net_.Send(m.scene, m.bus, netNow, dt); // after the scripts and physics: moves, spawns, fields, snapshots
   VfxWorld::Instance().Sync(m.scene); // particles (6-VFX P-1): ParticleSystem components, then the simulation

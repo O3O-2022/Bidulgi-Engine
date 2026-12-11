@@ -15,6 +15,7 @@
 #include "Runtime/UIDesigner.h"
 #include "Runtime/GraphEditor.h"
 #include "Runtime/AnimEditor.h"
+#include "Runtime/SequencerEditor.h"
 #include "Runtime/ConsoleView.h"
 #include "UI/Dock.h"
 #include "Net/PlaySession.h"
@@ -206,6 +207,7 @@ struct bdg_engine {
   bdg::UIDesigner uiDesigner;  // the "UI Designer" workspace shows it in the Scene panel (7-3)
   bdg::AnimEditor animEditor;  // the "Animation" workspace shows it over the Scene panel (lane C)
   std::shared_ptr<bdg::DockState> animDock; // lane C: the Animation workspace's dock layout while another is shown
+  bdg::SequencerEditor sequencer; // 7-2: the Sequencer panel (Level layout, beside Project / Console)
   std::string animSavedSel, animSavedTool;  // lane C: the level's selection and tool, back when leaving
   bdg::EditorCamera animSavedCamera;         // lane C: the level's view, back when leaving
   bdg::ConsoleView console, buildLog; // the Console / Build Log panels: the real log (UI review B3)
@@ -1473,6 +1475,16 @@ void SwapAnimLayout(bdg_engine* e, bool enter) {
   }
   if (!enter) e->animEditor.Deactivate();
 }
+// 7-2: the Sequencer panel has a tab beside Project in the Level layout (also in a layout saved before it existed).
+void EnsureSequencerTab(bdg_engine* e) {
+  bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
+  if (!dw || !dw->dock || dw->dock->FindLeaf("anim.timeline") >= 0) return; // the Animation layout has its own
+  bdg::DockState& d = *dw->dock;
+  d.titles["sequencer"] = "Sequencer";
+  if (d.FindLeaf("sequencer") >= 0) return;
+  const int leaf = d.FindLeaf("project");
+  if (leaf >= 0) d.nodes[leaf].tabs.push_back("sequencer");
+}
 bool UIDesignerActive(bdg_engine* e) {
   const bdg::Widget* ws = e->editor ? e->editor->Find("ws.tabs") : nullptr;
   return ws && ws->selectedIndex == 3;
@@ -1536,6 +1548,7 @@ void TogglePlay(bdg_engine* e) {
   if (!e->play.Playing()) {
     e->play.DiscardPending();
     if (banner) banner->hidden = true;
+    e->sequencer.Restore(*m); // 7-2: the game starts from the scene's own values, not the Sequencer preview
     bdg::PlaySession::Instance().BeforePlay(e->play, *m); // round 7: net mode, other players
     e->play.Start(*m);
     bdg::PlaySession::Instance().AfterPlay(e->play);
@@ -1567,6 +1580,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/scripting.inl"
 #include "Runtime/EditorTests/animation.inl" // lane A: animation part 2, IK, ragdolls, third-person template
 #include "Runtime/EditorTests/animation_edit.inl" // lane C: animation editing (key layers, montages, notifies)
+#include "Runtime/EditorTests/sequencer.inl" // 7-2: the Sequencer
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
@@ -1790,6 +1804,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
       }
       if (bdg::Widget* dw = e->editor->Find("dock")) // lane C: Skeleton / Timeline / Details panels (hidden outside its layout)
         e->animEditor.InstallPanels(*dw, [e] { return e->model.get(); });
+      if (bdg::Widget* dw = e->editor->Find("dock")) // 7-2: the Sequencer panel
+        e->sequencer.InstallPanel(*dw, [e] { return e->model.get(); });
       if (bdg::Widget* scene = e->editor->Find("scene")) { // a .prefab dragged from the Project panel: an instance there (6-1)
         scene->onDraw = [e](bdg::Widget& w, bdg::UIContext& ui) {
           if (WorkspaceEmpty(e)) {
@@ -1948,6 +1964,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
   bdg_reflect_register_BidulgiEngine();
   if (bdg::Widget* h = e->editor->Find("hierarchy"), *i = e->editor->Find("inspector"); h && i) {
     e->model = std::make_unique<bdg::EditorModel>();
+    e->model->beforeSave = [e] { if (e->model) e->sequencer.Restore(*e->model); }; // 7-2: saved files never hold the preview
+    e->model->afterSave = [e] { e->sequencer.Reapply(); };
     e->model->Attach(*e->editor, *h, *i, e->editor->Find("history"));
     bdg::EditorModel* model = e->model.get();
     if (const char* sel = std::getenv("BDG_SELECT")) model->Select(sel); // screenshots of one object's Inspector
@@ -2379,6 +2397,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         }
         if (e->play.Playing() && e->model) e->play.Tick(*e->model, std::clamp(dt, 0.0, 0.1)); // game time (3-6)
         if (AnimEditorActive(e) && e->model && e->editor) e->animEditor.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1)); // lane C
+        if (e->editor && &ui == e->editor.get()) EnsureSequencerTab(e);
+        if (e->model && e->editor && &ui == e->editor.get()) e->sequencer.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1)); // 7-2
         if (e->model) { // fields changed while playing: marked in the Inspector (3-6b)
           std::set<std::string> keys;
           if (e->play.Playing())
@@ -2401,6 +2421,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
             }
           e->lastWorkspace = wsNow;
         }
+        if (e->model && !AnimEditorActive(e)) // 7-2: the Sequencer panel's mouse and keys (K keys the selected object)
+          e->sequencer.HandleEvents(events, *e->model, ui, focused && focused->kind == bdg::WidgetKind::Field);
         if (sceneWidget && WorkspaceEmpty(e)) { // only the "레벨로 돌아가기" button is live (U5)
           const float* r = e->wsBack;
           std::erase_if(events, [&](const bdg::InputEvent& ev) {
@@ -2494,6 +2516,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     if (e->sceneView && e->sceneView->Animating()) pending = std::max(pending, 2); // flying: keep drawing
     if (UIDesignerActive(e) && e->uiDesigner.Animating()) pending = std::max(pending, 2); // a designer tooltip due
     if (AnimEditorActive(e) && e->animEditor.Animating()) pending = std::max(pending, 2); // lane C: playing / dragging
+    if (e->sequencer.Animating()) pending = std::max(pending, 2); // 7-2
     if (e->play.Playing()) pending = std::max(pending, 2);                         // the game runs every frame
     ++frames;
     if (idleMeasuring) {
