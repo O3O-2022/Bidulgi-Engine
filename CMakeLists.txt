@@ -240,7 +240,7 @@ add_library(BidulgiEngine STATIC
   Engine/Scripting/DotNetHost.h Engine/Scripting/DotNetHost.cpp Engine/Scripting/ScriptApi.h Engine/Scripting/ScriptApi.cpp Engine/Scripting/CSharpBindings.h Engine/Scripting/CSharpBindings.cpp Engine/Scripting/BehaviourRunner.h Engine/Scripting/BehaviourRunner.cpp Engine/Scripting/DataTable.h Engine/Scripting/DataTable.cpp Engine/Scripting/SaveGame.h Engine/Scripting/SaveGame.cpp
   Engine/Audio/Audio.h Engine/Audio/Audio.cpp Engine/Audio/AudioComponents.h Engine/Audio/AudioRunner.h Engine/Audio/AudioRunner.cpp
   Engine/GameUI/GameUI.h Engine/GameUI/GameUI.cpp Engine/GameUI/GameUIComponents.h Engine/GameUI/UIRuntime.h Engine/GameUI/UIRuntime.cpp
-  Engine/Graph/Graph.h Engine/Graph/Graph.cpp Engine/Graph/GraphRunner.h Engine/Graph/GraphRunner.cpp Engine/Debug/DebugDraw.h Engine/Debug/DebugDraw.cpp Engine/Scripting/GameSettings.h Engine/Scripting/GameSettings.cpp Engine/Scripting/LuaRunner.h Engine/Scripting/LuaRunner.cpp Engine/Scripting/LuaPrelude.cpp Engine/Scripting/LuaComponents.h
+  Engine/Graph/Graph.h Engine/Graph/Graph.cpp Engine/Graph/GraphRunner.h Engine/Graph/GraphRunner.cpp Engine/Debug/DebugDraw.h Engine/Debug/DebugDraw.cpp Engine/Runtime/RuntimeDebug.h Engine/Runtime/RuntimeDebug.cpp Engine/Runtime/RuntimeStatePanel.h Engine/Runtime/RuntimeStatePanel.cpp Engine/Runtime/ProfilerStats.h Engine/Runtime/ProfilerStats.cpp Engine/Scripting/GameSettings.h Engine/Scripting/GameSettings.cpp Engine/Scripting/LuaRunner.h Engine/Scripting/LuaRunner.cpp Engine/Scripting/LuaPrelude.cpp Engine/Scripting/LuaComponents.h
   Engine/Graph/GraphComponents.h Engine/Graph/GraphDoc.h Engine/Graph/GraphDoc.cpp Engine/Graph/GraphRoute.h Engine/Graph/GraphRoute.cpp
   Engine/Net/Transport.h Engine/Net/Transport.cpp Engine/Net/NetCodec.h Engine/Net/NetCodec.cpp Engine/Net/NetWorld.h Engine/Net/NetWorld.cpp Engine/Net/NetComponents.h Engine/Net/PlaySession.h Engine/Net/PlaySession.cpp
   Engine/Terrain/TerrainData.h Engine/Terrain/TerrainData.cpp Engine/Terrain/TerrainComponents.h Engine/Terrain/TerrainView.h Engine/Terrain/TerrainView.cpp Engine/Terrain/TerrainTool.h Engine/Terrain/TerrainTool.cpp Engine/Terrain/TerrainPhysics.cpp
@@ -295,13 +295,13 @@ target_compile_definitions(BidulgiEngine PRIVATE $<$<CONFIG:Debug>:BDG_DEBUG=1> 
 
 # ---- Editor executable (empty window for now) ----
 configure_file(Editor/app.rc.in ${CMAKE_BINARY_DIR}/app.rc @ONLY)
-add_executable(BidulgiEditor Editor/main.cpp ${CMAKE_BINARY_DIR}/app.rc $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/Editor/utf8.manifest>)
+add_executable(BidulgiEditor Editor/main.cpp Editor/alloc_hook.cpp ${CMAKE_BINARY_DIR}/app.rc $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/Editor/utf8.manifest>)
 target_link_libraries(BidulgiEditor PRIVATE BidulgiEngine)
 # `bdg` command line (queue 2-7): console tool over the same engine library
 add_executable(bdg tools/bdg/main.cpp $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/Editor/utf8.manifest>)
 target_link_libraries(bdg PRIVATE BidulgiEngine)
 # Game player (queue 7-4): runs a built game (no editor UI); `bdg build` copies it into the build folder
-add_executable(BidulgiPlayer Player/main.cpp ${CMAKE_BINARY_DIR}/app.rc $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/Editor/utf8.manifest>)
+add_executable(BidulgiPlayer Player/main.cpp Editor/alloc_hook.cpp ${CMAKE_BINARY_DIR}/app.rc $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/Editor/utf8.manifest>)
 target_link_libraries(BidulgiPlayer PRIVATE BidulgiEngine)
 add_dependencies(bdg BidulgiPlayer)
 
@@ -381,7 +381,7 @@ endif()
 
 # ---- Unit tests (console): build/<Config>/BidulgiTests.exe, also `ctest -C Release` ----
 enable_testing()
-add_executable(BidulgiTests Tests/TestMain.cpp Tests/ProjectHubTests.cpp Tests/ReflectionTests.cpp Tests/CommandTests.cpp Tests/HandleTests.cpp Tests/FaultTests.cpp Tests/FuzzTests.cpp Tests/ShortcutTests.cpp Tests/DeterminismTests.cpp Tests/SpaceTests.cpp Tests/SceneTests.cpp Tests/SceneFileTests.cpp Tests/AssetTests.cpp Tests/InspectorTests.cpp Tests/RenderTests.cpp Tests/MaterialTests.cpp Tests/ThemeTests.cpp Tests/ExprTests.cpp Tests/PostVolumeTests.cpp Tests/CliTests.cpp Tests/GraphLibraryTests.cpp Tests/GraphTests.cpp Tests/UIRuntimeTests.cpp Tests/SettingsTests.cpp Tests/DebugDrawTests.cpp Tests/LuaTests.cpp Tests/AnimEditTests.cpp Tests/SequencerTests.cpp Tests/AnimGraphTests.cpp Tests/CameraShakeTests.cpp Tests/ScriptingTests.cpp Tests/PhysicsTests.cpp Tests/InputTests.cpp Tests/BuildTests.cpp Tests/AudioTests.cpp Tests/PrefabTests.cpp Tests/GameUITests.cpp Tests/AnimationTests.cpp Tests/IKTests.cpp Tests/GameApiTests.cpp Tests/GITier1Tests.cpp Tests/DDSTests.cpp Tests/VfxTests.cpp Tests/TerrainTests.cpp Tests/NetTests.cpp Tests/NetWorldTests.cpp Tests/McpTests.cpp Tests/ThemeContrastTests.cpp Tests/bdg_test.h Tests/BTestComponent.h $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/Editor/utf8.manifest>)
+add_executable(BidulgiTests Tests/TestMain.cpp Tests/ProjectHubTests.cpp Tests/ReflectionTests.cpp Tests/CommandTests.cpp Tests/HandleTests.cpp Tests/FaultTests.cpp Tests/FuzzTests.cpp Tests/ShortcutTests.cpp Tests/DeterminismTests.cpp Tests/SpaceTests.cpp Tests/SceneTests.cpp Tests/SceneFileTests.cpp Tests/AssetTests.cpp Tests/InspectorTests.cpp Tests/RenderTests.cpp Tests/MaterialTests.cpp Tests/ThemeTests.cpp Tests/ExprTests.cpp Tests/PostVolumeTests.cpp Tests/CliTests.cpp Tests/GraphLibraryTests.cpp Tests/GraphTests.cpp Tests/UIRuntimeTests.cpp Tests/SettingsTests.cpp Tests/DebugDrawTests.cpp Tests/RuntimeDebugTests.cpp Tests/LuaTests.cpp Tests/AnimEditTests.cpp Tests/SequencerTests.cpp Tests/AnimGraphTests.cpp Tests/CameraShakeTests.cpp Tests/ScriptingTests.cpp Tests/PhysicsTests.cpp Tests/InputTests.cpp Tests/BuildTests.cpp Tests/AudioTests.cpp Tests/PrefabTests.cpp Tests/GameUITests.cpp Tests/AnimationTests.cpp Tests/IKTests.cpp Tests/GameApiTests.cpp Tests/GITier1Tests.cpp Tests/DDSTests.cpp Tests/VfxTests.cpp Tests/TerrainTests.cpp Tests/NetTests.cpp Tests/NetWorldTests.cpp Tests/McpTests.cpp Tests/ThemeContrastTests.cpp Tests/bdg_test.h Tests/BTestComponent.h $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/Editor/utf8.manifest>)
 add_dependencies(BidulgiTests BidulgiPlayer) # the 7-4 build test packs the player exe found next to the tests
 bdg_reflect(BidulgiTests Tests/BTestComponent.h)
 target_include_directories(BidulgiTests PRIVATE ${CMAKE_SOURCE_DIR} Engine)

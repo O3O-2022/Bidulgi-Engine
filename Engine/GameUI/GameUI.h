@@ -49,6 +49,7 @@ public:
   struct Placed { std::string object, parent, canvas; Rect r, parentRect; float scale = 1; bool clipped = false; Rect clip; bool laidOut = false; };
   std::vector<Placed> Placement() const;
   size_t Elements() const { return layout_.size(); }
+  uint64_t ImageBytes() const { uint64_t b = 0; for (const auto& [k, im] : images_) b += (uint64_t)im.w * (uint64_t)im.h * 4; return b; } // the UI images on the GPU (Profiler)
   int Clicks() const { return clicks_; } // clicks seen since the view started (tests)
   const std::string& Focused() const { return focused_; } // the input field that has the keyboard ("" = none)
   const std::string& NavFocus() const { return navFocus_; } // the control the arrows / pad are on ("" = none yet)

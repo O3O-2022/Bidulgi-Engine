@@ -2861,3 +2861,111 @@ void InjectConsoleJumpTest(bdg_engine* e, int frame, float scale) {
   }
 }
 BDG_EDITOR_TEST("BDG_CONSOLEJUMP_TEST", InjectConsoleJumpTest, nullptr)
+
+// Scripted check of the runtime state debugger and the Profiler additions (queue 7-3b; BDG_RTDEBUG_TEST=1 with BDG_ASSETS=<a project's
+// Assets>, --frames 60): in Play the "실행 중 상태" panel lists the selected object's component values and the Lua behaviour's
+// variables live; a click on a row pins it; a typed break condition ("Hero.Health.current < 70") pauses the game on the frame it
+// turns true (the Lua counter stops); the Profiler tab has memory per category, allocations per frame and the biggest asset;
+// "캡처 저장" writes a capture file and "마지막 캡처와 비교" shows the differences.
+#include "Runtime/ProfilerStats.h"
+#include "Runtime/RuntimeStatePanel.h"
+#include "Scripting/LuaComponents.h"
+namespace rtdbg {
+std::string rows = "-", lua = "-", watch = "-", brk = "-", frozen = "-", mem = "-", allocs = "-", top = "-", capture = "-", compare = "-";
+std::string counter1;
+}
+void InjectRtDebugTest(bdg_engine* e, int frame, float scale) {
+  using namespace rtdbg;
+  using T = bdg::InputEvent::Type;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor || !m->assets) return;
+  bdg::UIContext& ui = *e->editor;
+  bdg::ProfilerStats& ps = bdg::ProfilerStats::Instance();
+  bdg::RuntimeStatePanel& panel = e->runtimeState;
+  auto at = [&](T type, float x, float y, int button = 0) { e->window.InjectEvent({type, x * scale, y * scale, button}); };
+  auto click = [&](const std::string& id) {
+    bdg::Widget* w = ui.Find(id);
+    if (!w || w->hidden || w->w <= 0) { bdg::LogError("rtdebug test: {} is not on screen", id); return; }
+    const float x = w->x + w->w * 0.5f, y = w->y + w->h * 0.5f;
+    at(T::MouseMove, x, y);
+    at(T::MouseDown, x, y, 1);
+    at(T::MouseUp, x, y, 1);
+  };
+  auto rowValue = [&](const std::string& name) {
+    for (const auto& r : panel.Rows())
+      if (r.first == name) return r.second;
+    return std::string();
+  };
+  auto showTab = [&](const char* tab) {
+    if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel(tab);
+  };
+  if (frame == 3) {
+    const std::string luaSrc =
+        "return Behaviour { counter = 0, Update = function(self, dt)\n  self.counter = self.counter + 1\n"
+        "  local h = self.object:Get('Health')\n  h.current = h.current - 1\n"
+        "  Debug.DrawSphere(Vector3(0, 1, 0), 0.8, {1, 0.5, 0, 1})\n  Debug.DrawBox(Vector3(0, 1, 0), Vector3(1.4, 2, 1.4), {0.3, 1, 0.4, 1})\n"
+        "  Debug.DrawArrow(Vector3(0, 0, 0), Vector3(2, 2, 0), {0.4, 0.8, 1, 1})\n  Debug.DrawText(Vector3(0, 2.3, 0), 'HP ' .. h.current, {1, 1, 1, 1})\nend }\n";
+    std::FILE* f = bdg::OpenU8(m->assets->Root() + "/Hero.lua", "wb");
+    if (f) { std::fwrite(luaSrc.data(), 1, luaSrc.size(), f); std::fclose(f); }
+    for (const auto& [name, size] : {std::pair<const char*, size_t>{"big.bin", 300000}, {"small.bin", 100000}}) {
+      std::FILE* b = bdg::OpenU8(m->assets->Root() + "/" + name, "wb");
+      if (b) { const std::string data(size, 'x'); std::fwrite(data.data(), 1, data.size(), b); std::fclose(b); }
+    }
+    m->assets->Refresh();
+    m->scene.Create("hero", "Hero", "");
+    m->scene.AddComponent("hero", bdg::Transform::StaticType());
+    m->scene.AddComponent("hero", bdg::Health::StaticType());
+    static_cast<bdg::LuaBehaviour*>(m->scene.AddComponent("hero", bdg::LuaBehaviour::StaticType()))->script = "Hero.lua";
+    m->Select("hero");
+    showTab("runtimestate");
+  }
+  if (frame == 6) TogglePlay(e);
+  if (frame == 12) {
+    rows = rowValue("Health.current") != "" && rowValue("Health.maxHealth") == "100" ? "1" : "0(" + std::to_string(panel.Rows().size()) + " rows)";
+    counter1 = rowValue("counter");
+    lua = !counter1.empty() && std::atoi(counter1.c_str()) > 0 ? "1" : "0(" + counter1 + ")";
+  }
+  if (frame == 14) click("rs.cond");
+  if (frame == 16) {
+    bdg::InputEvent ev{T::Text};
+    ev.text = "Hero.Health.current < 70";
+    e->window.InjectEvent(ev);
+  }
+  if (frame == 18) click("rs.apply");
+  if (frame == 24)
+    if (bdg::Widget* w = ui.Find("rs.c.hero.Transform.position")) ui.ScrollIntoView(*w); // the component rows are below the fold
+  if (frame == 27) click("rs.c.hero.Transform.position"); // pin it
+  if (frame == 31) {
+    watch = e->play.Debug().Watching("hero.Transform.position") && e->play.Debug().watches.size() == 1 ? "1" : "0";
+  }
+  if (frame == 40) {
+    const auto h = static_cast<bdg::Health*>(m->scene.Find("hero")->Find("Health")->data)->current;
+    brk = e->play.Paused() && e->play.Debug().Breaks() == 1 && h == 69 && e->play.Debug().LastBreak().find("Health.current = 69") != std::string::npos ? "1"
+          : std::format("0(paused {} breaks {} hp {})", e->play.Paused() ? 1 : 0, e->play.Debug().Breaks(), h);
+    counter1 = e->play.Lua().Field("hero", "counter");
+  }
+  if (frame == 46) {
+    frozen = e->play.Lua().Field("hero", "counter") == counter1 ? "1" : "0(" + counter1 + " -> " + e->play.Lua().Field("hero", "counter") + ")";
+    showTab("profiler");
+  }
+  if (frame == 50) click("prof.capture");
+  if (frame == 54) {
+    mem = ps.memory.textures > 0 && ps.memory.meshes > 0 && ps.memory.scripts > 0 ? "1"
+          : std::format("0(tex {} mesh {} scripts {})", ps.memory.textures, ps.memory.meshes, ps.memory.scripts);
+    allocs = ps.AllocsPerFrame() > 0 ? "1" : "0(0)";
+    top = !ps.topAssets.empty() && ps.topAssets[0].first == "big.bin" && ps.topAssets[0].second >= 300000 ? "1" : "0";
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::path(bdg::PathU8(m->assets->Root())).parent_path() / "Captures";
+    std::error_code ec;
+    int n = 0;
+    for (const auto& f : fs::directory_iterator(dir, ec)) n += f.path().extension() == ".json";
+    capture = n == 1 && ps.note.find("저장했습니다") != std::string::npos ? "1" : std::format("0({} files, '{}')", n, ps.note);
+    click("prof.compare");
+  }
+  if (frame == 58) {
+    compare = ps.note.find("프레임") != std::string::npos && ps.note.find("텍스처") != std::string::npos ? "1" : "0(" + ps.note.substr(0, 60) + ")";
+    bdg::LogInfo("rtdebug test: rows={} lua={} watch={} break={} frozen={} mem={} allocs={} top={} capture={} compare={}", rows, lua, watch, brk, frozen, mem, allocs, top, capture, compare);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_RTDEBUG_TEST", InjectRtDebugTest, nullptr)

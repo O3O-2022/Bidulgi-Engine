@@ -55,6 +55,7 @@ bool PlayMode::Start(EditorModel& m) {
   uiRt_.Begin(m.scene, m.bus); // UIScreens that open on start
   scripts_.Begin(m.scene, m.bus); // Awake / OnEnable of the C# Behaviours (no-op without C#)
   DebugDraw::Instance().Clear();
+  debug_.Rearm();
   GameSettings::Instance().Load(); // the player's volumes and key bindings count in the editor's Play too
   GameSettings::Instance().Apply();
   audio_.Begin(m.scene);          // AudioSource playOnStart (6-3)
@@ -207,6 +208,13 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     changed = true;
   }
   uiRt_.Frame(m.scene, m.bus, dt); // bindings, subtitles, then clicks / changes since the last frame
+  if (debug_.Armed()) { // the break condition (7-3b): the game pauses on the frame it turns true
+    std::string why;
+    if (debug_.Check(m.scene, &why)) {
+      SetPaused(true);
+      LogWarn("break: {}", why);
+    }
+  }
   if (scripts_.Active()) { // physics runs inside its fixed steps (beforeFixedStep)
     scripts_.Frame(m.scene, m.bus, dt);
     changed = true;
@@ -346,4 +354,9 @@ int PlayMode::KeepPending(EditorModel& m) {
   pending_.clear();
   return kept;
 }
+}
+
+std::string bdg::PlayMode::BehaviourVars(const std::string& object) {
+  return std::format(R"({{"csharp":{},"lua":{},"graph":{}}})", scripts_.Active() ? scripts_.FieldsOf(object) : std::string("{}"), lua_.Active() ? lua_.AllFields(object) : std::string("{}"),
+                     graphs_.Active() ? graphs_.VarsJson(object) : std::string("{}"));
 }

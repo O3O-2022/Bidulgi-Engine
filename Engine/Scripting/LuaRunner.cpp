@@ -567,6 +567,32 @@ std::string LuaRunner::Field(const std::string& object, const std::string& name)
   return {};
 }
 
+std::string LuaRunner::AllFields(const std::string& object) {
+  if (!L_) return "{}";
+  for (Inst& in : insts_) {
+    if (in.object != object || !in.selfRef) continue;
+    std::string out = "{";
+    lua_getref(L_, in.selfRef);
+    const int t = lua_gettop(L_);
+    lua_pushnil(L_);
+    while (lua_next(L_, t) != 0) { // raw fields of the instance table (the class's functions are behind __index)
+      if (lua_type(L_, -2) == LUA_TSTRING) {
+        const std::string key = lua_tostring(L_, -2);
+        const int vt = lua_type(L_, -1);
+        if (key != "object" && key != "gameObject" && key != "transform" && vt != LUA_TFUNCTION && vt != LUA_TUSERDATA && vt != LUA_TTHREAD) {
+          std::string v;
+          ToJson(L_, -1, v, 0);
+          out += std::format("{}{}:{}", out.size() > 1 ? "," : "", Quote(key), v);
+        }
+      }
+      lua_pop(L_, 1);
+    }
+    lua_pop(L_, 1);
+    return out + "}";
+  }
+  return "{}";
+}
+
 bool LuaRunner::SetField(const std::string& object, const std::string& name, const std::string& json) {
   if (!L_) return false;
   for (Inst& in : insts_) {
