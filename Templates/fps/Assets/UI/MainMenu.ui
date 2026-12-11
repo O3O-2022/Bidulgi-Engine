@@ -1,0 +1,7 @@
+{"v":1,"defaults":"1.0","prefab":"MainMenu"}
+{"id":"root","name":"MainMenu","UICanvas":{"order":10}}
+{"id":"shade","parent":"@root","name":"shade","UIElement":{"kind":"Panel","anchor":"Stretch","position":[0,0],"size":[0,0],"color":[0,0,0,0.6]}}
+{"id":"box","parent":"@root","name":"menu","UIElement":{"kind":"Panel","anchor":"Center","size":[520,420],"color":[0.12,0.14,0.2,0.95],"cornerRadius":16,"layout":"Vertical","spacing":20,"padding":32}}
+{"id":"title","parent":"@box","name":"title","UIElement":{"kind":"Text","size":[456,80],"text":"사격장","fontSize":64,"textColor":[1,0.85,0.5,1]}}
+{"id":"play","parent":"@box","name":"playButton","UIElement":{"kind":"Button","size":[456,80],"text":"시작","fontSize":40,"color":[0.25,0.55,0.35,1],"cornerRadius":12,"onClick":"Menus:OnPlay"}}
+{"id":"quit","parent":"@box","name":"quitButton","UIElement":{"kind":"Button","size":[456,80],"text":"종료","fontSize":40,"color":[0.3,0.3,0.38,1],"cornerRadius":12,"onClick":"Menus:OnQuit"}}

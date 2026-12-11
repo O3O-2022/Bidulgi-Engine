@@ -532,6 +532,8 @@ const std::vector<GraphApiInfo>& GraphApiNodes() {
       {"Api.Audio.SetGroupVolume", "Audio.SetGroupVolume", "audio.volume", {{"group", "'Music'"}, {"volume", "1"}}, false, ""},
       {"Api.Physics.Raycast", "Physics.Raycast", "raycast", {{"origin", "vec3(0, 0, 0)"}, {"dir", "vec3(0, -1, 0)"}, {"max", "100"}}, true, "distance"},
       {"Api.Physics.OverlapSphere", "Physics.OverlapSphere", "overlap", {{"center", "vec3(0, 0, 0)"}, {"radius", "1"}}, true, "count"},
+      {"Api.UI.Open", "UI.Open", "ui.open", {{"name", "'MainMenu'"}}, false, ""},
+      {"Api.UI.Close", "UI.Close", "ui.close", {{"name", "'MainMenu'"}}, false, ""},
       {"Api.Input.Pressed", "Input.Pressed", "input", {{"action", "'Jump'"}}, true, "pressed"},
       {"Api.Input.Released", "Input.Released", "input", {{"action", "'Jump'"}}, true, "released"},
       {"Api.Input.Down", "Input.Down", "input", {{"action", "'Jump'"}}, true, "down"},
@@ -553,7 +555,8 @@ bool IsGraphValueOp(const std::string& op) {
 bool IsBuiltinGraphOp(const std::string& op) {
   static const std::set<std::string> ops = {"Event.Start", "Event.Update", "Event.FixedUpdate", "Event.OnCollisionEnter", "Event.OnCollisionExit",
                                             "Event.OnTriggerEnter", "Event.OnTriggerExit", "Branch", "For", "Set", "Log", "Expr"};
-  return ops.count(op) > 0 || FindGraphOp(op) != nullptr || FindGraphApi(op) != nullptr;
+  // any "Event.Name" is a custom event (a UI button's onClick "Object:Name" sends one)
+  return ops.count(op) > 0 || op.rfind("Event.", 0) == 0 || FindGraphOp(op) != nullptr || FindGraphApi(op) != nullptr;
 }
 std::vector<std::string> GraphExecPins(const std::string& op) {
   if (op == "Branch") return {"true", "false"};

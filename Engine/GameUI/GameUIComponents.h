@@ -62,8 +62,24 @@ public:
   BPROPERTY(Edit) bool visible = true;
   BPROPERTY(Edit, Tooltip = "Buttons react to the mouse") bool interactable = true;
   BPROPERTY(ReadOnly, Tooltip = "Times this button was clicked while playing (scripts read it)") int32_t clicks = 0;
+  BPROPERTY(Edit, Header = "Bind / Events", Tooltip = "Shows a value: Object.Component.field (Player.Health.current). Text: the value; bar / slider: 0..1; toggle: bool; input field: text") std::string bind;
+  BPROPERTY(Edit, Tooltip = "Bar / slider: the value the bound one is divided by (Player.Health.maxHealth)") std::string bindMax;
+  BPROPERTY(Edit, Tooltip = "Text: the bound value goes where {} is (\"HP {}\")") std::string bindFormat;
+  BPROPERTY(Edit, Tooltip = "Runs on a click: Object.Component.Function (a function of that component) or Object:Method (an event to its C#, Lua and Graph behaviours)") std::string onClick;
+  BPROPERTY(Edit, Tooltip = "Runs when the player changes the control; gets the new value: Object.Component.Function or Object:Method") std::string onChanged;
+  BPROPERTY(Edit, Tooltip = "Arrow keys and the gamepad can move the focus here; Enter / Space / A presses it") bool navigable = true;
   bool hovered = false, pressed = false; // not saved: the button's state this frame
   bool focused = false, open = false;    // not saved: input field has the keyboard, dropdown list is open
+};
+
+// A UI screen that opens when play starts: the .ui asset (a UI prefab) named by `screen`. UI.Open / UI.Close do it by name
+// from C#, Lua and Graph (GameUI/UIRuntime.h).
+BCLASS(Component)
+struct UIScreen {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "The .ui asset (name or path), made in the UI Designer") std::string screen;
+  BPROPERTY(Edit, Tooltip = "Open it when play starts") bool openOnStart = true;
 };
 
 } // namespace bdg

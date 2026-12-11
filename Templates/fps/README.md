@@ -12,6 +12,9 @@
 | 달리기 Sprint | Shift | LB |
 | 쏘기 Fire | 왼쪽 클릭 | RT |
 | 재장전 Reload | R | X (West) |
+| 일시정지 메뉴 Pause menu | P | Start |
+
+메뉴(`Assets/UI/*.ui`)는 UI 디자이너에서 만든 화면이고, 방향키·D-패드와 Enter·A로 고릅니다. `Assets/Game/Menus.lua`가 버튼 이벤트를 받습니다.
 
 ## 실행 / Run
 

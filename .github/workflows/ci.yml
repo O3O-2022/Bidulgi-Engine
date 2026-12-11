@@ -262,6 +262,16 @@ jobs:
           Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
           $names = (& python tools/check_api_names.py 2>&1) -join "`n"
           if ($LASTEXITCODE -ne 0) { $errors += "Lua / C# API names differ: $names" }
+          # Queue 7-3: the UI widget designer: "화면 > 새 화면", Text and Button dragged from the palette, a text bound to
+          # Hero.Health.current, onClick as a component call and as an event for a Lua behaviour, saved as a .ui file; then a
+          # UIScreen opens it in Play: the bound text, a real click in the Game view (Revive), the event, keyboard navigation
+          $ui = Join-Path $env:RUNNER_TEMP 'bdg-uimenu'
+          Remove-Item -Recurse -Force $ui -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$ui/Assets" | Out-Null
+          $env:BDG_LAYOUT = "$PWD/ci-layout-none.jsonl"
+          $log = Invoke-Editor 'Release' @{ BDG_UIMENU_TEST = '1'; BDG_ASSETS = "$ui/Assets" } 70
+          if ($log -notmatch 'uimenu test: designer=1 palette=1 saved=1 bound=1 click=1 event=1 nav=1 restored=1') { $errors += 'UI designer / menu test (7-3) failed' }
+          Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
           # UI review B8: search boxes with real clicks and typing: Hierarchy (name, t:Light), Inspector (the Korean field name),
           # Project (every folder, t:texture; the ⋯ view menu), Project Settings (중력 opens the physics card)
           $sa = Join-Path $PWD 'ci-search'

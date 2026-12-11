@@ -33,6 +33,8 @@ public:
     std::string text;      // typed UTF-8 text (input fields)
     int backspaces = 0;
     bool enter = false;    // ends editing an input field
+    int navX = 0, navY = 0;     // arrows / d-pad: move the focus (a focused slider: left / right change it)
+    bool activate = false;      // Enter / Space / pad A: press the focused control
   };
   void Layout(Scene& scene, const Rect& view);           // element rects (also done by Draw / Input)
   void Input(Scene& scene, const Rect& view, const Pointer& p);
@@ -49,6 +51,8 @@ public:
   size_t Elements() const { return layout_.size(); }
   int Clicks() const { return clicks_; } // clicks seen since the view started (tests)
   const std::string& Focused() const { return focused_; } // the input field that has the keyboard ("" = none)
+  const std::string& NavFocus() const { return navFocus_; } // the control the arrows / pad are on ("" = none yet)
+  void SetNavFocus(const std::string& objectId) { navFocus_ = objectId; }
   // A dropdown's open list: the row rect of option `index` (after Draw / Input); false when that list is not open.
   bool DropdownRow(const std::string& objectId, int index, Rect& out) const;
   // 9-slice: the rect cut into 3 x 3 parts with `border` (in the rect's units, at most half of it) and the matching
@@ -79,6 +83,8 @@ private:
   std::string sliding_;      // slider being dragged
   std::string focused_;      // input field with the keyboard
   std::string openList_;     // dropdown whose list is open
+  std::string navFocus_;     // the control keyboard / pad navigation is on
+  void Navigate(Scene& scene, const Pointer& p);
   bool wasDown_ = false;
   int clicks_ = 0;
 };

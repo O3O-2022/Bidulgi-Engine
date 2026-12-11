@@ -123,7 +123,7 @@ public:
   // instance of it (one undo step); returns the asset path or "". AddPrefabInstance places one (addprefab command).
   // ApplyPrefab writes the instance's overrides into its prefab and rebuilds every instance; RevertPrefab puts the
   // prefab's value back (path "Component.field", or "" for every override of the instance; one undo step).
-  std::string CreatePrefab(const std::string& id, const std::string& folder);
+  std::string CreatePrefab(const std::string& id, const std::string& folder, const std::string& ext = ".prefab");
   std::string AddPrefabInstance(const std::string& prefab, const std::string& parent = {}, const Vec3* position = nullptr);
   bool ApplyPrefab(const std::string& id);
   bool RevertPrefab(const std::string& id, const std::string& path);

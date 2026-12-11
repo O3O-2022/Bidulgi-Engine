@@ -1,4 +1,5 @@
 #include "Scripting/ScriptApi.h"
+#include "GameUI/UIRuntime.h"
 #include "Input/InputActions.h"
 #include "Core/Log.h"
 #include "Core/Reflection.h"
@@ -310,6 +311,14 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     if (op == "vfx.playing") return Ok(vfx.Playing(id) ? "true" : "false");
     if (op == "vfx.alive") return Ok(std::to_string(yyjson_obj_get(r, "id") ? vfx.Alive(id) : vfx.Alive()));
     return Fail(std::format("unknown op \"{}\"", op));
+  }
+  if (op == "ui.open" || op == "ui.close" || op == "ui.isopen") { // 7-3: UI screens (.ui assets) by name
+    const std::string name = Str(r, "name");
+    if (op == "ui.isopen") return Ok(UIRuntime::IsOpen(scene, name) ? "true" : "false");
+    if (op == "ui.close") return Ok(UIRuntime::Close(scene, bus, name) ? "true" : "false");
+    std::string err;
+    const std::string id = UIRuntime::Open(scene, bus, name, &err);
+    return id.empty() ? Fail(err) : Ok(Q(id));
   }
   if (op == "table") { // a data table, whole (the script caches it until play stops)
     DataTable t;

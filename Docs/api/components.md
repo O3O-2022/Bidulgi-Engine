@@ -401,6 +401,19 @@
 | `cellSize` | 칸 크기 | vec2 | `100,100` |
 | `visible` | 보이기 | bool | `true` |
 | `interactable` | 누를 수 있음 | bool | `true` |
+| `bind` |  | string | — |
+| `bindMax` |  | string | — |
+| `bindFormat` |  | string | — |
+| `onClick` |  | string | — |
+| `onChanged` |  | string | — |
+| `navigable` |  | bool | `true` |
+
+## UIScreen
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `screen` |  | string | — |
+| `openOnStart` |  | bool | `true` |
 
 ## WorldSettings (월드 설정)
 

@@ -136,3 +136,16 @@ UI Designer에서 저장할 때(그리고 `bdg validate`에서) 위젯을 검사
 - 결과는 경고이고 저장을 막지 않습니다. 빌드에서 실패로 다룰지는 프로젝트 설정에서 고릅니다.
 - 텍스트 결과: `bdg validate ui/hud.ui` → `ui/hud.ui ammo: 글자 대비 2.9:1 (기준 4.5:1) → 색을 #FFFFFF로 바꾸거나 그림자 추가`
 - 미리보기 언어 전환: Designer 상단에서 언어를 바꾸거나 "가장 긴 번역" 모드로 볼 수 있습니다.
+
+## 화면 파일, 바인딩, 이벤트, 키보드·패드 이동 (7-3, 2026-12)
+
+게임 메뉴와 HUD를 코드 없이 만듭니다(언리얼 UMG처럼). **UI 디자이너** 탭에서 만들고, 코드·Lua·그래프가 이름으로 부릅니다.
+
+- **`.ui` 파일**은 UI 프리팹입니다(캔버스 + UIElement 물체, 한 줄에 하나). 디자이너 위쪽 `화면` 칩: `새 화면`(빈 캔버스), `열기: …`(프로젝트의 .ui), `선택한 캔버스를 .ui 파일로 저장`, `저장 (이 화면의 파일에 적용)`. 열린 화면은 장면 안의 인스턴스라 Undo·Hierarchy·Inspector가 그대로 쓰이고, 저장하면 그 화면을 쓰는 곳 모두가 따라옵니다.
+- **팔레트**: Panel, Text, Image, Button, Progress Bar, Toggle, Slider, Input Field, Scroll View, Dropdown, 그리고 레이아웃 상자 **HBox / VBox / Grid**(자식을 줄·칸으로 배치). 앵커 프리셋, 핸들 크기 조절, 화면 크기(기기 프리셋) 미리보기는 기존 그대로입니다. 9-slice는 Image의 `slice`.
+- **열고 닫기**: `UIScreen` 컴포넌트(`screen`, `openOnStart`)가 플레이 시작에 열고, `UI.Open("MainMenu")` / `UI.Close("MainMenu")` / `UI.IsOpen(...)`가 C#, Lua, Graph(`Api.UI.Open/Close`)에서 같은 이름으로 열고 닫습니다.
+- **바인딩**: Details(Inspector)의 `bind`에 `Player.Health.current`(물체.컴포넌트.필드). Text는 값을 보이고(`bindFormat` `HP {}`), ProgressBar·Slider는 0..1(`bindMax`로 나눔), Toggle은 bool, InputField는 글자. 매 프레임 따라갑니다.
+- **이벤트**: `onClick`, `onChanged`에 `Player.Health.Revive`(그 컴포넌트의 함수; onChanged는 새 값을 인자로) 또는 `Menus:OnPlay`(그 물체의 C#·Lua·Graph 동작에게 이벤트: C# 메서드, Lua 함수, Graph `Event.OnPlay`).
+- **키보드·패드 이동**: 방향키·Tab·D-패드·왼쪽 스틱으로 포커스 이동(가까운 컨트롤), Enter·Space·A로 누름, 포커스된 슬라이더는 좌우로 값 변경. 포커스는 노란 테두리, `navigable`로 끌 수 있습니다.
+- **FPS 템플릿**에 `Assets/UI/MainMenu.ui`, `PauseMenu.ui`와 `Assets/Game/Menus.lua`가 들어 있습니다(P / Start = 일시정지 메뉴).
+

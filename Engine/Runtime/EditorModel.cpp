@@ -1469,7 +1469,7 @@ void EditorModel::UpdateOverrides() {
     for (const PrefabOverride& ov : PrefabOverrides(scene, r)) overridden_.insert(ov.object + "|" + ov.path);
 }
 
-std::string EditorModel::CreatePrefab(const std::string& id, const std::string& folder) {
+std::string EditorModel::CreatePrefab(const std::string& id, const std::string& folder, const std::string& ext) {
   SceneObject* o = scene.Find(id);
   if (!o || !assets) { LogWarn("prefab: {}", !o ? "no object " + id : std::string("no project is open")); return ""; }
   if (!InstanceRootOf(scene, id).empty()) { LogWarn("prefab: {} is already part of a prefab instance", o->name); return ""; }
@@ -1477,8 +1477,8 @@ std::string EditorModel::CreatePrefab(const std::string& id, const std::string& 
   for (char ch : o->name) base += (std::isalnum((unsigned char)ch) || ch == ' ' || ch == '_' || ch == '-' || (unsigned char)ch >= 0x80) ? ch : '_';
   if (base.empty()) base = "Prefab";
   const std::string dir = folder.empty() ? "" : folder + "/";
-  std::string path = dir + base + ".prefab";
-  for (int k = 1; assets->ByPath(path); ++k) path = std::format("{}{} {}.prefab", dir, base, k);
+  std::string path = dir + base + ext;
+  for (int k = 1; assets->ByPath(path); ++k) path = std::format("{}{} {}{}", dir, base, k, ext);
   const std::filesystem::path full = PathU8(assets->Root()) / PathU8(path);
   const std::u8string fu = full.u8string();
   std::string err;
@@ -1553,7 +1553,7 @@ void EditorModel::PrefabFilesChanged(const std::vector<std::string>& paths) {
   if (!assets) return;
   int rebuilt = 0;
   for (const std::string& p : paths)
-    if (p.ends_with(".prefab"))
+    if (p.ends_with(".prefab") || p.ends_with(".ui"))
       if (const AssetRecord* r = assets->ByPath(p)) rebuilt += ReloadPrefab(scene, "guid:" + r->guid);
   if (rebuilt > 0) needRebuild_ = true;
 }

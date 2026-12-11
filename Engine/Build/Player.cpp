@@ -420,7 +420,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
       bdg::InputSystem& in = bdg::InputSystem::Instance();
       const bdg::InputSystem::UIKeys keys = in.TakeUIKeys(); // typed text, Backspace, Enter, wheel
       if (in.gameFocused)
-        gameUi.Input(model.scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter});
+        gameUi.Input(model.scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate});
       gameUi.Draw(model.scene, batch, haveFont ? &font : nullptr, rhi, r, U(content / "Assets"));
     }
     batch.End();
