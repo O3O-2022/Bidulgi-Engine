@@ -867,6 +867,15 @@ jobs:
           $log = Invoke-Editor 'Release' @{ BDG_TASKS_TEST = '1'; BDG_ASSETS = "$tk/Assets" } 140
           Remove-Item Env:BDG_JOBS_SHUFFLE
           if ($log -notmatch 'tasks test: lua=1 graph=1 cpp=1 paused=1 cancel=1 event=1 worker=1 threadcheck=1 stopped=1 errors=0') { $errors += 'waiting / jobs test failed (shuffle mode)' }
+          # Packages: Package Manager panel adds a package folder, its prefab shows in Project (read-only), Embed makes it editable
+          foreach ($pkScale in @('1', $narrowScale)) {
+            $pk = Join-Path $env:RUNNER_TEMP 'bdg-pkg'
+            Remove-Item -Recurse -Force $pk -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force "$pk/Assets" | Out-Null
+            $log = Invoke-Editor 'Release' @{ BDG_PKG_TEST = '1'; BDG_ASSETS = "$pk/Assets"; BDG_UI_SCALE = $pkScale } 40
+            if ($log -notmatch 'packages test: panel=1 installed=1 project=1 readonly=1 instance=1 embed=1') { $errors += "package manager test failed (scale $pkScale)" }
+            if ($log -match '(packages test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+          }
           # 4-4d data tables: a .table.jsonl with a header and a .csv read from C# with Data.Get / All / TryGet / Row
           $log = Invoke-Editor 'Release' @{ BDG_DATATABLE_TEST = '1' } 12
           if ($log -notmatch 'data probe: get=1 defaults=1 all=1 csv=1 missing=1 untyped=1') { $errors += 'C# data table test failed' }

@@ -20,6 +20,7 @@
 #include "Runtime/UIDesigner.h"
 #include "Runtime/GraphEditor.h"
 #include "Runtime/RuntimeStatePanel.h"
+#include "Runtime/PackagesPanel.h"
 #include "Runtime/ProfilerStats.h"
 #include "Debug/DebugDraw.h"
 #include "Scripting/ScriptApi.h"
@@ -225,6 +226,7 @@ struct bdg_engine {
   std::unique_ptr<bdg::SceneView> sceneView; // Scene panel in 3D (queue 3-2)
   bdg::GraphEditor graphEditor; // the "Graph" workspace shows it in the Scene panel (5-2)
   bdg::RuntimeStatePanel runtimeState; // "실행 중 상태": live values, behaviour variables, break condition (7-3b)
+  bdg::PackagesPanel packages;          // "Package Manager" (packages, Docs/features/packages.md)
   bdg::UIDesigner uiDesigner;  // the "UI Designer" workspace shows it in the Scene panel (7-3)
   bdg::AnimEditor animEditor;  // the "Animation" workspace shows it over the Scene panel (lane C)
   std::shared_ptr<bdg::DockState> animDock; // lane C: the Animation workspace's dock layout while another is shown
@@ -1701,6 +1703,9 @@ void SetupMenuBar(bdg_engine* e) {
           {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"}, {"settings", "Project Settings"}};
       std::vector<Item> open;
       for (auto& p : panels) open.push_back({p.label, panel(p.id)});
+      open.push_back({"Package Manager", [e] {
+                        if (bdg::Widget* dw = e->editor->Find("dock")) bdg::PackagesPanel::Open(*dw);
+                      }});
       it = {{"패널 열기 ▸", sub(x, y, open)},
             {"UI 확대", action("view.zoomIn"), true, false, keys("view.zoomIn")},
             {"UI 축소", action("view.zoomOut"), true, false, keys("view.zoomOut")},
@@ -2023,6 +2028,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/hub.inl"      // 1.0: the project hub, the first-run tutorial
 #include "Runtime/EditorTests/spline.inl"   // 6-5c: spline tools
 #include "Runtime/EditorTests/tasks.inl"    // 4-6b / 4-6c: waiting (C++, Lua, graphs), jobs, thread check
+#include "Runtime/EditorTests/packages.inl" // packages: Package Manager panel, read-only package assets, embed
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
@@ -2260,6 +2266,9 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
       if (bdg::Widget* dw = e->editor->Find("dock")) { // 7-2: the Sequencer panel; 7-3b: the runtime state panel
         e->sequencer.InstallPanel(*dw, [e] { return e->model.get(); });
         e->runtimeState.Install(*dw);
+        e->packages.Install(
+            *dw, [e] { return e->assetsOpen ? bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()) : std::string(); },
+            [e] { e->assetsChanged = true; }); // the asset database rescans: package files show in Project
       }
       if (bdg::Widget* scene = e->editor->Find("scene")) { // a .prefab dragged from the Project panel: an instance there (6-1)
         scene->onDraw = [e](bdg::Widget& w, bdg::UIContext& ui) {
@@ -2883,6 +2892,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         if (e->editor && &ui == e->editor.get()) EnsureSequencerTab(e);
         if (e->editor && &ui == e->editor.get()) EnsureRuntimeStateTab(e);
         if (e->model && e->editor && &ui == e->editor.get()) e->runtimeState.Tick(*e->editor, *e->model, e->play); // 7-3b
+        if (e->editor && &ui == e->editor.get()) e->packages.Tick(*e->editor);
         if (e->model && e->editor && &ui == e->editor.get()) e->sequencer.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1)); // 7-2
         if (e->model) { // fields changed while playing: marked in the Inspector (3-6b)
           std::set<std::string> keys;

@@ -216,6 +216,7 @@ private:
   std::string FoldKey() const { return scenePath.empty() ? std::string("(sample)") : scenePath; }
   float lastProjectW_ = 0; // tiles per row follow the panel width
   void BuildAssetInspector();
+  bool PackageReadOnly(const std::vector<std::string>& files) const; // logs why
   std::string projectFolder_, projectSelected_; // current folder; selected item (path, or folder/stem of a C++ pair)
   std::string showIfState_; // which ShowIf fields are visible; a change rebuilds the Inspector
   std::string ShowIfState() const;

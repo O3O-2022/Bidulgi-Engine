@@ -16,6 +16,7 @@
 #include "Scripting/DataTable.h"
 #include "Build/Build.h"
 #include "Build/Templates.h"
+#include "Packages/Packages.h"
 #include <yyjson.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -666,6 +667,57 @@ int CmdBuild(Ctx& c) {
   return 0;
 }
 
+// bdg pkg add|remove|update|install|list|embed|why|pack (packages, Docs/features/packages.md)
+int CmdPkg(Ctx& c) {
+  const std::string sub = c.pos.empty() ? "" : c.pos[0];
+  std::vector<std::string> rest(c.pos.size() > 1 ? c.pos.begin() + 1 : c.pos.end(), c.pos.end());
+  PackageOptions o;
+  o.offline = c.Has("offline");
+  PackageManager pm(Utf8(ProjectRoot(c)), o);
+  PackageResult r;
+  if (sub == "add" && !rest.empty()) {
+    std::string spec = rest[0];
+    std::error_code ec; // a path given relative to where bdg runs
+    if (spec.find("://") == std::string::npos && spec.rfind("git+", 0) != 0 && fs::exists(c.cwd / U8(spec), ec)) spec = Utf8(c.cwd / U8(spec));
+    r = pm.Add(spec, c.Opt("registry"));
+  } else if (sub == "remove" && rest.size() == 1) r = pm.Remove(rest[0]);
+  else if (sub == "update") r = pm.Update(rest);
+  else if (sub == "install") r = pm.Install();
+  else if (sub == "list") r = pm.List();
+  else if (sub == "embed" && rest.size() == 1) r = pm.Embed(rest[0]);
+  else if (sub == "why" && rest.size() == 1) {
+    r = pm.List();
+    bool found = false;
+    for (const ResolvedPackage& p : r.packages)
+      if (p.name == rest[0]) {
+        found = true;
+        r.lines = {std::format("{} {} ({}) — 필요로 하는 곳: {}", p.name, p.version, p.spec, p.requiredBy.empty() ? std::string("없음") : [&] {
+                     std::string s;
+                     for (const std::string& b : p.requiredBy) s += (s.empty() ? "" : ", ") + b;
+                     return s;
+                   }())};
+      }
+    if (!found) {
+      r.ok = false;
+      r.error = rest[0] + "은(는) lock.json에 없음";
+    }
+  } else if (sub == "pack") {
+    const fs::path dir = rest.empty() ? c.cwd : (U8(rest[0]).is_absolute() ? U8(rest[0]) : c.cwd / U8(rest[0]));
+    const std::string out = c.Opt("out");
+    r = PackageManager::Pack(Utf8(dir), out.empty() ? out : Utf8(U8(out).is_absolute() ? U8(out) : c.cwd / U8(out)));
+  } else {
+    c.err += "사용법: bdg pkg add <폴더|.bdgpkg|git URL#태그|이름@범위> [--registry <index.json>] | remove <이름> | update [이름...] | install | list | "
+             "embed <이름> | why <이름> | pack [폴더] [--out 파일]   (--offline: 캐시만)\n";
+    return 2;
+  }
+  for (const std::string& l : r.lines) c.out += l + "\n";
+  if (!r.ok) {
+    c.err += "오류: " + r.error + (r.hint.empty() ? "" : " " + r.hint) + "\n";
+    return 1;
+  }
+  return 0;
+}
+
 int CmdNew(Ctx& c) {
   if (c.pos.empty()) { c.err += "사용법: bdg new <dir> [--template basic3d|basic2d|empty|fps|platformer2d|thirdperson|arena] [--name 게임 이름]\n"; return 2; }
   if (const std::string game = c.Opt("template"); IsGameTemplate(game)) { // a playable game (templates, §4)
@@ -845,6 +897,7 @@ const char* kHelp =
     "  validate [scene] | refs <asset> | unused\n"
     "  csharp-bindings [file]  (C# 클래스 생성)\n"
     "  table import <csv> [out] | export <table.jsonl> [out] | check <file>  (데이터 테이블)\n"
+    "  pkg add <폴더|.bdgpkg|git URL#태그|이름@범위> | remove | update | install | list | embed | why | pack  (패키지, --offline)\n"
     "  build [--check] [--out <dir>] [--config Debug|Development|Shipping] [--zip] [--scripts a.dll;b.dll]  (게임 빌드)\n"
     "  nodes [filter] | call <target> <Component.Function | Component.Get x | Component.Set x> [인자...]\n"
     "  check <BDG_..._TEST> [--frames N] [--env 이름=값]...  (에디터 자동 검사 하나, 결과 줄 출력)\n"
@@ -864,7 +917,7 @@ int RunCli(const std::vector<std::string>& args, std::string& out, std::string& 
   }
   for (size_t i = 1; i < args.size(); ++i) {
     const std::string& a = args[i];
-    if (a == "--dry-run" || a == "--check" || a == "--zip" || a == "--bookmarks" || a == "--json") c.flags.insert(a.substr(2));
+    if (a == "--dry-run" || a == "--check" || a == "--zip" || a == "--bookmarks" || a == "--json" || a == "--offline") c.flags.insert(a.substr(2));
     else if ((a.rfind("--", 0) == 0 || a == "-f") && i + 1 < args.size()) c.opt[a.substr(a[1] == '-' ? 2 : 1)].push_back(args[++i]);
     else c.pos.push_back(a);
   }
@@ -948,6 +1001,7 @@ static int Dispatch(Ctx& c, const std::string& cmd) {
   if (cmd == "csharp-bindings") return CmdCSharpBindings(c);
   if (cmd == "table") return CmdTable(c);
   if (cmd == "build") return CmdBuild(c);
+  if (cmd == "pkg") return CmdPkg(c);
   if (cmd == "shot") return CmdShot(c);
   if (cmd == "check") return CmdCheck(c);
   err += std::format("오류: 모르는 명령 '{}'\n", cmd);

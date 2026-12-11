@@ -2,6 +2,7 @@
 // C++ classes show as one item ("Weapon · C++ class") with their .h and .cpp nested under it; renaming the
 // item renames both files (GUIDs kept, references updated). Part of EditorModel.
 #include "Assets/AssetDatabase.h"
+#include "Packages/Packages.h"
 #include "Core/Log.h"
 #include "Core/Reflection.h"
 #include "Runtime/EditorModel.h"
@@ -329,10 +330,20 @@ void EditorModel::RebuildProject() {
   if (ui_) ui_->ForgetRemovedWidgets();
 }
 
+// Files of an installed package are read-only until the package is embedded (Package Manager, `bdg pkg embed`).
+bool EditorModel::PackageReadOnly(const std::vector<std::string>& files) const {
+  for (const std::string& f : files)
+    if (PackageManager::IsReadOnlyAsset(assets->Root(), f)) {
+      LogWarn("project: {} is in an installed package (read-only) → Package Manager > Embed to edit it", f);
+      return true;
+    }
+  return false;
+}
+
 bool EditorModel::RenameProjectItem(const std::string& newName) {
   if (!assets || projectSelected_.empty() || newName.empty()) return false;
   std::vector<std::string> files = ProjectItemFiles(projectSelected_);
-  if (files.empty()) return false;
+  if (files.empty() || PackageReadOnly(files)) return false;
   std::string folder = Folder(files[0]);
   bool pair = files.size() > 1;
   std::vector<std::pair<std::string, std::string>> moves;
@@ -410,7 +421,7 @@ std::vector<std::string> EditorModel::FindUnused() {
 bool EditorModel::DeleteProjectItem(bool force) {
   if (!assets || projectSelected_.empty()) return false;
   const std::vector<std::string> files = ProjectItemFiles(projectSelected_);
-  if (files.empty()) return false;
+  if (files.empty() || PackageReadOnly(files)) return false;
   if (!force) {
     std::vector<AssetRef> refs = FindReferences(projectSelected_);
     if (!refs.empty()) { // in use: warn first, a second press deletes
