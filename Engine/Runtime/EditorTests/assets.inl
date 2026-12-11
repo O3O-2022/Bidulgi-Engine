@@ -2977,7 +2977,7 @@ BDG_EDITOR_TEST("BDG_RTDEBUG_TEST", InjectRtDebugTest, nullptr)
 namespace {
 void InjectPaletteTest(bdg_engine* e, int frame, float) {
   using T = bdg::InputEvent::Type;
-  static int found = 0, filtered = 0, ran = 0, cube = 0, asset = 0, object = 0, closed = 0, sheet = 0, tabbed = 0, undone = 0, hinted = 0, emptied = 0;
+  static int found = 0, filtered = 0, ran = 0, cube = 0, asset = 0, object = 0, closed = 0, sheet = 0, tabbed = 0, undone = 0, hinted = 0, emptied = 0, luaDrop = 0;
   bdg::EditorModel* m = e->model.get();
   if (!m || !e->editor) return;
   bdg::UIContext& ui = *e->editor;
@@ -3060,9 +3060,22 @@ void InjectPaletteTest(bdg_engine* e, int frame, float) {
     }
   }
   if (frame == 58) emptied = m->scene.Roots().size() == before + 1 && !m->Selected().empty() ? 1 : 0;
-  if (frame == 60) {
-    bdg::LogInfo("palette test: opened={} filtered={} ran={} cube={} asset={} object={} closed={} sheet={} tab={} undo={} hint={} empty={}", found, filtered, ran, cube, asset,
-                 object, closed ? 1 : 0, sheet, tabbed, undone, hinted, emptied);
+  if (frame == 60) { // the empty Inspector's cube is selected; a Lua script from the Project panel dropped on a Hierarchy row attaches to it
+    bdg::Widget* row = ui.Find("h." + m->Selected());
+    bdg::Widget dropped;
+    dropped.id = "p.item.Scripts/PaletteProbe.lua";
+    if (row && row->onDrop) row->onDrop(dropped);
+  }
+  if (frame == 64) {
+    bdg::SceneObject* o = m->scene.Find(m->Selected());
+    const bdg::Component* c = o ? o->Find("LuaBehaviour") : nullptr;
+    std::string script;
+    if (c) bdg::Registry::Get(c->data, *c->type, "script", script);
+    luaDrop = c && script.find("PaletteProbe.lua") != std::string::npos ? 1 : 0;
+  }
+  if (frame == 66) {
+    bdg::LogInfo("palette test: opened={} filtered={} ran={} cube={} asset={} object={} closed={} sheet={} tab={} undo={} hint={} empty={} lua={}", found, filtered, ran, cube, asset,
+                 object, closed ? 1 : 0, sheet, tabbed, undone, hinted, emptied, luaDrop);
   }
 }
 }

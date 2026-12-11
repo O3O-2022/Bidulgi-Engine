@@ -146,6 +146,7 @@ public:
   void OpenCreateMenu(float x, float y, const std::string& parent);
   void OpenAddComponentMenu(float x, float y);
   void OpenHierarchyMenu(const std::string& id, float x, float y); // a row's right-click menu
+  std::pair<std::string, std::string> pendingLua_; // Project .lua dropped on a Hierarchy object: asset path, object
   std::pair<std::string, std::string> pendingPrefab_; // Project prefab dropped on the Hierarchy: asset path, parent object ("" = top level)
   const Shortcuts* shortcuts = nullptr; // for the keys shown in menus (set by the editor)
 

@@ -579,6 +579,25 @@ void EditorModel::Update() {
   selection_.erase(std::remove_if(selection_.begin(), selection_.end(), [&](const std::string& id) { return !scene.Find(id); }), selection_.end());
   if (!selected_.empty() && !scene.Find(selected_)) selected_ = selection_.empty() ? "" : selection_.back();
   if (selection_.size() != before) needRebuild_ = true;
+  if (!pendingLua_.first.empty()) { // a Lua script dropped on an object: add a LuaBehaviour that runs it (one undo step)
+    const auto drop = std::move(pendingLua_);
+    pendingLua_ = {};
+    if (scene.Find(drop.second)) {
+      bus.BeginGroup("Attach " + drop.first, "ui");
+      Command add;
+      add.name = "addcomp";
+      add.target = drop.second;
+      add.args = R"({"type":"LuaBehaviour"})";
+      std::string err;
+      Command set;
+      set.name = "set";
+      set.target = drop.second;
+      set.args = "{\"path\":\"LuaBehaviour.script\",\"value\":" + Q(drop.first) + "}";
+      if (!bus.Execute(add, &err) || !bus.Execute(set, &err)) LogWarn("attach script: {}", err);
+      bus.EndGroup();
+      Select(drop.second);
+    }
+  }
   if (!pendingPrefab_.first.empty()) { // a prefab dropped on the Hierarchy (never inside the drop itself: it rebuilds the rows)
     const auto drop = std::move(pendingPrefab_);
     pendingPrefab_ = {};
@@ -844,6 +863,7 @@ void EditorModel::Rebuild() {
     row.onDrop = [this, id](Widget& w) {
       if (w.id.rfind("h.", 0) == 0) { moveSource_ = w.id.substr(2); moveTarget_ = id; pendingMove_ = true; }
       else if (w.id.starts_with("p.item.") && w.id.ends_with(".prefab")) pendingPrefab_ = {w.id.substr(7), id}; // dropped on an object: its child
+      else if (w.id.starts_with("p.item.") && w.id.ends_with(".lua")) pendingLua_ = {w.id.substr(7), id};      // a Lua script: becomes its LuaBehaviour
     };
     row.onContext = [this, id](Widget&, float x, float y) { OpenHierarchyMenu(id, x, y); };
     if (folded_.count(id)) return;

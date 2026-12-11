@@ -1661,6 +1661,7 @@ void SetupMenuBar(bdg_engine* e) {
       const bool open = e->assetsOpen;
       it = {{"가져오기…", [e] { e->window.OpenFileDialog(); }, open},
             {"새 폴더", [e] { NewAssetFile(e, "New Folder", "", ""); }, open},
+            {"새 Lua 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".lua", "return Behaviour {\n  Update = function(self, dt)\n  end,\n}\n"); }, open},
             {"새 C# 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".cs", "using Bidulgi;\n\npublic class NewBehaviour : Behaviour {\n  void Update() {\n  }\n}\n"); }, open},
             {"새 머티리얼", [e] { NewAssetFile(e, "NewMaterial", ".material", bdg::SaveMaterial(bdg::MaterialDef{})); }, open}};
     } else if (name == "gameobject") { // the kinds of the Hierarchy's "+" menu (EditorModel), a submenu per group
@@ -1771,6 +1772,7 @@ void OpenPalette(bdg_engine* e, bool assetsFirst) {
   if (e->assetsOpen) {
     commands.push_back({"에셋 › 가져오기…", [e] { e->window.OpenFileDialog(); }});
     commands.push_back({"에셋 › 새 폴더", [e] { NewAssetFile(e, "New Folder", "", ""); }});
+    commands.push_back({"에셋 › 새 Lua 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".lua", "return Behaviour {\n  Update = function(self, dt)\n  end,\n}\n"); }});
     commands.push_back({"에셋 › 새 C# 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".cs", "using Bidulgi;\n\npublic class NewBehaviour : Behaviour {\n  void Update() {\n  }\n}\n"); }});
     commands.push_back({"에셋 › 새 머티리얼", [e] { NewAssetFile(e, "NewMaterial", ".material", bdg::SaveMaterial(bdg::MaterialDef{})); }});
   }
