@@ -50,6 +50,7 @@ public:
   // Game player (queue 7-4): window title; mode 0 windowed, 1 borderless (desktop size), 2 exclusive fullscreen.
   void SetTitle(const std::string& title);
   void SetGameMode(int mode, bool resizable, bool showCursor);
+  void SetWindowSize(int32_t w, int32_t h); // windowed size (settings menu); a fullscreen window keeps its mode
   bool HasFocus() const; // keyboard focus (the game mutes in the background unless audio.playInBackground)
   // First-person look in a built game: the cursor is hidden and held; mouse moves still arrive, with a position that
   // keeps adding the relative motion (so code that takes deltas between positions works the same).

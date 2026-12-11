@@ -23,7 +23,7 @@ public:
   std::function<void(const std::string& object, const std::string& method, const std::string& json)> sendEvent;
 
   void Begin(Scene& scene, CommandBus& bus); // opens the UIScreens that open on start
-  void Frame(Scene& scene, CommandBus& bus); // bindings, then events (clicks / changes since the last frame)
+  void Frame(Scene& scene, CommandBus& bus, double dt = 0); // bindings, subtitles, then events (clicks / changes since the last frame)
   void End();
   int EventsFired() const { return fired_; }
 
@@ -35,6 +35,9 @@ public:
 
   // "Object.Component.field" -> the value as JSON (false: not there). Exposed for tests and tools.
   static bool ReadBinding(Scene& scene, const std::string& path, std::string& json);
+  // A line on every SubtitleText (seconds <= 0: 3); Hide clears them.
+  static void ShowSubtitle(Scene& scene, const std::string& text, float seconds);
+  static void HideSubtitle(Scene& scene);
 
 private:
   struct State { int clicks = 0; float value = 0; std::string text; bool seen = false; };

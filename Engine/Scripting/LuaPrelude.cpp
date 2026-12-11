@@ -210,6 +210,67 @@ for _, kind in ipairs({ "Text", "Button", "Image", "Panel", "Bar", "Toggle", "Sl
   end
 end
 
+Settings = {}
+function Settings.Get(key, fallback)
+  local ok, v = req({ op = "settings.get", key = key })
+  if ok then return v end
+  return fallback
+end
+function Settings.Set(key, value) call("settings.set", { key = key, value = value }) end
+function Settings.Apply() call("settings.apply", {}) end
+function Settings.Save() return call("settings.save", {}) end
+function Settings.Reset() call("settings.reset", {}) end
+function Settings.Resolutions() return call("settings.resolutions", {}) end
+function Settings.Choices(key) return call("settings.choices", { key = key }) end
+function Settings.Rebind(action) call("rebind.begin", { action = action }) end
+function Settings.RebindCancel() call("rebind.cancel", {}) end
+function Settings.RebindState()
+  local s = call("rebind.state", {})
+  return s.waiting, s.key
+end
+function Settings.RebindCommit(action) return call("rebind.commit", { action = action }).conflicts end
+function Settings.Keys(action) return call("rebind.keys", { action = action }) end
+function Settings.ResetKeys(action) call("rebind.reset", { action = action }) end
+
+Subtitle = {}
+function Subtitle.Show(text, seconds) call("subtitle.show", { text = text, seconds = seconds or 3 }) end
+function Subtitle.Hide() call("subtitle.hide", {}) end
+
+function Game.Quit() call("game.quit", {}) end
+
+Save = {}
+local saveData = {}
+local saveSlot = "main"
+function Save.Get(key, fallback)
+  local v = saveData[key]
+  if v == nil then return fallback end
+  return v
+end
+function Save.Has(key) return saveData[key] ~= nil end
+function Save.Set(key, value) saveData[key] = value end
+function Save.Remove(key) saveData[key] = nil end
+function Save.Clear() saveData = {} end
+function Save.Write() return call("save.write", { slot = saveSlot, data = saveData }) ~= nil end
+function Save.WriteAs(slot)
+  saveSlot = slot
+  return Save.Write()
+end
+function Save.Load(slot)
+  slot = slot or "main"
+  local v = call("save.read", { slot = slot })
+  if v == nil then return false end
+  saveData = v
+  saveSlot = slot
+  return true
+end
+function Save.Exists(slot)
+  for _, s in ipairs(call("save.list", {})) do if s == slot then return true end end
+  return false
+end
+function Save.Delete(slot) call("save.delete", { slot = slot }) end
+function Save.Slots() return call("save.list", {}) end
+function Save.Info(slot) return call("save.info", { slot = slot }) end
+
 function UI.Open(screen) return obj(call("ui.open", { name = screen })) end
 function UI.Close(screen) return call("ui.close", { name = screen }) end
 function UI.IsOpen(screen) return call("ui.isopen", { name = screen }) end

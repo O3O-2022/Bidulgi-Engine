@@ -343,6 +343,13 @@
 | `intensity` | 강도 | float | `1` |
 | `sunSize` | 해 크기 | float | `1.5` |
 
+## SubtitleText
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `baseSize` |  | float | `40` |
+| `hideWhenEmpty` |  | bool | `true` |
+
 ## Terrain (지형)
 
 | 필드 | 한국어 | 타입 | 기본값 |

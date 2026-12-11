@@ -13,6 +13,8 @@
 #include "Text/Font.h"
 #include "Input/GameInput.h"
 #include "Input/InputActions.h"
+#include "Scripting/GameSettings.h"
+#include "Scripting/ScriptApi.h"
 #include "Build/Pak.h"
 #include "Core/Image.h"
 #include "Core/Log.h"
@@ -377,7 +379,28 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
   using clock = std::chrono::steady_clock;
   auto last = clock::now();
   // a frame limit; a hidden window (tests, extra Play players) has no vsync: 60 fps keeps it from spinning
-  const double period = d.frameLimit > 0 ? 1000.0 / d.frameLimit : hidden && maxFrames <= 0 ? 1000.0 / 60.0 : 0.0;
+  double period = d.frameLimit > 0 ? 1000.0 / d.frameLimit : hidden && maxFrames <= 0 ? 1000.0 / 60.0 : 0.0;
+  { // the player's settings (1.0 game basics): loaded from the user's folder and applied at start; the menu changes them live
+    bdg::GameSettings& gs = bdg::GameSettings::Instance();
+    gs.Load();
+    gs.hooks = [&](const bdg::GameSettings& s) {
+      if (!hidden) {
+        const std::string mode = s.Str("graphics.windowMode");
+        window.SetGameMode(mode == "Fullscreen" ? 2 : mode == "Borderless" ? 1 : 0, d.resizable, d.showCursor);
+        const std::string res = s.Str("graphics.resolution");
+        if (const size_t x = res.find('x'); x != std::string::npos) window.SetWindowSize(std::atoi(res.c_str()), std::atoi(res.c_str() + x + 1));
+        window.SetSwapInterval(s.Bool("graphics.vsync") ? -1 : 0);
+      }
+      const int limit = (int)s.Num("graphics.frameLimit");
+      period = limit > 0 ? 1000.0 / limit : hidden && maxFrames <= 0 ? 1000.0 / 60.0 : 0.0;
+      bdg::QualityTier tier = TierOf(d.startQuality);
+      const std::string q = s.Str("graphics.quality");
+      bdg::QualityTier parsed;
+      if (q != "Auto" && bdg::TierFromString(q, parsed)) tier = parsed;
+      view->quality = bdg::QualityPreset(tier);
+    };
+    gs.Apply();
+  }
   int frames = 0;
   bdg::Widget area;
   int32_t shotW = 0, shotH = 0;
@@ -434,6 +457,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     ++frames;
     if (maxFrames > 0 && frames >= maxFrames) break;
     if (quit.Due(play.Net().Active(), play.Net().Joined())) break;
+    if (bdg::ConsumeGameQuit()) { bdg::LogInfo("player: the game asked to quit"); break; } // Game.Quit()
     if (period > 0) {
       const double ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
       if (ms < period) bdg::Window::SleepPrecise(period - ms);

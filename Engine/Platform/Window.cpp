@@ -17,6 +17,13 @@ void Window::SetTitle(const std::string& title) {
   if (window_) SDL_SetWindowTitle(window_, title.c_str());
 }
 
+void Window::SetWindowSize(int32_t w, int32_t h) {
+  if (!window_ || w < 320 || h < 240) return;
+  if (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) return;
+  SDL_SetWindowSize(window_, w, h);
+  SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+}
+
 void Window::SetGameMode(int mode, bool resizable, bool showCursor) {
   if (!window_) return;
   SDL_SetWindowResizable(window_, resizable);

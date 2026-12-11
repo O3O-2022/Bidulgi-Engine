@@ -14,6 +14,7 @@
 #include "Runtime/SceneView.h"
 #include "Runtime/UIDesigner.h"
 #include "Runtime/GraphEditor.h"
+#include "Scripting/ScriptApi.h"
 #include "Runtime/AnimEditor.h"
 #include "Runtime/AnimGraphEditor.h"
 #include "Runtime/SequencerEditor.h"
@@ -2410,6 +2411,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           bdg::RouteGameInput(events, &ui == e->editor.get() ? ui.Find("game") : nullptr, e->play.Playing(), std::clamp(dt, 0.0, 0.1), root);
         }
         if (e->play.Playing() && e->model) e->play.Tick(*e->model, std::clamp(dt, 0.0, 0.1)); // game time (3-6)
+        if (bdg::ConsumeGameQuit() && e->play.Playing()) TogglePlay(e); // Game.Quit() in the editor: Stop
         if (AnimEditorActive(e) && e->model && e->editor) {
           e->animEditor.graphDetails = e->animGraph.Shown(); // 7-1: the graph tab owns the Details panel while shown
           e->animEditor.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1)); // lane C

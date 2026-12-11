@@ -157,7 +157,8 @@ The easy functions, usable from any code (Behaviour has the same ones as members
 
 ### `public static T? GetInChildren<T>(GameObject go) where T : class`
 
-- `public static GameObject Find(string nameOrId)` — By name or id; a warning and GameObject.None when there is none.
+- `public static void Quit()` — By name or id; a warning and GameObject.None when there is none. <summary>Ends the game: a built game closes, the editor stops Play.</summary>
+- `public static GameObject Find(string nameOrId)`
 - `public static List<GameObject> FindAll(string name)` — Every object with this name ("" = every object), in hierarchy order.
 - `public static GameObject FindNearest(string? name, Vector3 from, float radius = float.PositiveInfinity, GameObject? except = null)` — The nearest object named `name` ("" or null = any) within `radius` of `from`; GameObject.None when none.
 - `public static GameObject Spawn(GameObject original, Vector3? position = null, Vector3? rotation = null, GameObject? parent = null, string? name = null)` — ---- making and removing ---- A copy of `original` (with its children and C# behaviours, which wake up at the start of the next frame). Any object of the scene can be the template; for a prefab asset use Spawn("Prefabs/Enemy.prefab") below (6-1).
@@ -405,6 +406,7 @@ Scene queries on the running game's physics (7-1b, 6-5b), the easy-API way (Docs
 - `public static bool WriteAs(string slot)` — Writes the current values into another slot, which becomes the current one ("save as").
 - `public static bool Load(string slot = "main")` — Switches to another slot (writing the current one first) and reads it; true when that slot had a save.
 - `public static bool Exists(string slot)`
+- `public static string Info(string slot)` — <summary>When the slot was written (ISO 8601 UTC, "" = no such slot).</summary>
 - `public static void Delete(string slot)`
 - `public static List<string> Slots`
 - `public static string Folder`
@@ -465,6 +467,30 @@ A running After / Every: Cancel() stops it. Cancelled by itself when its behavio
 - `public static void SetTime(GameObject player, float seconds)`
 - `public static bool IsPlaying(GameObject player)`
 - `public static float GetTime(GameObject player)`
+
+## Settings.cs
+
+
+### `public static class Settings`
+
+- `public static T Get<T>(string key, T fallback = default!)`
+- `public static void Set<T>(string key, T value)`
+- `public static void Apply()` — <summary>Makes the values count now: volumes, key bindings, window mode / size, vsync, frame limit, quality.</summary>
+- `public static bool Save()`
+- `public static void Reset()`
+- `public static List<string> Resolutions()`
+- `public static List<string> Choices(string key)`
+- `public static void Rebind(string action)` — Rebinding: Rebind starts listening for the next key / mouse button / pad button (Escape cancels); RebindState says when it came; RebindCommit makes it the action's key and returns the actions that had it (empty = no conflict).
+- `public static void RebindCancel()`
+- `public static (bool waiting, string key) RebindState()`
+- `public static List<string> RebindCommit(string action)`
+- `public static List<string> Keys(string action)`
+- `public static void ResetKeys(string action)`
+
+### `public static class Subtitle`
+
+- `public static void Show(string text, float seconds = 3f)` — <summary>Shows a line on every SubtitleText for `seconds` (at the player's subtitle size).</summary>
+- `public static void Hide()`
 
 ## Terrain.cs
 

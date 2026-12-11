@@ -80,6 +80,16 @@ public:
   bool EnableContext(std::string_view name, bool on);        // false: no such context
   const std::vector<InputActionDef>& Actions() const { return actions_; }
   const std::vector<InputContext>& Contexts() const { return contexts_; }
+  // Rebinding (settings menu): the player's keys for button actions replace the project's, per action. Re-applied from the
+  // project's own bindings each time, so removing an override brings the original back.
+  void SetBindingOverrides(const std::map<std::string, std::vector<std::string>>& overrides);
+  std::vector<std::string> KeysOf(const std::string& action) const;                           // the keys now bound to it
+  std::vector<std::string> ActionsUsingKey(const std::string& key, const std::string& except) const; // other button actions on that key
+  // Capture: the next key, mouse button or pad button pressed becomes Captured() (Escape cancels); the game does not see it.
+  void BeginCapture() { capturing_ = true; captured_.clear(); }
+  void CancelCapture() { capturing_ = false; captured_.clear(); }
+  bool Capturing() const { return capturing_; }
+  const std::string& Captured() const { return captured_; } // "" while waiting or after a cancel
 
   // Editor routing (play mode): the Game view has the keyboard and mouse while focused (clicked or just started).
   bool gameFocused = false;
@@ -105,6 +115,10 @@ private:
   bool haveMouse_ = false;
   float wheel_ = 0;
   UIKeys uiKeys_;
+  std::vector<InputContext> baseContexts_; // the project's bindings, before the player's overrides
+  std::map<std::string, std::vector<std::string>> overrides_;
+  bool capturing_ = false;
+  std::string captured_;
   uint32_t padPrev_ = 0;
   int stickPrevX_ = 0, stickPrevY_ = 0;
 };

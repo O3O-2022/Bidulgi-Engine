@@ -111,9 +111,51 @@ bool InputSystem::ParseContext(std::string_view text, InputContext& out, std::st
   }, error);
 }
 
+void InputSystem::SetBindingOverrides(const std::map<std::string, std::vector<std::string>>& overrides) {
+  overrides_ = overrides; // kept: loading the project's bindings again applies them again
+  contexts_ = baseContexts_;
+  for (const auto& [action, keys] : overrides) {
+    InputContext* home = nullptr; // the first context that had the action, else the first
+    for (InputContext& c : contexts_)
+      for (const InputBinding& b : c.bindings)
+        if (b.action == action && !home) home = &c;
+    if (!home && !contexts_.empty()) home = &contexts_.front();
+    for (InputContext& c : contexts_)
+      std::erase_if(c.bindings, [&](const InputBinding& b) { return b.action == action; });
+    if (!home) continue;
+    for (const std::string& k : keys) {
+      InputBinding b;
+      b.action = action;
+      b.key = k;
+      home->bindings.push_back(std::move(b));
+    }
+  }
+}
+
+std::vector<std::string> InputSystem::KeysOf(const std::string& action) const {
+  std::vector<std::string> out;
+  for (const InputContext& c : contexts_)
+    for (const InputBinding& b : c.bindings)
+      if (b.action == action && std::find(out.begin(), out.end(), b.key) == out.end()) out.push_back(b.key);
+  return out;
+}
+
+std::vector<std::string> InputSystem::ActionsUsingKey(const std::string& key, const std::string& except) const {
+  std::vector<std::string> out;
+  for (const InputContext& c : contexts_)
+    for (const InputBinding& b : c.bindings) {
+      if (b.key != key || b.action == except || std::find(out.begin(), out.end(), b.action) != out.end()) continue;
+      const auto def = std::find_if(actions_.begin(), actions_.end(), [&](const InputActionDef& a) { return a.name == b.action; });
+      if (def != actions_.end() && def->type == ActionType::Button) out.push_back(b.action);
+    }
+  return out;
+}
+
 void InputSystem::Set(std::vector<InputActionDef> actions, std::vector<InputContext> contexts) {
   actions_ = std::move(actions);
   contexts_ = std::move(contexts);
+  baseContexts_ = contexts_;
+  if (!overrides_.empty()) SetBindingOverrides(overrides_);
   states_.clear();
   held_.clear();
 }
@@ -189,6 +231,11 @@ void InputSystem::Feed(const InputEvent& ev) {
   alt_ = ev.alt;
   switch (ev.type) {
     case T::KeyDown:
+      if (capturing_ && ev.key != Key::None) {
+        capturing_ = false;
+        captured_ = ev.key == Key::Escape ? std::string() : std::string(KeyName(ev.key)); // Escape cancels
+        break;
+      }
       if (ev.key != Key::None) keys_.insert(ev.key);
       if (ev.key == Key::Backspace) ++uiKeys_.backspaces;
       if (ev.key == Key::Enter) uiKeys_.enter = true;
@@ -201,7 +248,14 @@ void InputSystem::Feed(const InputEvent& ev) {
       break;
     case T::Text: uiKeys_.text += ev.text; break;
     case T::KeyUp: keys_.erase(ev.key); break;
-    case T::MouseDown: if (ev.button >= 1 && ev.button <= 3) mouse_[ev.button] = true; break;
+    case T::MouseDown:
+      if (capturing_ && ev.button >= 1 && ev.button <= 3) {
+        capturing_ = false;
+        captured_ = ev.button == 1 ? "Mouse.Left" : ev.button == 2 ? "Mouse.Middle" : "Mouse.Right";
+        break;
+      }
+      if (ev.button >= 1 && ev.button <= 3) mouse_[ev.button] = true;
+      break;
     case T::MouseUp: if (ev.button >= 1 && ev.button <= 3) mouse_[ev.button] = false; break;
     case T::MouseMove:
       if (haveMouse_) mouseDelta_ += glm::vec2(ev.x, ev.y) - lastMouse_;
@@ -289,6 +343,13 @@ void InputSystem::Update(double dt, const GamepadState* padIn) {
     if (edges & bit(PadButton::DPadLeft)) uiKeys_.navX = -1;
     if (edges & bit(PadButton::DPadRight)) uiKeys_.navX = 1;
     if (edges & bit(PadButton::South)) uiKeys_.activate = true;
+    if (capturing_ && edges)
+      for (uint32_t b = 0; b < (uint32_t)PadButton::Count; ++b)
+        if (edges & (1u << b)) {
+          capturing_ = false;
+          captured_ = std::string("Gamepad.") + PadButtonName((PadButton)b);
+          break;
+        }
     const int sx = pad.leftX > 0.6f ? 1 : pad.leftX < -0.6f ? -1 : 0, sy = pad.leftY > 0.6f ? -1 : pad.leftY < -0.6f ? 1 : 0; // Y is up
     if (sx != 0 && sx != stickPrevX_) uiKeys_.navX = sx;
     if (sy != 0 && sy != stickPrevY_) uiKeys_.navY = sy;

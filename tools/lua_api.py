@@ -42,13 +42,13 @@ def csharp_api():
             end = body.find('\npublic ')
             body = body if end < 0 else body[:end]
             names = out.setdefault(name, set())
-            for mm in re.finditer(r'public (?:static )?(?:readonly )?[\w<>\[\]?,. ]+? (\w+)\s*(?:\(|=>|\{|=|;)', body):
+            for mm in re.finditer(r'public (?:static )?(?:readonly )?(?:[\w<>\[\]?,. ]+?|\([\w, ]+\)) (\w+)\s*(?:\(|<|=>|\{|=|;)', body):
                 names.add(mm.group(1))
     return out
 
 
 # Lua class -> where the same names live in C#
-CSHARP_CLASS = {'Game': 'Game', 'Audio': 'Audio', 'Physics': 'Physics', 'Input': 'Input', 'UI': 'UI', 'Vector3': 'Vector3',
+CSHARP_CLASS = {'Game': 'Game', 'Audio': 'Audio', 'Physics': 'Physics', 'Input': 'Input', 'UI': 'UI', 'Vector3': 'Vector3', 'Settings': 'Settings', 'Subtitle': 'Subtitle', 'Save': 'Save',
                 'GOm': 'GameObject', 'Sound': 'Sound'}
 # Lua-side conveniences with no C# twin (a Lua-only name is allowed only when listed here)
 LUA_ONLY = {

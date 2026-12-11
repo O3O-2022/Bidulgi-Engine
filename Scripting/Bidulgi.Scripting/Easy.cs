@@ -62,6 +62,9 @@ public static class Game {
     return null;
   }
   // By name or id; a warning and GameObject.None when there is none.
+  /// <summary>Ends the game: a built game closes, the editor stops Play.</summary>
+  public static void Quit() => Engine.Request(new JsonObject { ["op"] = "game.quit" });
+
   public static GameObject Find(string nameOrId) {
     GameObject? g = GameObject.Find(nameOrId);
     if (g != null) return g;
