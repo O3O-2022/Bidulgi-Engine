@@ -667,7 +667,7 @@ int CmdBuild(Ctx& c) {
 }
 
 int CmdNew(Ctx& c) {
-  if (c.pos.empty()) { c.err += "사용법: bdg new <dir> [--template basic3d|empty|fps|platformer2d|thirdperson|arena] [--name 게임 이름]\n"; return 2; }
+  if (c.pos.empty()) { c.err += "사용법: bdg new <dir> [--template basic3d|basic2d|empty|fps|platformer2d|thirdperson|arena] [--name 게임 이름]\n"; return 2; }
   if (const std::string game = c.Opt("template"); IsGameTemplate(game)) { // a playable game (templates, §4)
     TemplateResult r;
     std::string error;
@@ -682,7 +682,7 @@ int CmdNew(Ctx& c) {
   if (!ParseSceneTemplate(c.Opt("template", "basic3d"), t)) {
     std::string games;
     for (const GameTemplateInfo& g : GameTemplates()) games += ", " + g.name;
-    c.err += "오류: 템플릿은 basic3d, empty" + games + "\n";
+    c.err += "오류: 템플릿은 basic3d, basic2d, empty" + games + "\n";
     return 2;
   }
   const fs::path dir = U8(c.pos[0]).is_absolute() ? U8(c.pos[0]) : c.cwd / U8(c.pos[0]);
