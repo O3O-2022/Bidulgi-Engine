@@ -2,6 +2,7 @@
 #include "Core/Log.h"
 #include "Core/Reflection.h"
 #include "GameUI/GameUIComponents.h"
+#include "Scripting/GameSettings.h"
 #include "Scene/Prefab.h"
 #include "Scene/Scene.h"
 #include <algorithm>
@@ -169,13 +170,37 @@ void UIRuntime::Dispatch(Scene& scene, CommandBus& bus, const std::string& targe
   if (!bus.Execute(c, &err)) LogWarn("ui: {}: {}", target, err);
 }
 
-void UIRuntime::Frame(Scene& scene, CommandBus& bus) {
+void UIRuntime::ShowSubtitle(Scene& scene, const std::string& text, float seconds) {
+  ForEachObject(scene, [&](SceneObject& o) {
+    if (Component* c = o.Find("SubtitleText")) static_cast<SubtitleText*>(c->data)->Show(text, seconds);
+  });
+}
+void UIRuntime::HideSubtitle(Scene& scene) {
+  ForEachObject(scene, [&](SceneObject& o) {
+    if (Component* c = o.Find("SubtitleText")) static_cast<SubtitleText*>(c->data)->Hide();
+  });
+}
+
+void UIRuntime::Frame(Scene& scene, CommandBus& bus, double dt) {
   struct Ev { std::string target, value; };
+  const double subSize = GameSettings::Instance().Num("access.subtitleSize");
   std::vector<Ev> events;
   ForEachObject(scene, [&](SceneObject& o) {
     Component* c = o.Find("UIElement");
     if (!c) return;
     UIElement& e = *static_cast<UIElement*>(c->data);
+    if (Component* sc = o.Find("SubtitleText")) { // a line for its time, at the player's subtitle size
+      SubtitleText& sub = *static_cast<SubtitleText*>(sc->data);
+      if (sub.remaining > 0) {
+        sub.remaining -= (float)dt;
+        if (sub.remaining <= 0) sub.line.clear();
+      }
+      if (e.text != sub.line) e.text = sub.line;
+      const float size = sub.baseSize * (float)(subSize > 0 ? subSize : 1.0);
+      if (e.fontSize != size) e.fontSize = size;
+      const bool shown = !sub.line.empty() || !sub.hideWhenEmpty;
+      if (e.visible != shown) e.visible = shown;
+    }
     State& st = states_[o.id];
     if (!e.bind.empty()) { // value -> element
       std::string json;

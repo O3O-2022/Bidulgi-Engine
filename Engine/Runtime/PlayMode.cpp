@@ -1,6 +1,7 @@
 #include "Runtime/PlayMode.h"
 #include "Core/Log.h"
 #include "Runtime/EditorModel.h"
+#include "Scripting/GameSettings.h"
 #include "Scene/Components.h"
 #include "Scene/SceneFile.h"
 #include "Assets/AssetDatabase.h"
@@ -52,6 +53,8 @@ bool PlayMode::Start(EditorModel& m) {
   };
   uiRt_.Begin(m.scene, m.bus); // UIScreens that open on start
   scripts_.Begin(m.scene, m.bus); // Awake / OnEnable of the C# Behaviours (no-op without C#)
+  GameSettings::Instance().Load(); // the player's volumes and key bindings count in the editor's Play too
+  GameSettings::Instance().Apply();
   audio_.Begin(m.scene);          // AudioSource playOnStart (6-3)
   anim_.Begin(m.assets);          // Animators (7-1)
   notify_ = {};                   // lane C
@@ -199,7 +202,7 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     lua_.LateFrame(m.scene, m.bus, dt);
     changed = true;
   }
-  uiRt_.Frame(m.scene, m.bus); // bindings, then clicks / changes since the last frame
+  uiRt_.Frame(m.scene, m.bus, dt); // bindings, subtitles, then clicks / changes since the last frame
   if (scripts_.Active()) { // physics runs inside its fixed steps (beforeFixedStep)
     scripts_.Frame(m.scene, m.bus, dt);
     changed = true;

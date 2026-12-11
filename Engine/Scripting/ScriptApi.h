@@ -40,4 +40,7 @@
 
 namespace bdg {
 std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view requestJson);
+// Game.Quit() in any language asks the game to end: the built player leaves its loop, the editor stops Play.
+void RequestGameQuit();
+bool ConsumeGameQuit(); // true once per request
 }

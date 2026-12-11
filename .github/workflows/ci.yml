@@ -475,6 +475,16 @@ jobs:
           if ($log -notmatch 'narrow test: mode=wide rows=1 vector=1 wrap=1') { $errors += 'narrow panels test failed' }
           $log = Invoke-Editor 'Release' @{ BDG_NARROW_TEST = '1'; BDG_UI_SCALE = $narrowScale } 10
           if ($log -notmatch 'narrow test: mode=narrow stacked=1 toolbar=1 title=1 vector=1 more=1') { $errors += 'narrow window test failed' }
+          # 1.0 game basics: the FPS template's pause / settings / save menus in Play with real clicks in the Game view: P opens the
+          # pause menu, settings > audio slider (volume), controls > Jump key rebound (J) and Sprint given J (conflict warning),
+          # save; Play restarted: volume and key are back; save slot written (timestamp) and deleted; the quit button stops Play
+          $gs = Join-Path $env:RUNNER_TEMP 'bdg-gamesettings'
+          Remove-Item -Recurse -Force $gs -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$gs/Assets", "$gs/settings", "$gs/saves" | Out-Null
+          $env:BDG_LAYOUT = "$PWD/ci-layout-none.jsonl"
+          $log = Invoke-Editor 'Release' @{ BDG_GAMESETTINGS_TEST = '1'; BDG_ASSETS = "$gs/Assets"; BDG_SETTINGS_DIR = "$gs/settings"; BDG_SAVE_DIR = "$gs/saves"; BDG_AUDIO_NULL = '1'; BDG_UI_SCALE = $narrowScale } 140
+          if ($log -notmatch 'settings test: menus=1 volume=1 rebind=1 conflict=1 saved=1 persisted=1 slots=1 quit=1') { $errors += 'settings / save menu test (game basics) failed' }
+          Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
           Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
 
           # 3-3c greybox: Blockout tool, add chips, face push / pull on the grid, Esc, undo, all shapes, picking

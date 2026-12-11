@@ -1,6 +1,9 @@
 #include "Scripting/ScriptApi.h"
 #include "GameUI/UIRuntime.h"
 #include "Input/InputActions.h"
+#include "Scripting/GameSettings.h"
+#include "Core/Utf8Path.h"
+#include "Input/InputActions.h"
 #include "Core/Log.h"
 #include "Core/Reflection.h"
 #include "Scripting/DataTable.h"
@@ -112,6 +115,14 @@ void PutTransform(yyjson_mut_doc* d, yyjson_mut_val* o, const char* field, yyjso
 }
 } // namespace
 
+namespace { bool g_quit = false; }
+void RequestGameQuit() { g_quit = true; }
+bool ConsumeGameQuit() {
+  const bool q = g_quit;
+  g_quit = false;
+  return q;
+}
+
 std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view requestJson) {
   std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> doc(yyjson_read(requestJson.data(), requestJson.size(), 0), yyjson_doc_free);
   yyjson_val* r = doc ? yyjson_doc_get_root(doc.get()) : nullptr;
@@ -204,6 +215,15 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     if (op == "save.folder") return Ok(Q(folder));
     if (op == "save.list") return Ok(IdList(ListSaveSlots(folder)));
     if (op == "save.delete") return Ok(DeleteSaveSlot(folder, slot) ? "true" : "false");
+    if (op == "save.info") { // when a slot was written ("saved" time, ISO 8601), "" = no such slot
+      std::string text;
+      if (!ReadTextU8(SaveSlotPath(folder, slot), text)) return Ok(Q(""));
+      yyjson_doc* d = yyjson_read(text.data(), text.size(), 0);
+      const char* saved = d ? yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(d), "saved")) : nullptr;
+      const std::string when = saved ? saved : "";
+      if (d) yyjson_doc_free(d);
+      return Ok(Q(when));
+    }
     if (op == "save.read") {
       std::string data, err;
       if (ReadSaveSlot(folder, slot, data, &err)) return Ok(data);
@@ -311,6 +331,47 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     if (op == "vfx.playing") return Ok(vfx.Playing(id) ? "true" : "false");
     if (op == "vfx.alive") return Ok(std::to_string(yyjson_obj_get(r, "id") ? vfx.Alive(id) : vfx.Alive()));
     return Fail(std::format("unknown op \"{}\"", op));
+  }
+  if (op.rfind("settings.", 0) == 0 || op.rfind("rebind.", 0) == 0 || op == "game.quit" || op.rfind("subtitle.", 0) == 0) { // 1.0 game basics
+    GameSettings& gs = GameSettings::Instance();
+    InputSystem& in = InputSystem::Instance();
+    auto list = [](const std::vector<std::string>& v) {
+      std::string o = "[";
+      for (size_t i = 0; i < v.size(); ++i) o += (i ? "," : "") + Q(v[i]);
+      return o + "]";
+    };
+    if (op == "game.quit") { RequestGameQuit(); return Ok(); }
+    if (op == "subtitle.show") { UIRuntime::ShowSubtitle(scene, Str(r, "text"), (float)yyjson_get_num(yyjson_obj_get(r, "seconds"))); return Ok(); }
+    if (op == "subtitle.hide") { UIRuntime::HideSubtitle(scene); return Ok(); }
+    if (op == "settings.get") {
+      const std::string v = gs.GetJson(Str(r, "key"));
+      return v.empty() ? Fail("unknown setting \"" + Str(r, "key") + "\"") : Ok(v);
+    }
+    if (op == "settings.set") {
+      std::string err;
+      return gs.SetJson(Str(r, "key"), Json(yyjson_obj_get(r, "value")), &err) ? Ok() : Fail(err);
+    }
+    if (op == "settings.apply") { gs.Apply(); return Ok(); }
+    if (op == "settings.save") { std::string err; return gs.Save(&err) ? Ok("true") : Fail(err); }
+    if (op == "settings.reset") { gs.Reset(); return Ok(); }
+    if (op == "settings.keys") return Ok(list(gs.Keys()));
+    if (op == "settings.choices") return Ok(list(gs.Choices(Str(r, "key"))));
+    if (op == "settings.resolutions") return Ok(list(GameSettings::Resolutions()));
+    if (op == "rebind.keys") return Ok(list(gs.Bindings(Str(r, "action"))));
+    if (op == "rebind.begin") { in.BeginCapture(); return Ok(); }
+    if (op == "rebind.cancel") { in.CancelCapture(); return Ok(); }
+    if (op == "rebind.state") return Ok(std::format(R"({{"waiting":{},"key":{}}})", in.Capturing() ? "true" : "false", Q(in.Captured())));
+    if (op == "rebind.reset") { gs.ResetBindings(Str(r, "action")); return Ok(); }
+    if (op == "rebind.conflicts") return Ok(list(gs.Conflicts(Str(r, "action"), Str(r, "key"))));
+    if (op == "rebind.commit") { // the captured key becomes the action's key; the answer names the actions that had it
+      const std::string action = Str(r, "action"), key = in.Captured();
+      if (key.empty()) return Fail("no key was captured");
+      const std::vector<std::string> conflicts = gs.Conflicts(action, key);
+      std::string err;
+      if (!gs.SetBindings(action, {key}, &err)) return Fail(err);
+      return Ok(std::format(R"({{"key":{},"conflicts":{}}})", Q(key), list(conflicts)));
+    }
+    return Fail("unknown settings request " + op);
   }
   if (op == "ui.open" || op == "ui.close" || op == "ui.isopen") { // 7-3: UI screens (.ui assets) by name
     const std::string name = Str(r, "name");

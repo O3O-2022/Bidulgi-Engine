@@ -82,4 +82,25 @@ public:
   BPROPERTY(Edit, Tooltip = "Open it when play starts") bool openOnStart = true;
 };
 
+// Subtitles (1.0 game basics): on a Text element, shows one line for a time. Show / Hide are Callable, so a sequence's call
+// track, an animation event, a Graph or a script drives it; Subtitle.Show("text", 3) (C#, Lua, Graph) shows a line on every
+// SubtitleText. The size follows the player's subtitle size setting (access.subtitleSize).
+BCLASS(Component)
+struct SubtitleText {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Range = "8,200", Tooltip = "Text size at the player's subtitle size 1.0 (reference pixels)") float baseSize = 40.f;
+  BPROPERTY(Edit, Tooltip = "Hide the element while there is no line") bool hideWhenEmpty = true;
+  BFUNCTION(Callable) void Show(std::string text, float seconds) {
+    line = std::move(text);
+    remaining = seconds > 0 ? seconds : 3.f;
+  }
+  BFUNCTION(Callable) void Hide() {
+    line.clear();
+    remaining = 0;
+  }
+  std::string line;      // not saved
+  float remaining = 0.f; // seconds left, not saved
+};
+
 } // namespace bdg

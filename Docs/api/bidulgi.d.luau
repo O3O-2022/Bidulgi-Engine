@@ -313,6 +313,12 @@ export type Sky = {
   [string]: any,
 }
 
+export type SubtitleText = {
+  baseSize: number,
+  hideWhenEmpty: boolean,
+  [string]: any,
+}
+
 export type Terrain = {
   asset: string,
   collider: boolean,
@@ -397,6 +403,7 @@ declare Game: {
   Every: (seconds: any, action: any, first: any) -> any,
   Find: (nameOrId: any) -> any,
   FindAll: (name: any) -> any,
+  Quit: () -> any,
   Spawn: (original: any, position: any, rotation: any, parent: any) -> any,
 }
 

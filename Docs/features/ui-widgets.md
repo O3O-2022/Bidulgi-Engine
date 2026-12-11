@@ -149,3 +149,15 @@ UI Designer에서 저장할 때(그리고 `bdg validate`에서) 위젯을 검사
 - **키보드·패드 이동**: 방향키·Tab·D-패드·왼쪽 스틱으로 포커스 이동(가까운 컨트롤), Enter·Space·A로 누름, 포커스된 슬라이더는 좌우로 값 변경. 포커스는 노란 테두리, `navigable`로 끌 수 있습니다.
 - **FPS 템플릿**에 `Assets/UI/MainMenu.ui`, `PauseMenu.ui`와 `Assets/Game/Menus.lua`가 들어 있습니다(P / Start = 일시정지 메뉴).
 
+## 게임 기본 기능: 설정, 키 바꾸기, 저장 슬롯, 자막 (1.0)
+
+출시하는 게임에 늘 필요한 것들입니다. 메뉴는 UI 디자이너로 만든 `.ui` 파일이라 코드 없이 고칠 수 있고, FPS·3인칭 템플릿의 일시정지 메뉴(P / Start)에 들어 있습니다(`tools/gen_menus.py`가 만들고, 그 뒤로는 디자이너에서 자유롭게 고침).
+
+- **설정 메뉴**(`SettingsMenu.ui`): 그래픽(화질 단계, 해상도, 화면 모드, 수직 동기화, 프레임 제한), 오디오(전체·음악·효과음·음성 = 오디오 믹서 그룹), 조작(키·패드 바꾸기, 마우스 감도, 위아래 반전), 언어, 접근성(자막 크기, 색약 필터, 화면 글자 크기).
+- **저장 위치**: 사용자마다·게임마다 `%APPDATA%/<회사>/<게임>/Settings/settings.json`(`BDG_SETTINGS_DIR`로 바꿈). 게임이 시작할 때 읽어 적용하고(에디터 Play도), 망가진 파일이면 기본값으로 시작합니다.
+- **키 바꾸기**: 버튼 액션(`Input/Actions.jsonl`의 button)의 키를 바꾸면 프로젝트의 원래 키 위에 덮어씁니다(`controls.bindings`). 다음에 누른 키·마우스 버튼·패드 버튼이 새 키가 되고(Esc는 취소), 다른 액션이 이미 쓰는 키면 그 이름을 알려 줍니다(`rebind.commit`의 `conflicts`).
+- **API** (C#, Lua, Graph 같은 이름): `Settings.Get / Set / Apply / Save / Reset / Resolutions / Choices`, 키 바꾸기 `Settings.Rebind / RebindState / RebindCommit / Keys / ResetKeys`, `Subtitle.Show / Hide`, `Game.Quit()`(빌드된 게임은 닫히고 에디터는 Play를 멈춤). Lua에는 C#과 같은 `Save`(Set / Get / Write / WriteAs / Load / Exists / Delete / Slots / Info)도 있습니다. Graph: `Api.Settings.*`, `Api.Subtitle.*`, `Api.Game.Quit`.
+- **저장 슬롯 메뉴**(`SaveMenu.ui`): 슬롯 5개의 목록(저장 시각), 저장·불러오기·삭제. 템플릿은 플레이어 위치를 저장하니 `Menus.lua`에서 자기 게임의 값으로 바꾸면 됩니다(`Save.Set / Get`).
+- **자막**: `SubtitleText` 컴포넌트를 Text 요소에 붙이면 `Show(text, seconds)`(Callable: 시퀀서의 호출 트랙, 애니메이션 이벤트, 오디오 스크립트가 부름)로 한 줄을 시간 동안 보이고, 크기는 플레이어의 자막 크기 설정을 따릅니다. `Subtitle.Show("대사", 3)`는 모든 SubtitleText에 보냅니다.
+- 색약 필터와 언어는 값을 저장해 두며, 게임이 `Settings.Get("access.colorBlind")` / `("language")`로 읽어 씁니다.
+

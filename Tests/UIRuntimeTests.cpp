@@ -2,6 +2,7 @@
 #include "GameUI/GameUI.h"
 #include "GameUI/GameUIComponents.h"
 #include "GameUI/UIRuntime.h"
+#include "Scripting/GameSettings.h"
 #include "Scene/Components.h"
 #include "Scene/Prefab.h"
 #include "Scene/SampleComponents.h"
@@ -142,4 +143,34 @@ TEST_CASE("ui navigation: arrows move the focus to the nearest control, Enter pr
   CHECK(ui.NavFocus() == "a");
   nav(0, 0, true);                // Enter
   CHECK(El(s, "a").clicks == 1 && ui.Clicks() == 1);
+}
+
+TEST_CASE("subtitles: a line for its time, at the player's subtitle size; driven by Show / Hide (game basics)") {
+  const char* text = R"({"v":1,"scene":"Sub"}
+{"id":"c","name":"hud","UICanvas":{}}
+{"id":"s","name":"subtitle","parent":"c","UIElement":{"kind":"Text","size":[800,60]},"SubtitleText":{"baseSize":40}}
+)";
+  Scene s;
+  CHECK(ReadSceneText(s, text, nullptr, nullptr, nullptr));
+  CommandBus bus(s);
+  UIRuntime rt;
+  rt.Begin(s, bus);
+  rt.Frame(s, bus, 0.016);
+  CHECK(El(s, "s").text.empty() && !El(s, "s").visible); // hidden while there is no line
+  UIRuntime::ShowSubtitle(s, "Look out!", 1.0f);
+  rt.Frame(s, bus, 0.5);
+  CHECK(El(s, "s").text == "Look out!" && El(s, "s").visible && std::fabs(El(s, "s").fontSize - 40.f) < 0.01f);
+  rt.Frame(s, bus, 0.6); // the time is over
+  CHECK(El(s, "s").text.empty() && !El(s, "s").visible);
+  // the component's own Callable (what a sequence's call track or an animation event runs) and the size setting
+  GameSettings::Instance().Reset();
+  GameSettings::Instance().SetJson("access.subtitleSize", "2");
+  static_cast<SubtitleText*>(s.Find("s")->Find("SubtitleText")->data)->Show("Hello", 5);
+  rt.Frame(s, bus, 0.1);
+  CHECK(El(s, "s").text == "Hello" && std::fabs(El(s, "s").fontSize - 80.f) < 0.01f);
+  UIRuntime::HideSubtitle(s);
+  rt.Frame(s, bus, 0.1);
+  CHECK(El(s, "s").text.empty());
+  GameSettings::Instance().Reset();
+  rt.End();
 }

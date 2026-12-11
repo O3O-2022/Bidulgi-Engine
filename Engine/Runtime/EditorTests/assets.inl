@@ -2581,3 +2581,152 @@ void InjectUiOpen(bdg_engine* e, int frame, float) {
     if (const char* path = std::getenv("BDG_UI_OPEN")) e->model->AddPrefabInstance(path, "", nullptr);
 }
 BDG_EDITOR_TEST("BDG_UI_OPEN", InjectUiOpen, nullptr)
+
+// Scripted check of the settings and save menus (1.0 game basics; BDG_SETTINGS_TEST=1 with BDG_ASSETS=<a project's Assets>,
+// BDG_SETTINGS_DIR and BDG_SAVE_DIR set, --frames 160, narrow window scale in CI): the FPS template's menus are copied in;
+// in Play, P opens the pause menu, the button "설정" opens the settings, the audio slider is clicked (volume), the key
+// button of Jump is clicked and J pressed (rebound), Sprint is given J too (the conflict warning shows), "적용하고 저장" writes
+// the file; Play is stopped and started again (a restart: the settings are read back): the volume and the Jump key are
+// still there. The save menu: slot 1 saved (a timestamp), deleted.
+#include "Scripting/GameSettings.h"
+#include "Scripting/LuaComponents.h"
+namespace settest {
+std::string menus = "-", volume = "-", rebind = "-", conflict = "-", saved = "-", persisted = "-", slots = "-", quit = "-";
+}
+void InjectSettingsTest(bdg_engine* e, int frame, float scale) {
+  using namespace settest;
+  using T = bdg::InputEvent::Type;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor || !m->assets) return;
+  bdg::UIContext& ui = *e->editor;
+  bdg::GameUI& gu = GameViewUI();
+  bdg::GameSettings& gs = bdg::GameSettings::Instance();
+  bdg::InputSystem& in = bdg::InputSystem::Instance();
+  auto at = [&](T type, float x, float y, int button = 0) { e->window.InjectEvent({type, x * scale, y * scale, button}); };
+  auto key = [&](bdg::Key k) {
+    bdg::InputEvent ev{T::KeyDown};
+    ev.key = k;
+    e->window.InjectEvent(ev);
+  };
+  auto byName = [&](const std::string& name) {
+    std::string found;
+    std::vector<std::string> stack(m->scene.Roots().begin(), m->scene.Roots().end());
+    while (!stack.empty()) {
+      bdg::SceneObject* o = m->scene.Find(stack.back());
+      stack.pop_back();
+      if (!o) continue;
+      if (o->name == name) found = o->id;
+      for (const std::string& c : o->children) stack.push_back(c);
+    }
+    return found;
+  };
+  // a click in the Game view: press now, release two frames later (the game UI samples the mouse once a frame)
+  static std::string pendingUp;
+  static float upX = 0, upY = 0;
+  auto press = [&](const std::string& name, float fx = 0.5f) {
+    const std::string id = byName(name);
+    bdg::GameUI::Rect r;
+    if (id.empty() || !gu.ElementRect(id, r)) { bdg::LogError("settings test: {} is not in the Game view", name); return; }
+    upX = r.x + r.w * fx;
+    upY = r.y + r.h * 0.5f;
+    at(T::MouseMove, upX, upY);
+    at(T::MouseDown, upX, upY, 1);
+    pendingUp = name;
+  };
+  if (!pendingUp.empty() && frame % 3 == 1) { // two frames after a press (all steps below are on frames divisible by 3)
+    at(T::MouseUp, upX, upY, 1);
+    pendingUp.clear();
+  }
+  auto textOf = [&](const std::string& name) {
+    const std::string id = byName(name);
+    bdg::SceneObject* o = id.empty() ? nullptr : m->scene.Find(id);
+    return o && o->Find("UIElement") ? static_cast<bdg::UIElement*>(o->Find("UIElement")->data)->text : std::string("?");
+  };
+  namespace fs = std::filesystem;
+  if (frame == 3) {
+    const fs::path templ = fs::current_path() / "Templates" / "fps";
+    const fs::path assets = bdg::PathU8(m->assets->Root()), project = assets.parent_path();
+    std::error_code ec;
+    fs::create_directories(assets / "UI", ec);
+    fs::create_directories(assets / "Game", ec);
+    for (const char* f : {"UI/PauseMenu.ui", "UI/SettingsMenu.ui", "UI/SaveMenu.ui", "UI/MainMenu.ui", "Game/Menus.lua"})
+      fs::copy_file(templ / "Assets" / f, assets / f, fs::copy_options::overwrite_existing, ec);
+    fs::copy(templ / "Input", project / "Input", fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+    m->scene.Create("menus", "Menus", "");
+    m->scene.AddComponent("menus", bdg::Transform::StaticType());
+    static_cast<bdg::LuaBehaviour*>(m->scene.AddComponent("menus", bdg::LuaBehaviour::StaticType()))->script = "Menus.lua";
+    m->scene.Create("player", "Player", "");
+    m->scene.AddComponent("player", bdg::Transform::StaticType());
+    gs.Reset();
+    gs.Apply();
+  }
+  if (frame == 6) {
+    TogglePlay(e);
+    if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("game");
+  }
+  if (frame == 21) key(bdg::Key::P); // the pause menu
+  if (frame == 27) {
+    menus = bdg::UIRuntime::IsOpen(m->scene, "PauseMenu") ? "1" : "0";
+    press("settings");
+  }
+  if (frame == 33) {
+    menus = menus == "1" && bdg::UIRuntime::IsOpen(m->scene, "SettingsMenu") ? "1" : "0";
+    press("tabbtn_audio");
+  }
+  if (frame == 39) press("set_master", 0.3f); // the slider at 30 %
+  if (frame == 45) {
+    volume = std::fabs(gs.Num("audio.master") - 0.3) < 0.08 && std::fabs(bdg::AudioSystem::Instance().GroupVolume("Master") - gs.Num("audio.master")) < 0.01 ? "1"
+             : std::format("0(setting {} group {})", gs.Num("audio.master"), bdg::AudioSystem::Instance().GroupVolume("Master"));
+    press("tabbtn_controls");
+  }
+  if (frame == 51) press("set_key_Jump");
+  if (frame == 57) key(bdg::Key::J); // the new key for Jump
+  if (frame == 63) {
+    const std::vector<std::string> keys = in.KeysOf("Jump");
+    rebind = keys == std::vector<std::string>({"J"}) && textOf("set_key_Jump") == "J" ? "1" : "0(" + (keys.empty() ? std::string("none") : keys[0]) + " / " + textOf("set_key_Jump") + ")";
+    press("set_key_Sprint");
+  }
+  if (frame == 69) key(bdg::Key::J); // the same key for Sprint: a conflict
+  if (frame == 75) {
+    conflict = textOf("set_conflict").rfind("주의", 0) == 0 ? "1" : "0(" + textOf("set_conflict") + ")";
+    press("set_save");
+  }
+  if (frame == 81) {
+    std::string text;
+    saved = bdg::ReadTextU8(gs.Folder() + "/settings.json", text) && text.find("\"audio.master\":0.") != std::string::npos && text.find("\"audio.master\":1") == std::string::npos && text.find("\"Jump\":[\"J\"]") != std::string::npos ? "1"
+            : "0(" + text.substr(0, 120) + ")";
+    TogglePlay(e); // a restart: Play stopped, the settings forgotten, Play started again
+  }
+  if (frame == 84) {
+    gs.Reset();
+    in.SetBindingOverrides({});
+    bdg::AudioSystem::Instance().SetGroupVolume("Master", 1.f);
+    TogglePlay(e);
+    if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("game");
+  }
+  if (frame == 93) {
+    persisted = std::fabs(gs.Num("audio.master") - 0.3) < 0.08 && std::fabs(bdg::AudioSystem::Instance().GroupVolume("Master") - gs.Num("audio.master")) < 0.01 &&
+                    in.KeysOf("Jump") == std::vector<std::string>({"J"})
+                ? "1" : std::format("0(master {} jump {})", gs.Num("audio.master"), in.KeysOf("Jump").empty() ? std::string("none") : in.KeysOf("Jump")[0]);
+    key(bdg::Key::P);
+  }
+  if (frame == 99) press("saves");
+  if (frame == 105) press("savebtn1");
+  if (frame == 111) {
+    const std::string t = textOf("save_info_1"); // "슬롯 1 - 2026-12-11 09:30"
+    const bool stamped = t.find("20") != std::string::npos && t.find(':') != std::string::npos;
+    slots = stamped ? "1" : "0(" + t + ")";
+    press("delbtn1");
+  }
+  if (frame == 117) {
+    slots = slots == "1" && textOf("save_info_1").find("비어") != std::string::npos ? "1" : "0(" + textOf("save_info_1") + ")";
+    bdg::ConsumeGameQuit();
+    bdg::RequestGameQuit(); // what the 종료 button calls (Game.Quit()): the editor stops Play
+  }
+  if (frame == 123) {
+    quit = !e->play.Playing() ? "1" : "0";
+    bdg::LogInfo("settings test: menus={} volume={} rebind={} conflict={} saved={} persisted={} slots={} quit={}", menus, volume, rebind, conflict, saved, persisted, slots, quit);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_GAMESETTINGS_TEST", InjectSettingsTest, nullptr)
