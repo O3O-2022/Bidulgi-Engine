@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" width="1280" height="400" role="img" aria-label="에디터 UI, bdg CLI, AI 에이전트가 같은 명령 버스를 거쳐 JSONL 씬을 고칩니다">
+<title>작동 원리: UI · CLI · AI → 명령 버스 → JSONL 씬</title>
+<style>
+text{font-family:'Segoe UI','Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR','Noto Sans CJK KR',system-ui,-apple-system,sans-serif}
+.h{font-size:20px;font-weight:700;fill:#eef1f5} .s{font-size:14px;fill:#8d97a6}
+.m{font-family:'Cascadia Mono','Consolas','SF Mono','Menlo','D2Coding','Noto Sans Mono CJK KR',monospace;font-size:14px;fill:#c9d1dc}
+.wire{fill:none;stroke:#2a3240;stroke-width:2}
+.pulse{fill:none;stroke-width:4;stroke-linecap:round;stroke-dasharray:28 400;stroke-dashoffset:28;opacity:0;animation:pulse 6.0s linear infinite}
+.pulse2{fill:none;stroke-width:4;stroke-linecap:round;stroke-dasharray:22 200;stroke-dashoffset:22;opacity:0;animation:pulse2 6.0s linear infinite}
+.srcHi{opacity:0;animation:hi 6.0s ease-out infinite}
+.busHi{opacity:0;animation:bus 2.0s ease-out .8s infinite}
+.lineHi{opacity:0;animation:line 2.0s ease-out 1.2s infinite}
+.old{animation:old 6.0s steps(1) infinite} .new{opacity:0;animation:new 6.0s steps(1) infinite}
+@keyframes pulse{0%{stroke-dashoffset:28;opacity:1}15%{stroke-dashoffset:-230;opacity:1}16%,100%{opacity:0}}
+@keyframes pulse2{0%{stroke-dashoffset:22;opacity:0}1%{opacity:1}8%{stroke-dashoffset:-90;opacity:1}9%,100%{opacity:0}}
+@keyframes hi{0%{opacity:1}25%,100%{opacity:0}}
+@keyframes bus{0%{opacity:.28}60%,100%{opacity:0}}
+@keyframes line{0%{opacity:.22}70%,100%{opacity:0}}
+@keyframes old{0%,20%{opacity:1}21%,100%{opacity:0}}
+@keyframes new{0%,20%{opacity:0}21%,100%{opacity:1}}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}.old{opacity:0}.new{opacity:1}}
+</style>
+<rect width="1280" height="400" rx="20" fill="#0b0e13"/>
+<rect x=".5" y=".5" width="1279" height="399" rx="20" fill="none" stroke="#ffffff12"/>
+<g><rect x="40" y="40" width="260" height="80" rx="14" fill="#161b23" stroke="#2a3240"/>
+<rect class="srcHi" style="animation-delay:0.0s" x="40" y="40" width="260" height="80" rx="14" fill="none" stroke="#4b8ee6" stroke-width="2"/>
+<circle cx="76" cy="80" r="14" fill="#4b8ee6" opacity=".9"/>
+<text x="102" y="76" class="h">에디터 UI</text><text x="102" y="100" class="s">Inspector · 기즈모 · 단축키</text></g><path d="M300 80 C 380 80, 400 200, 470 200" class="wire"/><path d="M300 80 C 380 80, 400 200, 470 200" class="pulse" stroke="#4b8ee6" style="animation-delay:0.0s"/><g><rect x="40" y="160" width="260" height="80" rx="14" fill="#161b23" stroke="#2a3240"/>
+<rect class="srcHi" style="animation-delay:2.0s" x="40" y="160" width="260" height="80" rx="14" fill="none" stroke="#f59e32" stroke-width="2"/>
+<circle cx="76" cy="200" r="14" fill="#f59e32" opacity=".9"/>
+<text x="102" y="196" class="h">bdg CLI</text><text x="102" y="220" class="s">bdg set · add · build · --json</text></g><path d="M300 200 C 380 200, 400 200, 470 200" class="wire"/><path d="M300 200 C 380 200, 400 200, 470 200" class="pulse" stroke="#f59e32" style="animation-delay:2.0s"/><g><rect x="40" y="280" width="260" height="80" rx="14" fill="#161b23" stroke="#2a3240"/>
+<rect class="srcHi" style="animation-delay:4.0s" x="40" y="280" width="260" height="80" rx="14" fill="none" stroke="#9257d0" stroke-width="2"/>
+<circle cx="76" cy="320" r="14" fill="#9257d0" opacity=".9"/>
+<text x="102" y="316" class="h">AI 에이전트</text><text x="102" y="340" class="s">MCP 서버 · AGENTS.md</text></g><path d="M300 320 C 380 320, 400 200, 470 200" class="wire"/><path d="M300 320 C 380 320, 400 200, 470 200" class="pulse" stroke="#9257d0" style="animation-delay:4.0s"/><g><rect x="470" y="120" width="300" height="160" rx="18" fill="#1b1410" stroke="#f59e32" stroke-opacity=".55" stroke-width="1.5"/>
+<rect class="busHi" x="470" y="120" width="300" height="160" rx="18" fill="#f59e32"/>
+<text x="620" y="178" text-anchor="middle" class="h" style="font-size:24px">명령 버스</text>
+<text x="620" y="206" text-anchor="middle" class="s">하나의 Undo · --dry-run · 검증</text>
+<text x="620" y="236" text-anchor="middle" class="m" fill="#f59e32">set player pos=0,2,0</text></g><path d="M770 200 L 860 200" class="wire"/><path d="M770 200 L 860 200" class="pulse2" stroke="#f59e32" style="animation-delay:0.90s"/><path d="M770 200 L 860 200" class="wire"/><path d="M770 200 L 860 200" class="pulse2" stroke="#f59e32" style="animation-delay:2.90s"/><path d="M770 200 L 860 200" class="wire"/><path d="M770 200 L 860 200" class="pulse2" stroke="#f59e32" style="animation-delay:4.90s"/><g><rect x="860" y="70" width="380" height="260" rx="14" fill="#0f1319" stroke="#2a3240"/>
+<text x="884" y="104" class="h" style="font-size:18px">Main.scene</text><text x="1216" y="104" text-anchor="end" class="s">JSONL · 한 줄 = 오브젝트 하나</text>
+<line x1="860" y1="120" x2="1240" y2="120" stroke="#2a3240"/>
+<text x="884" y="152" class="m">{&quot;id&quot;:&quot;sun&quot;,&quot;name&quot;:&quot;Sun&quot;,&quot;Light&quot;:{...}}</text>
+<rect class="lineHi" x="868" y="168" width="364" height="56" rx="6" fill="#22b8a6"/>
+<text x="884" y="190" class="m">{&quot;id&quot;:&quot;player&quot;,&quot;name&quot;:&quot;Player&quot;,</text>
+<g class="old"><text x="900" y="214" class="m" fill="#e0707a">"pos":[0,0.9,8], ...}</text></g>
+<g class="new"><text x="900" y="214" class="m" fill="#5fd39a">"pos":[0,2,0], ...}</text></g>
+<text x="884" y="250" class="m">{&quot;id&quot;:&quot;hud&quot;,&quot;name&quot;:&quot;HUD&quot;,&quot;UICanvas&quot;:{}}</text>
+<text x="884" y="300" class="s">→ git diff · 병합 · 리뷰가 그대로 됩니다</text></g>
+</svg>
