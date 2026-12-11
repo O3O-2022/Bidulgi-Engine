@@ -52,6 +52,9 @@ public:
   uint64_t ImageBytes() const { uint64_t b = 0; for (const auto& [k, im] : images_) b += (uint64_t)im.w * (uint64_t)im.h * 4; return b; } // the UI images on the GPU (Profiler)
   int Clicks() const { return clicks_; } // clicks seen since the view started (tests)
   const std::string& Focused() const { return focused_; } // the input field that has the keyboard ("" = none)
+  // Keyboard / pad navigation only works while a menu is up (a screen opened with UIScreen / UI.Open), so a game that uses the
+  // arrow keys, Space or Enter for play is not taken over by its HUD; true: always (a game that is only menus).
+  bool navigateAlways = false;
   const std::string& NavFocus() const { return navFocus_; } // the control the arrows / pad are on ("" = none yet)
   void SetNavFocus(const std::string& objectId) { navFocus_ = objectId; }
   // A dropdown's open list: the row rect of option `index` (after Draw / Input); false when that list is not open.
