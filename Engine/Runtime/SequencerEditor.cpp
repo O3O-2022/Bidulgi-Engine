@@ -386,7 +386,7 @@ void SequencerEditor::Tick(EditorModel& model, UIContext& ui, double dt) {
     dirty_ = false;
     model.ValuesChanged();
   }
-  if (details_ && panel_) details_->hidden = panel_->w < 620; // a narrow panel keeps the timeline whole
+  if (details_ && panel_) details_->hidden = (panel_->w < 620) != detailsToggle_; // a narrow panel keeps the timeline whole until 상세 is pressed
   BuildDetails(model, ui);
 }
 
@@ -576,10 +576,11 @@ void SequencerEditor::Press(const std::string& name, EditorModel& model, UIConte
   else if (name == "key") KeySelected(model);
   else if (name == "view.dope") view = View::Dope;
   else if (name == "view.curve") view = View::Curve;
+  else if (name == "details") detailsToggle_ = !detailsToggle_;
   else if (name == "more") {
     static const std::map<std::string, std::string> labels = {{"seq", "시퀀스 열기·새로 만들기"}, {"step.back", "이전 프레임"}, {"play", "재생 / 정지"},
                                                               {"step.fwd", "다음 프레임"}, {"key", "키 추가"}, {"track.add", "트랙 추가"},
-                                                              {"view.dope", "도프시트"}, {"view.curve", "커브 편집기"}};
+                                                              {"view.dope", "도프시트"}, {"view.curve", "커브 편집기"}, {"details", "상세 패널"}};
     std::vector<UIContext::MenuItem> items;
     EditorModel* m = &model;
     UIContext* u = &ui;
@@ -819,7 +820,8 @@ void SequencerEditor::Draw(Widget& w, UIContext& ui) {
                           {"key", "", "키 추가 (K): 고른 오브젝트", 28, 0},
                           {"track.add", "+ 트랙", "트랙 추가", ui.Measure(fs, "+ 트랙") + 30, 1},
                           {"view.dope", "", "도프시트", 28, 0},
-                          {"view.curve", "", "커브 편집기", 28, 0}};
+                          {"view.curve", "", "커브 편집기", 28, 0},
+                          {"details", "상세", "상세 패널 보기·숨기기 (선택한 키·구간·트랙)", ui.Measure(fs, "상세") + 20, 3}};
   float total = 6;
   for (const Item& it : items) total += it.w + 4;
   const bool needMore = total > w.w - 6;
@@ -832,7 +834,7 @@ void SequencerEditor::Draw(Widget& w, UIContext& ui) {
       if (it.kind != 2) overflow_.push_back(it.name);
       continue;
     }
-    const bool on = (it.name == "play" && playing) || (it.name == "view.dope" && view == View::Dope) || (it.name == "view.curve" && view == View::Curve);
+    const bool on = (it.name == "details" && details_ && !details_->hidden) || (it.name == "play" && playing) || (it.name == "view.dope" && view == View::Dope) || (it.name == "view.curve" && view == View::Curve);
     const bool enabled = it.name == "seq" || d != nullptr;
     const Color fg = !enabled ? t.C("fg-faint") : on ? t.C("on-accent") : t.C("fg");
     if (it.kind != 2) {
@@ -843,7 +845,8 @@ void SequencerEditor::Draw(Widget& w, UIContext& ui) {
     if (it.kind == 1) {
       ui.Text(x + 9, y + (h - fs) * 0.5f - 1, fs, fg, ui.FitText(fs, it.label, it.w - 30));
       TriDown(b, x + it.w - 16, cy - 2, 8, 5, fg);
-    } else if (it.kind == 2) ui.Text(x + 6, y + (h - fs) * 0.5f - 1, fs, t.C("fg-dim"), it.label);
+    } else if (it.kind == 3) ui.Text(x + 10, y + (h - fs) * 0.5f - 1, fs, fg, it.label);
+    else if (it.kind == 2) ui.Text(x + 6, y + (h - fs) * 0.5f - 1, fs, t.C("fg-dim"), it.label);
     else if (it.name == "play") {
       if (playing) b.Rect(cx - 5, cy - 6, 3.5f, 12, fg), b.Rect(cx + 1.5f, cy - 6, 3.5f, 12, fg);
       else b.Triangle(cx - 4, cy - 6, 10, 12, fg);
