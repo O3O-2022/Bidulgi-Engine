@@ -10,5 +10,7 @@
 {"action":"Sprint","key":"Gamepad.LeftShoulder"}
 {"action":"Wave","key":"E"}
 {"action":"Wave","key":"Gamepad.North"}
+{"action":"Die","key":"K"}
+{"action":"Die","key":"Gamepad.West"}
 {"action":"Pause","key":"P"}
 {"action":"Pause","key":"Gamepad.Start"}

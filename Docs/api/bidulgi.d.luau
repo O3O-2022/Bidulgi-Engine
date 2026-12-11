@@ -34,6 +34,8 @@ export type AnimatorIK = {
   chainLength: number,
   chainTarget: string,
   smoothing: number,
+  alignFeet: boolean,
+  maxFootTilt: number,
   [string]: any,
 }
 
@@ -256,6 +258,10 @@ export type Ragdoll = {
   swingLimit: number,
   twistLimit: number,
   thickness: number,
+  blendTime: number,
+  hitRoot: string,
+  hitWeight: number,
+  hitTime: number,
   [string]: any,
 }
 
@@ -353,6 +359,13 @@ export type SplineScatter = {
   align: boolean,
   scale: Vector3,
   seed: number,
+  [string]: any,
+}
+
+export type SpringBones = {
+  chains: any,
+  colliders: any,
+  weight: number,
   [string]: any,
 }
 

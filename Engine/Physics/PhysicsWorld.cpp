@@ -479,7 +479,7 @@ int PhysicsWorld::AddRagdoll(const std::string& object, const std::vector<Ragdol
   for (const RagdollBone& b : bones) {
     phys::BodyDesc d;
     d.user = kRagdollUser + (uint64_t)index;
-    d.motion = phys::Motion::Dynamic;
+    d.motion = b.kinematic ? phys::Motion::Kinematic : phys::Motion::Dynamic;
     d.shape.kind = phys::ShapeKind::Capsule;
     d.shape.radius = std::max(b.radius, 0.01f);
     d.shape.halfHeight = std::max(b.halfHeight, 0.005f);
@@ -518,6 +518,18 @@ bool PhysicsWorld::RagdollState(int ragdoll, std::vector<phys::BodyState>& bones
   if (!jolt_ || ragdoll < 0 || (size_t)ragdoll >= ragdolls_.size() || !ragdolls_[ragdoll].alive) return false;
   for (phys::BodyId id : ragdolls_[ragdoll].bodies) bones.push_back(jolt_->Get(id));
   return true;
+}
+
+void PhysicsWorld::DriveRagdollBone(int ragdoll, int bone, const glm::vec3& position, const glm::quat& rotation, float dt) {
+  if (!jolt_ || ragdoll < 0 || (size_t)ragdoll >= ragdolls_.size() || !ragdolls_[ragdoll].alive) return;
+  const Ragdoll& r = ragdolls_[ragdoll];
+  if (bone >= 0 && (size_t)bone < r.bodies.size() && r.bodies[bone] != phys::kNoBody) jolt_->MoveKinematic(r.bodies[bone], position, rotation, std::max(dt, 1e-4f));
+}
+
+void PhysicsWorld::PushRagdollBone(int ragdoll, int bone, const glm::vec3& impulse) {
+  if (!jolt_ || ragdoll < 0 || (size_t)ragdoll >= ragdolls_.size() || !ragdolls_[ragdoll].alive) return;
+  const Ragdoll& r = ragdolls_[ragdoll];
+  if (bone >= 0 && (size_t)bone < r.bodies.size() && r.bodies[bone] != phys::kNoBody) jolt_->Push(r.bodies[bone], glm::vec3(0.f), glm::vec3(0.f), impulse);
 }
 
 void PhysicsWorld::RemoveRagdoll(int ragdoll) {

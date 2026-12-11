@@ -255,9 +255,11 @@ TEST_CASE("physics for IK: raycasts, foot IK on a step, ragdoll falls (queue 7-1
   CHECK(sys.RagdollActive("doll") && physics.Ragdolls() == 1);
   const float head1 = P(sys.PoseOf("doll")->model[head]).y;
   CHECK(head0 > 1.6f && head1 < 0.6f);
-  rag.Deactivate();
+  rag.Deactivate(); // blends back to the Animator over blendTime (0.2 s), then the bodies go
   sys.Tick(scene, 1.f / 60, events, &physics);
-  CHECK(!sys.RagdollActive("doll") && physics.Ragdolls() == 0);
+  CHECK(sys.RagdollActive("doll") && rag.liveWeight < 1.f && rag.liveWeight > 0.f);
+  for (int i = 0; i < 15; ++i) sys.Tick(scene, 1.f / 60, events, &physics);
+  CHECK(!sys.RagdollActive("doll") && physics.Ragdolls() == 0 && rag.liveWeight == 0.f);
   sys.End();
   physics.End();
   ForgetSkinnedModels();

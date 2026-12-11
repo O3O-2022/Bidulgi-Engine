@@ -418,6 +418,16 @@ Scene queries on the running game's physics (7-1b, 6-5b), the easy-API way (Docs
 - `public static bool Raycast(Vector3 origin, Vector3 direction, out RaycastHit hit, float maxDistance, Triggers triggers, params GameObject[] ignore)`
 - `public static List<GameObject> OverlapSphere(Vector3 center, float radius, string? name = null, Triggers triggers = Triggers.Ignore)` — Objects whose colliders are inside or touch the sphere; name: only objects with that name.
 
+## Ragdoll.cs
+
+
+### `public sealed partial class Ragdoll`
+
+- `public static void Enable(GameObject target)`
+- `public static void Disable(GameObject target)`
+- `public static void BlendTo(GameObject target, float weight, float seconds = 0.2f)`
+- `public static void Hit(GameObject target, string bone, Vector3 impulse)`
+
 ## Save.cs
 
 

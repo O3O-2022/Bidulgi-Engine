@@ -43,6 +43,8 @@ const char* OpTitle(Op op) { // engine terms (English, Unreal's names)
     case Op::Slot: return "Slot";
     case Op::TwoBoneIK: return "Two Bone IK";
     case Op::LookAt: return "Look At";
+    case Op::Fabrik: return "FABRIK";
+    case Op::FootPlacement: return "Foot Placement";
     default: return "Output Pose";
   }
 }
@@ -55,6 +57,8 @@ const char* OpKorean(Op op) { // menu text (Korean)
     case Op::Slot: return "몽타주 슬롯";
     case Op::TwoBoneIK: return "두 뼈 IK";
     case Op::LookAt: return "바라보기";
+    case Op::Fabrik: return "FABRIK 체인";
+    case Op::FootPlacement: return "발 디딤 (경사·계단)";
     default: return "출력 포즈";
   }
 }
@@ -289,6 +293,7 @@ int AnimGraphEditor::AddNode(EditorModel& model, Op op, float gx, float gy, cons
   if (op == Op::Machine) n.machine = d.FindMachine(machineName) >= 0 ? machineName : d.machines.back().name;
   if (op == Op::Slot) n.slot = "DefaultSlot";
   if (op == Op::LookAt) n.bone = "Head";
+  if (op == Op::FootPlacement) n.bones = {"LeftFoot", "RightFoot"}, n.maxAngle = 35.f;
   if (op == Op::BlendInt) n.inputs = {"", ""};
   else n.inputs.assign(n.InputPins().size(), "");
   d.pose.push_back(n);
@@ -482,7 +487,7 @@ void AnimGraphEditor::OpenCanvasMenu(EditorModel& model, UIContext& ui, float x,
     ui.OpenMenu(x, y, std::move(items));
     return;
   }
-  for (Op op : {Op::BlendBool, Op::BlendInt, Op::Layered, Op::Slot, Op::TwoBoneIK, Op::LookAt})
+  for (Op op : {Op::BlendBool, Op::BlendInt, Op::Layered, Op::Slot, Op::TwoBoneIK, Op::LookAt, Op::Fabrik, Op::FootPlacement})
     items.push_back({OpKorean(op), [this, m, op, gx, gy] { AddNode(*m, op, gx, gy); }});
   for (const AnimGraphDef::Machine& mm : d->machines) {
     const std::string nm = mm.name;
@@ -921,7 +926,7 @@ void AnimGraphEditor::DrawPose(UIContext& ui, const AnimGraphDef& d) {
     }
     const AnimGraphDef::PoseNode& n = d.pose[bx.index];
     const bool selected = sel == Sel::Node && index == bx.index;
-    const Color head = n.op == Op::Machine ? t.C("prefab") : n.op == Op::Output ? t.C("ok") : n.op == Op::Slot ? t.C("axis-y") : n.op == Op::TwoBoneIK || n.op == Op::LookAt ? t.C("axis-z") : t.C("accent");
+    const Color head = n.op == Op::Machine ? t.C("prefab") : n.op == Op::Output ? t.C("ok") : n.op == Op::Slot ? t.C("axis-y") : n.op == Op::TwoBoneIK || n.op == Op::LookAt || n.op == Op::Fabrik || n.op == Op::FootPlacement ? t.C("axis-z") : t.C("accent");
     b.Shadow(bx.x, bx.y + 2, bx.w, bx.h, Alpha(t.C("ground"), 0.5f), 6, 6);
     b.Rect(bx.x, bx.y, bx.w, bx.h, t.C("win"), 6, selected ? 2.f : 1.2f, selected ? t.C("fg") : t.C("line-strong"));
     b.Rect(bx.x + 1, bx.y + 1, bx.w - 2, kHead * zoom - 2, Alpha(head, 0.55f), 5);
@@ -947,7 +952,8 @@ void AnimGraphEditor::DrawPose(UIContext& ui, const AnimGraphDef& d) {
       }
     } else if (n.op == Op::Layered) info = (n.fromBone.empty() ? std::string("—") : n.fromBone) + (n.additive ? " · Additive" : "");
     else if (n.op == Op::Slot) info = n.slot;
-    else if (n.op == Op::TwoBoneIK || n.op == Op::LookAt) info = n.bone + (n.target.empty() ? "" : " → " + n.target);
+    else if (n.op == Op::TwoBoneIK || n.op == Op::LookAt || n.op == Op::Fabrik) info = n.bone + (n.target.empty() ? "" : " → " + n.target);
+    else if (n.op == Op::FootPlacement) info = n.bones.size() == 2 ? n.bones[0] + " · " + n.bones[1] : std::string("LeftFoot · RightFoot");
     if (!info.empty()) ui.Text(bx.x + bx.w * 0.45f, bx.y + (kHead + 2) * zoom, fs - 1, t.C("fg-faint"), ui.FitText(fs - 1, info, bx.w * 0.53f));
   }
 }
@@ -1108,10 +1114,22 @@ void AnimGraphEditor::BuildDetails(EditorModel& model, UIContext& ui) {
         field("slot", "Slot", n.slot, "슬롯 이름: 이 슬롯의 몽타주가 여기서 재생 (UpperBody ...)", set([](AnimGraphDef::PoseNode& x, const std::string& v) { x.slot = v; }));
         break;
       case Op::TwoBoneIK:
-      case Op::LookAt: {
-        choice("bone", "Bone", bones, n.bone, n.op == Op::TwoBoneIK ? "끝 뼈 (손·발)" : "바라보는 뼈 (머리)", set([](AnimGraphDef::PoseNode& x, const std::string& v) { x.bone = v; }));
-        choice("target", "Target", SceneObjects(model.scene), n.target, "목표 오브젝트", set([](AnimGraphDef::PoseNode& x, const std::string& v) { x.target = v; }));
-        field("alpha", "Alpha", n.weightVar.empty() ? secs(n.weight) : n.weightVar, "세기: 숫자 또는 파라미터 이름", set([](AnimGraphDef::PoseNode& x, const std::string& v) {
+      case Op::LookAt:
+      case Op::Fabrik:
+      case Op::FootPlacement: {
+        if (n.op == Op::FootPlacement) {
+          const std::string l = n.bones.size() > 0 ? n.bones[0] : "LeftFoot", r = n.bones.size() > 1 ? n.bones[1] : "RightFoot";
+          choice("left", "Left Foot", bones, l, "왼발 뼈", set([r](AnimGraphDef::PoseNode& x, const std::string& v) { x.bones = {v, x.bones.size() > 1 ? x.bones[1] : r}; }));
+          choice("right", "Right Foot", bones, r, "오른발 뼈", set([l](AnimGraphDef::PoseNode& x, const std::string& v) { x.bones = {x.bones.size() > 0 ? x.bones[0] : l, v}; }));
+          field("maxStep", "Max Step", secs(n.maxStep), "발이 위아래로 닿는 최대 거리 (m)", set([](AnimGraphDef::PoseNode& x, const std::string& v) { x.maxStep = std::clamp(Num(v, x.maxStep), 0.f, 2.f); }));
+          field("maxAngle", "Max Tilt", secs(n.maxAngle), "경사에 맞춰 발을 기울이는 최대 각도 (도)", set([](AnimGraphDef::PoseNode& x, const std::string& v) { x.maxAngle = std::clamp(Num(v, x.maxAngle), 0.f, 60.f); }));
+        } else {
+          choice("bone", "Bone", bones, n.bone, n.op == Op::TwoBoneIK ? "끝 뼈 (손·발)" : n.op == Op::Fabrik ? "체인 끝 뼈" : "바라보는 뼈 (머리)", set([](AnimGraphDef::PoseNode& x, const std::string& v) { x.bone = v; }));
+          choice("target", "Target", SceneObjects(model.scene), n.target, "목표 오브젝트", set([](AnimGraphDef::PoseNode& x, const std::string& v) { x.target = v; }));
+          if (n.op == Op::Fabrik)
+            field("length", "Length", std::to_string(n.chainLength), "체인의 뼈 수 (끝 포함)", set([](AnimGraphDef::PoseNode& x, const std::string& v) { x.chainLength = std::clamp((int)Num(v, 3), 2, 32); }));
+        }
+        field("alpha", "Alpha", n.weightVar.empty() ? secs(n.weight) : n.weightVar, "세기: 숫자, 파라미터 이름, 또는 curve:이름 (클립 커브)", set([](AnimGraphDef::PoseNode& x, const std::string& v) {
           char* e = nullptr;
           const float f = std::strtof(v.c_str(), &e);
           if (e && e != v.c_str()) x.weight = std::clamp(f, 0.f, 1.f), x.weightVar.clear();

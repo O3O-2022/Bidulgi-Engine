@@ -12,6 +12,7 @@
 #include "Scripting/DataTable.h"
 #include "Audio/Audio.h"
 #include "Physics/PhysicsWorld.h"
+#include "Scene/Components.h"
 #include "Project/ProjectSettings.h"
 #include "Scripting/SaveGame.h"
 #include "VFX/VfxWorld.h"
@@ -509,7 +510,8 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     if (!bus.Execute(c, &err)) return Fail("spawn: " + (err.empty() ? std::string("could not create the object") : err));
     return Ok(Q(id));
   }
-  if (op != "name" && op != "rename" && op != "children" && op != "destroy" && op != "has" && op != "get" && op != "set" && op != "call")
+  if (op != "name" && op != "rename" && op != "children" && op != "destroy" && op != "has" && op != "get" && op != "set" && op != "call" &&
+      op.rfind("ragdoll.", 0) != 0)
     return Fail(std::format("unknown op \"{}\"", op));
   SceneObject* o = scene.Find(target);
   if (!o) return Fail(std::format("no object \"{}\"", target));
@@ -522,6 +524,24 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     std::vector<std::string> ids;
     ChildIds(scene, *o, yyjson_get_bool(yyjson_obj_get(r, "deep")), ids);
     return Ok(IdList(ids));
+  }
+  if (op.rfind("ragdoll.", 0) == 0) { // 7-1b: Ragdoll.Enable / Disable / BlendTo / Hit (C#, Lua, graph)
+    Component* c = o->Find("Ragdoll");
+    if (!c) return Fail(std::format("\"{}\" has no Ragdoll component", o->name));
+    Ragdoll& rag = *static_cast<Ragdoll*>(c->data);
+    if (op == "ragdoll.enable") rag.Enable();
+    else if (op == "ragdoll.disable") rag.Disable();
+    else if (op == "ragdoll.blend") {
+      yyjson_val* w = yyjson_obj_get(r, "weight");
+      yyjson_val* sec = yyjson_obj_get(r, "seconds");
+      rag.BlendTo(yyjson_is_num(w) ? (float)yyjson_get_num(w) : 1.f, yyjson_is_num(sec) ? (float)yyjson_get_num(sec) : rag.blendTime);
+    } else if (op == "ragdoll.hit") {
+      yyjson_val* v = yyjson_obj_get(r, "impulse");
+      Vec3 imp;
+      if (yyjson_arr_size(v) == 3) imp = {(float)yyjson_get_num(yyjson_arr_get(v, 0)), (float)yyjson_get_num(yyjson_arr_get(v, 1)), (float)yyjson_get_num(yyjson_arr_get(v, 2))};
+      rag.Hit(Str(r, "bone"), imp);
+    } else return Fail("unknown ragdoll request " + op);
+    return Ok();
   }
   if (op == "destroy") { // answers the ids that went away, so the script ends their behaviours right away
     std::vector<std::string> ids{o->id};

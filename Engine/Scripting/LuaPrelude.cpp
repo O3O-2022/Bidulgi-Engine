@@ -315,6 +315,11 @@ function Game.NextFrame() return park({}, "nextFrame") end
 function Game.WaitUntil(condition) return park({ cond = condition }, "waitUntil") end
 function Game.WaitForEvent(name) return park({ event = name, seen = call("events.count", { name = name }) or 0 }, "waitForEvent") end
 wait, nextFrame, waitUntil, waitForEvent = Game.Wait, Game.NextFrame, Game.WaitUntil, Game.WaitForEvent
+Ragdoll = {} -- 7-1b: the same names as C# and the graph's Api.Ragdoll nodes
+function Ragdoll.Enable(go) call("ragdoll.enable", { target = go.id }) end
+function Ragdoll.Disable(go) call("ragdoll.disable", { target = go.id }) end
+function Ragdoll.BlendTo(go, weight, seconds) call("ragdoll.blend", { target = go.id, weight = weight, seconds = seconds or 0.2 }) end
+function Ragdoll.Hit(go, bone, impulse) call("ragdoll.hit", { target = go.id, bone = bone, impulse = impulse }) end
 Events = {}
 function Events.Emit(name) call("events.emit", { name = name }) end
 function Events.Send(name) call("events.emit", { name = name }) end

@@ -18,7 +18,7 @@
 {"id":"crate2","name":"Crate","pos":[6.5,0.75,-1],"scale":[1.5,1.5,1.5],"MeshRenderer":{"mesh":"Cube","material":"Wood"},"Collider":{}}
 {"id":"beacon","name":"Beacon","pos":[2.6,1.3,3.5],"scale":[0.4,0.4,0.4],"MeshRenderer":{"mesh":"Sphere","material":"Gold"}}
 {"id":"player","name":"Player","pos":[0,0.9,6],"Rigidbody":{"type":"Character","mass":70,"freezeRotation":true,"linearDamping":0},"Collider":{"shape":"Capsule","radius":0.3,"height":1.8},"ThirdPersonController":{}}
-{"id":"hero","name":"Hero","parent":"player","pos":[0,-0.9,0],"rot":[0,180,0],"MeshRenderer":{"mesh":"Models/Hero.gltf"},"Animator":{"graph":"Anim/Hero.animgraph"},"AnimatorIK":{}}
+{"id":"hero","name":"Hero","parent":"player","pos":[0,-0.9,0],"rot":[0,180,0],"MeshRenderer":{"mesh":"Models/Hero.gltf"},"Animator":{"graph":"Anim/Hero.animgraph"},"AnimatorIK":{"alignFeet":true},"Ragdoll":{"blendTime":0.15}}
 {"id":"camera","name":"Camera","pos":[0,2.6,10.2],"rot":[-15,0,0],"Camera":{"fov":60},"AudioListener":{},"FollowCamera":{}}
 {"id":"hud","name":"HUD","UICanvas":{}}
 {"id":"ui_speed","name":"speed","parent":"hud","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,28],"size":[420,64],"text":"속도 0.0 m/s","fontSize":40,"align":"Left","color":[0,0,0,0.35],"cornerRadius":12}}

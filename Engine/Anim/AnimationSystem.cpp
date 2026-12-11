@@ -1,6 +1,8 @@
 #include "Anim/AnimationSystem.h"
 #include "Anim/AnimAssets.h"
 #include "Anim/IK.h"
+#include "Anim/RagdollSetup.h"
+#include "Anim/SpringBones.h"
 #include "Physics/PhysicsWorld.h"
 #include "Assets/AssetDatabase.h"
 #include "Assets/ModelImport.h"
@@ -258,6 +260,7 @@ void AnimationSystem::SetUp(Inst& in, const SceneObject& o, const std::string& i
 void AnimationSystem::Tick(Scene& scene, float dt, std::vector<Event>& events, PhysicsWorld* physics) {
   if (!running_) return;
   ++tick_;
+  physics_ = physics;
   for (auto& [id, in] : insts_) in.seen = false;
   stack_.assign(scene.Roots().rbegin(), scene.Roots().rend());
   while (!stack_.empty()) {
@@ -436,6 +439,7 @@ void AnimationSystem::EvalPose(Inst& in, Scene& scene, const std::string& id, in
   const bool step = ps.tick != tick_; // a node read by two others still moves once
   ps.tick = tick_;
   auto param = [&](const std::string& name) {
+    if (name.rfind("curve:", 0) == 0) return CurveValue(in, name.substr(6)); // a float curve of the playing clip (7-1b)
     auto it = in.params->find(name);
     return it == in.params->end() ? 0.f : it->second;
   };
@@ -534,8 +538,63 @@ void AnimationSystem::EvalPose(Inst& in, Scene& scene, const std::string& id, in
       }
       break;
     }
+    case Op::Fabrik: {
+      input(0, out);
+      const float alpha = std::clamp(n.weightVar.empty() ? n.weight : param(n.weightVar), 0.f, 1.f);
+      const int tip = sk.Find(n.bone);
+      if (alpha <= 0.f || tip < 0 || n.target.empty() || !scene.Find(n.target) || !scene.Find(id)) break;
+      const glm::vec3 target = glm::vec3(glm::inverse(scene.WorldMatrix(id)) * glm::vec4(glm::vec3(scene.WorldMatrix(n.target)[3]), 1.f));
+      const std::vector<int> chain = JointChain(sk, tip, n.chainLength);
+      if (chain.size() < 2) break;
+      LocalPose& before = AcquirePose(in);
+      before = out;
+      PoseToModel(sk, out, ps.model);
+      Fabrik(sk, out, ps.model, chain, target);
+      if (alpha < 1.f) {
+        BlendPose(before, out, alpha);
+        out = before;
+      }
+      --in.poolTop;
+      break;
+    }
+    case Op::FootPlacement: {
+      input(0, out);
+      FootSettings fs;
+      if (n.bones.size() > 0) fs.left = n.bones[0];
+      if (n.bones.size() > 1) fs.right = n.bones[1];
+      fs.maxStep = n.maxStep;
+      fs.maxTilt = n.maxAngle;
+      fs.alpha = std::clamp(n.weightVar.empty() ? n.weight : param(n.weightVar), 0.f, 1.f);
+      if (!physics_ || !step) break; // once per update (the smoothing moves once)
+      PoseToModel(sk, out, ps.model);
+      float lift[2], tilt[2];
+      FootPlace(in, scene, id, fs, out, ps.model, dt, physics_, lift, tilt);
+      if (SceneObject* o = scene.Find(id))
+        if (Component* ic = o->Find("AnimatorIK")) { // the live values show on the component when there is one
+          AnimatorIK& ik = *static_cast<AnimatorIK*>(ic->data);
+          ik.liveLeftLift = lift[0], ik.liveRightLift = lift[1], ik.liveHipDrop = in.hipDrop, ik.liveLeftTilt = tilt[0], ik.liveRightTilt = tilt[1];
+        }
+      break;
+    }
     case Op::Output: input(0, out); break;
   }
+}
+
+float AnimationSystem::CurveValue(const Inst& in, const std::string& name) const {
+  if (in.layers.empty()) return 0.f;
+  const AnimatorRuntime& rt = in.layers[0];
+  float v = 0;
+  auto add = [&](const AnimatorRuntime::Play& p, float weight) {
+    std::vector<AnimatorRuntime::ClipSample>& samples = AcquireSamples(in);
+    rt.Samples(p, samples);
+    for (const AnimatorRuntime::ClipSample& sm : samples)
+      if (const AnimClipEdit* e = EditOf(in, sm.clip))
+        if (const AnimCurve* c = e->Curve(name)) v += weight * sm.weight * c->Sample(sm.time);
+    --in.sampleTop;
+  };
+  add(rt.Current(), rt.Fading() ? 1.f - rt.FadeWeight() : 1.f);
+  if (rt.Fading()) add(rt.Next(), rt.FadeWeight());
+  return v;
 }
 
 float AnimationSystem::PoseNodeWeight(std::string_view id, int node) const {
@@ -549,8 +608,9 @@ void AnimationSystem::Evaluate(Inst& in, Scene& scene, const std::string& id, bo
   const Skeleton& sk = in.data->skeleton;
   SceneObject* obj = scene.Find(id);
   Component* rc = obj ? obj->Find("Ragdoll") : nullptr;
-  const Ragdoll* rag = rc ? static_cast<const Ragdoll*>(rc->data) : nullptr;
-  const bool limp = rag && rag->active && physics;
+  Ragdoll* rag = rc ? static_cast<Ragdoll*>(rc->data) : nullptr;
+  const bool ragOn = rag && physics && (in.ragdoll >= 0 || rag->active || rag->pendingWeight > 0 || !rag->pendingHits.empty());
+  const bool limp = ragOn && !in.ragPartial && (in.ragdoll >= 0 || rag->active || rag->pendingWeight > 0); // no root motion
   in.poolTop = in.sampleTop = 0;
   LocalPose& pose = in.pose0;
   if (in.graph && !in.poseNodes.empty()) {
@@ -630,12 +690,13 @@ void AnimationSystem::Evaluate(Inst& in, Scene& scene, const std::string& id, bo
         t.position = {t.position.x + local.x, t.position.y + local.y, t.position.z + local.z};
       }
   }
-  if (rag && in.ragdoll >= 0 && !rag->active && physics) { // back to the Animator
-    physics->RemoveRagdoll(in.ragdoll);
-    in.ragdoll = -1;
+  const bool fullyLimp = limp && in.ragdoll >= 0 && in.ragWeight >= 0.999f && in.ragTarget >= 0.999f;
+  if (!fullyLimp) { // the animated pose: IK, then spring bones (the ragdoll blends over the result)
+    if (Component* ic = obj ? obj->Find("AnimatorIK") : nullptr) ApplyIK(in, scene, id, *static_cast<AnimatorIK*>(ic->data), pose, model, dt, physics);
+    if (Component* sc = obj ? obj->Find("SpringBones") : nullptr) ApplySprings(in, scene, id, *static_cast<SpringBones*>(sc->data), pose, model, dt);
   }
-  if (limp) ApplyRagdoll(in, scene, id, *rag, pose, model, physics);
-  else if (Component* ic = obj ? obj->Find("AnimatorIK") : nullptr) ApplyIK(in, scene, id, *static_cast<AnimatorIK*>(ic->data), pose, model, dt, physics);
+  if (ragOn) ApplyRagdoll(in, scene, id, *rag, pose, model, dt, physics);
+  else if (rag) rag->liveWeight = 0.f, rag->liveBodies = 0, rag->livePartial = false;
   ModelToSkin(sk, model, in.pose.skin);
   if (in.pose.mesh != in.mesh) in.pose.mesh = in.mesh;
   in.pose.serial = ++g_poseSerial; // never repeats, across play sessions too
@@ -651,41 +712,22 @@ void AnimationSystem::ApplyIK(Inst& in, Scene& scene, const std::string& id, Ani
     out = glm::vec3(inv * glm::vec4(glm::vec3(scene.WorldMatrix(object)[3]), 1.f)); // model space
     return true;
   };
-  const float k = std::clamp(dt * ik.smoothing, 0.f, 1.f);
-  // feet on the ground: raycast down under each foot, lift (or lower) it there, drop the hips for the lower foot
-  if (ik.footIK && physics) {
-    std::vector<std::string> ignore; // the object itself and its parents (a character's capsule)
-    for (const SceneObject* o = scene.Find(id); o; o = o->parent.empty() ? nullptr : scene.Find(o->parent)) ignore.push_back(o->id);
-    const int feet[2] = {sk.Find(ik.leftFoot), sk.Find(ik.rightFoot)};
-    float want[2] = {0, 0};
-    for (int f = 0; f < 2; ++f) {
-      if (feet[f] < 0) continue;
-      const float height = ik.footHeight > 0 ? ik.footHeight : std::max(in.restModel[feet[f]][3].y, 0.f);
-      const glm::vec3 foot = glm::vec3(world * model[feet[f]][3]);
-      // how high the clip lifts the foot (a step in the air): kept above the ground under it, so walking still swings
-      const float swing = std::max(model[feet[f]][3].y - in.restModel[feet[f]][3].y, 0.f);
-      PhysicsWorld::RayResult hit;
-      if (physics->Raycast(foot + glm::vec3(0, ik.maxStep, 0), {0, -1, 0}, 2 * ik.maxStep + height, hit, ignore))
-        want[f] = std::clamp(hit.point.y + height + swing - foot.y, -ik.maxStep, ik.maxStep);
-    }
-    for (int f = 0; f < 2; ++f) in.lift[f] += (want[f] - in.lift[f]) * k;
-    in.hipDrop += (std::min({in.lift[0], in.lift[1], 0.f}) - in.hipDrop) * k;
-    const int root = sk.root;
-    if (root >= 0 && std::fabs(in.hipDrop) > 1e-5f) {
-      const int p = sk.joints[root].parent;
-      const glm::mat3 parent = p >= 0 ? glm::mat3(model[p]) : glm::mat3(1.f);
-      pose.t[root] += glm::inverse(parent) * (inv3 * glm::vec3(0, in.hipDrop, 0));
-      PoseToModel(sk, pose, model);
-    }
-    for (int f = 0; f < 2; ++f) {
-      const std::vector<int> leg = feet[f] >= 0 ? JointChain(sk, feet[f], 3) : std::vector<int>{};
-      if (leg.size() != 3) continue;
-      const glm::vec3 target = glm::vec3(model[leg[2]][3]) + inv3 * glm::vec3(0, in.lift[f] - in.hipDrop, 0);
-      TwoBoneIK(sk, pose, model, leg[0], leg[1], leg[2], target, glm::vec3(0, 0, 1));
-    }
-    ik.liveLeftLift = in.lift[0];
-    ik.liveRightLift = in.lift[1];
+  if (ik.footIK && physics) { // feet on the ground (the graph's FootPlacement node does the same)
+    FootSettings fs;
+    fs.left = ik.leftFoot;
+    fs.right = ik.rightFoot;
+    fs.maxStep = ik.maxStep;
+    fs.footHeight = ik.footHeight;
+    fs.smoothing = ik.smoothing;
+    fs.align = ik.alignFeet;
+    fs.maxTilt = ik.maxFootTilt;
+    float lift[2], tilt[2];
+    FootPlace(in, scene, id, fs, pose, model, dt, physics, lift, tilt);
+    ik.liveLeftLift = lift[0];
+    ik.liveRightLift = lift[1];
     ik.liveHipDrop = in.hipDrop;
+    ik.liveLeftTilt = tilt[0];
+    ik.liveRightTilt = tilt[1];
   }
   // reach: a hand onto a target
   glm::vec3 target;
@@ -712,77 +754,207 @@ void AnimationSystem::ApplyIK(Inst& in, Scene& scene, const std::string& id, Ani
   }
 }
 
-bool AnimationSystem::ApplyRagdoll(Inst& in, Scene& scene, const std::string& id, const Ragdoll& rag, const LocalPose& pose,
-                                   std::vector<glm::mat4>& model, PhysicsWorld* physics) {
+void AnimationSystem::FootPlace(Inst& in, Scene& scene, const std::string& id, const FootSettings& fs, LocalPose& pose,
+                                std::vector<glm::mat4>& model, float dt, PhysicsWorld* physics, float lift[2], float tilt[2]) {
+  const Skeleton& sk = in.data->skeleton;
+  lift[0] = lift[1] = tilt[0] = tilt[1] = 0;
+  if (!physics) return;
+  const glm::mat4 world = scene.WorldMatrix(id), inv = glm::inverse(world);
+  const glm::mat3 inv3 = glm::mat3(inv);
+  const float k = std::clamp(dt * fs.smoothing, 0.f, 1.f);
+  std::vector<std::string> ignore; // the object itself and its parents (a character's capsule)
+  for (const SceneObject* o = scene.Find(id); o; o = o->parent.empty() ? nullptr : scene.Find(o->parent)) ignore.push_back(o->id);
+  const int feet[2] = {sk.Find(fs.left), sk.Find(fs.right)};
+  float want[2] = {0, 0};
+  glm::vec3 normal[2] = {{0, 1, 0}, {0, 1, 0}};
+  for (int f = 0; f < 2; ++f) {
+    if (feet[f] < 0) continue;
+    const float height = fs.footHeight > 0 ? fs.footHeight : std::max(in.restModel[feet[f]][3].y, 0.f);
+    const glm::vec3 foot = glm::vec3(world * model[feet[f]][3]);
+    // how high the clip lifts the foot (a step in the air): kept above the ground under it, so walking still swings
+    const float swing = std::max(model[feet[f]][3].y - in.restModel[feet[f]][3].y, 0.f);
+    PhysicsWorld::RayResult hit;
+    if (physics->Raycast(foot + glm::vec3(0, fs.maxStep, 0), {0, -1, 0}, 2 * fs.maxStep + height, hit, ignore)) {
+      want[f] = std::clamp(hit.point.y + height + swing - foot.y, -fs.maxStep, fs.maxStep) * fs.alpha;
+      if (glm::length(hit.normal) > 0.5f && swing < 0.05f) normal[f] = glm::normalize(hit.normal); // a planted foot follows the slope
+    }
+  }
+  for (int f = 0; f < 2; ++f) {
+    in.lift[f] += (want[f] - in.lift[f]) * k;
+    in.footNormal[f] = glm::normalize(glm::mix(in.footNormal[f], normal[f], k));
+  }
+  in.hipDrop += (std::min({in.lift[0], in.lift[1], 0.f}) - in.hipDrop) * k;
+  const int root = sk.root;
+  if (root >= 0 && std::fabs(in.hipDrop) > 1e-5f) {
+    const int p = sk.joints[root].parent;
+    const glm::mat3 parent = p >= 0 ? glm::mat3(model[p]) : glm::mat3(1.f);
+    pose.t[root] += glm::inverse(parent) * (inv3 * glm::vec3(0, in.hipDrop, 0));
+    PoseToModel(sk, pose, model);
+  }
+  const glm::vec3 upModel = glm::normalize(inv3 * glm::vec3(0, 1, 0));
+  for (int f = 0; f < 2; ++f) {
+    lift[f] = in.lift[f];
+    const std::vector<int> leg = feet[f] >= 0 ? JointChain(sk, feet[f], 3) : std::vector<int>{};
+    if (leg.size() != 3) continue;
+    const glm::quat footRot = ModelRotation(model[leg[2]]); // the clip's foot rotation, kept through the leg IK
+    const glm::vec3 target = glm::vec3(model[leg[2]][3]) + inv3 * glm::vec3(0, in.lift[f] - in.hipDrop, 0);
+    TwoBoneIK(sk, pose, model, leg[0], leg[1], leg[2], target, glm::vec3(0, 0, 1));
+    if (!fs.align || fs.maxTilt <= 0) continue;
+    // the foot turns with the ground: the rotation from straight up to the surface normal, limited to maxTilt
+    const glm::vec3 n = glm::normalize(inv3 * in.footNormal[f]);
+    glm::quat q = RotationBetween(upModel, n);
+    const float angle = glm::degrees(2.f * std::acos(std::clamp(std::fabs(q.w), 0.f, 1.f)));
+    if (angle > fs.maxTilt && angle > 1e-3f) q = glm::slerp(glm::quat(1, 0, 0, 0), q, fs.maxTilt / angle);
+    q = glm::slerp(glm::quat(1, 0, 0, 0), q, fs.alpha);
+    SetModelRotation(sk, pose, model, leg[2], glm::normalize(q * footRot));
+    tilt[f] = std::min(angle, fs.maxTilt) * fs.alpha;
+  }
+}
+
+namespace {
+glm::mat4 BlendModel(const glm::mat4& a, const glm::mat4& b, float w) {
+  if (w <= 0.f) return a;
+  if (w >= 1.f) return b;
+  const glm::quat ra = ModelRotation(a);
+  glm::quat rb = ModelRotation(b);
+  if (glm::dot(ra, rb) < 0) rb = -rb;
+  const glm::vec3 scale(glm::length(glm::vec3(a[0])), glm::length(glm::vec3(a[1])), glm::length(glm::vec3(a[2])));
+  glm::mat4 m = glm::mat4_cast(glm::normalize(glm::slerp(ra, rb, w)));
+  m[0] *= scale.x, m[1] *= scale.y, m[2] *= scale.z;
+  m[3] = glm::vec4(glm::mix(glm::vec3(a[3]), glm::vec3(b[3]), w), 1.f);
+  return m;
+}
+} // namespace
+
+bool AnimationSystem::ApplyRagdoll(Inst& in, Scene& scene, const std::string& id, Ragdoll& rag, const LocalPose& pose,
+                                   std::vector<glm::mat4>& model, float dt, PhysicsWorld* physics) {
   const Skeleton& sk = in.data->skeleton;
   const glm::mat4 world = scene.WorldMatrix(id), inv = glm::inverse(world);
-  if (in.ragdoll < 0) { // switch now: a capsule from each skinned joint to its first skinned child, from this pose
-    std::vector<PhysicsWorld::RagdollBone> bones;
-    in.ragdollBones.assign(sk.joints.size(), -1);
-    in.boneToJoint.clear();
-    std::vector<int> jointOf;
-    float totalLen = 0;
-    std::vector<float> lens;
-    for (size_t j = 0; j < sk.joints.size(); ++j) {
-      if (!sk.joints[j].skinned) continue;
-      const glm::mat4 jw = world * model[j];
-      const glm::vec3 start = glm::vec3(jw[3]);
-      int child = -1;
-      for (size_t c = j + 1; c < sk.joints.size() && child < 0; ++c)
-        if (sk.joints[c].parent == (int)j && sk.joints[c].skinned) child = (int)c;
-      glm::vec3 end;
-      if (child >= 0) end = glm::vec3(world * model[child][3]);
-      else { // a leaf (hand, foot, head): a short bone along the direction from its parent
-        const int p = sk.joints[j].parent;
-        const glm::vec3 from = p >= 0 ? glm::vec3(world * model[p][3]) : start - glm::vec3(0, 0.1f, 0);
-        const glm::vec3 d = start - from;
-        end = start + (glm::length(d) > 1e-4f ? glm::normalize(d) : glm::vec3(0, 1, 0)) * std::clamp(glm::length(d) * 0.5f, 0.08f, 0.2f);
-      }
-      glm::vec3 axis = end - start;
-      float len = glm::length(axis);
-      if (len < 0.04f) { axis = glm::vec3(0, 0.04f, 0); len = 0.04f; }
-      PhysicsWorld::RagdollBone b;
-      b.position = (start + end) * 0.5f;
-      b.rotation = RotationBetween(glm::vec3(0, 1, 0), axis);
-      b.radius = std::clamp(len * 0.22f * rag.thickness, 0.025f, 0.16f);
-      b.halfHeight = std::max(len * 0.5f - b.radius, 0.005f);
-      b.anchor = start;
-      b.twistAxis = axis / len;
-      b.swing = rag.swingLimit;
-      b.twist = rag.twistLimit;
-      for (int p = sk.joints[j].parent; p >= 0; p = sk.joints[p].parent)
-        if (in.ragdollBones[p] >= 0) { b.parent = in.ragdollBones[p]; break; }
-      in.ragdollBones[j] = (int)bones.size();
-      const glm::mat4 bodyWorld = glm::translate(glm::mat4(1.f), b.position) * glm::mat4_cast(b.rotation);
-      in.boneToJoint.push_back(glm::inverse(bodyWorld) * jw);
-      bones.push_back(b);
-      lens.push_back(len);
-      totalLen += len;
-    }
-    for (size_t i = 0; i < bones.size(); ++i) bones[i].mass = rag.mass * (totalLen > 0 ? lens[i] / totalLen : 1.f / bones.size());
-    glm::vec3 velocity(0.f);
+  auto rateFor = [](float seconds) { return seconds > 1e-4f ? 1.f / seconds : 1e9f; };
+  auto remove = [&] {
+    if (in.ragdoll >= 0) physics->RemoveRagdoll(in.ragdoll);
+    in.ragdoll = -1;
+    in.ragPartial = false;
+    in.ragWeight = in.ragTarget = 0;
+  };
+  auto create = [&](int limpFrom) {
+    if (!BuildRagdoll(sk, model, world, rag, limpFrom, in.rag)) return false;
+    glm::vec3 velocity(0.f); // start with the character's speed
     for (const SceneObject* o = scene.Find(id); o; o = o->parent.empty() ? nullptr : scene.Find(o->parent))
       if (Component* rb = const_cast<SceneObject*>(o)->Find("Rigidbody")) {
         const Vec3 v = static_cast<const Rigidbody*>(rb->data)->velocity;
         velocity = {v.x, v.y, v.z};
         break;
       }
-    in.ragdoll = physics->AddRagdoll(id, bones, velocity);
-    if (in.ragdoll < 0) return false;
+    in.ragdoll = physics->AddRagdoll(id, in.rag.bones, velocity);
+    in.ragPartial = limpFrom >= 0;
+    return in.ragdoll >= 0;
+  };
+  // what scripts asked for: Enable / Disable / BlendTo (full ragdoll), Hit (a hit reaction)
+  if (rag.pendingWeight >= 0) {
+    if (rag.pendingWeight > 0 && in.ragPartial) remove(); // a hit reaction becomes a full ragdoll
+    in.ragTarget = rag.pendingWeight;
+    in.ragRate = rateFor(rag.pendingSeconds >= 0 ? rag.pendingSeconds : rag.blendTime);
+    rag.pendingWeight = rag.pendingSeconds = -1;
+  } else if (rag.active && !in.ragPartial && in.ragTarget <= 0) { // turned on in the Inspector (or `active` set)
+    in.ragTarget = 1;
+    in.ragRate = rateFor(rag.blendTime);
+  } else if (!rag.active && !in.ragPartial && in.ragTarget > 0) {
+    in.ragTarget = 0;
+    in.ragRate = rateFor(rag.blendTime);
+  }
+  if (in.ragdoll < 0 && in.ragTarget > 0 && !create(-1)) {
+    remove();
+    return false;
+  }
+  for (auto& [bone, impulse] : rag.pendingHits) {
+    if (in.ragdoll < 0) {
+      int from = sk.Find(rag.hitRoot);
+      if (from < 0) from = sk.root;
+      if (!create(from)) break;
+      in.ragTarget = rag.hitWeight;
+      in.ragRate = rateFor(0.06f);
+    }
+    if (in.ragPartial) in.ragHitTimer = rag.hitTime;
+    int j = sk.Find(bone); // the bone, or its nearest simulated ancestor
+    while (j >= 0 && in.rag.boneOfJoint[j] < 0) j = sk.joints[j].parent;
+    if (j >= 0) physics->PushRagdollBone(in.ragdoll, in.rag.boneOfJoint[j], {impulse.x, impulse.y, impulse.z});
+  }
+  rag.pendingHits.clear();
+  if (in.ragPartial && in.ragHitTimer > 0 && (in.ragHitTimer -= dt) <= 0) { // the hit is over: back to the animation
+    in.ragTarget = 0;
+    in.ragRate = rateFor(std::max(rag.blendTime, 0.25f));
+  }
+  if (in.ragdoll < 0) {
+    rag.liveWeight = 0;
+    return false;
+  }
+  // weight towards the target
+  const float stepW = in.ragRate * dt;
+  in.ragWeight = in.ragWeight < in.ragTarget ? std::min(in.ragWeight + stepW, in.ragTarget) : std::max(in.ragWeight - stepW, in.ragTarget);
+  if (in.ragWeight <= 0.f && in.ragTarget <= 0.f) { // back to the Animator
+    remove();
+    rag.liveWeight = 0;
+    rag.liveBodies = 0;
+    rag.livePartial = false;
+    return false;
   }
   std::vector<phys::BodyState> states;
   if (!physics->RagdollState(in.ragdoll, states)) return false;
+  in.animModel = model;
+  in.ragModel.resize(model.size());
+  float speed = 0;
   for (size_t j = 0; j < sk.joints.size(); ++j) { // simulated joints from their bodies, the others follow their parent
-    const int b = in.ragdollBones.size() > j ? in.ragdollBones[j] : -1;
+    const int b = in.rag.boneOfJoint[j];
     if (b >= 0 && (size_t)b < states.size()) {
       const glm::mat4 bodyWorld = glm::translate(glm::mat4(1.f), states[b].position) * glm::mat4_cast(states[b].rotation);
-      model[j] = inv * bodyWorld * in.boneToJoint[b];
+      in.ragModel[j] = inv * bodyWorld * in.rag.boneToJoint[b];
+      if (!in.rag.bones[b].kinematic) speed = std::max(speed, glm::length(states[b].velocity));
     } else {
       const int p = sk.joints[j].parent;
-      model[j] = p >= 0 ? model[p] * JointLocalMatrix(pose, j) : JointLocalMatrix(pose, j);
+      in.ragModel[j] = p >= 0 ? in.ragModel[p] * JointLocalMatrix(pose, j) : JointLocalMatrix(pose, j);
     }
   }
+  // kinematic bones (hit reactions) follow the animated pose; the limp ones hang from them
+  for (size_t b = 0; b < in.rag.bones.size(); ++b)
+    if (in.rag.bones[b].kinematic) {
+      const glm::mat4 bodyWorld = world * in.animModel[in.rag.jointOfBone[b]] * glm::inverse(in.rag.boneToJoint[b]);
+      physics->DriveRagdollBone(in.ragdoll, (int)b, glm::vec3(bodyWorld[3]), ModelRotation(bodyWorld), dt);
+    }
+  const int limpFrom = in.ragPartial ? [&] { int f = sk.Find(rag.hitRoot); return f < 0 ? sk.root : f; }() : -1;
+  for (size_t j = 0; j < sk.joints.size(); ++j) {
+    float w = in.ragWeight * in.rag.weight[j];
+    if (limpFrom >= 0 && !JointUnder(sk, (int)j, limpFrom)) w = 0;
+    model[j] = BlendModel(in.animModel[j], in.ragModel[j], w);
+  }
+  rag.liveWeight = in.ragWeight;
+  rag.liveSpeed = speed;
+  rag.liveBodies = (int32_t)in.rag.bones.size();
+  rag.livePartial = in.ragPartial;
   return true;
+}
+
+void AnimationSystem::ApplySprings(Inst& in, Scene& scene, const std::string& id, SpringBones& sb, LocalPose& pose, std::vector<glm::mat4>& model,
+                                   float dt) {
+  const Skeleton& sk = in.data->skeleton;
+  in.springChains.clear();
+  for (const SpringChain& c : sb.chains) {
+    SpringChainDef d;
+    d.root = sk.Find(c.root);
+    if (d.root < 0) continue;
+    d.length = c.length;
+    d.stiffness = c.stiffness;
+    d.damping = c.damping;
+    d.gravity = c.gravity;
+    d.radius = c.radius;
+    in.springChains.push_back(d);
+  }
+  in.springColliders.clear();
+  for (const SpringCollider& c : sb.colliders)
+    if (const int b = sk.Find(c.bone); b >= 0) in.springColliders.push_back({b, c.radius, c.length});
+  SolveSprings(sk, pose, model, scene.WorldMatrix(id), in.springChains, in.springColliders, in.springs, dt, sb.weight);
+  sb.liveOffset = in.springs.offset;
+  sb.liveSpeed = in.springs.speed;
 }
 
 // ---- lane C: edited clips, montages, notifies ----

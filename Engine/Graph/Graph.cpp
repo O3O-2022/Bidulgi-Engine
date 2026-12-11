@@ -557,6 +557,10 @@ const std::vector<GraphApiInfo>& GraphApiNodes() {
       {"Api.Game.NextFrame", "Game.NextFrame", "wait.frame", {}, false, ""},
       {"Api.Game.WaitForEvent", "Game.WaitForEvent", "wait.event", {{"name", "'Ping'"}}, false, ""},
       {"Api.Events.Emit", "Events.Emit", "events.emit", {{"name", "'Ping'"}}, false, ""},
+      {"Api.Ragdoll.Enable", "Ragdoll.Enable", "ragdoll.enable", {{"target", "self"}}, false, ""},
+      {"Api.Ragdoll.Disable", "Ragdoll.Disable", "ragdoll.disable", {{"target", "self"}}, false, ""},
+      {"Api.Ragdoll.BlendTo", "Ragdoll.BlendTo", "ragdoll.blend", {{"target", "self"}, {"weight", "1"}, {"seconds", "0.2"}}, false, ""},
+      {"Api.Ragdoll.Hit", "Ragdoll.Hit", "ragdoll.hit", {{"target", "self"}, {"bone", "'Spine'"}, {"impulse", "vec3(0, 0, 30)"}}, false, ""},
   };
   return nodes;
 }

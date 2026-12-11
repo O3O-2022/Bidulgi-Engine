@@ -11,6 +11,7 @@
 | 점프 Jump | Space | A (South) |
 | 달리기 Sprint | Shift | LB |
 | 손 흔들기 Wave | E | Y (North) |
+| 쓰러지기 / 일어나기 Die | K | X (West) |
 
 ## 실행 / Run
 

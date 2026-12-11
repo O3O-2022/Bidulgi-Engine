@@ -42,7 +42,13 @@
 //           {"id":"slot", "op":"Slot", "slot":"UpperBody", "in":"aim"},
 //           {"id":"reach", "op":"TwoBoneIK", "in":"slot", "bone":"RightHand", "target":"door", "alpha":"Reach"},
 //           {"id":"look", "op":"LookAt", "in":"reach", "bone":"Head", "target":"beacon", "alpha":1, "maxAngle":60},
-//           {"id":"out", "op":"Output", "in":"look"}]
+//           {"id":"tail", "op":"Fabrik", "in":"look", "bone":"Tail4", "length":4, "target":"ball", "alpha":"curve:TailReach"},
+//           {"id":"feet", "op":"FootPlacement", "in":"tail", "bones":["LeftFoot","RightFoot"], "maxStep":0.45,
+//            "maxAngle":35, "alpha":"FootIK"},
+//           {"id":"out", "op":"Output", "in":"feet"}]
+// IK nodes' "alpha" is a number, a variable, or "curve:<name>" (a float curve of the playing clip's .animedit).
+// FootPlacement: ground raycasts under the feet, hips lowered for the lower foot, feet turned to the slope
+// ("maxAngle" = largest tilt), all smoothed; Fabrik: "bone" is the tip, "length" the joints in the chain.
 // Every node and state may carry "x" / "y" (editor position). Left for later: blend space files, graph functions in
 // `when`, sync groups.
 #include <algorithm>
@@ -107,7 +113,7 @@ struct AnimGraphDef {
     bool additive = false;
   };
   struct PoseNode {
-    enum class Op { Machine, BlendBool, BlendInt, Layered, Slot, TwoBoneIK, LookAt, Output };
+    enum class Op { Machine, BlendBool, BlendInt, Layered, Slot, TwoBoneIK, LookAt, Fabrik, FootPlacement, Output };
     std::string id;
     Op op = Op::Output;
     std::string machine;               // Machine
@@ -122,7 +128,9 @@ struct AnimGraphDef {
     std::string weightVar;
     bool additive = false;
     std::string bone, target;          // IK: the end / head bone, the scene object aimed at
-    float maxAngle = 60.f;             // LookAt
+    float maxAngle = 60.f;             // LookAt; FootPlacement: largest foot tilt
+    int chainLength = 3;               // Fabrik: joints, the tip included
+    float maxStep = 0.45f;             // FootPlacement: how far a foot reaches up or down (m)
     float x = 0, y = 0;
     std::vector<std::string> InputPins() const; // "base","blend" / "true","false" / "pose0".. / "in" / none
   };
