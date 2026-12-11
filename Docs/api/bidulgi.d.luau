@@ -296,6 +296,14 @@ export type Rotator = {
   [string]: any,
 }
 
+export type SequencePlayer = {
+  sequence: string,
+  playOnStart: boolean,
+  loop: boolean,
+  speed: number,
+  [string]: any,
+}
+
 export type Sky = {
   zenith: any,
   horizon: any,
