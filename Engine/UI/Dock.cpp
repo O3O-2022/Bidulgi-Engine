@@ -186,6 +186,7 @@ bool DockState::Load(const std::string& path) {
   // Build into a fresh state; keep only panels this editor knows, each once.
   DockState next;
   next.titles = titles;
+  next.menuOnly = menuOnly;
   std::unordered_map<std::string, int> index;
   std::unordered_map<std::string, bool> seen;
   for (auto& l : lines) {
@@ -211,7 +212,7 @@ bool DockState::Load(const std::string& path) {
   int firstLeaf = -1;
   for (int i = 0; i < (int)next.nodes.size(); ++i) if (!next.nodes[i].split) { firstLeaf = i; break; }
   if (firstLeaf < 0) return false;
-  for (auto& [id, title] : titles) if (!seen[id]) next.nodes[firstLeaf].tabs.push_back(id);
+  for (auto& [id, title] : titles) if (!seen[id] && !menuOnly.count(id)) next.nodes[firstLeaf].tabs.push_back(id);
   for (int i = 0; i < (int)next.nodes.size(); ++i) {
     DockNode& n = next.nodes[i];
     if (n.split || !n.tabs.empty() || n.parent < 0) continue;

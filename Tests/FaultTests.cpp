@@ -74,6 +74,30 @@ TEST_CASE("faults: files that cannot be written or read") {
   CHECK(err.find("cannot open") != std::string::npos);
 }
 
+TEST_CASE("dock: a menu-only panel is not added to a saved layout, but kept when it was saved open") {
+  const std::string path = (std::filesystem::temp_directory_path() / "bdg_dock_menuonly.jsonl").string();
+  DockState saved;
+  saved.titles = {{"a", "A"}};
+  saved.AddLeaf({"a"});
+  CHECK(saved.Save(path));
+  DockState d; // the editor knows a new panel and a menu-only one since the layout was saved
+  d.titles = {{"a", "A"}, {"b", "B"}, {"pkg", "P"}};
+  d.menuOnly.insert("pkg");
+  d.AddLeaf({"a"});
+  CHECK(d.Load(path));
+  CHECK_EQ(d.Describe(), std::string("[a* b]")); // the new panel joins, the menu-only one does not
+  d.nodes[d.FindLeaf("a")].tabs.push_back("pkg"); // opened from the menu, then saved
+  CHECK(d.Save(path));
+  DockState again;
+  again.titles = d.titles;
+  again.menuOnly = d.menuOnly;
+  again.AddLeaf({"a"});
+  CHECK(again.Load(path));
+  CHECK(again.FindLeaf("pkg") >= 0);
+  CHECK(again.menuOnly.count("pkg") == 1);
+  std::filesystem::remove(path);
+}
+
 TEST_CASE("faults: a broken log line stops the replay with its line number") {
   Scene s;
   s.Create("g1", "Box");
