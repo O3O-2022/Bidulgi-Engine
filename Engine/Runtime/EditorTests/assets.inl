@@ -2797,6 +2797,7 @@ void InjectConsoleJumpTest(bdg_engine* e, int frame, float scale) {
     for (size_t i = 0; i < texts.size(); ++i)
       if (texts[i].find(part) != std::string::npos) {
         float x, y, w, h;
+        c.ScrollTo(i); // a narrow window shows one or two rows, the target may be scrolled out
         if (c.RowRect(i, x, y, w, h)) {
           at(T::MouseMove, x + 60, y + h * 0.5f);
           at(T::MouseDown, x + 60, y + h * 0.5f, 1);
@@ -2847,7 +2848,11 @@ void InjectConsoleJumpTest(bdg_engine* e, int frame, float scale) {
       at(T::MouseUp, (b->x + b->w * 0.5f), (b->y + b->h * 0.5f), 1);
     }
   }
-  if (frame == 18 && !clickRow("Hero.lua:12")) bdg::LogError("console jump test: the Lua row is not visible");
+  if (frame == 18 && !clickRow("Hero.lua:12")) {
+    const bdg::Widget* list = e->editor->Find("console.list");
+    bdg::LogError("console jump test: the Lua row is not visible (list {:.0f}x{:.0f} at {:.0f},{:.0f}; {} rows; scroll {:.1f})", list ? list->w : -1.f, list ? list->h : -1.f,
+                  list ? list->x : -1.f, list ? list->y : -1.f, c.ShownTexts().size(), c.Scroll());
+  }
   if (frame == 22) {
     lua = openedPath.size() > 8 && openedPath.find("Hero.lua") != std::string::npos && openedLine == 12 ? "1" : "0(" + openedPath + ":" + std::to_string(openedLine) + ")";
     if (!clickRow("node dmg")) bdg::LogError("console jump test: the Graph row is not visible");
