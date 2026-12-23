@@ -482,7 +482,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **UX-2. 가이드와 문제 고치기** — 단계별 첫 게임 안내, 플레이 전 문제 목록과 고치기 버튼 [ux-upgrades](planning/ux-upgrades-2026-12.md)
 - [x] **GX-1. 실행이 보이는 그래프** — 지나간 선, 실제 값, 중단점, 실행 기록 [ux-upgrades](planning/ux-upgrades-2026-12.md)
 - [x] **UX-1. 빠른 실행** — 선택 도구 모음, 선택에 맞는 명령 팔레트 [ux-upgrades](planning/ux-upgrades-2026-12.md)
-- [ ] **GX-P. 그래프 실행 속도** — 함수 호출 32,000ns → 300ns 이하, 계산 노드 100ns 이하 [ux-upgrades](planning/ux-upgrades-2026-12.md#gx-p-그래프-실행-속도)
+- [x] **GX-P. 그래프 실행 속도** — 함수 호출 32,000ns → 약 150ns, 식 하나 약 90ns, 오브젝트 100개×10노드 약 0.1ms/프레임 (예전 실행기와 무작위 그래프 400개 비교) [ux-upgrades](planning/ux-upgrades-2026-12.md#gx-p-그래프-실행-속도)
 - [ ] **GX-2. 빠르게 만들기** — 선을 놓으면 맞는 노드만, 미리 보기, 노드 목록 [ux-upgrades](planning/ux-upgrades-2026-12.md)
 - [x] **UX-3. 에셋 서랍** — 넓은 장면, 큰 미리 보기, 놓기 안내, 바꾼 값 보기 [ux-upgrades](planning/ux-upgrades-2026-12.md)
 - [ ] **GX-3. 문장으로 보기** — 그래프를 문장으로 읽고 고치기, 개요, 작은 지도 [ux-upgrades](planning/ux-upgrades-2026-12.md)

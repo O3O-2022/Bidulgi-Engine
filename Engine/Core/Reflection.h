@@ -90,6 +90,9 @@ struct FunctionInfo {
   std::vector<std::string> paramNames;
   const ValueType* ret = nullptr; // nullptr = void
   std::function<bool(void* obj, const std::vector<std::string>& args, std::string* resultJson, std::string* error)> invoke;
+  // GX-P: the same call with no JSON: args[i] points at a value of params[i]'s type, ret (when ret != nullptr) at one
+  // of the result's type. No allocation for numbers and bools (the graph runner calls this every frame).
+  std::function<void(void* obj, void* const* args, void* ret)> call;
 };
 
 struct TypeInfo {
@@ -234,6 +237,18 @@ bool InvokeImpl(Fn fn, C* obj, const std::vector<std::string>& args, std::string
   return true;
 }
 
+template <class C, class R, class... A, size_t... I, class Fn>
+void CallImpl(Fn fn, C* obj, void* const* args, void* ret, std::index_sequence<I...>) {
+  (void)args;
+  if constexpr (std::is_void_v<R>) {
+    (void)ret;
+    (obj->*fn)(*static_cast<Bare<A>*>(args[I])...);
+  } else {
+    Bare<R> r = (obj->*fn)(*static_cast<Bare<A>*>(args[I])...);
+    if (ret) *static_cast<Bare<R>*>(ret) = std::move(r);
+  }
+}
+
 template <class C, class R, class... A, class Fn>
 FunctionInfo MakeFunction(const char* name, Fn fn, uint32_t flags, std::vector<std::string> paramNames) {
   FunctionInfo f;
@@ -249,6 +264,7 @@ FunctionInfo MakeFunction(const char* name, Fn fn, uint32_t flags, std::vector<s
     }
     return InvokeImpl<C, R, A...>(fn, static_cast<C*>(obj), args, result, error, std::index_sequence_for<A...>{});
   };
+  f.call = [fn](void* obj, void* const* args, void* ret) { CallImpl<C, R, A...>(fn, static_cast<C*>(obj), args, ret, std::index_sequence_for<A...>{}); };
   return f;
 }
 template <class C, class R, class... A>

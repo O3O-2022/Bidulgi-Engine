@@ -647,7 +647,7 @@ jobs:
             Remove-Item Env:BDG_QUICKBAR_TEST, Env:BDG_UI_SCALE
             $qlog = Get-Content "$qb/Bidulgi.log" -Raw -Encoding utf8
             Write-Host "----- quick actions ($($ui.n), exit $($p.ExitCode))"; Write-Host $qlog
-            if ($p.ExitCode -ne 0 -or $qlog -notmatch 'quick bar test: shown=1 clear=1 ground=1 undo=1 slope=1 edge=1 multi=1 hide=1 palette=1') { $errors += "quick actions test (UX-1) failed ($($ui.n))" }
+            if ($p.ExitCode -ne 0 -or $qlog -notmatch 'quick bar test: shown=1 clear=1 ground=1 undo=1 slope=1 edge=1 multi=1 hide=1 palette=1 light=1') { $errors += "quick actions test (UX-1) failed ($($ui.n))" }
           }
           # UI polish: the command palette (Ctrl+K: commands, menu items, GameObject kinds, scene objects, assets; words narrow it, Enter runs),
           # the shortcut list (?), undo / redo say what they did in the status bar, an empty Inspector offers buttons
@@ -1470,6 +1470,16 @@ jobs:
         run: |
           build/Release/BidulgiTests.exe
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Graph speed (GX-P)
+        shell: pwsh
+        run: |
+          # the compiled graph runner against the old one (Tests/GraphPerfTests.cpp); generous limits, the numbers are the record
+          $out = (& build/Release/BidulgiTests.exe 'GX-P' 2>&1) -join "`n"
+          $ok = $LASTEXITCODE -eq 0
+          if ($out -match '(graph speed [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+          if ($out -match '(graph runner comparison[^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+          if (-not $ok) { Write-Host $out; exit 1 }
 
       - name: Design parity (tokens + layout vs design-system previews)
         shell: pwsh

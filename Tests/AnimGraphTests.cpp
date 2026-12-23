@@ -24,6 +24,8 @@ void* operator new(std::size_t n) {
   throw std::bad_alloc();
 }
 void operator delete(void* p) noexcept { std::free(p); }
+long TestAllocCount() { return g_allocs.load(); } // GX-P: GraphPerfTests counts too
+void TestCountAllocs(bool on) { g_allocs = 0; g_countAllocs = on; }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 namespace {

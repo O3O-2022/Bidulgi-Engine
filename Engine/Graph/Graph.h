@@ -13,8 +13,10 @@
 // a JSON number or bool is its own text. Execution: "after":"id" (or "id.pin") follows that node's exec pin ("then" by
 // default), or a node names its next ones itself ("then"/"true"/"false"/"body":"id"). Load safety (5-1b): a line that
 // cannot be read, or a node that does not check out, is kept as it is, shown red, and skipped; the rest still runs.
+#include <functional>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -40,12 +42,41 @@ struct GraphEnv {
   virtual ~GraphEnv() = default;
   virtual bool Lookup(const std::string& name, GValue& out) = 0;
 };
+// GX-P: expressions lowered for the runner: names are slot numbers (the runner's own table), operators and functions
+// are codes. Many expressions share one GraphCode; each is a root index into it. Evaluating allocates nothing unless a
+// value is a text or a vector (or an error is made).
+struct GraphSlotEnv {
+  virtual ~GraphSlotEnv() = default;
+  virtual bool Load(int slot, GValue& out) = 0;
+};
+struct GraphCode {
+  struct Node {
+    int code = 0;
+    int a = -1, b = -1, c = -1; // kids (or for a name: its entry in names)
+    int argc = 0, first = -1;   // a function call: kids are args[first .. first + argc)
+    double n = 0;
+    int str = -1;               // a text literal / a function's name, in strs
+  };
+  struct Name {
+    int slot = -1, base = -1, comp = -1; // "pos.x": base = the entry for "pos", comp = 0 (x / r)
+    int text = -1;                       // the full name, in strs (for "unknown name")
+  };
+  std::vector<Node> nodes;
+  std::vector<int> args;
+  std::vector<std::string> strs;
+  std::vector<Name> names;
+  bool Eval(int root, GraphSlotEnv& env, GValue& out, std::string& err) const;
+private:
+  bool Name1(int name, GraphSlotEnv& env, GValue& out) const;
+};
 class GraphExprPtr {
 public:
   bool Compile(const std::string& text, std::string* error);
   bool Ok() const { return expr_ != nullptr; }
   bool Eval(GraphEnv& env, GValue& out, std::string* error) const;
   void Names(std::vector<std::string>& out) const; // identifiers the expression reads
+  // GX-P: appends this expression to code (slotOf gives each name read, and each "a" of "a.x", its slot); the root, or -1
+  int Lower(GraphCode& code, const std::function<int(const std::string&)>& slotOf) const;
 private:
   std::shared_ptr<const GraphExpr> expr_;
 };
@@ -105,6 +136,8 @@ struct GraphOpInfo {
 const std::vector<GraphOpInfo>& GraphOps();
 const GraphOpInfo* FindGraphOp(const std::string& op);
 bool ApplyGraphOp(const std::string& op, const std::vector<GValue>& args, GValue& out, std::string* error);
+// GX-P: the same as ApplyGraphOp for an op found once (its arguments already the right count)
+bool ApplyGraphOpInfo(const GraphOpInfo& info, std::span<const GValue> args, GValue& out, std::string* error);
 
 // Easy-API nodes (queue 5-3b): the same names as the C# / Lua API ("Api.Game.Spawn", "Api.Audio.Play", ...), run through the
 // script request channel (Scripting/ScriptApi.h), so an edit is a command like any other. pure = a value node (no exec pins).

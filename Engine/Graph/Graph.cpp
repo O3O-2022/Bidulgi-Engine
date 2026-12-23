@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <span>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -321,7 +322,7 @@ bool Arith(const std::string& op, const GValue& a, const GValue& b, GValue& out,
   return true;
 }
 
-bool CallFn(const std::string& fn, const std::vector<GValue>& a, GValue& out, std::string& err) {
+bool CallFn(const std::string& fn, std::span<const GValue> a, GValue& out, std::string& err) {
   auto num = [&](size_t i) { return i < a.size() && a[i].kind == GValue::Kind::Num ? a[i].n : std::nan(""); };
   auto need = [&](size_t n) {
     if (a.size() != n) { err = std::format("{} takes {} argument(s)", fn, n); return false; }
@@ -451,6 +452,69 @@ bool EvalNode(const ENode& n, GraphEnv& env, GValue& out, std::string& err) {
   return false;
 }
 
+// ---- GX-P: the lowered form (the same rules as EvalNode, with codes instead of texts) ----
+enum Code { cNum, cStr, cName, cNot, cNeg, cAnd, cOr, cEq, cNe, cLt, cGt, cLe, cGe, cAdd, cSub, cMul, cDiv, cMod, cCall };
+
+int LowerNode(const ENode& n, GraphCode& code, const std::function<int(const std::string&)>& slotOf) {
+  GraphCode::Node g;
+  switch (n.t) {
+    case ENode::T::Num: g.code = cNum; g.n = n.n; break;
+    case ENode::T::Str:
+      g.code = cStr;
+      g.str = (int)code.strs.size();
+      code.strs.push_back(n.s);
+      break;
+    case ENode::T::Name: {
+      if (n.s == "true" || n.s == "false" || n.s == "pi") { g.code = cNum; g.n = n.s == "true" ? 1 : n.s == "false" ? 0 : 3.14159265358979323846; break; }
+      // the entry for a name, and for each name before a '.' (Lookup's fallback: "pos.x" is component x of pos)
+      std::function<int(const std::string&)> entry = [&](const std::string& name) -> int {
+        GraphCode::Name e;
+        e.slot = slotOf(name);
+        e.text = (int)code.strs.size();
+        code.strs.push_back(name);
+        if (const size_t dot = name.find_last_of('.'); dot != std::string::npos) {
+          const std::string c = name.substr(dot + 1);
+          e.comp = c == "x" || c == "r" ? 0 : c == "y" || c == "g" ? 1 : c == "z" || c == "b" ? 2 : c == "w" || c == "a" ? 3 : -1;
+          e.base = entry(name.substr(0, dot));
+        }
+        code.names.push_back(e);
+        return (int)code.names.size() - 1;
+      };
+      g.code = cName;
+      g.a = entry(n.s);
+      break;
+    }
+    case ENode::T::Unary:
+      g.code = n.s == "!" ? cNot : cNeg;
+      g.a = LowerNode(*n.kids[0], code, slotOf);
+      break;
+    case ENode::T::Binary: {
+      static const std::pair<const char*, int> ops[] = {{"&&", cAnd}, {"||", cOr}, {"==", cEq}, {"!=", cNe}, {"<", cLt}, {">", cGt}, {"<=", cLe},
+                                                        {">=", cGe}, {"+", cAdd}, {"-", cSub}, {"*", cMul}, {"/", cDiv}, {"%", cMod}};
+      g.code = -1;
+      for (const auto& [t, c] : ops)
+        if (n.s == t) g.code = c;
+      if (g.code < 0) { g.code = cAdd; g.str = (int)code.strs.size(); code.strs.push_back(n.s); } // another operator: Arith says so
+      g.a = LowerNode(*n.kids[0], code, slotOf);
+      g.b = LowerNode(*n.kids[1], code, slotOf);
+      break;
+    }
+    case ENode::T::Call: {
+      g.code = cCall;
+      g.str = (int)code.strs.size();
+      code.strs.push_back(n.s);
+      std::vector<int> kids;
+      for (const auto& k : n.kids) kids.push_back(LowerNode(*k, code, slotOf));
+      g.first = (int)code.args.size();
+      g.argc = (int)kids.size();
+      code.args.insert(code.args.end(), kids.begin(), kids.end());
+      break;
+    }
+  }
+  code.nodes.push_back(g);
+  return (int)code.nodes.size() - 1;
+}
+
 void CollectNames(const ENode& n, std::vector<std::string>& out) {
   if (n.t == ENode::T::Name && n.s != "true" && n.s != "false" && n.s != "pi") out.push_back(n.s);
   for (const auto& k : n.kids) CollectNames(*k, out);
@@ -487,6 +551,84 @@ bool GraphExprPtr::Eval(GraphEnv& env, GValue& out, std::string* error) const {
 }
 void GraphExprPtr::Names(std::vector<std::string>& out) const {
   if (expr_) CollectNames(*expr_->root, out);
+}
+int GraphExprPtr::Lower(GraphCode& code, const std::function<int(const std::string&)>& slotOf) const {
+  return expr_ ? LowerNode(*expr_->root, code, slotOf) : -1;
+}
+
+bool GraphCode::Name1(int name, GraphSlotEnv& env, GValue& out) const { // Lookup(): the name, else a component of the name before '.'
+  const Name& e = names[(size_t)name];
+  if (env.Load(e.slot, out)) return true;
+  if (e.base < 0) return false;
+  GValue base;
+  if (!Name1(e.base, env, base) || base.kind != GValue::Kind::Json) return false;
+  std::vector<double> v;
+  if (e.comp < 0 || !ParseVec(base.s, v) || e.comp >= (int)v.size()) return false;
+  out = GValue::Num(v[(size_t)e.comp]);
+  return true;
+}
+
+bool GraphCode::Eval(int root, GraphSlotEnv& env, GValue& out, std::string& err) const {
+  const Node& n = nodes[(size_t)root];
+  switch (n.code) {
+    case cNum: out = GValue::Num(n.n); return true;
+    case cStr: out = GValue::Str(strs[(size_t)n.str]); return true;
+    case cName:
+      if (!Name1(n.a, env, out)) { err = "unknown name \"" + strs[(size_t)names[(size_t)n.a].text] + "\""; return false; }
+      return true;
+    case cNot:
+    case cNeg: {
+      GValue v;
+      if (!Eval(n.a, env, v, err)) return false;
+      if (n.code == cNot) { out = GValue::Num(v.Truthy() ? 0 : 1); return true; }
+      if (v.kind == GValue::Kind::Num) { out = GValue::Num(-v.n); return true; }
+      return Arith("*", v, GValue::Num(-1), out, err);
+    }
+    case cCall: {
+      GValue small[4];
+      std::vector<GValue> many;
+      GValue* a = small;
+      if (n.argc > 4) { many.resize((size_t)n.argc); a = many.data(); }
+      for (int i = 0; i < n.argc; ++i)
+        if (!Eval(args[(size_t)(n.first + i)], env, a[i], err)) return false;
+      return CallFn(strs[(size_t)n.str], std::span<const GValue>(a, (size_t)n.argc), out, err);
+    }
+    default: break;
+  }
+  GValue a, b;
+  if (!Eval(n.a, env, a, err)) return false;
+  if (n.code == cAnd || n.code == cOr) { // short circuit
+    if ((n.code == cAnd) != a.Truthy()) { out = GValue::Num(a.Truthy() ? 1 : 0); return true; }
+    if (!Eval(n.b, env, b, err)) return false;
+    out = GValue::Num(b.Truthy() ? 1 : 0);
+    return true;
+  }
+  if (!Eval(n.b, env, b, err)) return false;
+  if (n.code == cEq || n.code == cNe) {
+    const bool same = a.kind == b.kind && (a.kind == GValue::Kind::Num ? a.n == b.n : a.s == b.s);
+    out = GValue::Num((n.code == cEq) == same ? 1 : 0);
+    return true;
+  }
+  if (n.code >= cLt && n.code <= cGe) {
+    if (a.kind != b.kind || a.kind == GValue::Kind::Json) { err = "compare two numbers or two texts"; return false; }
+    const int c = a.kind == GValue::Kind::Num ? (a.n < b.n ? -1 : a.n > b.n ? 1 : 0) : a.s.compare(b.s);
+    out = GValue::Num((n.code == cLt ? c < 0 : n.code == cGt ? c > 0 : n.code == cLe ? c <= 0 : c >= 0) ? 1 : 0);
+    return true;
+  }
+  if (n.str < 0 && a.kind == GValue::Kind::Num && b.kind == GValue::Kind::Num) { // numbers: Arith's last part, without its texts
+    double r = 0;
+    switch (n.code) {
+      case cAdd: r = a.n + b.n; break;
+      case cSub: r = a.n - b.n; break;
+      case cMul: r = a.n * b.n; break;
+      case cDiv: if (b.n == 0) { err = "divided by zero"; return false; } r = a.n / b.n; break;
+      default: if (b.n == 0) { err = "divided by zero"; return false; } r = std::fmod(a.n, b.n); break;
+    }
+    out = GValue::Num(r);
+    return true;
+  }
+  static const char* const sym[] = {"+", "-", "*", "/", "%"};
+  return Arith(n.str >= 0 ? strs[(size_t)n.str] : std::string(sym[n.code - cAdd]), a, b, out, err);
 }
 
 // ---------------- the graph ----------------
@@ -539,6 +681,38 @@ bool ApplyGraphOp(const std::string& op, const std::vector<GValue>& a, GValue& o
   }
   if (!CallFn(sym == "Min" ? "min" : sym == "Max" ? "max" : sym == "Abs" ? "abs" : "clamp", a, out, err)) return fail(err);
   return true;
+}
+
+bool ApplyGraphOpInfo(const GraphOpInfo& info, std::span<const GValue> a, GValue& out, std::string* error) {
+  // ApplyGraphOp after its lookup; numbers go straight through (what Arith / CallFn would give them)
+  const std::string& sym = info.symbol;
+  auto num = [&](size_t i) { return a[i].kind == GValue::Kind::Num && !std::isnan(a[i].n); };
+  if (sym == "AND") { out = GValue::Num(a[0].Truthy() && a[1].Truthy() ? 1 : 0); return true; }
+  if (sym == "OR") { out = GValue::Num(a[0].Truthy() || a[1].Truthy() ? 1 : 0); return true; }
+  if (sym == "NOT") { out = GValue::Num(a[0].Truthy() ? 0 : 1); return true; }
+  if (sym == "==" || sym == "!=") {
+    const bool same = a[0].kind == a[1].kind && (a[0].kind == GValue::Kind::Num ? a[0].n == a[1].n : a[0].s == a[1].s);
+    out = GValue::Num((sym == "==") == same ? 1 : 0);
+    return true;
+  }
+  if (sym == "abs" && num(0)) { out = GValue::Num(std::fabs(a[0].n)); return true; }
+  if (a.size() == 2 && num(0) && num(1)) {
+    const double x = a[0].n, y = a[1].n;
+    const char c = sym[0];
+    if (sym.size() == 1 && c == '+') { out = GValue::Num(x + y); return true; }
+    if (sym.size() == 1 && c == '-') { out = GValue::Num(x - y); return true; }
+    if (sym.size() == 1 && c == '*') { out = GValue::Num(x * y); return true; }
+    if (sym.size() == 1 && c == '<') { out = GValue::Num(x < y ? 1 : 0); return true; }
+    if (sym.size() == 1 && c == '>') { out = GValue::Num(x > y ? 1 : 0); return true; }
+    if (sym == "<=") { out = GValue::Num(x <= y ? 1 : 0); return true; }
+    if (sym == ">=") { out = GValue::Num(x >= y ? 1 : 0); return true; }
+    if (sym.size() == 1 && c == '/' && y != 0) { out = GValue::Num(x / y); return true; }
+    if (sym.size() == 1 && c == '%' && y != 0) { out = GValue::Num(std::fmod(x, y)); return true; }
+    if (sym == "min") { out = GValue::Num(std::min(x, y)); return true; }
+    if (sym == "max") { out = GValue::Num(std::max(x, y)); return true; }
+  }
+  std::vector<GValue> list(a.begin(), a.end()); // the rest (texts, vectors, errors): as ApplyGraphOp does it
+  return ApplyGraphOp(info.op, list, out, error);
 }
 
 const std::vector<GraphApiInfo>& GraphApiNodes() {

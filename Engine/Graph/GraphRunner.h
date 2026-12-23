@@ -5,8 +5,12 @@
 // A run is: an event node, then the nodes its exec pins lead to. Value nodes are computed once per executed node
 // (Unreal computes a pure node again for every pin that reads it). One run is cut after maxSteps nodes (a loop
 // that never ends must not freeze the game); the error is logged once per node.
+// GX-P: a graph is translated once when it loads (names become numbers, expressions are lowered), and in play mode a
+// library node calls its reflected function directly (no JSON, no command bus): a run allocates nothing unless a value
+// is a text or a vector. Tests/GraphRunnerOld.* keeps the runner from before as the reference it is compared with.
 #include "Core/Command.h"
 #include "Graph/Graph.h"
+#include "Scene/Scene.h"
 #include <functional>
 #include <map>
 #include <string>
@@ -15,6 +19,7 @@
 namespace bdg {
 class AssetDatabase;
 class GraphTrace;
+struct GraphVals; // the values an event gives a run (GraphRunner.cpp)
 
 class GraphRunner {
 public:
@@ -42,43 +47,61 @@ public:
   bool StepNode(Scene& scene, CommandBus& bus); // F10: run the first waiting node, stop again at the nodes after it
   void Continue(Scene& scene, CommandBus& bus); // F5: run the waiting lines on, to the next breakpoint
 
+  struct Prog; // GX-P (internal): a graph translated once for running (GraphRunner.cpp): numbers for names, lowered expressions
 private:
   // 4-6b: an exec line stopped at a Game.Wait / WaitUntil / NextFrame / WaitForEvent node
   struct Pending {
-    std::string node;
+    int node = -1;            // index in the graph
     double until = -1;        // Wait: game time
     std::string event;        // WaitForEvent: its name and count when the wait started
     uint64_t seen = 0;
     bool condition = false;   // WaitUntil: the node's "condition" input, every frame
     int frame = 0;            // when it started (nothing finishes in that frame)
   };
+  struct Out { // a node's output (results: exec nodes this run; pure: value nodes for the executing node)
+    GValue v;
+    uint64_t res = 0, pure = 0; // the epoch it was written in
+  };
   struct Inst {
     std::string object, path;
+    Handle<SceneObject> handle;
     std::shared_ptr<Graph> graph;
-    std::map<std::string, GValue> vars;
+    std::shared_ptr<const Prog> prog;
+    std::vector<GValue> vars;    // by the program's variable number (names in Prog, sorted)
+    std::vector<char> hasVar;
+    std::vector<Out> outs;       // reused by every run (a run inside a run of the same object gets its own)
+    bool busy = false;
     bool enabled = true, started = false, seen = false;
     std::vector<std::string> reported; // node ids already logged as failing
     std::vector<Pending> pending;      // cleared when the behaviour is disabled; gone with the object
   };
   struct HeldLine {
-    std::string object, node;
-    std::map<std::string, GValue> values, results;
+    std::string object;
+    int node = -1;
+    std::map<std::string, GValue> values;
+    std::vector<std::pair<int, GValue>> results; // output number, value
+  };
+  struct Cached {
+    std::shared_ptr<Graph> graph;
+    std::shared_ptr<const Prog> prog;
   };
   void RunHeld(Scene& scene, CommandBus& bus, const HeldLine& line, bool step);
   GraphTrace* Watching() const;
   std::vector<HeldLine> held_;
   void Resume(Scene& scene, CommandBus& bus, size_t inst);
   void Sync(Scene& scene);
-  std::shared_ptr<Graph> LoadGraph(const std::string& path);
-  void Run(Scene& scene, CommandBus& bus, Inst& in, const std::string& eventOp, const std::map<std::string, GValue>& values);
+  const Cached& LoadGraph(const std::string& path);
+  void Run(Scene& scene, CommandBus& bus, Inst& in, const std::vector<int>& events, const GraphVals& values);
   std::vector<Inst> insts_;
-  std::map<std::string, std::shared_ptr<Graph>> cache_;
+  std::map<std::string, Cached> cache_;
   const AssetDatabase* assets_ = nullptr;
   bool active_ = false;
   double time_ = 0;
   int frame_ = 0;
-  uint64_t runs_ = 0, steps_ = 0;
+  uint64_t runs_ = 0, steps_ = 0, epoch_ = 0;
+  Command changed_; // what onChanged hears when a graph calls a function directly in play mode
   friend struct GraphExec;
+  friend struct GraphVals;
 };
 
 } // namespace bdg

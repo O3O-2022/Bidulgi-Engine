@@ -68,6 +68,14 @@ private:
     long long stamp = 0, pending = 0, built = -1; // newest file time (ticks)
     bool dirty = false; // its files changed (and then stayed the same for one scan)
   };
+  // A build in the background; the first one also finds the SDK and MSVC (vcvars takes seconds: never on the main
+  // thread).
+  struct Job {
+    NativeBuildResult build;
+    bool lookedUp = false, toolchainOk = false; // lookedUp: this job found the toolchain (below)
+    std::string sdk, error;
+    std::vector<std::string> env;
+  };
   void Scan();
   void Start(const std::string& name);
   void Finish();
@@ -76,7 +84,7 @@ private:
   std::vector<std::string> env_;
   bool toolchainTried_ = false, toolchainOk_ = false;
   std::map<std::string, Module> mods_;
-  std::future<NativeBuildResult> building_;
+  std::future<Job> building_;
   std::string buildingName_;
   long long buildingStamp_ = 0;
   std::chrono::steady_clock::time_point nextScan_{};
