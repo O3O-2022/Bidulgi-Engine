@@ -508,6 +508,45 @@ jobs:
             $log = Invoke-Editor 'Release' @{ BDG_DETAILS_TEST = '1'; BDG_ASSETS = "$dt/Assets"; BDG_UI_SCALE = $scale } 36
             if ($log -notmatch 'details test: count=1 revert=1 undo=1 all=1 undoall=1 views=1 prefab=1 prefabundo=1 rounded=1') { $errors += "details views test failed at scale $scale" }
           }
+          # convenience tools: git state in the Project panel (modified, new, a folder shows what is inside)
+          $gt = Join-Path $env:RUNNER_TEMP 'bdg-gitstate'
+          Remove-Item -Recurse -Force $gt -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$gt/Assets/Tex" | Out-Null
+          git -C $gt init -q
+          'a' | Set-Content "$gt/Assets/Mod.lua"; 'a' | Set-Content "$gt/Assets/Same.lua"
+          git -C $gt add -A
+          git -C $gt -c user.email=ci@example.com -c user.name=ci commit -q -m init
+          'b' | Set-Content "$gt/Assets/Mod.lua"; 'n' | Set-Content "$gt/Assets/New.lua"; 'n' | Set-Content "$gt/Assets/Tex/Inner.lua"
+          $log = Invoke-Editor 'Release' @{ BDG_GIT_TEST = '1'; BDG_ASSETS = "$gt/Assets"; BDG_UI_SCALE = '1' } 12
+          if ($log -notmatch 'git test: codes=1 folder=1 tile=1') { $errors += 'git state test failed' }
+          # convenience tools: Ctrl+Alt+S saves the screen as Captures/Capture-<time>.png beside Assets
+          $cp = Join-Path $env:RUNNER_TEMP 'bdg-capture'
+          Remove-Item -Recurse -Force $cp -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$cp/Assets" | Out-Null
+          $log = Invoke-Editor 'Release' @{ BDG_CAPTURE_TEST = '1'; BDG_ASSETS = "$cp/Assets"; BDG_UI_SCALE = '1' } 14
+          if ($log -notmatch 'capture test: saved=1') { $errors += 'screen capture test failed' }
+          # convenience tools: "?" at the end of a wide panel's tab bar opens that panel's docs page (not started in the test), both scales
+          foreach ($scale in @($wideScale, $narrowScale)) {
+            $hp = Join-Path $env:RUNNER_TEMP 'bdg-help'
+            Remove-Item -Recurse -Force $hp -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force "$hp/Assets" | Out-Null
+            $log = Invoke-Editor 'Release' @{ BDG_HELP_TEST = '1'; BDG_ASSETS = "$hp/Assets"; BDG_UI_SCALE = $scale } 12
+            if ($log -notmatch 'help test: shown=1 opened=1') { $errors += "panel help button test failed at scale $scale" }
+          }
+          # convenience tools: Ctrl+Alt+R records the screen (an MP4 through Windows' encoder; image files where it is missing)
+          $rc = Join-Path $env:RUNNER_TEMP 'bdg-record'
+          Remove-Item -Recurse -Force $rc -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$rc/Assets" | Out-Null
+          $log = Invoke-Editor 'Release' @{ BDG_RECORD_TEST = '1'; BDG_ASSETS = "$rc/Assets"; BDG_UI_SCALE = '1' } 30
+          if ($log -notmatch 'record test: ok=1') { $errors += 'screen recording test failed' }
+          # convenience tools: the Game view as a phone (iPhone 15 portrait / landscape): picture shape, safe area, camera aspect; both scales
+          foreach ($scale in @($wideScale, $narrowScale)) {
+            $dp = Join-Path $env:RUNNER_TEMP 'bdg-device'
+            Remove-Item -Recurse -Force $dp -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force "$dp/Assets" | Out-Null
+            $log = Invoke-Editor 'Release' @{ BDG_DEVICE_TEST = '1'; BDG_ASSETS = "$dp/Assets"; BDG_UI_SCALE = $scale } 16
+            if ($log -notmatch 'device test: portrait=1 landscape=1 render=1') { $errors += "game device preview test failed at scale $scale" }
+          }
           # UX-3: a prefab tile dragged over the Scene view shows the ring, "<name> 놓기" and the distance to the nearest copy;
           # R turns it, Shift at the drop keeps placing (one copy per click), Esc ends, each copy is one undo step; both scales
           foreach ($scale in @($wideScale, $narrowScale)) {

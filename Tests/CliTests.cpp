@@ -94,6 +94,12 @@ TEST_CASE("cli: set, add, del through the command bus; dry run; validate (queue 
   CHECK(Cli(p, {"set", "crate", "MeshRenderer.mesh=Cube"}).code == 0);
   r = Cli(p, {"validate"});
   CHECK(r.code == 0 && Has(r.out, "통과: 오류 0"));
+  r = Cli(p, {"doctor"}); // convenience tools: the project's health on one screen
+  CHECK(r.code == 0 && Has(r.out, "프로젝트 상태 점검") && Has(r.out, "[장면과 참조] 이상 없음") && Has(r.out, "[안 쓰는 에셋]") && Has(r.out, "결과:"));
+  CHECK(Cli(p, {"set", "crate", "MeshRenderer.mesh=Rock.glb"}).code == 0);
+  r = Cli(p, {"doctor"});
+  CHECK(r.code == 1 && Has(r.out, "[장면과 참조] 1건") && Has(r.out, "고칠 것 있음") && Has(r.out, "'Rock.glb'가 프로젝트에 없음"));
+  CHECK(Cli(p, {"set", "crate", "MeshRenderer.mesh=Cube"}).code == 0);
   CHECK(Cli(p, {"rmcomp", "crate", "Blockout"}).code == 0 && !Has(text(), "Blockout"));
   CHECK(Cli(p, {"del", "crate"}).code == 0 && !Has(text(), "crate"));
   std::string logText;

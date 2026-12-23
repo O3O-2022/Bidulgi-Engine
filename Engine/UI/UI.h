@@ -143,6 +143,7 @@ public:
   Window* GetWindow() const { return window_; }
   bool ClickCtrl() const { return clickCtrl_; }        // modifiers of the click being handled (multi-select)
   bool ClickShift() const { return clickShift_; }
+  void SetPanelHelp(std::function<void(const std::string&)> fn) { panelHelp_ = std::move(fn); } // the "?" on wide panels (convenience tools)
   const Widget* DraggedWidget() const { return dragging_ ? dragSource_ : nullptr; } // the widget being dragged (UX-3: a prefab tile over the Scene)
   float DragX() const { return dragX_; } // where the dragged widget is now
   float DragY() const { return dragY_; }
@@ -286,6 +287,7 @@ private:
   Widget* dropTarget_ = nullptr; // widget under the mouse that accepts the drop
   bool dragging_ = false;
   bool clickCtrl_ = false, clickShift_ = false, clickAlt_ = false, dropShift_ = false, hitDrop_ = false;
+  std::function<void(const std::string&)> panelHelp_;
   std::vector<MenuItem> menu_;
   std::string focusedId_;  // id of focused_ (a rebuild may reuse its address)
   Widget* scrub_ = nullptr; // label drag in progress (E-4b)

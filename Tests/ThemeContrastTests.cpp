@@ -104,3 +104,21 @@ TEST_CASE("RoundNumbers: at most 4 decimals, zeros trimmed (UX review 2026-12)")
   f->full = "0.65908194";
   CHECK_EQ(f->text2, std::string("0.6591"));
 }
+
+// Git state in the Project panel: `git status --porcelain=v1 -z` -> M / + / D / ! per path, folders show the strongest inside.
+#include "Runtime/GitStatus.h"
+TEST_CASE("GitStatus: porcelain text becomes per-path states (convenience tools)") {
+  std::string text;
+  for (const char* e : {" M Assets/a.png", "?? Assets/Tex/new.png", "A  Assets/b.lua", " D Assets/gone.lua", "UU Assets/c.scene", "R  Assets/r2.png", "Assets/r1.png", " M Other/x.txt"})
+    text += std::string(e) + '\0';
+  const auto m = GitStatus::Parse(text, "Assets/");
+  CHECK_EQ(m.at("a.png"), 'M');
+  CHECK_EQ(m.at("Tex/new.png"), '+');
+  CHECK_EQ(m.at("b.lua"), '+');
+  CHECK_EQ(m.at("gone.lua"), 'D');
+  CHECK_EQ(m.at("c.scene"), '!');
+  CHECK_EQ(m.at("r2.png"), 'M');
+  CHECK(m.count("x.txt") == 0); // outside Assets
+  CHECK(m.count("r1.png") == 0);
+  CHECK_EQ(GitStatus::Describe('M'), std::string("수정됨"));
+}

@@ -185,7 +185,13 @@ void InjectDetailsTest(bdg_engine* e, int frame, float) {
   }
   if (frame == 23) press("insp.view.changed");
   if (frame == 25) {
-    const bool listed = ChangedCount(ui) == 1 && ui.Find("insp.chg.0");
+    bool shows = false; // the row names the prefab's real value (50 → 9), not the word "프리팹"
+    std::function<void(bdg::Widget&)> walk = [&](bdg::Widget& w) {
+      if (w.text.find("50  →  9") != std::string::npos) shows = true;
+      for (auto& c : w.children) walk(*c);
+    };
+    if (bdg::Widget* row = ui.Find("insp.chg.0")) walk(*row);
+    const bool listed = ChangedCount(ui) == 1 && ui.Find("insp.chg.0") && shows;
     prefab = listed ? "pending" : std::format("0(count {})", ChangedCount(ui));
     press("insp.chg.revert.0");
   }
@@ -319,3 +325,134 @@ void ReportDropGuideTest(bdg_engine*) {
   bdg::LogInfo("dropguide test: title={} hint={} turn={} multi={} ends={} undo={}", title, hint, turn, multi, ends, undo);
 }
 BDG_EDITOR_TEST("BDG_DROPGUIDE_TEST", InjectDropGuideTest, ReportDropGuideTest)
+
+// BDG_GIT_TEST=1, BDG_ASSETS = <repo>/Assets with Mod.lua (committed, then changed), New.lua (untracked) and Tex/Inner.lua (untracked):
+// the Project panel's git state (M / + / folder shows what is inside) after the status is read.
+namespace gittest { std::string codes = "-", folder = "-", tile = "-"; }
+void InjectGitTest(bdg_engine* e, int frame, float) {
+  using namespace gittest;
+  if (!e->model || !e->assetsOpen) return;
+  if (frame == 3) e->model->RefreshGit();
+  if (frame == 5) {
+    const bdg::GitStatus& g = e->model->git;
+    codes = g.Available() && g.CodeFor("Mod.lua") == 'M' && g.CodeFor("New.lua") == '+' && g.CodeFor("Same.lua") == 0
+                ? "1" : std::format("0(avail {} Mod {} New {} Same {})", g.Available(), g.CodeFor("Mod.lua"), g.CodeFor("New.lua"), g.CodeFor("Same.lua"));
+    folder = g.CodeFor("Tex") == '+' ? "1" : std::format("0({})", g.CodeFor("Tex"));
+    tile = drawertest::FirstTile(*e->editor).empty() ? "0(no tiles)" : "1";
+  }
+}
+void ReportGitTest(bdg_engine*) { bdg::LogInfo("git test: codes={} folder={} tile={}", gittest::codes, gittest::folder, gittest::tile); }
+BDG_EDITOR_TEST("BDG_GIT_TEST", InjectGitTest, ReportGitTest)
+
+// BDG_CAPTURE_TEST=1: Ctrl+Alt+S saves the finished frame as Captures/Capture-<time>.png beside Assets (a real, non-empty PNG).
+namespace capturetest { std::string saved = "-"; }
+void InjectCaptureTest(bdg_engine* e, int frame, float) {
+  if (frame == 3) {
+    bdg::InputEvent k{bdg::InputEvent::Type::KeyDown, 0, 0};
+    k.key = bdg::Key::S;
+    k.ctrl = k.alt = true;
+    e->window.InjectEvent(k);
+  }
+  if (frame == 8) {
+    std::error_code ec;
+    std::FILE* f = e->lastCapture.empty() ? nullptr : bdg::OpenU8(e->lastCapture, "rb");
+    unsigned char sig[8] = {};
+    size_t got = f ? std::fread(sig, 1, 8, f) : 0;
+    const long size = f ? (std::fseek(f, 0, SEEK_END), std::ftell(f)) : 0;
+    if (f) std::fclose(f);
+    capturetest::saved = got == 8 && sig[1] == 'P' && sig[2] == 'N' && sig[3] == 'G' && size > 2000 ? "1" : std::format("0({} {} bytes)", e->lastCapture, size);
+  }
+}
+void ReportCaptureTest(bdg_engine*) { bdg::LogInfo("capture test: saved={}", capturetest::saved); }
+BDG_EDITOR_TEST("BDG_CAPTURE_TEST", InjectCaptureTest, ReportCaptureTest)
+
+// BDG_HELP_TEST=1: a wide panel shows "?" at the end of its tab bar; a click opens that panel's docs page (here: Project ->
+// materials-and-textures; the browser is not started in the test).
+namespace helptest { std::string shown = "-", opened = "-"; }
+void InjectHelpTest(bdg_engine* e, int frame, float scale) {
+  using T = bdg::InputEvent::Type;
+  bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
+  if (!dw || !dw->dock) return;
+  if (frame == 2) dw->dock->SelectPanel("project");
+  const int leaf = dw->dock->FindLeaf("project");
+  if (frame == 4 && leaf >= 0) {
+    const bdg::DockRect h = dw->dock->HelpRect(leaf);
+    helptest::shown = h.w > 0 ? "1" : "0(no ? on the Project leaf)";
+    if (h.w > 0) {
+      const float x = h.x + h.w * 0.5f, y = h.y + h.h * 0.5f;
+      e->window.InjectEvent(bdg::InputEvent{T::MouseMove, x * scale, y * scale, 0});
+      e->window.InjectEvent(bdg::InputEvent{T::MouseDown, x * scale, y * scale, 1});
+      e->window.InjectEvent(bdg::InputEvent{T::MouseUp, x * scale, y * scale, 1});
+    }
+  }
+  if (frame == 8) helptest::opened = e->helpPage == "materials-and-textures" ? "1" : "0(" + e->helpPage + ")";
+}
+void ReportHelpTest(bdg_engine*) { bdg::LogInfo("help test: shown={} opened={}", helptest::shown, helptest::opened); }
+BDG_EDITOR_TEST("BDG_HELP_TEST", InjectHelpTest, ReportHelpTest)
+
+// BDG_RECORD_TEST=1: Ctrl+Alt+R starts recording, again stops it: an MP4 (Windows' H.264 encoder) or, where that is missing,
+// a folder of PNG frames; either way it has frames in it.
+namespace recordtest { std::string result = "-", kind = "-"; }
+void InjectRecordTest(bdg_engine* e, int frame, float) {
+  auto key = [&] {
+    bdg::InputEvent k{bdg::InputEvent::Type::KeyDown, 0, 0};
+    k.key = bdg::Key::R;
+    k.ctrl = k.alt = true;
+    e->window.InjectEvent(k);
+  };
+  if (frame == 3 || frame == 20) key();
+  if (frame == 26) {
+    namespace fs = std::filesystem;
+    const fs::path p = bdg::PathU8(e->lastRecording);
+    std::error_code ec;
+    if (e->lastRecording.empty()) recordtest::result = "0(nothing recorded)";
+    else if (fs::is_directory(p, ec)) {
+      int n = 0;
+      for (auto& f : fs::directory_iterator(p, ec)) n += f.path().extension() == ".png";
+      recordtest::kind = "images";
+      recordtest::result = n >= 5 ? "1" : std::format("0({} frames)", n);
+    } else {
+      std::FILE* f = bdg::OpenU8(e->lastRecording, "rb");
+      unsigned char head[8] = {};
+      const size_t got = f ? std::fread(head, 1, 8, f) : 0;
+      if (f) std::fclose(f);
+      recordtest::kind = "mp4";
+      recordtest::result = got == 8 && head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p' && fs::file_size(p, ec) > 2000 ? "1" : std::format("0(mp4 {} bytes)", fs::file_size(p, ec));
+    }
+  }
+}
+void ReportRecordTest(bdg_engine*) { bdg::LogInfo("record test: ok={} kind={}", recordtest::result, recordtest::kind); }
+BDG_EDITOR_TEST("BDG_RECORD_TEST", InjectRecordTest, ReportRecordTest)
+
+// BDG_DEVICE_TEST=1: the Game view as a phone: iPhone 15 portrait then landscape. The picture takes the device's shape inside
+// the view (letterboxed), the safe area lies inside it with the notch / home-bar insets, the camera renders at that shape.
+namespace devicetest { std::string portrait = "-", landscape = "-", render = "-"; }
+void InjectDeviceTest(bdg_engine* e, int frame, float scale) {
+  using namespace devicetest;
+  bdg::Widget* game = e->editor ? e->editor->Find("game") : nullptr;
+  if (!game || !e->sceneView) return;
+  auto check = [&](bool land) {
+    const bdg::GameFrame& g = e->sceneView->gameFrame;
+    const float dw = land ? 852.f : 393.f, dh = land ? 393.f : 852.f;
+    const bool shape = g.aspect > 0 && std::abs(g.w / g.h - dw / dh) < 0.01f && g.x >= game->x - 0.5f && g.y >= game->y - 0.5f &&
+                       g.x + g.w <= game->x + game->w + 0.5f && g.y + g.h <= game->y + game->h + 0.5f;
+    const float k = g.w / dw; // points -> UI units
+    const float left = land ? 59.f : 0.f, top = land ? 0.f : 59.f, bottom = 34.f;
+    const bool safe = std::abs(g.sx - (g.x + left * k)) < 0.6f && std::abs(g.sy - (g.y + top * k)) < 0.6f &&
+                      std::abs(g.sw - (g.w - 2 * left * k)) < 0.6f && std::abs(g.sh - (g.h - (top + bottom) * k)) < 0.6f;
+    return shape && safe ? std::string("1") : std::format("0(shape {} safe {} frame {:.0f}x{:.0f} safe {:.0f},{:.0f} {:.0f}x{:.0f})", shape, safe, g.w, g.h, g.sx, g.sy, g.sw, g.sh);
+  };
+  if (frame == 1) if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel("game"); // the Game tab in front
+  if (frame == 2) e->gameDevice = 1; // iPhone 15
+  if (frame == 6) portrait = check(false);
+  if (frame == 7) e->gameLandscape = true;
+  if (frame == 11) landscape = check(true);
+  if (frame == 12) {
+    int32_t pw = 0, ph = 0;
+    bdg::Camera3D cam;
+    render = e->sceneView->GameCameraView(cam, pw, ph) && std::abs((float)pw / (float)ph - 852.f / 393.f) < 0.02f ? "1" : std::format("0({}x{})", pw, ph);
+  }
+  (void)scale;
+}
+void ReportDeviceTest(bdg_engine*) { bdg::LogInfo("device test: portrait={} landscape={} render={}", devicetest::portrait, devicetest::landscape, devicetest::render); }
+BDG_EDITOR_TEST("BDG_DEVICE_TEST", InjectDeviceTest, ReportDeviceTest)

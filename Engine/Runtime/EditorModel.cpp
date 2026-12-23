@@ -1,5 +1,6 @@
 #include "UI/EditorNames.h"
 #include "Runtime/EditorModel.h"
+#include <chrono>
 #include "Core/Utf8Path.h"
 #include "Core/Expr.h"
 #include "UI/Theme.h"
@@ -563,7 +564,13 @@ bool EditorModel::DeleteSelected() {
   return true;
 }
 
+void EditorModel::RefreshGit() {
+  gitAt_ = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  if (assets && git.Refresh(assets->Root())) needProject_ = true;
+}
+
 void EditorModel::Update() {
+  if (assets && std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - gitAt_ > 8.0) RefreshGit();
   // Field-level change records (Registry::Set) are the replication feed later (queue N-2); until a network
   // layer consumes them, drain them every frame so they do not pile up for the whole session.
   fieldChanges += Registry::Instance().TakeChanges().size();
@@ -1695,6 +1702,8 @@ std::vector<EditorModel::ChangedField> EditorModel::ComputeChanged(SceneObject* 
     {
       const std::string root = InstanceRootOf(scene, o->id);
       if (!root.empty()) { // a prefab instance: what differs from the prefab, back to the prefab's value
+        Scene ref; // the prefab as it is, to show the value the revert brings back
+        const bool haveRef = InstantiatePrefab(ref, scene.Find(root)->prefabRef, root, "", -1);
         for (const PrefabOverride& ov : PrefabOverrides(scene, root)) {
           if (ov.object != o->id) continue;
           const std::string path = ov.path, id = o->id;
@@ -1705,7 +1714,14 @@ std::vector<EditorModel::ChangedField> EditorModel::ComputeChanged(SceneObject* 
             Registry::Get(c->data, *c->type, field, cur);
             fi = c->type->FindField(field);
           }
-          changed.push_back({path, Pretty(field), "프리팹", fi ? ToDisplay(cur, fi->value.type) : cur, [this, id, path] {
+          std::string was = "프리팹";
+          if (haveRef && fi)
+            if (const SceneObject* ro = ref.Find(ov.object))
+              if (const Component* rc = const_cast<SceneObject*>(ro)->Find(type)) {
+                std::string pv;
+                if (Registry::Get(rc->data, *rc->type, field, pv)) was = ToDisplay(pv, fi->value.type);
+              }
+          changed.push_back({path, Pretty(field), was, fi ? ToDisplay(cur, fi->value.type) : cur, [this, id, path] {
             bus.BeginGroup("프리팹 값으로 되돌리기: " + path, "ui");
             RevertPrefab(id, path);
             bus.EndGroup();
