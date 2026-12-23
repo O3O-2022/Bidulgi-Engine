@@ -14,6 +14,7 @@
 
 namespace bdg {
 class AssetDatabase;
+class GraphTrace;
 
 class GraphRunner {
 public:
@@ -34,6 +35,13 @@ public:
   // The variables of an instance as JSON (tests, the editor's debug view).
   std::string VarsJson(const std::string& object) const;
 
+  // GX-1: the editor's recorder (Graph/GraphTrace.h). Null (a built game, or nobody watching) = nothing recorded.
+  GraphTrace* trace = nullptr;
+  // A line of the watched object that reached a breakpoint waits here (its values with it) while the game is paused.
+  size_t Held() const { return held_.size(); }
+  bool StepNode(Scene& scene, CommandBus& bus); // F10: run the first waiting node, stop again at the nodes after it
+  void Continue(Scene& scene, CommandBus& bus); // F5: run the waiting lines on, to the next breakpoint
+
 private:
   // 4-6b: an exec line stopped at a Game.Wait / WaitUntil / NextFrame / WaitForEvent node
   struct Pending {
@@ -52,6 +60,13 @@ private:
     std::vector<std::string> reported; // node ids already logged as failing
     std::vector<Pending> pending;      // cleared when the behaviour is disabled; gone with the object
   };
+  struct HeldLine {
+    std::string object, node;
+    std::map<std::string, GValue> values, results;
+  };
+  void RunHeld(Scene& scene, CommandBus& bus, const HeldLine& line, bool step);
+  GraphTrace* Watching() const;
+  std::vector<HeldLine> held_;
   void Resume(Scene& scene, CommandBus& bus, size_t inst);
   void Sync(Scene& scene);
   std::shared_ptr<Graph> LoadGraph(const std::string& path);

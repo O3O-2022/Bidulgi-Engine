@@ -1,5 +1,6 @@
 #include "Tasks/GameTasks.h"
 #include "Runtime/PlayMode.h"
+#include "Graph/GraphTrace.h"
 #include "Spline/SplineCurve.h"
 #include "Core/Log.h"
 #include "Runtime/EditorModel.h"
@@ -209,6 +210,10 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
   if (graphs_.Active()) {
     graphs_.Frame(m.scene, m.bus, dt);
     changed = true;
+    if (graphs_.trace && graphs_.trace->Hit()) { // GX-1: a graph breakpoint pauses the game on its frame
+      SetPaused(true);
+      LogWarn("break: graph node {} on {}", graphs_.trace->StoppedAt(), graphs_.trace->object);
+    }
   }
   if (lua_.Active()) {
     lua_.Frame(m.scene, m.bus, dt);
