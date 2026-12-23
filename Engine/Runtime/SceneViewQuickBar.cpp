@@ -196,9 +196,10 @@ void SceneView::DrawQuickBar(Batch2D& b, const Theme& t, UIContext& ui, const Wi
     const Item& it = items[i];
     const std::string name = std::string("qa.") + it.name;
     const bool hot = hover_ && hoverX_ >= x && hoverX_ < x + widths[i] && hoverY_ >= by && hoverY_ < by + h;
-    if (it.primary) b.Rect(x, by + 3, widths[i], h - 6, t.C("accent"), t.N("radius-xs", 4));
+    // the main action is light like the viewport bar's active tool, not orange (orange is Play and a dialog's OK)
+    if (it.primary) b.Rect(x, by + 3, widths[i], h - 6, quickMainFill_ = Fade(t.C("fg"), hot ? 0.8f : 0.92f), t.N("radius-xs", 4));
     else if (hot) b.Rect(x, by + 3, widths[i], h - 6, t.C("raise-hover"), t.N("radius-xs", 4));
-    ui.Text(x + pad, by + (h - fs) * 0.5f - 1, fs, it.primary ? t.C("on-accent") : t.C("fg"), it.text);
+    ui.Text(x + pad, by + (h - fs) * 0.5f - 1, fs, it.primary ? t.C("ground") : t.C("fg"), it.text);
     chips_.push_back({name, x, by, widths[i], h});
     x += widths[i] + gap;
   }
