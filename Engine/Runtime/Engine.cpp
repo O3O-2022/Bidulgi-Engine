@@ -29,6 +29,7 @@
 #include "Runtime/SequencerEditor.h"
 #include "Runtime/ConsoleView.h"
 #include "Runtime/ProblemsPanel.h"
+#include "Runtime/GuidePanel.h"
 #include "UI/Dock.h"
 #include "Net/PlaySession.h"
 #include "Runtime/AssetPreviews.h"
@@ -142,7 +143,8 @@ struct bdg_engine {
   std::string relaunchPath;      // a project opened from the hub while another one is open: its own editor at exit
   std::string hubCreateTempl, hubCreateName, hubCreateLoc; // 만들기 runs two frames later ("만드는 중…" shows first)
   int hubCreateDelay = -1;
-  bdg::Tutorial tutorial;        // the first-run tutorial (1.0)
+  bdg::Tutorial tutorial;        // the first-run tutorial (1.0), the guide since UX-2
+  bdg::GuidePanel guide;         // UX-2: its left tab
   int thumbCountdown = -1;       // Scene view frames until the project's picture is taken (.cache/ProjectThumb.png)
   bdg::IconAtlas icons; // editor icons (Assets/Icons)
   bdg::PlayMode play;   // queue 3-6
@@ -1487,19 +1489,10 @@ void SetupProjectButtons(bdg_engine* e) {
 }
 
 // ---- Project hub and first-run tutorial (1.0, Docs/features/projects-and-templates.md §1) ----
-bdg::Tutorial::Signals TutorialSignals(bdg_engine* e) {
+bdg::Tutorial::Signals TutorialSignals(bdg_engine* e) { // UX-2: the guide reads its steps from the scene
   bdg::Tutorial::Signals s;
-  if (e->sceneView) {
-    const auto& c = e->sceneView->camera;
-    s.camera = c.yaw * 1.3f + c.pitch * 2.1f + c.distance * 3.7f + c.pivot.x * 5.f + c.pivot.y * 7.f + c.pivot.z * 11.f;
-  }
-  if (bdg::EditorModel* m = e->model.get()) {
-    s.selected = m->Selection().size();
-    s.selectedId = m->Selected();
-    s.objects = m->scene.ObjectCount();
-    s.dirty = m->Dirty();
-  }
-  s.playing = e->play.Playing();
+  if (e->model) s.scene = &e->model->scene;
+  s.built = !e->lastBuildDir.empty();
   return s;
 }
 void MaybeStartTutorial(bdg_engine* e) {
@@ -1745,6 +1738,7 @@ void SetupMenuBar(bdg_engine* e) {
             {"UI 100%", action("view.zoomReset"), true, false, keys("view.zoomReset")}};
     } else if (name == "help") {
       it = {{"단축키 목록", action("help.shortcuts"), true, false, keys("help.shortcuts")},
+            {"가이드", [e] { e->tutorial.Start(TutorialSignals(e)); }, e->model != nullptr}, // UX-2: opens the guide tab again
             {"갤러리", action("view.gallery"), true, false, keys("view.gallery")},
             {"문서", [e] { e->window.OpenURL("https://github.com/O3O-2022/Bidulgi-Engine/tree/main/Docs"); }},
             {"버그 제보", action("help.bug"), true, false, keys("help.bug")}};
@@ -2082,6 +2076,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/cppreload.inl" // 4-6: a game C++ module edited, broken and fixed while playing
 #include "Runtime/EditorTests/netproject.inl" // N-5: a "멀티플레이 기본" project plays with two players
 #include "Runtime/EditorTests/problems.inl"   // UX-2: the Problems tab
+#include "Runtime/EditorTests/guide.inl"      // UX-2: the guide tab
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
@@ -2319,6 +2314,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
       if (bdg::Widget* dw = e->editor->Find("dock")) { // 7-2: the Sequencer panel; 7-3b: the runtime state panel
         e->sequencer.InstallPanel(*dw, [e] { return e->model.get(); });
         e->problems.Install(*dw); // UX-2
+        e->guide.Install(*dw);    // UX-2
+        e->tutorial.build = [e] { RunBuild(e, false); };
         e->runtimeState.Install(*dw);
         e->packages.Install(
             *dw, [e] { return e->assetsOpen ? bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()) : std::string(); },
@@ -2969,6 +2966,9 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           if (bdg::Widget* dw = e->editor->Find("dock"))
             e->problems.Tick(*e->model, *dw, e->assetsOpen ? bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()) : std::string(),
                              std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+        if (e->model && e->editor && &ui == e->editor.get()) // UX-2: the guide tab
+          if (bdg::Widget* dw = e->editor->Find("dock"))
+            e->guide.Tick(e->tutorial, *e->model, *dw, ui, e->assetsOpen ? e->assets.Root() : std::string());
         if (e->model && e->editor && &ui == e->editor.get()) e->sequencer.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1)); // 7-2
         if (e->model) { // fields changed while playing: marked in the Inspector (3-6b)
           std::set<std::string> keys;
