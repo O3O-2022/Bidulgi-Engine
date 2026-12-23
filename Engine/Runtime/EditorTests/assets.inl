@@ -2088,6 +2088,7 @@ void InjectGraphTest(bdg_engine* e, int frame, float scale) {
   if (!m || !e->editor) return;
   bdg::UIContext& ui = *e->editor;
   bdg::GraphEditor& g = e->graphEditor;
+  g.SetListOpen(false); // the 5-2 check clicks fixed places on the canvas; the node list has its own check (graphbuild)
   auto at = [&](T type, float x, float y, int button = 0) { e->window.InjectEvent({type, x * scale, y * scale, button}); };
   auto click = [&](float x, float y, int button = 1) {
     at(T::MouseMove, x, y);
@@ -2251,13 +2252,13 @@ void InjectGraphTest(bdg_engine* e, int frame, float scale) {
   if (frame == 113) {
     bool others = false, greater = false;
     for (const auto& it : ui.Menu()) {
-      others |= it.label == "Branch" || it.label == "Event.Update" || it.label == "Log";
-      greater |= it.label == "Greater  >";
+      others |= it.label.find("Branch") != std::string::npos || it.label.find("Update") != std::string::npos || it.label.find("Log") != std::string::npos; // GX-2: labels carry the Korean name too
+      greater |= it.label.find("Greater  >") != std::string::npos;
     }
     boolmenu = ui.MenuOpen() && greater && !others ? "1" : std::format("0(open {} greater {} others {})", ui.MenuOpen() ? 1 : 0, greater ? 1 : 0, others ? 1 : 0);
     const auto& items = ui.Menu();
     for (size_t i = 0; i < items.size(); ++i)
-      if (items[i].label == "Greater  >" && ui.MenuItemRect(i, x, y, w, h)) click(x + w * 0.5f, y + h * 0.5f);
+      if (items[i].label.find("Greater  >") != std::string::npos && items[i].label.find(">=") == std::string::npos && ui.MenuItemRect(i, x, y, w, h)) click(x + w * 0.5f, y + h * 0.5f);
   }
   if (frame == 116) {
     const bdg::GraphNode* b2 = node("br");

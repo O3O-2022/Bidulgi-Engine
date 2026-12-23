@@ -154,7 +154,9 @@ public:
   // Popup menu (E-4): drawn above everything at (x, y); a click on an item runs it, a click elsewhere or Esc closes.
   // keys: the item's shortcut, shown dimmed at the right ("Ctrl+S"); "" = none. header: a group title row (caption
   // style, not an item; hidden while a search filter is typed).
-  struct MenuItem { std::string label; std::function<void()> run; bool enabled = true; bool checked = false; std::string keys = {}; bool header = false; };
+  // detail: a line about the item, shown under the list while it is the hot one (a menu with any detail gets that box);
+  // words: more text the search box finds it by (another language, what it does)
+  struct MenuItem { std::string label; std::function<void()> run; bool enabled = true; bool checked = false; std::string keys = {}; bool header = false; std::string detail = {}, words = {}; };
   // minWidth / maxRows: a palette is wide and shows a fixed number of rows (the rest scroll); 0 rows = as many as fit
   // search: a filter box on top (type to narrow the list; Up/Down/Enter pick). Long combo lists use it.
   void OpenMenu(float x, float y, std::vector<MenuItem> items, bool search = false, float minWidth = 160, int maxRows = 0);
@@ -166,6 +168,9 @@ public:
   void OpenGroupedMenu(float x, float y, std::vector<MenuItem> items, std::initializer_list<const char*> edit, std::initializer_list<const char*> view = {});
   void CloseMenu() { menu_.clear(); menuAll_.clear(); menuFilter_.clear(); }
   bool MenuOpen() const { return !menu_.empty(); }
+  void SetMenuHint(std::string hint) { menuHint_ = std::move(hint); } // dim text at the right of the search box ("speed에 맞는 것만")
+  const std::string& MenuHint() const { return menuHint_; }
+  int MenuHot() const { return menuHot_; }                            // the item the keyboard or the pointer is on (-1 none)
   size_t MenuCount() const { return menu_.size(); }                                   // test hooks: the shown (filtered) list
   std::string MenuLabel(size_t i) const { return i < menu_.size() ? menu_[i].label : std::string(); }
   std::string MenuKeys(size_t i) const { return i < menu_.size() ? menu_[i].keys : std::string(); }
@@ -310,6 +315,8 @@ private:
   bool ChoiceKey(Widget& w, const InputEvent& e);
   std::vector<MenuItem> menuAll_;  // unfiltered items of a search menu
   std::string menuFilter_;
+  std::string menuHint_;
+  float menuFoot_ = 0; // the detail box under the rows (0 = none)
   bool menuSearch_ = false;
   long long hoverSince_ = 0;       // steady ms when hovered_ last changed
   float clickX_ = 0;

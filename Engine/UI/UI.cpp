@@ -1191,6 +1191,10 @@ void UIContext::OpenGroupedMenu(float x, float y, std::vector<MenuItem> items, s
 void UIContext::OpenMenu(float x, float y, std::vector<MenuItem> items, bool search, float minWidth, int maxRows) {
   menuSearch_ = search;
   menuFilter_.clear();
+  menuHint_.clear();
+  menuFoot_ = 0;
+  for (const MenuItem& it : items)
+    if (!it.detail.empty()) menuFoot_ = kMenuRow * 2.2f;
   menuAll_ = search ? items : std::vector<MenuItem>{};
   menu_ = std::move(items);
   menuHot_ = menuPressed_ = -1;
@@ -1201,10 +1205,11 @@ void UIContext::OpenMenu(float x, float y, std::vector<MenuItem> items, bool sea
   for (const MenuItem& it : menu_)
     menuW_ = std::max(menuW_, Measure(fs, it.label) + 32 + (it.keys.empty() ? 0.f : Measure(fs, it.keys) + 28));
   // as many rows as fit in the window (at least 4); the rest scroll
-  const float room = root_ ? root_->h - 4 - kMenuPad * 2 - (search ? kMenuRow : 0) : 1e9f;
+  if (menuFoot_ > 0) menuW_ = std::max(menuW_, 300.f);
+  const float room = root_ ? root_->h - 4 - kMenuPad * 2 - (search ? kMenuRow : 0) - menuFoot_ : 1e9f;
   menuRows_ = std::max(1, std::min((int)menu_.size(), std::max(4, (int)(room / kMenuRow))));
   if (maxRows > 0) menuRows_ = std::min(menuRows_, maxRows);
-  const float h = (menuRows_ + (search ? 1 : 0)) * kMenuRow + kMenuPad * 2;
+  const float h = (menuRows_ + (search ? 1 : 0)) * kMenuRow + kMenuPad * 2 + menuFoot_;
   menuX_ = root_ ? std::max(2.f, std::min(x, root_->w - menuW_ - 2)) : x; // keep it on screen
   menuY_ = root_ ? std::max(2.f, std::min(y, root_->h - h - 2)) : y;
   MenuKeepHotVisible();
@@ -1236,6 +1241,8 @@ bool UIContext::MenuEvent(const InputEvent& e) {
     return row < menuRows_ && i < (int)menu_.size() ? i : -1;
   };
   auto insideSearch = [&](float x, float y) { return menuSearch_ && x >= menuX_ && x < menuX_ + menuW_ && y >= menuY_ && y < top; };
+  const float foot = top + menuRows_ * kMenuRow + kMenuPad;
+  auto insideFoot = [&](float x, float y) { return menuFoot_ > 0 && x >= menuX_ && x < menuX_ + menuW_ && y >= foot && y < foot + menuFoot_; };
   auto run = [&](int i) {
     if (i < 0 || i >= (int)menu_.size() || !menu_[(size_t)i].enabled || menu_[(size_t)i].header) return;
     std::function<void()> fn = menu_[(size_t)i].run; // the item may open another menu
@@ -1243,10 +1250,12 @@ bool UIContext::MenuEvent(const InputEvent& e) {
     if (fn) fn();
   };
   switch (e.type) {
-    case InputEvent::Type::MouseMove: menuHot_ = itemAt(e.x, e.y); return true;
+    case InputEvent::Type::MouseMove:
+      if (!insideFoot(e.x, e.y)) menuHot_ = itemAt(e.x, e.y); // over the detail box: the item stays
+      return true;
     case InputEvent::Type::MouseDown:
       menuPressed_ = itemAt(e.x, e.y);
-      if (menuPressed_ < 0 && !insideSearch(e.x, e.y)) CloseMenu(); // outside: close (the click does nothing else)
+      if (menuPressed_ < 0 && !insideSearch(e.x, e.y) && !insideFoot(e.x, e.y)) CloseMenu(); // outside: close (the click does nothing else)
       return true;
     case InputEvent::Type::MouseUp: {
       const int i = itemAt(e.x, e.y);
@@ -1310,7 +1319,7 @@ void UIContext::FilterMenu() {
       continue;
     }
     if (it.header) continue;
-    const std::string hay = lower(it.label + " " + it.keys);
+    const std::string hay = lower(it.label + " " + it.keys + " " + it.words);
     bool all = true;
     for (const std::string& w : words) all = all && hay.find(w) != std::string::npos;
     if (!all) continue;
@@ -1344,7 +1353,7 @@ void UIContext::DrawMenu() {
   const Theme& t = theme_;
   Batch2D& b = batch_;
   const int rows = std::min((int)menu_.size(), menuRows_);
-  const float h = (rows + (menuSearch_ ? 1 : 0)) * kMenuRow + kMenuPad * 2;
+  const float h = (rows + (menuSearch_ ? 1 : 0)) * kMenuRow + kMenuPad * 2 + menuFoot_;
   const Theme::Shadow sh = t.S("shadow-pop");
   if (sh.color.a > 0) b.Shadow(menuX_ + sh.x, menuY_ + sh.y, menuW_, h, sh.color, 6, sh.blur);
   else b.Shadow(menuX_, menuY_ + 4, menuW_, h, {0, 0, 0, 0.45f}, 6, 14);
@@ -1356,6 +1365,22 @@ void UIContext::DrawMenu() {
     const bool empty = menuFilter_.empty();
     const float tw = Text(menuX_ + 12, y + (kMenuRow - fs) * 0.5f - 1, fs, empty ? t.C("fg-faint") : t.C("fg"), empty ? "검색..." : menuFilter_);
     if (!empty && (SteadyMs() / kCaretBlinkMs) % 2 == 0) b.Rect(menuX_ + 12 + tw + 1, y + 6, 1, kMenuRow - 12, t.C("fg"));
+    if (!menuHint_.empty()) {
+      const float cs = t.FontSize("caption", 10.5f);
+      Text(menuX_ + menuW_ - 12 - Measure(cs, menuHint_), y + (kMenuRow - cs) * 0.5f - 1, cs, t.C("fg-dim"), menuHint_);
+    }
+  }
+  if (menuFoot_ > 0) { // the hot item's detail, under the rows
+    const float y = menuY_ + kMenuPad + (menuSearch_ ? kMenuRow : 0) + rows * kMenuRow + kMenuPad;
+    b.Rect(menuX_ + 4, y, menuW_ - 8, menuFoot_ - 4, t.C("sunk"), 4);
+    const std::string& d = menuHot_ >= 0 && menuHot_ < (int)menu_.size() ? menu_[(size_t)menuHot_].detail : std::string();
+    const float cs = t.FontSize("caption", 11.f);
+    float ly = y + 6;
+    for (const std::string& line : Wrap(d, cs, menuW_ - 24)) {
+      if (ly + cs > y + menuFoot_ - 6) break;
+      Text(menuX_ + 12, ly, cs, t.C("fg-dim"), line);
+      ly += cs * 1.45f;
+    }
   }
   for (size_t i = 0; i < menu_.size(); ++i) {
     float x, y, w, rh;
