@@ -372,6 +372,7 @@ void InjectSceneViewTest(bdg_engine* e, int frame, float scale) {
   static float cx, cy, yaw0, dist0;
   static decltype(sv->camera) beforeFly;
   static glm::vec3 pivot0, pos0;
+  if (frame <= 1) sv->quickBar = false; // UX-1: the row over the pick would take these clicks (it has its own check)
   if (frame == 2) { // the Crystal (g8) must be on screen and drawn (not the background colour)
     sv->frameEaseSeconds = 0; // F and fly react at once here: checked frames run back to back (tiny dt)
     sv->flyEasing = false;

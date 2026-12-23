@@ -8,6 +8,10 @@
 namespace bdg {
 
 void ProblemsPanel::Install(Widget& dock) {
+  if (dock.dock) { // known before a saved layout loads: it keeps the tab where it was; an older layout gets it from Tick
+    dock.dock->titles["problems"] = "문제";
+    dock.dock->menuOnly.insert("problems");
+  }
   auto& p = dock.Add(MakeBox(Axis::Column, 0));
   p.id = "problems";
   auto& bar = p.Add(MakeBox(Axis::Row, 6));

@@ -64,6 +64,7 @@
 #include "Input/GameInput.h"
 #include "Input/InputActions.h"
 #include "Scene/SampleComponents.h"
+#include "Physics/PhysicsWorld.h"
 #include "Scene/Prefab.h"
 #include "Assets/AssetRefs.h"
 #include <algorithm>
@@ -243,6 +244,7 @@ struct bdg_engine {
   std::shared_ptr<bdg::DockState> animDock; // lane C: the Animation workspace's dock layout while another is shown
   bdg::GraphTrace graphTrace;          // GX-1: what the watched object's graph did (editor only)
   bdg::GraphHistoryPanel graphHistory; // GX-1: the 실행 기록 tab
+  bool graphHeldShown = false;          // GX-1b: the graph was brought to the front for this stop
   bdg::ProblemsPanel problems;    // UX-2: the Problems tab (beside Project / Console)
   bdg::SequencerEditor sequencer; // 7-2: the Sequencer panel (Level layout, beside Project / Console)
   bdg::AnimGraphEditor animGraph;  // 7-1: the Anim Graph tab of the Animation workspace
@@ -1038,6 +1040,8 @@ void SetPlayPaused(bdg_engine* e, bool paused);
 void StepPlay(bdg_engine* e);
 void GraphStepNode(bdg_engine* e);
 void GraphContinue(bdg_engine* e);
+void QuickAction(bdg_engine* e, const std::string& name); // UX-1: a Scene view quick-action button
+void DropToGround(bdg_engine* e, bool slope);
 void SetToolbarTips(bdg_engine* e); // tooltips with the preset's keys, below
 void ShowStatusMessage(bdg_engine* e, const std::string& text); // status bar, gone after a few seconds
 void OpenPalette(bdg_engine* e, bool assetsFirst);   // command palette, below (UI polish)
@@ -1143,6 +1147,8 @@ void SetupShortcuts(bdg_engine* e) {
   s.Register("play.step", "Step One Frame", [e] { StepPlay(e); });
   s.Register("graph.stepNode", "Graph: Step One Node", [e] { GraphStepNode(e); });
   s.Register("graph.continue", "Graph: Continue", [e] { GraphContinue(e); });
+  s.Register("scene.dropToGround", "Drop to Ground", [e] { DropToGround(e, false); }); // UX-1
+  s.Register("scene.alignToSlope", "Align to Ground Slope", [e] { DropToGround(e, true); });
   for (const char* t : {"view", "select", "move", "rotate", "scale", "measure", "blockout", "terrain", "spline"})
     s.Register(std::string("tool.") + t, std::string("Tool: ") + t, [m, t] { m->tool = t; bdg::LogInfo("tool: {}", t); });
   s.Register("view.focus", "Focus Selected", [e, m] { if (e->sceneView) e->sceneView->FrameSmooth(*m); });
@@ -1821,6 +1827,7 @@ const ActionLabel kActionLabels[] = {
     {"view.drawer", "보기", "에셋 서랍 열기 / 닫기"}, {"view.zoomIn", "보기", "UI 확대"}, {"view.zoomOut", "보기", "UI 축소"}, {"view.zoomReset", "보기", "UI 100%"},
     {"view.focus", "보기", "선택한 오브젝트로 이동"}, {"view.nextPanel", "보기", "다음 패널로 이동"}, {"view.gallery", "도움말", "컴포넌트 갤러리"},
     {"play.toggle", "플레이", "플레이 / 정지"}, {"play.pause", "플레이", "일시정지"}, {"play.step", "플레이", "한 프레임 진행"}, {"graph.stepNode", "플레이", "그래프: 한 노드"}, {"graph.continue", "플레이", "그래프: 계속"},
+    {"scene.dropToGround", "편집", "바닥에 붙이기"}, {"scene.alignToSlope", "편집", "바닥 기울기에 맞추기"},
     {"tool.view", "도구", "View 도구"}, {"tool.select", "도구", "Select 도구"}, {"tool.move", "도구", "Move 도구"},
     {"tool.rotate", "도구", "Rotate 도구"}, {"tool.scale", "도구", "Scale 도구"}, {"tool.measure", "도구", "Measure 도구"},
     {"tool.blockout", "도구", "Blockout 도구"}, {"tool.terrain", "도구", "Terrain 도구"}, {"tool.spline", "도구", "Spline 도구"},
@@ -1837,7 +1844,20 @@ void OpenPalette(bdg_engine* e, bool assetsFirst) {
   using Item = bdg::UIContext::MenuItem;
   if (!e->editor || e->showGallery) return;
   bdg::EditorModel* m = e->model.get();
-  std::vector<Item> commands, objects, assets;
+  std::vector<Item> commands, objects, assets, selected;
+  if (m && !m->Selection().empty()) { // UX-1: what the current pick can do, on top
+    const bdg::SceneObject* o = m->scene.Find(m->Selection()[0]);
+    const std::string who = m->Selection().size() > 1 ? std::format("{}개", m->Selection().size()) : o ? o->name : std::string("오브젝트");
+    selected.push_back({"선택한 " + who + "에", nullptr, true, false, {}, true});
+    selected.push_back({"바닥에 붙이기", [e] { DropToGround(e, false); }, true, false, e->shortcuts.KeysOf("scene.dropToGround")});
+    selected.push_back({"바닥 기울기에 맞추기", [e] { DropToGround(e, true); }, true, false, e->shortcuts.KeysOf("scene.alignToSlope")});
+    selected.push_back({"복제", [e] { QuickAction(e, "dup"); }, true, false, e->shortcuts.KeysOf("edit.duplicate")});
+    if (m->Selection().size() == 1 && m->assets && bdg::InstanceRootOf(m->scene, m->Selection()[0]).empty())
+      selected.push_back({"프리팹 만들기", [e] { QuickAction(e, "prefab"); }});
+    selected.push_back({"물리 추가", [e] { QuickAction(e, "physics"); }});
+    selected.push_back({"카메라를 여기로", [e, m] { if (e->sceneView) e->sceneView->FrameSmooth(*m); }, true, false, e->shortcuts.KeysOf("view.focus")});
+    selected.push_back({"명령", nullptr, true, false, {}, true});
+  }
   for (const bdg::Shortcuts::Action& a : e->shortcuts.Actions()) {
     if (!a.run) continue;
     const ActionLabel* l = LabelFor(a.name);
@@ -1850,7 +1870,7 @@ void OpenPalette(bdg_engine* e, bool assetsFirst) {
   auto panel = [e](const char* id) { return [e, id] { if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel(id); }; };
   for (auto [id, label] : {std::pair{"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
                            {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"},
-                           {"settings", "Project Settings"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}})
+                           {"settings", "Project Settings"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}, {"problems", "문제"}, {"graphhistory", "실행 기록"}})
     if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock && dw->dock->FindLeaf(id) >= 0)
       commands.push_back({std::string("창 › ") + label + " 열기", panel(id)});
   int wsIndex = 0;
@@ -1902,7 +1922,7 @@ void OpenPalette(bdg_engine* e, bool assetsFirst) {
   std::vector<Item> all;
   auto append = [&all](std::vector<Item>& v) { for (Item& i : v) all.push_back(std::move(i)); };
   if (assetsFirst) { append(assets); append(commands); append(objects); }
-  else { append(commands); append(objects); append(assets); }
+  else { append(selected); append(commands); append(objects); append(assets); }
   const float w = std::min(e->editor->Root()->w - 40, 620.f);
   e->editor->OpenMenu((e->editor->Root()->w - w) * 0.5f, 72, std::move(all), true, w, 12);
 }
@@ -2086,6 +2106,38 @@ void GraphContinue(bdg_engine* e) { // GX-1 F5: the held lines go on; the game g
   else if (held || e->play.Paused()) SetPlayPaused(e, false);
 }
 
+// UX-1 quick actions: 바닥에 (End) / 기울기에 맞추기 (Shift+End) and the Scene view row's other buttons.
+void DropToGround(bdg_engine* e, bool slope) {
+  if (!e->model || !e->sceneView || e->play.Playing()) return;
+  std::string note;
+  const int moved = e->sceneView->DropToGround(*e->model, slope, &note);
+  bdg::LogInfo("drop to ground: {} ({} changes)", note, moved);
+}
+
+void QuickAction(bdg_engine* e, const std::string& name) {
+  bdg::EditorModel* m = e->model.get();
+  if (!m || m->Selection().empty() || e->play.Playing()) return;
+  bdg::SceneView::LegendRect r{e->editor->Root()->w * 0.5f - 120, 90, 0, 0};
+  if (e->sceneView) e->sceneView->ChipArea("qa." + name, r);
+  const std::string id = m->Selection()[0];
+  if (name == "dup") m->Duplicate();
+  else if (name == "prefab") m->CreatePrefab(id, m->ProjectFolder().empty() ? std::string("Prefabs") : m->ProjectFolder());
+  else if (name == "physics") {
+    const std::vector<std::string> targets = m->Selection();
+    m->bus.BeginGroup("물리 추가", "ui");
+    int added = 0;
+    for (const std::string& t : targets)
+      for (const bdg::Command& c : bdg::PhysicsWorld::AddPhysicsCommands(m->scene, t)) {
+        std::string err;
+        if (m->bus.Execute(c, &err)) ++added;
+        else bdg::LogWarn("add physics: {}", err);
+      }
+    if (added) m->bus.EndGroup();
+    else { std::string err; m->bus.CancelGroup(&err); }
+  } else if (name == "script") m->OpenAddComponentMenu(r.x, r.y + r.h + 2);
+  else if (name == "more") m->OpenHierarchyMenu(id, r.x, r.y + r.h + 2);
+}
+
 void StepPlay(bdg_engine* e) {
   if (!e->play.Playing()) return;
   e->play.Step();
@@ -2148,6 +2200,8 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/drawer.inl"     // UX-3: asset drawer, Details views
 #include "Runtime/EditorTests/guide.inl"      // UX-2: the guide tab
 #include "Runtime/EditorTests/graphhistory.inl" // GX-1: the 실행 기록 tab
+#include "Runtime/EditorTests/graphdraw.inl"    // GX-1b: the graph editor while playing, notes
+#include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
@@ -2313,6 +2367,7 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
     e->r3d = std::make_unique<bdg::Renderer3D>();
     e->sceneView = std::make_unique<bdg::SceneView>();
     if (e->r3d->Init(e->rhi) && e->sceneView->Init(e->rhi, *e->r3d)) {
+      e->sceneView->onQuick = [e](const std::string& name) { QuickAction(e, name); }; // UX-1
       e->materials.Init(e->rhi);
       e->sceneView->SetMaterials(&e->materials);
       e->previews.Init(e->rhi, *e->r3d, &e->materials);
@@ -2389,6 +2444,9 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
         e->graphHistory.step = [e] { GraphStepNode(e); };
         e->graphHistory.resume = [e] { GraphContinue(e); };
         e->play.Graphs().trace = &e->graphTrace; // only the editor records (a built game has no trace)
+        e->graphEditor.trace = &e->graphTrace; // GX-1b: the graph editor draws the run and sets breakpoints
+        e->graphEditor.runner = &e->play.Graphs();
+        e->graphEditor.history = &e->graphHistory;
         e->guide.Install(*dw);    // UX-2
         e->tutorial.build = [e] { RunBuild(e, false); };
         e->runtimeState.Install(*dw);
@@ -3044,8 +3102,14 @@ bdg_result bdg_engine_run(bdg_engine* e) {
                              std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
         if (e->model && e->editor && &ui == e->editor.get()) // GX-1: the 실행 기록 tab
           if (bdg::Widget* dw = e->editor->Find("dock"))
+          {
             e->graphHistory.Tick(*e->model, e->play.Graphs(), e->graphTrace, *dw,
                                  std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+            // GX-1b: stopped at a breakpoint in the Graph workspace: the graph comes to the front, where and why it stopped
+            const bool held = e->play.Graphs().Held() > 0;
+            if (held && !e->graphHeldShown && Workspace(e) == 1 && e->graphEditor.Doc() && dw->dock) dw->dock->SelectPanel("scene");
+            e->graphHeldShown = held;
+          }
         if (e->model && e->editor && &ui == e->editor.get()) // UX-2: the guide tab
           if (bdg::Widget* dw = e->editor->Find("dock"))
             e->guide.Tick(e->tutorial, *e->model, *dw, ui, e->assetsOpen ? e->assets.Root() : std::string());

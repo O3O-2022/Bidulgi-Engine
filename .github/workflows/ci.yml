@@ -14,7 +14,7 @@ jobs:
   windows:
     name: Windows (MSVC)
     runs-on: windows-latest
-    timeout-minutes: 75  # build ~16 min + smoke tests ~25 min on software OpenGL (more as features land)
+    timeout-minutes: 150  # build ~32 min + smoke tests ~50 min on software OpenGL; splitting it is queued (design / performance CI)
     env: # no build servers left behind: Start-Process -Wait and the job would wait for them (15 min each)
       MSBUILDDISABLENODEREUSE: '1'
       UseSharedCompilation: 'false'
@@ -571,6 +571,35 @@ jobs:
             $hlog = Get-Content "$gh/Bidulgi.log" -Raw -Encoding utf8
             Write-Host "----- graph history ($($ui.n), exit $($p.ExitCode))"; Write-Host $hlog
             if ($p.ExitCode -ne 0 -or $hlog -notmatch 'graph history test: watch=1 hit=1 why=1 replay=1 step=1 cont=1 fit=1') { $errors += "graph history tab test (GX-1) failed ($($ui.n))" }
+          }
+          # GX-1b: the graph editor while the game plays: F9 / a corner click set breakpoints, a note (C) around two nodes
+          # drags them along in one undo step and is renamed and resized, 보는 중 picks the second object, the exec lines
+          # it ran are thick, data wires carry values, wire colours follow the type, a breakpoint stops with a "여기서 멈춤"
+          # note saying why, 계속 goes on, the toolbar fits
+          foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScale" })) {
+            $gd = Join-Path $env:RUNNER_TEMP "bdg-graphdraw-$($ui.v)"
+            Remove-Item -Recurse -Force $gd -ErrorAction SilentlyContinue
+            & build/Release/bdg.exe new $gd --name 'GD' | Out-Null
+            $env:BDG_GRAPH_DRAW_TEST = '1'; $env:BDG_UI_SCALE = $ui.v
+            $p = Start-Process "build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 260 -WorkingDirectory $gd -PassThru -Wait
+            Remove-Item Env:BDG_GRAPH_DRAW_TEST, Env:BDG_UI_SCALE
+            $dlog = Get-Content "$gd/Bidulgi.log" -Raw -Encoding utf8
+            Write-Host "----- graph draw ($($ui.n), exit $($p.ExitCode))"; Write-Host $dlog
+            if ($p.ExitCode -ne 0 -or $dlog -notmatch 'graph draw test: bp=1 corner=1 note=1 carry=1 undo=1 rename=1 resize=1 watch=1 live=1 chips=1 colors=1 why=1 cont=1 fit=1') { $errors += "graph editor live drawing test (GX-1b) failed ($($ui.n))" }
+          }
+          # UX-1: quick actions over the pick in the Scene view: clear of the gizmo, 바닥에 rests a box on a mesh without a
+          # collider (one undo step), Shift+End lays one on a slope, never cut off at the view's corners or with two picked,
+          # hidden while flying, and the palette lists the pick's actions first
+          foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScale" })) {
+            $qb = Join-Path $env:RUNNER_TEMP "bdg-quickbar-$($ui.v)"
+            Remove-Item -Recurse -Force $qb -ErrorAction SilentlyContinue
+            & build/Release/bdg.exe new $qb --name 'QB' | Out-Null
+            $env:BDG_QUICKBAR_TEST = '1'; $env:BDG_UI_SCALE = $ui.v
+            $p = Start-Process "build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 200 -WorkingDirectory $qb -PassThru -Wait
+            Remove-Item Env:BDG_QUICKBAR_TEST, Env:BDG_UI_SCALE
+            $qlog = Get-Content "$qb/Bidulgi.log" -Raw -Encoding utf8
+            Write-Host "----- quick actions ($($ui.n), exit $($p.ExitCode))"; Write-Host $qlog
+            if ($p.ExitCode -ne 0 -or $qlog -notmatch 'quick bar test: shown=1 clear=1 ground=1 undo=1 slope=1 edge=1 multi=1 hide=1 palette=1') { $errors += "quick actions test (UX-1) failed ($($ui.n))" }
           }
           # UI polish: the command palette (Ctrl+K: commands, menu items, GameObject kinds, scene objects, assets; words narrow it, Enter runs),
           # the shortcut list (?), undo / redo say what they did in the status bar, an empty Inspector offers buttons

@@ -7,6 +7,7 @@
 //   {"id":"y","op":"Expr","in":{"v":"speed*dt"}}                                  a value node (pure): "y" or "y.v"
 //   {"id":"mv","op":"Transform.Set position","after":"upd","in":{"value":"vec3(0,y,0)"}}   a library node (reflection)
 //   {"id":"br","op":"Branch","after":"mv","in":{"cond":"hp<=0"},"true":"die","false":"hit"}
+//   {"id":"n1","op":"Note","in":{"text":"체력이 낮으면 도망","w":400,"h":260},"pos":[0,-40]}   a note box (not run)
 //
 // Every input is an expression text (numbers, "a*2+b", names of variables / event values / other nodes, functions);
 // a JSON number or bool is its own text. Execution: "after":"id" (or "id.pin") follows that node's exec pin ("then" by

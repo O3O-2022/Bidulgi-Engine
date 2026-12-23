@@ -597,7 +597,7 @@ bool IsGraphValueOp(const std::string& op) {
 }
 bool IsBuiltinGraphOp(const std::string& op) {
   static const std::set<std::string> ops = {"Event.Start", "Event.Update", "Event.FixedUpdate", "Event.OnCollisionEnter", "Event.OnCollisionExit",
-                                            "Event.OnTriggerEnter", "Event.OnTriggerExit", "Branch", "For", "Set", "Log", "Expr"};
+                                            "Event.OnTriggerEnter", "Event.OnTriggerExit", "Branch", "For", "Set", "Log", "Expr", "Note"};
   // any "Event.Name" is a custom event (a UI button's onClick "Object:Name" sends one)
   return ops.count(op) > 0 || op.rfind("Event.", 0) == 0 || FindGraphOp(op) != nullptr || FindGraphApi(op) != nullptr;
 }
@@ -605,6 +605,7 @@ std::vector<std::string> GraphExecPins(const std::string& op) {
   if (op == "Branch") return {"true", "false"};
   if (op == "For") return {"body", "then"};
   if (IsGraphValueOp(op)) return {};
+  if (op == "Note") return {};
   return {"then"};
 }
 
@@ -794,6 +795,10 @@ void Graph::Validate() {
     if (!seen.insert(n.id).second) fail("the id is used twice");
     const GraphNodeDesc* desc = IsBuiltinGraphOp(n.op) ? nullptr : FindGraphNode(lib, n.op);
     if (!IsBuiltinGraphOp(n.op) && !desc) fail("unknown op \"" + n.op + "\"");
+    if (n.op == "Note") { // GX-1b: a box with a title that groups nodes; its inputs are text and size, not expressions
+      if (!n.after.empty() || !n.next.empty()) fail("a note is not run: it has no exec pins");
+      continue;
+    }
     for (GraphNodeIn& in : n.in) {
       std::string err;
       if (!in.expr.Compile(in.text, &err)) fail(std::format("input {}: {}", in.pin, err));
@@ -807,6 +812,7 @@ void Graph::Validate() {
       const GraphNode* from = Find(dot == std::string::npos ? n.after : n.after.substr(0, dot));
       if (!from) fail("\"after\" names a node that is not there: " + n.after);
       else if (IsGraphValueOp(from->op)) fail("\"after\" names a value node (it has no exec pin)");
+      else if (from->op == "Note") fail("\"after\" names a note (it has no exec pin)");
       else if (IsGraphEventOp(n.op)) fail("an event starts a run: it has no \"after\"");
     }
     for (const auto& [pin, id] : n.next) {
