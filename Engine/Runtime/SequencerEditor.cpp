@@ -558,7 +558,7 @@ void SequencerEditor::OpenLaneMenu(EditorModel& model, UIContext& ui, float x, f
     items.push_back({"섹션 추가", sec(s)});
   }
   items.push_back({"트랙 삭제", [this, m, i] { RemoveTrack(*m, i); }});
-  ui.OpenMenu(x, y, std::move(items));
+  ui.OpenGroupedMenu(x, y, std::move(items), {"이 시간의 키 삭제", "트랙 삭제"});
 }
 
 void SequencerEditor::Press(const std::string& name, EditorModel& model, UIContext& ui) {
@@ -724,8 +724,8 @@ bool SequencerEditor::HandleMouse(const InputEvent& ev, EditorModel& model, UICo
       if (right) {
         EditorModel* m = &model;
         const int i = r.track;
-        ui.OpenMenu(ev.x, ev.y, {{"뮤트", [this, m, i] { SequenceDef nd = *Doc(); nd.tracks[i].mute = !nd.tracks[i].mute; Write(*m, nd, "Mute track"); }, true, d->tracks[i].mute},
-                                 {"트랙 삭제", [this, m, i] { RemoveTrack(*m, i); }}});
+        ui.OpenGroupedMenu(ev.x, ev.y, {{"뮤트", [this, m, i] { SequenceDef nd = *Doc(); nd.tracks[i].mute = !nd.tracks[i].mute; Write(*m, nd, "Mute track"); }, true, d->tracks[i].mute},
+                                 {"트랙 삭제", [this, m, i] { RemoveTrack(*m, i); }}}, {"뮤트", "트랙 삭제"});
       }
       return true;
     }

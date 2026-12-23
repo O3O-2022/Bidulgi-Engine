@@ -659,7 +659,7 @@ void AnimEditor::OpenTrackMenu(EditorModel& model, UIContext& ui, float x, float
       {"사용자 C# 클래스", add({K::Event, "MyNotifyState", "", "", t, 0.3f, 1, trackIndex})}};
   items.push_back({"노티파이 추가…", [u, x, y, point] { u->OpenMenu(x, y, point); }});
   items.push_back({"노티파이 스테이트 추가…", [u, x, y, state] { u->OpenMenu(x, y, state); }});
-  ui.OpenMenu(x, y, std::move(items));
+  ui.OpenGroupedMenu(x, y, std::move(items), {"삭제", "점 / 구간 바꾸기"});
 }
 
 void AnimEditor::Press(const std::string& name, EditorModel& model, UIContext& ui) {
@@ -810,6 +810,7 @@ std::shared_ptr<DockState> AnimEditor::MakeLayout(const DockState& level) {
   d->titles["anim.skeleton"] = "Skeleton";
   d->titles["anim.timeline"] = "Timeline";
   d->titles["anim.details"] = "Details";
+  d->titles["inspector"] = "오브젝트"; // the second tab of the right column; "Details" is the notify/key panel
   d->titles["anim.graph"] = "Anim Graph";
   d->minWidth = level.minWidth;
   d->minWidth["anim.skeleton"] = 150.f;
@@ -1199,7 +1200,8 @@ bool AnimEditor::HandleTimeline(const InputEvent& ev, EditorModel& model, UICont
         items.push_back({"반복 켜기 / 끄기", [this, m] { ToggleSectionLoop(*m); }});
         if (hit > 0) items.push_back({"섹션 삭제", [this, m, hit] { RemoveSection(*m, hit); }});
       }
-      ui.OpenMenu(ev.x, ev.y, std::move(items));
+      items.push_back({"전체 보기", [this] { viewStart_ = 0, viewLen_ = 0; }, true, false, "F"});
+      ui.OpenGroupedMenu(ev.x, ev.y, std::move(items), {"반복 켜기 / 끄기", "섹션 삭제"}, {"전체 보기"});
     }
     return true;
   }
@@ -1217,14 +1219,11 @@ bool AnimEditor::HandleTimeline(const InputEvent& ev, EditorModel& model, UICont
       EditorModel* m = &model;
       SetTime(t);
       // the same search popup as the Graph's: sections, type to narrow
-      ui.OpenMenu(ev.x, ev.y, {{"키", {}, true, false, {}, true},
-                               {"키 추가", [this, m] { AddKey(*m); }, bone >= 0, false, "K"},
-                               {"키 삭제", [this, m] { DeleteKey(*m); }, bone >= 0},
-                               {"구간", {}, true, false, {}, true},
-                               {"여기에 섹션 추가", [this, m, t] { SetTime(t); AddSection(*m); }},
-                               {"화면", {}, true, false, {}, true},
-                               {"전체 보기", [this] { viewStart_ = 0, viewLen_ = 0; }, true, false, "F"}},
-                  true);
+      ui.OpenGroupedMenu(ev.x, ev.y, {{"키 추가", [this, m] { AddKey(*m); }, bone >= 0, false, "K"},
+                                      {"여기에 섹션 추가", [this, m, t] { SetTime(t); AddSection(*m); }},
+                                      {"키 삭제", [this, m] { DeleteKey(*m); }, bone >= 0},
+                                      {"전체 보기", [this] { viewStart_ = 0, viewLen_ = 0; }, true, false, "F"}},
+                         {"키 삭제"}, {"전체 보기"});
     }
     return true;
   }

@@ -1511,7 +1511,7 @@ void EditorModel::OpenHierarchyMenu(const std::string& id, float x, float y) {
     items.push_back({"프리팹 만들기", [this, id] { CreatePrefab(id, projectFolder_.empty() ? std::string("Prefabs") : projectFolder_); }});
   if (!o->parent.empty())
     items.push_back({"부모에서 빼기", [this, id] { moveSource_ = id; moveTarget_.clear(); pendingMove_ = true; }});
-  ui_->OpenMenu(x, y, std::move(items));
+  ui_->OpenGroupedMenu(x, y, std::move(items), {"복제", "이름 바꾸기", "삭제", "부모에서 빼기"});
 }
 
 // ---- Prefabs (6-1) ----------------------------------------------------------------------------------------------

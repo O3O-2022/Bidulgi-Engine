@@ -634,9 +634,10 @@ void UIContext::DrawWidget(Widget& w) {
         Text(w.x + (w.w - Measure(fs, w.text)) * 0.5f, w.y + (w.h - fs) * 0.5f - 1, fs, w.hovered || w.selected ? t.C("fg") : t.C("fg-dim"), w.text);
         break;
       }
-      const Color fill = ButtonFill(w);
+      Color fill = ButtonFill(w);
+      if (w.variant == 3 && w.selected) fill = t.C("selection"); // list item (hub navigation)
       if (fill.a > 0) b.Rect(w.x, w.y, w.w, w.h, fill, rmd); // flat until the mouse is over it (v0.4); no border
-      float tx = w.x + (w.w - Measure(fs, w.text)) * 0.5f;
+      float tx = w.variant == 3 ? w.x + s5 : w.x + (w.w - Measure(fs, w.text)) * 0.5f;
       if (w.variant == 1) { // status dot before the label
         b.Rect(w.x + 1 + s5, w.y + (w.h - 8) * 0.5f, 8, 8, t.C("ok"), 4);
         tx = w.x + 1 + s5 + 8 + s3;
@@ -1135,6 +1136,30 @@ void UIContext::DrawDialog() {
 // ---- Popup menu (E-4) ------------------------------------------------------------------------
 namespace {
 constexpr float kMenuRow = 26, kMenuPad = 4;
+}
+
+void UIContext::OpenGroupedMenu(float x, float y, MenuGroups g, float minWidth) {
+  std::vector<MenuItem> items;
+  auto add = [&](const char* title, std::vector<MenuItem>& list) {
+    if (list.empty()) return;
+    items.push_back({title, {}, true, false, {}, true});
+    for (MenuItem& it : list) items.push_back(std::move(it));
+  };
+  add("만들기", g.create);
+  add("편집", g.edit);
+  add("보기", g.view);
+  OpenMenu(x, y, std::move(items), true, minWidth);
+}
+
+void UIContext::OpenGroupedMenu(float x, float y, std::vector<MenuItem> items, std::initializer_list<const char*> edit, std::initializer_list<const char*> view) {
+  MenuGroups g;
+  auto in = [](std::initializer_list<const char*> l, const std::string& s) {
+    for (const char* c : l)
+      if (s == c) return true;
+    return false;
+  };
+  for (MenuItem& it : items) (in(edit, it.label) ? g.edit : in(view, it.label) ? g.view : g.create).push_back(std::move(it));
+  OpenGroupedMenu(x, y, std::move(g));
 }
 
 void UIContext::OpenMenu(float x, float y, std::vector<MenuItem> items, bool search, float minWidth, int maxRows) {

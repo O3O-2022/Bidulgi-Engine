@@ -39,11 +39,14 @@ std::unique_ptr<Widget> HubScreen::Build(const std::string& version) {
   auto& sub = nav.Add(MakeLabel("프로젝트 허브"));
   sub.variant = 1;
   nav.Add(MakeBox(Axis::Column)).height = Length::Px(12);
-  auto& p1 = nav.Add(MakeButton("hub.nav.projects", "프로젝트", true));
+  auto& p1 = nav.Add(MakeButton("hub.nav.projects", "프로젝트"));
+  p1.variant = 3; // a list item: left-aligned, the chosen one is the grey selection surface
   p1.onClick = [this](Widget&) { SetPage(Page::Projects); };
   auto& p2 = nav.Add(MakeButton("hub.nav.new", "새 프로젝트"));
+  p2.variant = 3;
   p2.onClick = [this](Widget&) { SetPage(Page::New); };
   auto& back = nav.Add(MakeButton("hub.back", "편집기로 돌아가기"));
+  back.variant = 3;
   back.tooltip = "열려 있는 프로젝트로 돌아갑니다";
   back.hidden = true;
   back.onClick = [this](Widget&) { if (onBack) onBack(); };
@@ -160,8 +163,8 @@ void HubScreen::SetPage(Page p) {
   if (!ui_) return;
   if (Widget* w = ui_->Find("hub.page.projects")) w->hidden = p != Page::Projects;
   if (Widget* w = ui_->Find("hub.page.new")) w->hidden = p != Page::New;
-  if (Widget* w = ui_->Find("hub.nav.projects")) w->primary = p == Page::Projects;
-  if (Widget* w = ui_->Find("hub.nav.new")) w->primary = p == Page::New;
+  if (Widget* w = ui_->Find("hub.nav.projects")) w->selected = p == Page::Projects;
+  if (Widget* w = ui_->Find("hub.nav.new")) w->selected = p == Page::New;
   status.clear();
 }
 
