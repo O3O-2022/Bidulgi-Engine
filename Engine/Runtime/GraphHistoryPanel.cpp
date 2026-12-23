@@ -42,6 +42,10 @@ std::string FirstWithGraph(Scene& scene) {
 } // namespace
 
 void GraphHistoryPanel::Install(Widget& dock) {
+  if (dock.dock) { // known before a saved layout loads: it keeps the tab where it was; an older layout gets it from Tick
+    dock.dock->titles["graphhistory"] = "실행 기록";
+    dock.dock->menuOnly.insert("graphhistory");
+  }
   auto& p = dock.Add(MakeBox(Axis::Column, 0));
   p.id = "graphhistory";
   auto& bar = p.Add(MakeBox(Axis::Row, 6));
