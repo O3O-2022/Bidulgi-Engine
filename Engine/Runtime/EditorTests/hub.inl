@@ -3,7 +3,7 @@
 
 // BDG_HUB_TEST=1 with BDG_HUB=1, BDG_RECENTS=<file>, BDG_HUB_DIR=<empty folder>, BDG_HUB_NOLAUNCH=1, BDG_TUTORIAL=1 and
 // no project: the hub shows at start (a second project "HubOther" is on the recent list); 새 프로젝트 -> the FPS card ->
-// name HubFps -> 만들기: the editor opens <dir>/HubFps (its Main.scene), the tutorial shows and 건너뛰기 ends it, the
+// name HubFps -> 만들기: the editor opens <dir>/HubFps (its Main.scene), the guide tab shows and 가이드 닫기 ends it, the
 // project's picture is written; File > 프로젝트 허브 lists HubFps first (template fps); a click on it goes back to the
 // editor (it is the open one); a click on HubOther asks for a new editor (relaunch logged); × takes HubOther off the
 // list. Nothing is clipped on either page (hub.Fits) nor the tutorial box. BDG_HUB_SHOT=1 stops on the template cards.
@@ -99,12 +99,16 @@ void InjectHubTest(bdg_engine* e, int frame, float scale) {
         phase = 99;
       }
       break;
-    case 4: { // the tutorial shows; skip it
-      fitNote(e->tutorial.Fits(), "tutorial box");
-      float x, y;
-      if (e->tutorial.active && e->tutorial.SkipCenter(x, y)) click(x, y);
-      else bdg::LogWarn("hub test: no tutorial");
-      next();
+    case 4: { // the guide tab shows (UX-2: the tutorial became the guide); close it
+      const bdg::Widget* close = e->editor ? e->editor->Find("guide.close") : nullptr;
+      if (e->tutorial.active && close && !close->hidden && close->w > 0) {
+        fitNote(close->x + close->w <= e->editor->Root()->w + 0.5f && close->y + close->h <= e->editor->Root()->h + 0.5f, "guide tab");
+        clickWidget(*e->editor, "guide.close");
+        next();
+      } else if (since > 60) {
+        bdg::LogWarn("hub test: no guide");
+        next();
+      }
       break;
     }
     case 5: // skipped; the picture comes ~30 frames after the project opened

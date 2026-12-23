@@ -59,10 +59,10 @@ void ProblemsPanel::Rebuild(EditorModel& model) {
   body_->children.clear();
   const std::vector<Problem>& ps = watcher.Problems();
   if (ps.empty()) {
-    auto& none = body_->Add(MakeLabel("문제가 없습니다"));
-    none.variant = 1;
-    none.padL = 12;
-    none.padT = 6;
+    auto& row = body_->Add(MakeBox(Axis::Row, 0));
+    row.padL = 10;
+    row.padT = 6;
+    row.Add(MakeLabel("문제가 없습니다")).variant = 1;
   }
   for (size_t i = 0; i < ps.size(); ++i) {
     const Problem& p = ps[i];

@@ -1,54 +1,61 @@
 #pragma once
-// First-run tutorial (1.0, Docs/features/projects-and-templates.md §1): six short steps over the editor the first time a
-// project opens — move the camera, select, add an object, Play, save, done. Each step finishes by itself when the
-// editor sees it done (or with 다음); 건너뛰기 ends it. Shown once per user (%LOCALAPPDATA%/Bidulgi/TutorialDone);
-// BDG_TUTORIAL=1 shows it anyway (and never writes the flag), 0 never. Automated runs leave it off.
-#include "Core/Math.h"
+// The guide (UX-2, Docs/features/guide.md; it replaced the 1.0 first-run box): "첫 게임 만들기" in six steps — floor and
+// wall, a player, make it move, an enemy, a score on screen, export an exe. Whether a step is done is read from the scene
+// each frame (any order), so the guide follows what the user does by hand. Per step: 위치 보기 outlines the UI to use and
+// puts a speech bubble by it; 대신 해 줘 does the step as commands (one undo). The guide is the left "가이드" tab
+// (GuidePanel); it opens by itself the first time a project opens, once per user (%LOCALAPPDATA%/Bidulgi/TutorialDone),
+// and Help > 가이드 opens it again. BDG_TUTORIAL=1 shows it anyway (and never writes the flag), 0 never. Automated runs
+// leave it off.
 #include "Platform/Window.h"
+#include <functional>
 #include <string>
 #include <vector>
 
 namespace bdg {
+class CommandBus;
+class Scene;
 class UIContext;
 
 class Tutorial {
 public:
   // What the editor reports each frame.
   struct Signals {
-    float camera = 0;      // any number that changes when the Scene view camera moves
-    size_t selected = 0;   // selected objects
-    std::string selectedId;
-    size_t objects = 0;    // objects in the scene
-    bool playing = false;
-    bool dirty = false;    // unsaved changes
+    const Scene* scene = nullptr;
+    bool built = false; // a build finished with an exe this session
   };
-  struct Step { const char* title; const char* body; const char* target; }; // target: widget id to point at
+  struct Step {
+    const char* title;
+    const char* body;   // what to do, in the panel
+    const char* target; // widget id 위치 보기 points at
+    const char* bubble; // its speech bubble
+  };
 
   static bool ShouldShow(bool automatedRun);
   static void MarkShown();
   static const std::vector<Step>& Steps();
+  // Which steps the scene shows done (size Steps()).
+  static std::vector<bool> Done(const Scene& scene, bool built);
+  // 대신 해 줘: the step as commands in one group (one undo). assetsDir: where step 3 writes its script. Step 6 (export)
+  // is not a scene edit: it calls `build`. note: what was done, for the status line.
+  bool DoStep(size_t index, const Scene& scene, CommandBus& bus, const std::string& assetsDir, std::string* note = nullptr, std::string* error = nullptr);
 
-  bool active = false;
-  size_t step = 0;
+  bool active = false;           // the guide tab is open
+  size_t step = 0;               // the first step not done (Steps().size() when all are)
+  size_t doneCount = 0;
+  std::vector<bool> done;
   bool skipped = false, finished = false;
+  int pointing = -1;             // 위치 보기: the step whose bubble shows (-1 none)
+  std::function<void()> build;   // step 6's 대신 해 줘 (the editor's build)
 
   void Start(const Signals& now);
-  void Update(const Signals& now);                                 // advances when the step is done
-  void Next();                                                     // 다음 / 닫기
-  void Skip();                                                     // 건너뛰기
-  void HandleEvents(std::vector<InputEvent>& events);              // clicks on the box (before the editor's UI)
-  void Draw(UIContext& ui, float windowW, float windowH);          // after the editor's UI
-  // test hooks (UI units, last draw)
-  bool SkipCenter(float& x, float& y) const;
-  bool NextCenter(float& x, float& y) const;
-  bool Fits() const { return fits_; }
+  void Update(const Signals& now);                                 // re-reads the steps from the scene
+  void Skip();                                                     // 닫기: the tab goes, the flag is written
+  void Point(int index);                                           // 위치 보기: the step's bubble (a click anywhere hides it)
+  void HandleEvents(std::vector<InputEvent>& events);              // a click anywhere hides the bubble
+  void Draw(UIContext& ui, float windowW, float windowH);          // the outline and bubble, after the editor's UI
+  bool Fits() const { return fits_; }                              // the bubble is inside the window (test hook)
 
 private:
-  struct Rect { float x = 0, y = 0, w = 0, h = 0; bool Has(float px, float py) const { return w > 0 && px >= x && py >= y && px < x + w && py < y + h; } };
-  Signals start_;
-  bool sawDirty_ = false, rebegin_ = false, fits_ = true;
-  Rect box_, skip_, next_;
-  float mx_ = -1, my_ = -1;
-  void Begin(const Signals& now);
+  bool fits_ = true;
 };
 }

@@ -513,6 +513,19 @@ jobs:
             Write-Host "----- problems ($($ui.n), exit $($p.ExitCode))"; Write-Host $plog
             if ($p.ExitCode -ne 0 -or $plog -notmatch 'problems test: found=1 tab=1 fixed=1 undone=1 fixall=1') { $errors += "Problems tab test (UX-2) failed ($($ui.n))" }
           }
+          # UX-2: the guide tab (the first-run tutorial became it): opens by itself as the first left tab, 위치 보기 outlines the
+          # GameObject menu with a bubble, 대신 해 줘 x5 ticks five steps, one undo takes one back, 가이드 닫기 / Help > 가이드
+          foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScale" })) {
+            $gd = Join-Path $env:RUNNER_TEMP "bdg-guide-$($ui.v)"
+            Remove-Item -Recurse -Force $gd -ErrorAction SilentlyContinue
+            & build/Release/bdg.exe new $gd --name 'Guide' | Out-Null
+            $env:BDG_GUIDE_TEST = '1'; $env:BDG_TUTORIAL = '1'; $env:BDG_UI_SCALE = $ui.v
+            $p = Start-Process "build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 200 -WorkingDirectory $gd -PassThru -Wait
+            Remove-Item Env:BDG_GUIDE_TEST, Env:BDG_TUTORIAL, Env:BDG_UI_SCALE
+            $glog = Get-Content "$gd/Bidulgi.log" -Raw -Encoding utf8
+            Write-Host "----- guide ($($ui.n), exit $($p.ExitCode))"; Write-Host $glog
+            if ($p.ExitCode -ne 0 -or $glog -notmatch 'guide test: opened=1 point=1 doit=1 undo=1 closed=1 reopen=1 fit=1') { $errors += "guide tab test (UX-2) failed ($($ui.n))" }
+          }
           # UI polish: the command palette (Ctrl+K: commands, menu items, GameObject kinds, scene objects, assets; words narrow it, Enter runs),
           # the shortcut list (?), undo / redo say what they did in the status bar, an empty Inspector offers buttons
           $pal = Join-Path $env:RUNNER_TEMP 'bdg-palette'
@@ -1005,7 +1018,7 @@ jobs:
             if ($log -notmatch 'sequencer test: new=1 key=1 tracks=1 menu=1 scrub=1 camera=1 fit=1 play=1 event=1 restored=1') { $errors += "sequencer test failed (scale $sqScale)" }
           }
           # 1.0 project hub: no project -> the hub; 새 프로젝트, the FPS card, 만들기 -> the editor opens it (scripts built),
-          # the first-run tutorial shows and is skipped, the project's picture is written; File > 프로젝트 허브 lists it
+          # the guide tab (the first-run tutorial since UX-2) shows and is closed, the project's picture is written; File > 프로젝트 허브 lists it
           # first, a click goes back to it, another project asks for its own editor, × takes it off the list
           $hb = Join-Path $env:RUNNER_TEMP 'bdg-hub'
           foreach ($hbScale in '1', $narrowScale) {
