@@ -31,6 +31,7 @@
 #include "Runtime/SequencerEditor.h"
 #include "Runtime/ConsoleView.h"
 #include "Runtime/ProblemsPanel.h"
+#include "Scene/SceneFile.h"
 #include "Runtime/GraphHistoryPanel.h"
 #include "Graph/GraphTrace.h"
 #include "Runtime/GuidePanel.h"
