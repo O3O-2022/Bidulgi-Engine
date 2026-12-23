@@ -199,6 +199,7 @@ void ConsoleView::HandleEvents(std::vector<InputEvent>& events, UIContext& ui) {
         std::vector<UIContext::MenuItem> items;
         const std::string text = seq ? lines_[shown_[row]].text : std::string();
         items.push_back({"복사", [&ui, text] { ui.SetClipboard(text); }, seq != 0});
+        if (explain) items.push_back({"AI에게 설명", [this, text] { explain(text); }, seq != 0});
         items.push_back({"모두 복사", [this, &ui] {
                            std::string all;
                            for (size_t k : shown_) all += lines_[k].text + "\n";

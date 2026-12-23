@@ -1,7 +1,10 @@
 // `bdg mcp` (AI-4): JSON-RPC framing, the MCP handshake and tool dispatch, with a fake `bdg` behind the tools.
 #include "bdg_test.h"
 #include "Tools/Mcp.h"
+#include <algorithm>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -123,4 +126,34 @@ TEST_CASE("mcp: tools/list and tools/call dispatch to bdg commands (AI-4)") {
   CHECK(Has(f.server.Handle(R"({"jsonrpc":"2.0","id":9,"method":"resources/read","params":{"uri":"bidulgi://schema/components"}})"), R"("contents":[{"uri":"bidulgi://schema/components")"));
   CHECK(f.calls.back()[0] == "schema");
   CHECK(Has(f.server.Handle(R"({"jsonrpc":"2.0","id":9,"method":"resources/read","params":{"uri":"bidulgi://nope"}})"), R"("error")"));
+}
+
+TEST_CASE("mcp: propose mode records edits instead of running them (AI panel, 6-6)") {
+  const std::filesystem::path file = std::filesystem::temp_directory_path() / "bdg-propose-test.jsonl";
+  std::filesystem::remove(file);
+  Fake f;
+  f.server.propose = file;
+  const std::string tools = f.server.Handle(R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})");
+  CHECK(Has(tools, R"("name":"write_file")") && Has(tools, R"("name":"set")"));
+  CHECK(!Has(tools, R"("name":"shot")") && !Has(tools, R"("name":"build")")); // nothing slow or outside the project
+  const std::string set = f.Call("set", R"({"target":"d1","values":{"name":"Renamed"}})");
+  CHECK(Has(set, "Proposed") && Has(set, R"("isError":false)"));
+  CHECK(f.calls.empty()); // the CLI never ran
+  CHECK(Has(f.Call("write_file", R"({"path":"Assets/Scripts/A.cs","content":"class A {}\n"})"), "Proposed"));
+  CHECK(Has(f.Call("write_file", R"({"path":"../outside.txt","content":"x"})"), R"("isError":true)"));
+  CHECK(Has(f.Call("write_file", R"({"path":"C:/Windows/x.txt","content":"x"})"), R"("isError":true)"));
+  CHECK(Has(f.Call("write_file", R"({"path":"Assets/a/../../b.txt","content":"x"})"), R"("isError":true)"));
+  CHECK(Has(f.Call("write_file", R"({"path":"Assets/Tex/a.png.meta","content":"x"})"), R"("isError":true)"));
+  f.Call("set", R"({"target":"d1","values":{"name":"Dry"},"dry_run":true})"); // a dry run is not recorded
+  std::string all;
+  {
+    std::ifstream in(file, std::ios::binary);
+    all.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  }
+  CHECK_EQ(std::count(all.begin(), all.end(), '\n'), 2);
+  CHECK(Has(all, R"({"cli":["set","d1","name=Renamed"]})") && Has(all, R"("file":"Assets/Scripts/A.cs")"));
+  CHECK_EQ(bdg::SafeProjectPath("Assets\\Scripts\\./A.cs"), std::string("Assets/Scripts/A.cs"));
+  CHECK_EQ(bdg::SafeProjectPath("Library/x"), std::string());
+  std::error_code ec;
+  std::filesystem::remove(file, ec);
 }
