@@ -1157,7 +1157,13 @@ void SetupShortcuts(bdg_engine* e) {
   } else {
     if (std::filesystem::exists(e->shortcutsPath)) bdg::LogWarn("shortcuts: {}", err);
     s.ApplyPreset("unity");
-    if (bdg::Widget* b = e->editor->Find("shortcut.banner")) { b->hidden = false; e->shortcutBannerShown = true; } // first run
+    // First run. Not in the other scripted checks (BDG_*_TEST): the card floats over the lower right, where they click.
+    bool otherCheck = false;
+    for (char** v = _environ; v && *v; ++v) {
+      const std::string_view name = std::string_view(*v).substr(0, std::string_view(*v).find('='));
+      otherCheck |= name.starts_with("BDG_") && name.ends_with("_TEST") && name != "BDG_SHORTCUT_TEST";
+    }
+    if (bdg::Widget* b = e->editor->Find("shortcut.banner"); b && !otherCheck) { b->hidden = false; e->shortcutBannerShown = true; }
   }
   for (auto& c : s.Conflicts()) bdg::LogWarn("shortcuts: {} is bound to both {} and {}", c.combo, c.first, c.second);
   for (const char* p : {"unity", "unreal"}) {
