@@ -502,6 +502,9 @@ jobs:
           foreach ($scale in @($wideScale, $narrowScale)) {
             $log = Invoke-Editor 'Release' @{ BDG_DRAWER_TEST = '1'; BDG_ASSETS = "$dr/Assets"; BDG_UI_SCALE = $scale } 50
             if ($log -notmatch 'drawer test: window=1 scroll=1 fold=1 kind=1 recent=1 big=1') { $errors += "asset drawer test failed at scale $scale" }
+            # Unity-like Project panel: breadcrumb, favourites (saved and read back), the size slider (0 = a virtual list), the pinned footer
+            $log = Invoke-Editor 'Release' @{ BDG_PROJECTPANEL_TEST = '1'; BDG_ASSETS = "$dr/Assets"; BDG_UI_SCALE = $scale } 60
+            if ($log -notmatch 'project panel test: crumbs=1 favs=1 saved=1 list=1 scroll=1 footer=1 size=1') { $errors += "project panel test failed at scale $scale" }
             $dt = Join-Path $env:RUNNER_TEMP 'bdg-details'
             Remove-Item -Recurse -Force $dt -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Force "$dt/Assets" | Out-Null
@@ -525,13 +528,19 @@ jobs:
           New-Item -ItemType Directory -Force "$cp/Assets" | Out-Null
           $log = Invoke-Editor 'Release' @{ BDG_CAPTURE_TEST = '1'; BDG_ASSETS = "$cp/Assets"; BDG_UI_SCALE = '1' } 14
           if ($log -notmatch 'capture test: saved=1') { $errors += 'screen capture test failed' }
+          # convenience tools: Ctrl+Alt+Shift+S saves only the Game view's picture at its own size
+          $cg = Join-Path $env:RUNNER_TEMP 'bdg-capgame'
+          Remove-Item -Recurse -Force $cg -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$cg/Assets" | Out-Null
+          $log = Invoke-Editor 'Release' @{ BDG_CAPTURE_GAME_TEST = '1'; BDG_ASSETS = "$cg/Assets"; BDG_UI_SCALE = '1' } 36
+          if ($log -notmatch 'capture game test: saved=1') { $errors += 'Game view capture test failed' }
           # convenience tools: "?" at the end of a wide panel's tab bar opens that panel's docs page (not started in the test), both scales
           foreach ($scale in @($wideScale, $narrowScale)) {
             $hp = Join-Path $env:RUNNER_TEMP 'bdg-help'
             Remove-Item -Recurse -Force $hp -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Force "$hp/Assets" | Out-Null
             $log = Invoke-Editor 'Release' @{ BDG_HELP_TEST = '1'; BDG_ASSETS = "$hp/Assets"; BDG_UI_SCALE = $scale } 12
-            if ($log -notmatch 'help test: shown=1 opened=1') { $errors += "panel help button test failed at scale $scale" }
+            if ($log -notmatch 'help test: shown=1(\(menu\))? opened=1') { $errors += "panel help button test failed at scale $scale" }
           }
           # convenience tools: Ctrl+Alt+R records the screen (an MP4 through Windows' encoder; image files where it is missing)
           $rc = Join-Path $env:RUNNER_TEMP 'bdg-record'
@@ -546,6 +555,14 @@ jobs:
             New-Item -ItemType Directory -Force "$dp/Assets" | Out-Null
             $log = Invoke-Editor 'Release' @{ BDG_DEVICE_TEST = '1'; BDG_ASSETS = "$dp/Assets"; BDG_UI_SCALE = $scale } 16
             if ($log -notmatch 'device test: portrait=1 landscape=1 render=1') { $errors += "game device preview test failed at scale $scale" }
+          }
+          # convenience tools: Problems tab > 프로젝트 전체 검사 (bdg doctor in the background): lists a stray .meta, 고치기 deletes it, both scales
+          foreach ($scale in @($wideScale, $narrowScale)) {
+            $sp = Join-Path $env:RUNNER_TEMP 'bdg-scan'
+            Remove-Item -Recurse -Force $sp -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force "$sp/Assets" | Out-Null
+            $log = Invoke-Editor 'Release' @{ BDG_SCAN_TEST = '1'; BDG_ASSETS = "$sp/Assets"; BDG_UI_SCALE = $scale } 200
+            if ($log -notmatch 'scan test: button=1 listed=1 fixed=1 clean=1') { $errors += "project scan test failed at scale $scale" }
           }
           # UX-3: a prefab tile dragged over the Scene view shows the ring, "<name> 놓기" and the distance to the nearest copy;
           # R turns it, Shift at the drop keeps placing (one copy per click), Esc ends, each copy is one undo step; both scales

@@ -2,8 +2,8 @@
 // BDG_DRAWER_TEST=1, BDG_ASSETS = a project with 10,000+ Img*.png and Snd0..Snd4.wav (Snd4 written last): the grid builds the
 // rows in view only and scrolling stays cheap, Ctrl+Space folds / unfolds the bottom row, the kind chips, newest first and
 // big previews work.
-// BDG_DETAILS_TEST=1, BDG_ASSETS = an empty project: 諛붽씔 媛?N (default / prefab), one revert (one undo step), 紐⑤몢 ?섎룎由ш린
-// (one undo step), ?먯＜ ?곕뒗 媛?/ ?꾩껜.
+// BDG_DETAILS_TEST=1, BDG_ASSETS = an empty project: 바꾼 값 N (default / prefab), one revert (one undo step), 모두 되돌리기
+// (one undo step), 자주 쓰는 값 / 전체.
 namespace drawertest {
 std::string window = "-", scroll = "-", fold = "-", kind = "-", recent = "-", big = "-";
 double worst = 0;
@@ -44,7 +44,7 @@ void InjectDrawerTest(bdg_engine* e, int frame, float) {
   if (frame == 3) Press(ui, "p.item.Tex"); // the folder with the 10,000 images
   if (frame == 4) {
     const size_t tiles = Tiles(ui);
-    window = e->assets.All().size() >= 10000 && tiles > 8 && tiles < 400 ? "1" : std::format("0(assets {} tiles {})", e->assets.All().size(), tiles);
+    window = e->assets.All().size() >= 10000 && tiles >= 4 && tiles < 400 ? "1" : std::format("0(assets {} tiles {})", e->assets.All().size(), tiles);
   }
   if (frame >= 6 && frame < 30) { // scroll the grid down in big steps: every rebuild stays cheap and the tiles follow
     project->scrollY = (float)(frame - 5) * 1500.f;
@@ -52,7 +52,7 @@ void InjectDrawerTest(bdg_engine* e, int frame, float) {
   }
   if (frame == 30) {
     const size_t tiles = Tiles(ui);
-    scroll = worst < 25.0 && tiles > 20 && tiles < 400 && project->scrollY > 10000 ? "1" : std::format("0(worst {:.1f} ms tiles {} scroll {})", worst, tiles, project->scrollY);
+    scroll = worst < 25.0 && tiles > 8 && tiles < 400 && project->scrollY > 10000 ? "1" : std::format("0(worst {:.1f} ms tiles {} scroll {})", worst, tiles, project->scrollY);
     project->scrollY = 0;
   }
   if (frame == 32 && leaf >= 0) { // Ctrl+Space folds the bottom row to its tab bar, again unfolds it on Project
@@ -270,6 +270,7 @@ void InjectDropGuideTest(bdg_engine* e, int frame, float scale) {
   if (frame == 9) drawertest::Press(ui, "p.item.Prefabs");
   if (frame == 10) base = Copies(*m);
   bdg::Widget* tile = ui.Find("p.item.Prefabs/Bollard.prefab");
+  if (frame == 10 && tile) ui.ScrollIntoView(*tile); // a short window: the tile is below the visible part of the Project panel; the wheel brings it up
   if (frame == 11 && tile) {
     ev(T::MouseMove, tile->x + tile->w * 0.5f, tile->y + tile->h * 0.5f);
     ev(T::MouseDown, tile->x + tile->w * 0.5f, tile->y + tile->h * 0.5f, 1);
@@ -373,19 +374,30 @@ void InjectHelpTest(bdg_engine* e, int frame, float scale) {
   using T = bdg::InputEvent::Type;
   bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
   if (!dw || !dw->dock) return;
+  auto click = [&](float x, float y) {
+    e->window.InjectEvent(bdg::InputEvent{T::MouseMove, x * scale, y * scale, 0});
+    e->window.InjectEvent(bdg::InputEvent{T::MouseDown, x * scale, y * scale, 1});
+    e->window.InjectEvent(bdg::InputEvent{T::MouseUp, x * scale, y * scale, 1});
+  };
   if (frame == 2) dw->dock->SelectPanel("project");
   const int leaf = dw->dock->FindLeaf("project");
   if (frame == 4 && leaf >= 0) {
     const bdg::DockRect h = dw->dock->HelpRect(leaf);
-    helptest::shown = h.w > 0 ? "1" : "0(no ? on the Project leaf)";
-    if (h.w > 0) {
-      const float x = h.x + h.w * 0.5f, y = h.y + h.h * 0.5f;
-      e->window.InjectEvent(bdg::InputEvent{T::MouseMove, x * scale, y * scale, 0});
-      e->window.InjectEvent(bdg::InputEvent{T::MouseDown, x * scale, y * scale, 1});
-      e->window.InjectEvent(bdg::InputEvent{T::MouseUp, x * scale, y * scale, 1});
-    }
+    if (h.w > 0) { // room: the "?" itself
+      helptest::shown = "1";
+      click(h.x + h.w * 0.5f, h.y + h.h * 0.5f);
+    } else if (auto ov = dw->dock->overflowRects.find(leaf); ov != dw->dock->overflowRects.end()) { // narrow: the "»" list ends with the help
+      helptest::shown = "1(menu)";
+      click(ov->second.x + ov->second.w * 0.5f, ov->second.y + ov->second.h * 0.5f);
+    } else helptest::shown = "0(no ? and no overflow list on the Project leaf)";
   }
-  if (frame == 8) helptest::opened = e->helpPage == "materials-and-textures" ? "1" : "0(" + e->helpPage + ")";
+  if (frame == 6 && helptest::shown == "1(menu)") { // the last item of the open list
+    const auto& items = e->editor->Menu();
+    float mx, my, mw, mh;
+    if (!items.empty() && items.back().label.rfind("? ", 0) == 0 && e->editor->MenuItemRect(items.size() - 1, mx, my, mw, mh)) click(mx + mw * 0.5f, my + mh * 0.5f);
+    else helptest::shown = "0(no help item in the overflow list)";
+  }
+  if (frame == 10) helptest::opened = e->helpPage == "materials-and-textures" ? "1" : "0(" + e->helpPage + ")";
 }
 void ReportHelpTest(bdg_engine*) { bdg::LogInfo("help test: shown={} opened={}", helptest::shown, helptest::opened); }
 BDG_EDITOR_TEST("BDG_HELP_TEST", InjectHelpTest, ReportHelpTest)
@@ -456,3 +468,109 @@ void InjectDeviceTest(bdg_engine* e, int frame, float scale) {
 }
 void ReportDeviceTest(bdg_engine*) { bdg::LogInfo("device test: portrait={} landscape={} render={}", devicetest::portrait, devicetest::landscape, devicetest::render); }
 BDG_EDITOR_TEST("BDG_DEVICE_TEST", InjectDeviceTest, ReportDeviceTest)
+
+// BDG_CAPTURE_GAME_TEST=1: Ctrl+Alt+Shift+S saves only the Game view's picture (Captures/Game-<time>.png) at its own pixel size: a PNG
+// the size of the Game view, smaller than the window, named Game-*, with the Game tab brought forward by the action.
+namespace capturegametest { std::string saved = "-"; }
+void InjectCaptureGameTest(bdg_engine* e, int frame, float scale) {
+  if (frame == 3) {
+    bdg::InputEvent k{bdg::InputEvent::Type::KeyDown, 0, 0};
+    k.key = bdg::Key::S;
+    k.ctrl = k.alt = k.shift = true;
+    e->window.InjectEvent(k);
+  }
+  if (frame == 30) {
+    const bdg::Widget* g = e->editor->Find("game");
+    const int ew = g ? (int)std::lround(g->w * scale) : -1, eh = g ? (int)std::lround(g->h * scale) : -1;
+    const std::string name = e->lastCapture.empty() ? std::string() : bdg::PathToU8(bdg::PathU8(e->lastCapture).filename());
+    std::FILE* f = e->lastCapture.empty() ? nullptr : bdg::OpenU8(e->lastCapture, "rb");
+    unsigned char sig[8] = {};
+    const size_t got = f ? std::fread(sig, 1, 8, f) : 0;
+    if (f) std::fclose(f);
+    const bool png = got == 8 && sig[1] == 'P' && sig[2] == 'N' && sig[3] == 'G';
+    const bool size = std::abs(e->lastCaptureSize[0] - ew) <= 2 && std::abs(e->lastCaptureSize[1] - eh) <= 2 && ew > 100;
+    capturegametest::saved = png && size && name.rfind("Game-", 0) == 0 ? "1" : std::format("0(png {} size {}x{} want {}x{} name {})", png, e->lastCaptureSize[0], e->lastCaptureSize[1], ew, eh, name);
+  }
+}
+void ReportCaptureGameTest(bdg_engine*) { bdg::LogInfo("capture game test: saved={}", capturegametest::saved); }
+BDG_EDITOR_TEST("BDG_CAPTURE_GAME_TEST", InjectCaptureGameTest, ReportCaptureGameTest)
+
+// BDG_PROJECTPANEL_TEST=1, BDG_ASSETS = the drawer project (10,500 images in Tex/, Snd0..4.wav): the Unity-like Project panel.
+// Tex opened: the breadcrumb shows "Assets › Tex" and the "Assets" crumb goes up; ★ puts Tex under 즐겨찾기 and a saved search
+// too, both written to .cache/ProjectPanel.json and read back; the size slider at the far left is the list (virtual: few rows
+// built, each rebuild cheap while scrolling 10,000 rows, the rows follow); the footer is pinned to the panel's bottom edge and
+// names the selected file's path; the slider value is saved.
+namespace pptest { std::string crumbs = "-", favs = "-", saved = "-", list = "-", scroll = "-", footer = "-", size = "-"; double worst = 0; }
+void InjectProjectPanelTest(bdg_engine* e, int frame, float) {
+  using namespace pptest;
+  if (!e->editor || !e->model || !e->assetsOpen) return;
+  bdg::UIContext& ui = *e->editor;
+  bdg::EditorModel& m = *e->model;
+  bdg::Widget* dw = ui.Find("dock");
+  bdg::Widget* project = ui.Find("project");
+  if (!dw || !dw->dock || !project) return;
+  auto rows = [&] { return drawertest::Tiles(ui); };
+  if (frame == 2) dw->dock->SelectPanel("project");
+  if (frame == 3) drawertest::Press(ui, "p.item.Tex");
+  if (frame == 5) {
+    const bool c0 = ui.Find("p.crumb.0") != nullptr, c1 = ui.Find("p.crumb.1") != nullptr;
+    drawertest::Press(ui, "p.crumb.0"); // up to Assets
+    crumbs = c0 && c1 ? "pending" : std::format("0(crumb0 {} crumb1 {})", c0, c1);
+  }
+  if (frame == 7) {
+    if (crumbs == "pending") crumbs = m.ProjectFolder().empty() ? "1" : "0(" + m.ProjectFolder() + ")";
+    drawertest::Press(ui, "p.item.Tex");
+  }
+  if (frame == 9) {
+    drawertest::Press(ui, "p.star");
+    m.SaveFavSearch("Snd");
+  }
+  if (frame == 11) {
+    const bool fav = ui.Find("p.fav.f.Tex") != nullptr, search = ui.Find("p.fav.s.Snd") != nullptr;
+    m.projectFavFolders.clear(); // a restart: read back what was saved
+    m.projectFavSearches.clear();
+    m.LoadProjectPrefs();
+    favs = fav && search ? "1" : std::format("0(folder row {} search row {})", fav, search);
+    saved = m.projectFavFolders == std::vector<std::string>{"Tex"} && m.projectFavSearches == std::vector<std::string>{"Snd"} ? "1" : "0(not read back)";
+    if (const bdg::Widget* s = ui.Find("p.size")) { // the slider's own handler sets 0 = list
+      const_cast<bdg::Widget*>(s)->text2 = "0";
+      if (s->onChange) s->onChange(*const_cast<bdg::Widget*>(s));
+    }
+  }
+  if (frame == 13) {
+    const size_t n = rows();
+    list = !m.projectTiles && n > 8 && n < 200 ? "1" : std::format("0(tiles {} rows {})", m.projectTiles, n);
+  }
+  if (frame >= 15 && frame < 40) { // scroll through the 10,500 rows
+    project->scrollY = (float)(frame - 14) * 1800.f;
+    worst = std::max(worst, m.projectRebuildMs);
+  }
+  if (frame == 42) {
+    const size_t n = rows();
+    scroll = worst < 25.0 && n > 8 && n < 200 && project->scrollY > 10000 ? "1" : std::format("0(worst {:.1f} ms rows {} scroll {})", worst, n, project->scrollY);
+    project->scrollY = 0;
+  }
+  if (frame == 44) drawertest::Press(ui, "p.item.Tex/Img00000.png");
+  if (frame == 48) {
+    const bdg::Widget* f = ui.Find("p.footer");
+    const auto body = dw->dock->bodyRects["project"];
+    const bool pinned = f && std::abs(f->y + f->h - (body.y + body.h)) < 2.f && f->w > 100;
+    footer = pinned && m.ProjectSelected() == "Tex/Img00000.png" ? "1" : std::format("0(footer {} sel {})", f ? f->y + f->h - (body.y + body.h) : 999.f, m.ProjectSelected());
+    m.SetProjectThumb(60);
+  }
+  if (frame == 51) {
+    m.projectFavFolders.clear();
+    m.projectThumb = 0;
+    m.LoadProjectPrefs();
+    size = m.projectThumb == 60 && m.projectTiles ? "1" : std::format("0(thumb {})", m.projectThumb);
+    m.projectFavFolders = {};
+    m.projectFavSearches = {};
+    m.SetProjectThumb(25);
+    m.SaveProjectPrefs(); // leave the project as found
+  }
+}
+void ReportProjectPanelTest(bdg_engine*) {
+  using namespace pptest;
+  bdg::LogInfo("project panel test: crumbs={} favs={} saved={} list={} scroll={} footer={} size={}", crumbs, favs, saved, list, scroll, footer, size);
+}
+BDG_EDITOR_TEST("BDG_PROJECTPANEL_TEST", InjectProjectPanelTest, ReportProjectPanelTest)

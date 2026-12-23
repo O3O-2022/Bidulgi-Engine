@@ -8,6 +8,7 @@
 //   CreateProject   a project folder from one of them (the scene templates write Scenes/Main.scene; the game
 //                   templates copy Templates/<name>/ and build its C# scripts).
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -50,5 +51,10 @@ std::string TemplateThumbnailDir(); // <Templates>/thumbnails
 // multiplayer: "멀티플레이 기본" (N-5, scene templates only): AddMultiplayerBasics after the scene is written.
 bool CreateProject(const std::string& templ, const std::string& dir, const std::string& name, bool buildScripts, std::string* error = nullptr,
                    std::string* note = nullptr, bool multiplayer = false);
+// The behaviour names a project's own scripts define: "class X" in Assets/**/*.cs (Scripts/**/*.cs too), the stem of every
+// *.lua and *.graph. A scene component that is no engine type but is in this set is a script class, not a problem (the
+// editor and `bdg doctor` use the same list). `unknownComponentName` picks the name out of a scene-load warning.
+std::set<std::string> ProjectScriptNames(const std::string& projectRoot);
+std::string UnknownComponentName(const std::string& sceneWarning); // "" when the warning is something else
 std::string ProjectName(const std::string& dir); // ProjectSettings/Project.json "name", else the folder's name
 }

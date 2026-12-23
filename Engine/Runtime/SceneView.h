@@ -188,6 +188,7 @@ public:
   // Game view (queue 3-6): the scene seen by its first Camera component, no editor overlays. `playTime` < 0: not
   // playing (the corner badge says so).
   void RenderGame(EditorModel& model, const AssetDatabase* assets, const Widget& view, float scale);
+  bool hideGameOverlays = false; // "Game 화면만" capture: no badge / safe-area marks over the picture
   GameFrame gameFrame; // convenience tools: the picked device's picture and safe area inside the Game view (set by Engine each frame)
   void DrawGame(Widget& w, UIContext& ui, double playTime);
   uint64_t GameFrames() const { return gameFrames_; } // test hook: game views rendered

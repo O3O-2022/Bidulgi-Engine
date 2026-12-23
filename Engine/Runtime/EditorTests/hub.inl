@@ -9,7 +9,8 @@
 // list. Nothing is clipped on either page (hub.Fits) nor the tutorial box. BDG_HUB_SHOT=1 stops on the template cards.
 namespace hubtest {
 std::string hub = "-", created = "-", opened = "-", tutorial = "-", recent = "-", thumb = "-", reopen = "-", relaunch = "-", removed = "-", fit = "-";
-int phase = 0, phaseFrame = 0;
+int phase = 0, phaseFrame = 0, viaMore = 0;
+bool scrolled = false; // viaMore: a narrow window folds the menus into one button (1: opened, 2: File picked)
 std::string dir, other;
 }
 void InjectHubTest(bdg_engine* e, int frame, float scale) {
@@ -99,10 +100,19 @@ void InjectHubTest(bdg_engine* e, int frame, float scale) {
         phase = 99;
       }
       break;
-    case 4: { // the guide tab shows (UX-2: the tutorial became the guide); close it
+    case 4: { // the guide tab shows (UX-2: the tutorial became the guide); close it. A narrow window scrolls the tab: the wheel
+              // (ScrollIntoView) brings 가이드 닫기 into view, then it must fit
       const bdg::Widget* close = e->editor ? e->editor->Find("guide.close") : nullptr;
       if (e->tutorial.active && close && !close->hidden && close->w > 0) {
-        fitNote(close->x + close->w <= e->editor->Root()->w + 0.5f && close->y + close->h <= e->editor->Root()->h + 0.5f, "guide tab");
+        const bdg::Widget* root = e->editor->Root();
+        const bool inside = close->x + close->w <= root->w + 0.5f && close->y + close->h <= root->h + 0.5f;
+        if (!inside && !scrolled) {
+          e->editor->ScrollIntoView(*close);
+          scrolled = true;
+          phaseFrame = frame - 1; // look again after the next layout
+          break;
+        }
+        fitNote(inside, "guide tab");
         clickWidget(*e->editor, "guide.close");
         next();
       } else if (since > 60) {
@@ -116,12 +126,23 @@ void InjectHubTest(bdg_engine* e, int frame, float scale) {
       if (e->thumbCountdown <= 0 || since > 120) {
         std::error_code ec;
         thumb = fs::exists(bdg::PathU8(dir) / ".cache" / "ProjectThumb.png", ec) ? "1" : "0";
-        clickWidget(*e->editor, "menu.file");
+        const bdg::Widget* file = e->editor->Find("menu.file");
+        if (file && !file->hidden && file->w > 0) clickWidget(*e->editor, "menu.file");
+        else if (clickWidget(*e->editor, "menu.more")) viaMore = 1; // the way a user gets to File in a narrow window
         next();
       }
       break;
-    case 6: { // File > 프로젝트 허브
+    case 6: { // File > 프로젝트 허브 (narrow: "File ▸" in the one menu button first)
       const auto& items = e->editor->Menu();
+      if (viaMore == 1) {
+        for (size_t i = 0; i < items.size(); ++i) {
+          float mx, my, mw, mh;
+          if (items[i].label.rfind("File", 0) == 0 && e->editor->MenuItemRect(i, mx, my, mw, mh)) click(mx + mw * 0.5f, my + mh * 0.5f);
+        }
+        viaMore = 2;
+        phaseFrame = frame; // the File list opens: wait, then look again
+        break;
+      }
       bool found = false;
       for (size_t i = 0; i < items.size() && !found; ++i) {
         float mx, my, mw, mh;

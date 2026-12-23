@@ -2,6 +2,7 @@
 #include "Runtime/EditorModel.h"
 #include <chrono>
 #include "Core/Utf8Path.h"
+#include "UI/Dock.h"
 #include "Core/Expr.h"
 #include "UI/Theme.h"
 #include <fstream>
@@ -647,8 +648,18 @@ void EditorModel::Update() {
     pendingFold_.clear();
   }
   if (project_ && projectTiles && projectFirstRow_ >= 0) { // a tile grid built for the visible rows: scrolled to others -> rebuild
-    const float rowH = (projectBig ? 148.f : 96.f) + 6.f;
+    const float baseW = 56.f + (float)std::max(1, projectThumb) * 1.12f;
+    const float rowH = ((projectBig ? std::max(128.f, baseW) : baseW) - 20.f) + 32.f + (projectBig ? 4.f : 0.f) + 6.f;
     if ((int)(project_->scrollY / rowH) != projectFirstRow_) needProject_ = true;
+  }
+  if (project_ && !projectTiles && projectListFrom_ >= 0) { // the list built for the rows in view: scrolled out of them -> rebuild
+    const float listRowH = ui_ ? ui_->Tokens().N("size-row", 22) : 22.f;
+    float viewH = 600;
+    if (Widget* dw = ui_ ? ui_->Find("dock") : nullptr)
+      if (dw->dock) viewH = std::max(200.f, dw->dock->bodyRects["project"].h);
+    const int firstShown = (int)(project_->scrollY / listRowH), lastShown = (int)((project_->scrollY + viewH) / listRowH);
+    if (firstShown < projectListFrom_ + 1 && projectListFrom_ > 0) needProject_ = true;
+    else if (lastShown + 1 > projectListTo_ && projectListTo_ < projectListCount_) needProject_ = true;
   }
   if (needProject_) RebuildProject();
   bool historyChanged = needRebuild_ || needRefresh_;

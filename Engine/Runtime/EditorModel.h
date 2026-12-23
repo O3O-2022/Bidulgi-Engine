@@ -74,8 +74,20 @@ public:
   bool projectRecent = false, projectBig = false;
   double gitAt_ = -1000;                    // steady-clock seconds of the last git status
   double projectRebuildMs = 0;              // how long the last Project rebuild took (a check keeps it small with 10,000 assets)
+  std::string projectPrefsPath_;
+  int projectListFrom_ = -1, projectListTo_ = -1, projectListCount_ = 0; // list mode: the rows built (-1: all of them)
   int projectFirstRow_ = -1;                // tile rows scrolled past (tiles are built for the visible rows only)
-  void SetProjectTiles(bool on) { projectTiles = on; needProject_ = true; }
+  void SetProjectTiles(bool on) { projectTiles = on; projectThumb = on ? (projectThumb ? projectThumb : projectThumbLast) : 0; needProject_ = true; SaveProjectPrefs(); }
+  // Unity-like Project panel: favourites (starred folders, saved searches) above the tree, a thumbnail size slider
+  // (0 = list, 1..100 = tile size) and the path of the selection in a footer. Saved in <project>/.cache/ProjectPanel.json.
+  std::vector<std::string> projectFavFolders, projectFavSearches;
+  int projectThumb = 25, projectThumbLast = 25;
+  void LoadProjectPrefs();
+  void SaveProjectPrefs() const;
+  bool ToggleFavFolder(const std::string& folder);
+  bool SaveFavSearch(const std::string& text);
+  void RemoveFav(const std::string& kind, const std::string& value); // kind "folder" | "search"
+  void SetProjectThumb(int v);                                        // the slider
   // The asset the Inspector shows (a Project item was clicked); "" = the selected objects. Selecting an object
   // in the Hierarchy or the Scene view goes back to the objects.
   const std::string& InspectedAsset() const { return inspectAsset_; }

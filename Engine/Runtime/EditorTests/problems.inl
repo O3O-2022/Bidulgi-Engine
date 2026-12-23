@@ -85,3 +85,55 @@ void InjectProblemsTest(bdg_engine* e, int frame, float) {
   }
 }
 BDG_EDITOR_TEST("BDG_PROBLEMS_TEST", InjectProblemsTest, nullptr)
+
+// BDG_SCAN_TEST=1 (an empty project folder as BDG_ASSETS): the Problems tab's "프로젝트 전체 검사" runs the checks of
+// `bdg doctor` in the background. The test saves the scene, leaves a stray "Ghost.txt.meta" (no Ghost.txt) and starts the
+// scan with the button's own handler: the result lists the stray .meta under 에셋 규칙/참조 with a 고치기 button, the button
+// deletes the file, the rescan is clean. The tab itself (button, result rows) must exist.
+namespace scantest { std::string button = "-", listed = "-", fixed = "-", clean = "-"; int stage = 0, since = 0; }
+void InjectScanTest(bdg_engine* e, int frame, float) {
+  using namespace scantest;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor || !e->assetsOpen) return;
+  namespace fs = std::filesystem;
+  const std::string root = bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path());
+  const fs::path meta = bdg::PathU8(e->assets.Root()) / "Ghost.txt.meta";
+  bdg::Widget* dw = e->editor->Find("dock");
+  if (dw && dw->dock && frame < 6) dw->dock->SelectPanel("problems");
+  if (frame == 3) {
+    std::error_code ec;
+    fs::create_directories(bdg::PathU8(root) / "Scenes", ec);
+    std::string err;
+    bdg::SaveSceneFile(m->scene, "Main", bdg::PathToU8(bdg::PathU8(root) / "Scenes" / "Main.scene"), &err);
+    std::ofstream(meta, std::ios::binary) << "{}\n";
+  }
+  if (frame == 6) {
+    const bdg::Widget* b = e->editor->Find("problems.scan");
+    button = b && !b->hidden && b->w > 0 && b->onClick ? "1" : "0";
+    if (b && b->onClick) b->onClick(*const_cast<bdg::Widget*>(b)); // what a click does
+    stage = 1;
+    since = frame;
+    return;
+  }
+  if (stage == 1 && (e->problems.Scanned() && !e->problems.Scanning())) {
+    bool found = false;
+    size_t idx = 0;
+    for (size_t i = 0; i < e->problems.ScanItems().size(); ++i)
+      if (e->problems.ScanItems()[i].fixKind == "meta" && e->problems.ScanItems()[i].fixTarget == "Ghost.txt.meta") found = true, idx = i;
+    const bdg::Widget* fixBtn = e->editor->Find(std::format("problems.scanfix.{}", idx));
+    listed = found && fixBtn ? "1" : std::format("0(found {} items {} button {})", found, e->problems.ScanItems().size(), fixBtn != nullptr);
+    fixed = found && e->problems.FixScanItem(idx) && !fs::exists(meta) ? "1" : "0";
+    stage = 2;
+    since = frame;
+    return;
+  }
+  if (stage == 2 && frame > since + 3 && e->problems.Scanned() && !e->problems.Scanning()) {
+    bool stray = false;
+    for (const auto& it : e->problems.ScanItems()) stray |= it.fixKind == "meta";
+    clean = !stray ? "1" : "0(still listed)";
+    stage = 3;
+  }
+  if (stage == 1 && frame > since + 600) { listed = "0(timeout)"; stage = 3; }
+}
+void ReportScanTest(bdg_engine*) { bdg::LogInfo("scan test: button={} listed={} fixed={} clean={}", scantest::button, scantest::listed, scantest::fixed, scantest::clean); }
+BDG_EDITOR_TEST("BDG_SCAN_TEST", InjectScanTest, ReportScanTest)

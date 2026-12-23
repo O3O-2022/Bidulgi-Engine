@@ -10,7 +10,9 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <memory>
+#include <set>
 
 namespace bdg {
 namespace fs = std::filesystem;
@@ -150,6 +152,38 @@ std::vector<HubTemplate> HubTemplates() {
   return out;
 }
 
+std::set<std::string> ProjectScriptNames(const std::string& projectRoot) {
+  namespace fs = std::filesystem;
+  std::set<std::string> names;
+  std::error_code ec;
+  for (const char* sub : {"Assets", "Scripts"}) {
+    const fs::path dir = PathU8(projectRoot) / sub;
+    if (!fs::exists(dir, ec)) continue;
+    for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+      if (!it->is_regular_file(ec)) continue;
+      const std::string ext = PathToU8(it->path().extension());
+      if (ext == ".lua" || ext == ".graph") names.insert(PathToU8(it->path().stem()));
+      else if (ext == ".cs") {
+        std::ifstream in(it->path(), std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        for (size_t p = text.find("class "); p != std::string::npos; p = text.find("class ", p + 6)) {
+          if (p > 0 && (std::isalnum((unsigned char)text[p - 1]) || text[p - 1] == '_')) continue; // "subclass "
+          size_t b = p + 6, e = b;
+          while (e < text.size() && (std::isalnum((unsigned char)text[e]) || text[e] == '_')) ++e;
+          if (e > b) names.insert(text.substr(b, e - b));
+        }
+      }
+    }
+  }
+  return names;
+}
+
+std::string UnknownComponentName(const std::string& w) {
+  if (w.find("unknown component \"") == std::string::npos) return {};
+  const size_t a = w.find('"'), b = a == std::string::npos ? a : w.find('"', a + 1);
+  return b == std::string::npos ? std::string() : w.substr(a + 1, b - a - 1);
+}
+
 std::string ProjectName(const std::string& dir) {
   std::string text;
   if (ReadTextU8(PathToU8(PathU8(dir) / "ProjectSettings" / "Project.json"), text)) {
@@ -187,7 +221,7 @@ bool CreateProject(const std::string& templ, const std::string& dir, const std::
   if (ec) return fail(std::format("폴더를 만들 수 없습니다: {} ({})", dir, ec.message()));
   std::string err;
   if (!WriteDefaultScene(PathToU8(root / "Scenes" / "Main.scene"), t, "Main", &err)) return fail(err);
-  if (!fs::exists(root / ".gitignore", ec)) std::ofstream(root / ".gitignore", std::ios::binary) << ".cache/\n";
+  if (!fs::exists(root / ".gitignore", ec)) std::ofstream(root / ".gitignore", std::ios::binary) << ".cache/\nCaptures/\n";
   const std::string game = name.empty() ? PathToU8(root.filename()) : name;
   std::ofstream(root / "ProjectSettings" / "Project.json", std::ios::binary) << std::format("{{\n  \"description\": {{\n    \"name\": {},\n    \"version\": \"0.1.0\"\n  }}\n}}\n", Quote(game));
   if (note) note->clear();

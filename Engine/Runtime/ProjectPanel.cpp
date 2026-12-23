@@ -4,12 +4,15 @@
 #include "Assets/AssetDatabase.h"
 #include "Packages/Packages.h"
 #include "Core/Log.h"
+#include "Core/Utf8Path.h"
 #include "Core/Reflection.h"
 #include "Runtime/EditorModel.h"
 #include "Render2D/Batch2D.h"
 #include "UI/Theme.h"
 #include "UI/Dock.h"
+#include <fstream>
 #include <sstream>
+#include <yyjson.h>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -81,7 +84,78 @@ std::string Ellipsize(UIContext& ui, float fs, const std::string& s, float maxW)
 void EditorModel::AttachProject(Widget& panel, AssetDatabase* db) {
   project_ = &panel;
   assets = db;
+  if (db) projectPrefsPath_ = PathToU8(PathU8(db->Root()).parent_path() / ".cache" / "ProjectPanel.json");
+  LoadProjectPrefs();
   RebuildProject();
+}
+
+// ---- Unity-like Project panel: favourites and the thumbnail size, kept per project --------------------------
+void EditorModel::LoadProjectPrefs() {
+  projectFavFolders.clear();
+  projectFavSearches.clear();
+  std::string text;
+  if (projectPrefsPath_.empty() || !ReadTextU8(projectPrefsPath_, text)) return;
+  yyjson_doc* d = yyjson_read(text.data(), text.size(), 0);
+  if (!d) return;
+  yyjson_val* r = yyjson_doc_get_root(d);
+  size_t i, n;
+  yyjson_val* v;
+  yyjson_arr_foreach(yyjson_obj_get(r, "folders"), i, n, v) if (yyjson_is_str(v)) projectFavFolders.push_back(yyjson_get_str(v));
+  yyjson_arr_foreach(yyjson_obj_get(r, "searches"), i, n, v) if (yyjson_is_str(v)) projectFavSearches.push_back(yyjson_get_str(v));
+  if (yyjson_val* t = yyjson_obj_get(r, "thumb"); yyjson_is_int(t)) projectThumb = std::clamp((int)yyjson_get_int(t), 0, 100);
+  if (yyjson_val* t = yyjson_obj_get(r, "thumbLast"); yyjson_is_int(t)) projectThumbLast = std::clamp((int)yyjson_get_int(t), 1, 100);
+  projectTiles = projectThumb > 0;
+  yyjson_doc_free(d);
+}
+
+void EditorModel::SaveProjectPrefs() const {
+  if (projectPrefsPath_.empty()) return;
+  std::string out = "{\"folders\":[";
+  for (size_t i = 0; i < projectFavFolders.size(); ++i) out += (i ? "," : "") + Q(projectFavFolders[i]);
+  out += "],\"searches\":[";
+  for (size_t i = 0; i < projectFavSearches.size(); ++i) out += (i ? "," : "") + Q(projectFavSearches[i]);
+  out += std::format("],\"thumb\":{},\"thumbLast\":{}}}\n", projectThumb, projectThumbLast);
+  std::error_code ec;
+  std::filesystem::create_directories(PathU8(projectPrefsPath_).parent_path(), ec);
+  std::ofstream f(PathU8(projectPrefsPath_), std::ios::binary);
+  f << out;
+}
+
+bool EditorModel::ToggleFavFolder(const std::string& folder) {
+  if (folder.empty()) return false;
+  auto it = std::find(projectFavFolders.begin(), projectFavFolders.end(), folder);
+  const bool added = it == projectFavFolders.end();
+  if (added) projectFavFolders.push_back(folder);
+  else projectFavFolders.erase(it);
+  SaveProjectPrefs();
+  needProject_ = true;
+  return added;
+}
+
+bool EditorModel::SaveFavSearch(const std::string& text) {
+  if (text.find_first_not_of(' ') == std::string::npos) return false;
+  if (std::find(projectFavSearches.begin(), projectFavSearches.end(), text) != projectFavSearches.end()) return false;
+  projectFavSearches.push_back(text);
+  SaveProjectPrefs();
+  needProject_ = true;
+  return true;
+}
+
+void EditorModel::RemoveFav(const std::string& kind, const std::string& value) {
+  auto& list = kind == "folder" ? projectFavFolders : projectFavSearches;
+  list.erase(std::remove(list.begin(), list.end(), value), list.end());
+  SaveProjectPrefs();
+  needProject_ = true;
+}
+
+void EditorModel::SetProjectThumb(int v) {
+  v = std::clamp(v, 0, 100);
+  if (v == projectThumb) return;
+  projectThumb = v;
+  if (v > 0) projectThumbLast = v;
+  projectTiles = v > 0;
+  needProject_ = true;
+  SaveProjectPrefs();
 }
 
 std::vector<std::string> EditorModel::ProjectItemFiles(const std::string& key) const {
@@ -106,6 +180,9 @@ void EditorModel::RebuildProject() {
   else if (deleteWarning_.empty()) shownRefs_.clear();
   if (projectView == ProjectView::Unused) shownUnused_ = FindUnused();
   if (projectView == ProjectView::Rules) shownIssues_ = CheckAssetRules();
+  std::vector<std::unique_ptr<Widget>> keep; // the footer (and its slider) stay the same widgets, so a drag on the slider survives rebuilds
+  for (auto& c : project_->children)
+    if (c->id == "p.footer" || c->id == "p.size") keep.push_back(std::move(c));
   project_->children.clear();
   project_->axis = Axis::Row;
   project_->gap = 1;
@@ -119,6 +196,44 @@ void EditorModel::RebuildProject() {
   auto& tree = project_->Add(MakeBox(Axis::Column));
   tree.width = Length::Px(220);
   tree.padT = 4;
+  { // Favorites (Unity's): starred folders and saved searches, above the tree
+    auto& headRow = tree.Add(MakeBox(Axis::Row));
+    headRow.padL = 10;
+    headRow.padB = 2;
+    auto& head = headRow.Add(MakeLabel("즐겨찾기"));
+    head.variant = 3;
+    head.id = "p.fav.head";
+    for (const std::string& f : projectFavFolders) {
+      if (!folders.count(f)) continue; // a folder that is gone
+      auto& row = tree.Add(MakeListRow("p.fav.f." + f, "★ " + FileName(f), "", 0));
+      row.selected = f == projectFolder_ && projectSearch.empty() && projectKind.empty();
+      row.tooltip = "Assets/" + f;
+      row.onClick = [this, f](Widget&) { projectFolder_ = f; projectSearch.clear(); projectKind.clear(); projectSelected_.clear(); needProject_ = true; };
+      row.onContext = [this, f](Widget&, float x, float y) {
+        if (ui_) ui_->OpenMenu(x, y, {{"즐겨찾기에서 빼기", [this, f] { RemoveFav("folder", f); }}});
+      };
+    }
+    for (const std::string& s : projectFavSearches) {
+      auto& row = tree.Add(MakeListRow("p.fav.s." + s, "검색: " + s, "", 0));
+      row.selected = projectSearch == s;
+      row.onClick = [this, s](Widget&) { projectSearch = s; projectKind.clear(); projectSelected_.clear(); needProject_ = true; };
+      row.onContext = [this, s](Widget&, float x, float y) {
+        if (ui_) ui_->OpenMenu(x, y, {{"즐겨찾기에서 빼기", [this, s] { RemoveFav("search", s); }}});
+      };
+    }
+    if (projectFavFolders.empty() && projectFavSearches.empty()) {
+      auto& hintRow = tree.Add(MakeBox(Axis::Row));
+      hintRow.padL = 10;
+      auto& hint = hintRow.Add(MakeLabel("폴더의 ★ 나 \"검색 저장\"으로 모아 두세요"));
+      hint.variant = 1;
+      hint.fontSize = 11;
+    }
+    auto& assetsRow = tree.Add(MakeBox(Axis::Row));
+    assetsRow.padL = 10;
+    assetsRow.padT = 8;
+    assetsRow.padB = 2;
+    assetsRow.Add(MakeLabel("폴더")).variant = 3;
+  }
   auto& rootRow = tree.Add(MakeListRow("p.folder.", "Assets", "Folder"));
   rootRow.selected = projectFolder_.empty();
   rootRow.onClick = [this](Widget&) { projectFolder_.clear(); projectSelected_.clear(); needProject_ = true; };
@@ -137,8 +252,42 @@ void EditorModel::RebuildProject() {
   bar.crossAlign = Align::Center;
   // UI review B8 (U6): the folder, up, a search box that gets the room, and a ⋯ menu for the views; the selected
   // item's actions (rename, open, references, delete) on a second row while something is selected
-  bar.Add(MakeLabel("Assets" + (projectFolder_.empty() ? "" : "/" + projectFolder_))).variant = 1;
-  bar.Add(MakeButton("p.up", "위로")).onClick = [this](Widget&) { projectFolder_ = Folder(projectFolder_); projectSelected_.clear(); needProject_ = true; };
+  { // breadcrumb: Assets › Prefabs › Props, each part a button; a long path keeps the last three parts behind a "…"
+    std::vector<std::string> parts{""}; // the folder path up to each crumb ("" = Assets)
+    for (size_t i = 0; i < projectFolder_.size();) {
+      const size_t s = projectFolder_.find('/', i), e = s == std::string::npos ? projectFolder_.size() : s;
+      parts.push_back(projectFolder_.substr(0, e));
+      i = e + 1;
+    }
+    const size_t keepFrom = parts.size() > 4 ? parts.size() - 3 : 0;
+    auto crumb = [&](size_t i, const std::string& label) {
+      auto& b = bar.Add(MakeButton(std::format("p.crumb.{}", i), label));
+      b.variant = 2;
+      b.selected = i + 1 == parts.size();
+      b.onClick = [this, f = parts[i]](Widget&) { projectFolder_ = f; projectSelected_.clear(); needProject_ = true; };
+      b.tooltip = "Assets/" + parts[i];
+    };
+    auto sep = [&] { bar.Add(MakeLabel("›")).variant = 1; };
+    crumb(0, "Assets");
+    if (keepFrom > 1) {
+      sep();
+      auto& more = bar.Add(MakeButton("p.crumb.more", "…"));
+      more.variant = 2;
+      more.onClick = [this, f = parts[keepFrom - 1]](Widget&) { projectFolder_ = f; projectSelected_.clear(); needProject_ = true; };
+      more.tooltip = "Assets/" + parts[keepFrom - 1];
+    }
+    for (size_t i = std::max<size_t>(1, keepFrom); i < parts.size(); ++i) {
+      sep();
+      crumb(i, FileName(parts[i]));
+    }
+    auto& star = bar.Add(MakeButton("p.star", "★"));
+    star.variant = 2;
+    star.width = Length::Px(24);
+    star.disabled = projectFolder_.empty();
+    star.selected = std::find(projectFavFolders.begin(), projectFavFolders.end(), projectFolder_) != projectFavFolders.end();
+    star.tooltip = star.selected ? "즐겨찾기에서 빼기" : "이 폴더를 즐겨찾기에 넣기";
+    star.onClick = [this](Widget&) { ToggleFavFolder(projectFolder_); };
+  }
   auto& search = bar.Add(MakeField("p.search", "", projectSearch));
   search.placeholder = "검색…";
   search.width = Length::Fill();
@@ -147,6 +296,12 @@ void EditorModel::RebuildProject() {
   search.onEdit = search.onCommit = [this](Widget& w) {
     if (w.text2 != projectSearch) { projectSearch = w.text2; needProject_ = true; }
   };
+  if (!projectSearch.empty() && projectSearch.find_first_not_of(' ') != std::string::npos) {
+    auto& save = bar.Add(MakeButton("p.savesearch", "검색 저장"));
+    save.tooltip = "이 검색을 왼쪽 즐겨찾기에 넣기";
+    save.disabled = std::find(projectFavSearches.begin(), projectFavSearches.end(), projectSearch) != projectFavSearches.end();
+    save.onClick = [this](Widget&) { SaveFavSearch(projectSearch); };
+  }
   auto& more = bar.Add(MakeButton("p.more", "⋯"));
   more.width = Length::Px(28);
   more.tooltip = "보기: 안 쓰는 것, 규칙, 목록/타일";
@@ -197,6 +352,47 @@ void EditorModel::RebuildProject() {
         .onClick = [this](Widget&) { DeleteProjectItem(!deleteWarning_.empty() && deleteWarning_ == projectSelected_); };
   }
   if (!deleteWarning_.empty() && deleteWarning_ != projectSelected_) deleteWarning_.clear();
+  // The footer (the selection's full path, the size slider) is pinned to the panel's bottom edge; the content keeps room for it.
+  auto finish = [&] {
+    tree.Add(MakeBox(Axis::Column)).height = Length::Px(30);
+    right.Add(MakeBox(Axis::Column)).height = Length::Px(30);
+    std::unique_ptr<Widget> foot, size;
+    for (auto& k : keep) (k->id == "p.footer" ? foot : size) = std::move(k);
+    keep.clear();
+    if (!foot) {
+      foot = MakeCustom("p.footer", [this](Widget& w, UIContext& ui) {
+        const Theme& t = ui.Tokens();
+        Batch2D& b = ui.Batch();
+        b.Rect(w.x, w.y, w.w, w.h, t.C("win"));
+        b.Rect(w.x, w.y, w.w, 1, t.C("line"));
+        std::string text = projectSelected_.empty() ? "Assets" + (projectFolder_.empty() ? std::string() : "/" + projectFolder_) : "Assets/" + projectSelected_;
+        if (!projectSelected_.empty() && git.Available())
+          if (const std::string g = GitStatus::Describe(git.CodeFor(projectSelected_)); !g.empty()) text += "  ·  " + g;
+        const float fs = 11, room = std::max(40.f, w.w - 160.f);
+        ui.Text(w.x + 10, w.y + (w.h - fs) * 0.5f - 1, fs, t.C("fg-dim"), Ellipsize(ui, fs, text, room));
+      });
+      foot->floating = foot->pinBottom = true;
+      foot->width = Length::Fill();
+      foot->height = Length::Px(24);
+    }
+    if (!size) {
+      size = MakeField("p.size", "", std::to_string(projectThumb));
+      size->slider = size->sliderInteger = true;
+      size->sliderMin = 0;
+      size->sliderMax = 100;
+      size->floating = size->pinBottom = true;
+      size->floatR = 8;
+      size->floatB = 2;
+      size->width = Length::Px(120);
+      size->height = Length::Px(20);
+      size->tooltip = "미리 보기 크기 (맨 왼쪽: 목록)";
+      size->onChange = [this](Widget& w) { SetProjectThumb(std::atoi(w.text2.c_str())); };
+    }
+    if (size->text2 != std::to_string(projectThumb) && !size->pressed) size->text2 = std::to_string(projectThumb);
+    foot->prefW = 100;
+    project_->Add(std::move(foot));
+    project_->Add(std::move(size));
+  };
   if (projectView == ProjectView::References && !projectSelected_.empty()) {
     auto& rep = right.Add(MakeBox(Axis::Row, 6));
     rep.padL = 8; rep.padR = 8; rep.padB = 4;
@@ -222,6 +418,7 @@ void EditorModel::RebuildProject() {
         if (from == "열린 장면" && scene.Find(id)) Select(id);
       };
     }
+    finish();
     if (ui_) ui_->ForgetRemovedWidgets();
     return;
   }
@@ -236,6 +433,7 @@ void EditorModel::RebuildProject() {
       row.selected = path == projectSelected_;
       row.onClick = [this, path](Widget&) { projectSelected_ = path; needProject_ = true; };
     }
+    finish();
     if (ui_) ui_->ForgetRemovedWidgets();
     return;
   }
@@ -246,6 +444,7 @@ void EditorModel::RebuildProject() {
       row.selected = path == projectSelected_;
       row.onClick = [this, path](Widget&) { projectSelected_ = path; needProject_ = true; };
     }
+    finish();
     if (ui_) ui_->ForgetRemovedWidgets();
     return;
   }
@@ -307,7 +506,22 @@ void EditorModel::RebuildProject() {
   };
   right.onDrop = takeObject;
   if (!projectTiles) {
-    for (size_t i = 0; i < count; ++i) {
+    // List mode is virtual like the tiles: rows are built for the part in view (and a few around); two spacers keep the height.
+    const float listRowH = ui_ ? ui_->Tokens().N("size-row", 22) : 22.f;
+    size_t from = 0, to = count;
+    projectFirstRow_ = -1;
+    if (count > 300) {
+      float viewH = 600;
+      if (Widget* dw = ui_ ? ui_->Find("dock") : nullptr)
+        if (dw->dock) viewH = std::max(200.f, dw->dock->bodyRects["project"].h);
+      from = (size_t)std::max(0, (int)(project_->scrollY / listRowH) - 3);
+      to = std::min(count, (size_t)((project_->scrollY + viewH) / listRowH) + 4);
+      projectListFrom_ = (int)from;
+      projectListTo_ = (int)to;
+      projectListCount_ = (int)count;
+      if (from > 0) right.Add(MakeBox(Axis::Column)).height = Length::Px((float)from * listRowH);
+    } else projectListFrom_ = projectListTo_ = -1;
+    for (size_t i = from; i < to; ++i) {
       const Item it = itemAt(i);
       const std::string gitText = GitStatus::Describe(git.CodeFor(it.key.substr(7)));
       auto& row = right.Add(MakeListRow(it.key, it.name, gitText.empty() ? it.type : it.type + " · " + gitText, it.indent));
@@ -315,9 +529,12 @@ void EditorModel::RebuildProject() {
       row.selected = it.selected;
       row.onClick = [click = it.click](Widget&) { click(); };
     }
+    if (to < count) right.Add(MakeBox(Axis::Column)).height = Length::Px((float)(count - to) * listRowH);
   } else {
     constexpr float kGap = 6;
-    const float kTileW = projectBig ? 128.f : 84.f, kTileH = projectBig ? 148.f : 96.f, kThumb = projectBig ? 112.f : 64.f;
+    projectListFrom_ = projectListTo_ = -1;
+    const float baseW = 56.f + (float)std::max(1, projectThumb) * 1.12f; // the slider: 25 = 84 (the old small tiles), 100 = 168
+    const float kTileW = projectBig ? std::max(128.f, baseW) : baseW, kThumb = kTileW - 20.f, kTileH = kThumb + 32.f + (projectBig ? 4.f : 0.f);
     const float width = std::max(0.f, project_->w - 221 - 16);
     const int cols = std::max(1, (int)((width + kGap) / (kTileW + kGap)));
     // Many assets (a 10,000-item project): tiles are built for the rows in view (and a few around) only; two spacers
@@ -387,9 +604,10 @@ void EditorModel::RebuildProject() {
     }
   }
   if (projectTiles && projectFirstRow_ >= 0) { // the rows after the built ones
-    const float kRowH = (projectBig ? 148.f : 96.f) + 6.f;
+    const float baseW = 56.f + (float)std::max(1, projectThumb) * 1.12f;
+    const float tileW = projectBig ? std::max(128.f, baseW) : baseW, kRowH = (tileW - 20.f) + 32.f + (projectBig ? 4.f : 0.f) + 6.f;
     const float width = std::max(0.f, project_->w - 221 - 16);
-    const int cols = std::max(1, (int)((width + 6.f) / ((projectBig ? 128.f : 84.f) + 6.f)));
+    const int cols = std::max(1, (int)((width + 6.f) / (tileW + 6.f)));
     const int totalRows = (int)((count + (size_t)cols - 1) / (size_t)cols);
     float viewH = 600;
     if (Widget* dw = ui_ ? ui_->Find("dock") : nullptr)
@@ -400,6 +618,7 @@ void EditorModel::RebuildProject() {
   auto& below = right.Add(MakeBox(Axis::Column)); // empty space under the items takes drops too
   below.height = Length::Fill();
   below.onDrop = takeObject;
+  finish();
   if (ui_) ui_->ForgetRemovedWidgets();
 }
 
