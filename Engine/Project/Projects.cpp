@@ -187,7 +187,7 @@ bool CreateProject(const std::string& templ, const std::string& dir, const std::
   if (ec) return fail(std::format("폴더를 만들 수 없습니다: {} ({})", dir, ec.message()));
   std::string err;
   if (!WriteDefaultScene(PathToU8(root / "Scenes" / "Main.scene"), t, "Main", &err)) return fail(err);
-  if (!fs::exists(root / ".gitignore", ec)) std::ofstream(root / ".gitignore", std::ios::binary) << ".cache/\n";
+  if (!fs::exists(root / ".gitignore", ec)) std::ofstream(root / ".gitignore", std::ios::binary) << ".cache/\nCaptures/\n";
   const std::string game = name.empty() ? PathToU8(root.filename()) : name;
   std::ofstream(root / "ProjectSettings" / "Project.json", std::ios::binary) << std::format("{{\n  \"description\": {{\n    \"name\": {},\n    \"version\": \"0.1.0\"\n  }}\n}}\n", Quote(game));
   if (note) note->clear();

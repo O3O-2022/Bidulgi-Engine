@@ -908,7 +908,7 @@ int CmdNew(Ctx& c) {
   for (const char* sub : {"Assets", "ProjectSettings", "Scenes"}) fs::create_directories(dir / sub, ec);
   std::string error;
   if (!WriteDefaultScene(Utf8(dir / "Scenes" / "Main.scene"), t, "Main", &error)) { c.err += "오류: " + error + "\n"; return 1; }
-  if (!fs::exists(dir / ".gitignore")) std::ofstream(dir / ".gitignore", std::ios::binary) << ".cache/\n";
+  if (!fs::exists(dir / ".gitignore")) std::ofstream(dir / ".gitignore", std::ios::binary) << ".cache/\nCaptures/\n";
   c.out += std::format("새 프로젝트 ({}): {}\n", SceneTemplateName(t), Utf8(dir));
   if (multiplayer) {
     TemplateResult r;
