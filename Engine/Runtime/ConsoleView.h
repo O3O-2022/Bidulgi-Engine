@@ -45,6 +45,7 @@ public:
   bool RowRect(size_t shownIndex, float& x, float& y, float& w, float& h) const; // of the last Draw
   bool Following() const { return follow_; }
   float Scroll() const { return scroll_; }
+  void ScrollTo(size_t shownIndex) { scroll_ = (float)shownIndex; follow_ = false; } // puts that row at the top of the list (tests, jumps)
   static bool FindSource(const std::string& text, std::string& name, int& line); // "Scripts/A.cs:12" in a line
   static bool FindGraphNode(const std::string& text, std::string& graph, std::string& node);
   // Errors logged after `seq` (a Play session's start) and a jump to the first of them: it is selected in the list and
