@@ -525,6 +525,12 @@ jobs:
           New-Item -ItemType Directory -Force "$cp/Assets" | Out-Null
           $log = Invoke-Editor 'Release' @{ BDG_CAPTURE_TEST = '1'; BDG_ASSETS = "$cp/Assets"; BDG_UI_SCALE = '1' } 14
           if ($log -notmatch 'capture test: saved=1') { $errors += 'screen capture test failed' }
+          # convenience tools: Ctrl+Alt+Shift+S saves only the Game view's picture at its own size
+          $cg = Join-Path $env:RUNNER_TEMP 'bdg-capgame'
+          Remove-Item -Recurse -Force $cg -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$cg/Assets" | Out-Null
+          $log = Invoke-Editor 'Release' @{ BDG_CAPTURE_GAME_TEST = '1'; BDG_ASSETS = "$cg/Assets"; BDG_UI_SCALE = '1' } 30
+          if ($log -notmatch 'capture game test: saved=1') { $errors += 'Game view capture test failed' }
           # convenience tools: "?" at the end of a wide panel's tab bar opens that panel's docs page (not started in the test), both scales
           foreach ($scale in @($wideScale, $narrowScale)) {
             $hp = Join-Path $env:RUNNER_TEMP 'bdg-help'

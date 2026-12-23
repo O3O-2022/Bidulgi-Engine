@@ -1958,6 +1958,7 @@ void SceneView::DrawGame(Widget& w, UIContext& ui, double playTime) {
   if (gameFrame.aspect > 0) { // a phone or tablet: the picture in its own shape, the safe area marked over it
     b.Rect(w.x, w.y, w.w, w.h, t.C("ground"));
     b.Image(gameFrame.x, gameFrame.y, gameFrame.w, gameFrame.h, rhi_->RenderTargetColor(gameRT_), 0, 1, 1, 0);
+    if (!hideGameOverlays) {
     const Color band = WithAlpha(t.C("err"), 0.16f), edge = WithAlpha(t.C("err"), 0.7f);
     const GameFrame& g = gameFrame;
     b.Rect(g.x, g.y, g.w, g.sy - g.y, band);                                   // top
@@ -1968,8 +1969,10 @@ void SceneView::DrawGame(Widget& w, UIContext& ui, double playTime) {
     const float fs = t.FontSize("overlay", 11), lw = ui.Measure(fs, g.label + " · 안전 영역") + 16;
     b.Rect(w.x + w.w - lw - 10, w.y + 8, lw, 22, WithAlpha(t.C("win"), 0.85f), t.N("radius-pill", 12), 1, t.C("line"));
     ui.Text(w.x + w.w - lw - 2, w.y + 12, fs, t.C("fg-dim"), g.label + " · 안전 영역");
+    }
   } else
   b.Image(w.x, w.y, w.w, w.h, rhi_->RenderTargetColor(gameRT_), 0, 1, 1, 0);
+  if (hideGameOverlays) return; // a capture of the picture alone
   const std::string badge = playTime >= 0 ? std::format("▶ Playing  {:.1f} s", playTime) : std::string("Game view (press Play)");
   const float bw = ui.Measure(t.FontSize("overlay", 11), badge) + 18;
   b.Rect(w.x + 10, w.y + 8, bw, 22, WithAlpha(playTime >= 0 ? t.C("accent") : t.C("win"), 0.85f), t.N("radius-pill", 12), 1, t.C("line"));

@@ -467,3 +467,29 @@ void InjectDeviceTest(bdg_engine* e, int frame, float scale) {
 }
 void ReportDeviceTest(bdg_engine*) { bdg::LogInfo("device test: portrait={} landscape={} render={}", devicetest::portrait, devicetest::landscape, devicetest::render); }
 BDG_EDITOR_TEST("BDG_DEVICE_TEST", InjectDeviceTest, ReportDeviceTest)
+
+// BDG_CAPTURE_GAME_TEST=1: Ctrl+Alt+Shift+S saves only the Game view's picture (Captures/Game-<time>.png) at its own pixel size: a PNG
+// the size of the Game view, smaller than the window, named Game-*, with the Game tab brought forward by the action.
+namespace capturegametest { std::string saved = "-"; }
+void InjectCaptureGameTest(bdg_engine* e, int frame, float scale) {
+  if (frame == 3) {
+    bdg::InputEvent k{bdg::InputEvent::Type::KeyDown, 0, 0};
+    k.key = bdg::Key::S;
+    k.ctrl = k.alt = k.shift = true;
+    e->window.InjectEvent(k);
+  }
+  if (frame == 30) {
+    const bdg::Widget* g = e->editor->Find("game");
+    const int ew = g ? (int)std::lround(g->w * scale) : -1, eh = g ? (int)std::lround(g->h * scale) : -1;
+    const std::string name = e->lastCapture.empty() ? std::string() : bdg::PathToU8(bdg::PathU8(e->lastCapture).filename());
+    std::FILE* f = e->lastCapture.empty() ? nullptr : bdg::OpenU8(e->lastCapture, "rb");
+    unsigned char sig[8] = {};
+    const size_t got = f ? std::fread(sig, 1, 8, f) : 0;
+    if (f) std::fclose(f);
+    const bool png = got == 8 && sig[1] == 'P' && sig[2] == 'N' && sig[3] == 'G';
+    const bool size = std::abs(e->lastCaptureSize[0] - ew) <= 2 && std::abs(e->lastCaptureSize[1] - eh) <= 2 && ew > 100;
+    capturegametest::saved = png && size && name.rfind("Game-", 0) == 0 ? "1" : std::format("0(png {} size {}x{} want {}x{} name {})", png, e->lastCaptureSize[0], e->lastCaptureSize[1], ew, eh, name);
+  }
+}
+void ReportCaptureGameTest(bdg_engine*) { bdg::LogInfo("capture game test: saved={}", capturegametest::saved); }
+BDG_EDITOR_TEST("BDG_CAPTURE_GAME_TEST", InjectCaptureGameTest, ReportCaptureGameTest)

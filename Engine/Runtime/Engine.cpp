@@ -207,7 +207,9 @@ struct bdg_engine {
   bool recordToggle = false;
   int gameDevice = -1;       // convenience tools: the Game view as this phone / tablet (index of GameDevices(), -1 = free)
   bool gameLandscape = false;
+  int captureGame = 0;       // "Game 화면만": 3.. = waiting for the Game tab, 2 = the overlay-free frame is being drawn, 0 = none
   bool captureNext = false;  // convenience tools: the next finished frame is saved as Captures/Capture-<time>.png
+  int lastCaptureSize[2] = {0, 0}; // pixel size of the last Game-view-only capture
   std::string lastCapture;   // the file the last capture wrote ("" = none yet / failed)
   std::string shortcutsPath; // ProjectSettings/Shortcuts.jsonl
   uint64_t playLogBase = 0;  // log sequence at the start of Play: errors after it show as the Game view's red toast
@@ -1137,6 +1139,7 @@ void SetupShortcuts(bdg_engine* e) {
   s.Register("edit.delete", "Delete", [m] { m->DeleteSelected(); });
   s.Register("edit.createEmpty", "Create Empty", [m] { m->CreateObject("empty"); }); // UI review B1 (lane B)
   s.Register("view.capture", "Capture Screen", [e] { e->captureNext = true; });
+  s.Register("view.capture.game", "Capture Game View Only", [e] { if (e->captureGame == 0) e->captureGame = 5; });
   s.Register("view.record", "Record Screen", [e] { e->recordToggle = true; });
   s.Register("view.drawer", "Asset Drawer", [e] { // UX-3: fold / unfold the bottom row on Project
     if (bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr)
@@ -1820,6 +1823,7 @@ void SetupMenuBar(bdg_engine* e) {
             {"Game 화면 크기 ▸", sub(x, y, devices)},
             {"에셋 서랍", action("view.drawer"), true, false, keys("view.drawer")},
             {"화면 캡처", action("view.capture"), true, false, keys("view.capture")},
+            {"화면 캡처 (Game 화면만)", action("view.capture.game"), true, false, keys("view.capture.game")},
             {e->recorder.IsOpen() ? "녹화 끝내기" : "화면 녹화 시작", action("view.record"), true, false, keys("view.record")},
             {"UI 확대", action("view.zoomIn"), true, false, keys("view.zoomIn")},
             {"UI 축소", action("view.zoomOut"), true, false, keys("view.zoomOut")},
@@ -1866,7 +1870,7 @@ const ActionLabel kActionLabels[] = {
     {"edit.delete", "편집", "삭제"}, {"edit.rename", "편집", "이름 바꾸기"}, {"edit.createEmpty", "GameObject", "빈 오브젝트 만들기"},
     {"file.save", "파일", "장면 저장"}, {"file.saveAll", "파일", "모두 저장"}, {"file.new", "파일", "새 장면"},
     {"file.hub", "파일", "프로젝트 허브"}, {"file.quit", "파일", "종료"},
-    {"view.drawer", "보기", "에셋 서랍 열기 / 닫기"}, {"view.capture", "보기", "화면 캡처 (PNG로 저장)"}, {"view.record", "보기", "화면 녹화 시작 / 끝내기"}, {"view.zoomIn", "보기", "UI 확대"}, {"view.zoomOut", "보기", "UI 축소"}, {"view.zoomReset", "보기", "UI 100%"},
+    {"view.drawer", "보기", "에셋 서랍 열기 / 닫기"}, {"view.capture", "보기", "화면 캡처 (PNG로 저장)"}, {"view.capture.game", "보기", "화면 캡처 (Game 화면만, 에디터 UI 없이)"}, {"view.record", "보기", "화면 녹화 시작 / 끝내기"}, {"view.zoomIn", "보기", "UI 확대"}, {"view.zoomOut", "보기", "UI 축소"}, {"view.zoomReset", "보기", "UI 100%"},
     {"view.focus", "보기", "선택한 오브젝트로 이동"}, {"view.nextPanel", "보기", "다음 패널로 이동"}, {"view.gallery", "도움말", "컴포넌트 갤러리"},
     {"play.toggle", "플레이", "플레이 / 정지"}, {"play.pause", "플레이", "일시정지"}, {"play.step", "플레이", "한 프레임 진행"}, {"graph.stepNode", "플레이", "그래프: 한 노드"}, {"graph.continue", "플레이", "그래프: 계속"},
     {"scene.dropToGround", "편집", "바닥에 붙이기"}, {"scene.alignToSlope", "편집", "바닥 기울기에 맞추기"},
@@ -2094,7 +2098,7 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
     }
   }
   e->toast[2] = 0;
-  if (e->play.Playing()) { // errors since Play started: a small red toast, a click opens the Console on the first one
+  if (e->play.Playing() && !e->sceneView->hideGameOverlays) { // errors since Play started: a small red toast, a click opens the Console on the first one
     const int n = e->console.ErrorsSince(e->playLogBase);
     if (n > 0) {
       const bdg::Theme& t = ui.Tokens();
@@ -3578,6 +3582,52 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         e->rhi.ReadPixels(w, h, px);
         bool ok = bdg::WritePNG(shot, w, h, px.data(), true);
         bdg::LogInfo("screenshot {}: {}", ok ? "saved" : "FAILED", shot);
+      }
+    }
+    if (e->captureGame > 0) { // convenience tools: the Game view's picture and the game's UI, no editor around it
+      if (e->captureGame > 2) { // bring the Game tab forward and let it lay out
+        if (e->captureGame == 5)
+          if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel("game");
+        --e->captureGame;
+        pending = std::max(pending, 2);
+      } else if (e->captureGame == 2) { // next frame is drawn without the badge / marks / toast
+        e->captureGame = 1;
+        e->sceneView->hideGameOverlays = true;
+        pending = std::max(pending, 2);
+      } else { // that frame is finished: crop the picture out of it
+        e->captureGame = 0;
+        e->sceneView->hideGameOverlays = false;
+        const bdg::Widget* gw = e->editor->Find("game");
+        const bdg::GameFrame& gf = e->sceneView->gameFrame;
+        float gx = gw ? gw->x : 0, gy = gw ? gw->y : 0, gwid = gw ? gw->w : 0, ghei = gw ? gw->h : 0;
+        if (gf.aspect > 0) gx = gf.x, gy = gf.y, gwid = gf.w, ghei = gf.h;
+        const int x0 = std::clamp((int)std::lround(gx * scale), 0, w - 1), y0 = std::clamp((int)std::lround(gy * scale), 0, h - 1);
+        const int cw = std::clamp((int)std::lround(gwid * scale), 0, w - x0), ch = std::clamp((int)std::lround(ghei * scale), 0, h - y0);
+        bool ok = false;
+        std::filesystem::path file;
+        if (gw && !gw->hidden && cw >= 2 && ch >= 2) {
+          std::vector<uint8_t> px, crop((size_t)cw * (size_t)ch * 4);
+          e->rhi.ReadPixels(w, h, px); // bottom-up rows
+          for (int r = 0; r < ch; ++r) {
+            const int srcRow = h - 1 - (y0 + ch - 1 - r);
+            std::memcpy(crop.data() + (size_t)r * cw * 4, px.data() + ((size_t)srcRow * w + x0) * 4, (size_t)cw * 4);
+          }
+          const std::filesystem::path base = e->assetsOpen ? std::filesystem::path(bdg::PathU8(e->assets.Root())).parent_path() : std::filesystem::current_path();
+          std::error_code ec;
+          std::filesystem::create_directories(base / "Captures", ec);
+          std::time_t tt = std::time(nullptr);
+          std::tm tmv{};
+          localtime_s(&tmv, &tt);
+          char stamp[32];
+          std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tmv);
+          file = base / "Captures" / (std::string("Game-") + stamp + ".png");
+          for (int n = 2; std::filesystem::exists(file, ec) && n < 100; ++n) file = base / "Captures" / (std::string("Game-") + stamp + "-" + std::to_string(n) + ".png");
+          ok = bdg::WritePNG(bdg::PathToU8(file).c_str(), cw, ch, crop.data(), true);
+        }
+        e->lastCapture = ok ? bdg::PathToU8(file) : std::string();
+        e->lastCaptureSize[0] = ok ? cw : 0, e->lastCaptureSize[1] = ok ? ch : 0;
+        bdg::LogInfo("capture: game view {} {} ({}x{})", ok ? "saved" : "FAILED", bdg::PathToU8(file), cw, ch);
+        ShowStatusMessage(e, ok ? "Game 화면을 저장했습니다: Captures/" + bdg::PathToU8(file.filename()) : "Game 화면을 저장하지 못했습니다 (Game 탭이 보여야 합니다)");
       }
     }
     if (e->captureNext) { // convenience tools: the finished frame becomes Captures/Capture-<time>.png next to Assets
