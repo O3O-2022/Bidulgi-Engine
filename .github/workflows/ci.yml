@@ -596,6 +596,20 @@ jobs:
             Write-Host "----- graph draw ($($ui.n), exit $($p.ExitCode))"; Write-Host $dlog
             if ($p.ExitCode -ne 0 -or $dlog -notmatch 'graph draw test: bp=1 corner=1 note=1 carry=1 undo=1 rename=1 resize=1 watch=1 live=1 chips=1 colors=1 why=1 cont=1 fit=1') { $errors += "graph editor live drawing test (GX-1b) failed ($($ui.n))" }
           }
+          # GX-2: a wire let go on the empty canvas lists only the nodes that can join that pin (a dashed ghost shows the hot one),
+          # "값 직접 쓰기" / "새 변수로 만들기" are in it (the variable is one undo step), Korean words find nodes, the node list
+          # on the left takes a favourite, a click and a drag (the unit test checks that every offered node really connects)
+          foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScale" })) {
+            $gb = Join-Path $env:RUNNER_TEMP "bdg-graphbuild-$($ui.v)"
+            Remove-Item -Recurse -Force $gb -ErrorAction SilentlyContinue
+            & build/Release/bdg.exe new $gb --name 'GB' | Out-Null
+            $env:BDG_GRAPH_BUILD_TEST = '1'; $env:BDG_UI_SCALE = $ui.v
+            $p = Start-Process "build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 260 -WorkingDirectory $gb -PassThru -Wait
+            Remove-Item Env:BDG_GRAPH_BUILD_TEST, Env:BDG_UI_SCALE
+            $glog = Get-Content "$gb/Bidulgi.log" -Raw -Encoding utf8
+            Write-Host "----- graph build ($($ui.n), exit $($p.ExitCode))"; Write-Host $glog
+            if ($p.ExitCode -ne 0 -or $glog -notmatch 'graph build test: menu=1 hint=1 ghost=1 joined=1 var=1 varundo=1 execout=1 execin=1 korean=1 direct=1 list=1 fav=1 dragrow=1 click=1') { $errors += "graph build test (GX-2) failed ($($ui.n))" }
+          }
           # UX-1: quick actions over the pick in the Scene view: clear of the gizmo, 바닥에 rests a box on a mesh without a
           # collider (one undo step), Shift+End lays one on a slope, never cut off at the view's corners or with two picked,
           # hidden while flying, and the palette lists the pick's actions first

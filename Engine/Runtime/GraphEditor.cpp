@@ -143,6 +143,8 @@ bool GraphEditor::Open(EditorModel& model, const std::string& assetPath, bool cr
     }
   }
   lib_ = BuildGraphNodeLibrary();
+  catalog_.clear();
+  LoadFavorites(model);
   return true;
 }
 
@@ -199,6 +201,10 @@ int GraphEditor::ErrorNodes() const {
 const GraphEditor::Spec& GraphEditor::SpecOf(const GraphNode& n) {
   auto it = specs_.find(n.id);
   if (it != specs_.end()) return it->second;
+  return specs_[n.id] = MakeSpec(n);
+}
+
+GraphEditor::Spec GraphEditor::MakeSpec(const GraphNode& n) const {
   Spec s;
   s.title = n.op;
   const std::string& op = n.op;
@@ -206,7 +212,7 @@ const GraphEditor::Spec& GraphEditor::SpecOf(const GraphNode& n) {
     s.kind = 4;
     const GraphNodeIn* t = n.Input("text");
     s.title = t ? t->text : "메모";
-    return specs_[n.id] = std::move(s);
+    return s;
   }
   if (IsGraphEventOp(op)) {
     s.kind = 0;
@@ -274,7 +280,7 @@ const GraphEditor::Spec& GraphEditor::SpecOf(const GraphNode& n) {
     if (std::find(s.in.begin(), s.in.end(), i.pin) == s.in.end()) s.in.push_back(i.pin);
   for (const std::string& p : s.in) s.inType.push_back(PinType(n, p, true));
   for (const std::string& p : s.out) s.outType.push_back(PinType(n, p, false));
-  return specs_[n.id] = std::move(s);
+  return s;
 }
 
 void GraphEditor::Refresh() {
@@ -344,9 +350,14 @@ bool GraphEditor::PinGraph(const GraphNode& n, const Spec& s, PartKind kind, con
 }
 
 void GraphEditor::Layout(const Widget& view) {
-  viewX_ = view.x;
+  if (!listUser_) listOpen = view.w >= 760;
+  listX_ = view.x;
+  listY_ = view.y + kBar;
+  listW_ = listOpen ? kListW : 0;
+  listH_ = view.h - kBar;
+  viewX_ = view.x + listW_;
   viewY_ = view.y + kBar;
-  viewW_ = view.w;
+  viewW_ = view.w - listW_;
   viewH_ = view.h - kBar;
   Refresh();
   vis_.clear();
@@ -493,9 +504,13 @@ std::string GraphEditor::HoverWire() const { return hoverWire_; }
 int GraphEditor::HotWires() const { return (int)hotRoutes_.size(); }
 
 // ---------------- editing (every change is a command) ----------------
-void GraphEditor::ApplyEdits(EditorModel& model, const std::string& label, const std::vector<std::pair<std::string, std::string>>& edits, int index) {
-  if (doc_.empty() || edits.empty()) return;
+void GraphEditor::ApplyEdits(EditorModel& model, const std::string& label, const std::vector<std::pair<std::string, std::string>>& edits, int index, const std::string& varsJson) {
+  if (doc_.empty() || (edits.empty() && varsJson.empty())) return;
   model.bus.BeginGroup("Graph: " + label, "ui");
+  if (!varsJson.empty()) {
+    std::string err;
+    if (!model.bus.Execute(GraphDocs::EditVars(doc_, varsJson), &err)) LogWarn("graph: {}", err);
+  }
   for (const auto& [id, line] : edits) {
     std::string err;
     if (!model.bus.Execute(GraphDocs::Edit(doc_, id, line, index), &err)) LogWarn("graph: {}", err);
@@ -515,17 +530,13 @@ std::string GraphEditor::NewId(const std::string& base) const {
   return id;
 }
 
-std::string GraphEditor::AddNode(EditorModel& model, const std::string& op, float gx, float gy, const std::string& linkNode, const std::string& linkPin) {
-  GraphDoc* d = Doc();
-  if (!d) return {};
+GraphNode GraphEditor::FreshNode(const std::string& op) const {
   GraphNode n;
   n.op = op;
   std::string base = op.rfind("Event.", 0) == 0 ? op.substr(6) : op;
   if (const size_t dot = base.find_last_of('.'); dot != std::string::npos) base = base.substr(dot + 1);
   if (const GraphOpInfo* oi = FindGraphOp(op)) base = oi->name;
   n.id = NewId(base);
-  n.x = gx;
-  n.y = gy;
   n.hasPos = true;
   auto in = [&](const char* pin, const char* text) {
     GraphNodeIn i;
@@ -545,6 +556,16 @@ std::string GraphEditor::AddNode(EditorModel& model, const std::string& op, floa
   } else if (const GraphNodeDesc* desc = FindGraphNode(lib_, op))
     for (const GraphPin& p : desc->inputs)
       if (p.type != "exec" && p.type != "object") in(p.name.c_str(), p.type == "string" ? "''" : p.type == "bool" ? "false" : "0");
+  return n;
+}
+
+std::string GraphEditor::AddNode(EditorModel& model, const std::string& op, float gx, float gy, const std::string& linkNode, const std::string& linkPin) {
+  GraphDoc* d = Doc();
+  if (!d) return {};
+  if (lib_.empty()) lib_ = BuildGraphNodeLibrary();
+  GraphNode n = FreshNode(op);
+  n.x = gx;
+  n.y = gy;
   std::vector<std::pair<std::string, std::string>> edits = {{n.id, Graph::NodeLine(n)}};
   if (!linkNode.empty())
     if (const GraphNode* target = d->graph->Find(linkNode); target && target->raw.empty()) { // plugs in: the same undo step
@@ -684,7 +705,7 @@ void GraphEditor::Fit(const Widget& view) {
     x1 = std::max(x1, n.x + w);
     y1 = std::max(y1, n.y + h);
   }
-  const float vw = std::max(view.w, 100.f) - 48, vh = std::max(view.h - kBar, 100.f) - 48;
+  const float vw = std::max(view.w - (listOpen ? kListW : 0.f), 100.f) - 48, vh = std::max(view.h - kBar, 100.f) - 48;
   zoom = std::clamp(std::min(vw / std::max(x1 - x0, 1.f), vh / std::max(y1 - y0, 1.f)), kMinZoom, 1.f);
   panX = 24 - x0 * zoom;
   panY = 24 - y0 * zoom;
@@ -694,11 +715,15 @@ void GraphEditor::Fit(const Widget& view) {
 void GraphEditor::OpenAddMenu(UIContext& ui, EditorModel& model, float x, float y, bool boolOnly, const std::string& linkNode, const std::string& linkPin) {
   if (!Doc()) return;
   lib_ = BuildGraphNodeLibrary();
+  catalog_.clear();
   const float gx = (x - viewX_ - panX) / zoom, gy = (y - viewY_ - panY) / zoom;
   using Item = UIContext::MenuItem;
   std::vector<Item> items;
-  auto add = [&](const std::string& label, const std::string& op) {
-    items.push_back({label, [this, &model, op, gx, gy, linkNode, linkPin] { AddNode(model, op, gx, gy, linkNode, linkPin); }});
+  auto add = [&](const std::string& label, const std::string& op) { // GX-2: a line about it and its Korean name for the search
+    std::string detail, words;
+    for (const Entry& e : Catalog())
+      if (e.op == op) { detail = e.desc; words = e.words; break; }
+    items.push_back({label, [this, &model, op, gx, gy, linkNode, linkPin] { AddNode(model, op, gx, gy, linkNode, linkPin); }, true, false, "", false, detail, words});
   };
   auto head = [&](const char* title) { items.push_back({title, {}, true, false, "", true}); };
   const bool plain = linkNode.empty() && !boolOnly; // a link drag only offers nodes; a right click also edits and views
@@ -781,6 +806,7 @@ void GraphEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& vi
     const bool overView = In(e.x, e.y, view.x, view.y, view.w, view.h);
     bool used = false;
     if (ui.MenuOpen() && mouse && drag_ == Drag::None) { ++i; continue; } // an open list owns the mouse
+    if (open && ListEvent(e, view, model, ui)) { events.erase(events.begin() + (std::ptrdiff_t)i); continue; } // GX-2: the node list on the left
     if (mouse && !overView && drag_ == Drag::None) { ++i; continue; }
     switch (e.type) {
       case T::MouseMove: {
@@ -811,6 +837,7 @@ void GraphEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& vi
               else if (c.name == "save") Save(model);
               else if (c.name == "arrange" && open) Arrange(model);
               else if (c.name == "fit") Fit(view);
+              else if (c.name == "list") { SetListOpen(!listOpen); fitted_ = false; }
               else if (c.name == "watch") OpenWatchMenu(ui, model, c.x, c.y + c.h); // GX-1b
               else if (c.name == "step" && history && history->step) history->step();
               else if (c.name == "continue" && history && history->resume) history->resume();
@@ -865,7 +892,7 @@ void GraphEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& vi
               }
             }
           if (connected) { drag_ = Drag::Wire; wireDetach_ = h; }
-          else if (h.kind == PartKind::InDot) { drag_ = Drag::Wire; wireFrom_ = h; wireDetach_ = {}; } // from an input back to a node
+          else if (h.kind == PartKind::InDot || h.kind == PartKind::ExecIn) { drag_ = Drag::Wire; wireFrom_ = h; wireDetach_ = {}; } // from an input back to a node
           break;
         }
         if (h.kind == PartKind::InField) {
@@ -985,14 +1012,37 @@ void GraphEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& vi
                 const Hit from = wireFrom_;
                 drag_ = Drag::None;
                 wireFrom_ = wireDetach_ = {};
-                OpenAddMenu(ui, model, e.x, e.y, PinIsBool(from.node, from.pin), from.node, from.pin);
+                OpenLinkMenu(ui, model, e.x, e.y, from.node, from.pin, LinkSide::In); // GX-2: only what can join this pin
+                break;
+              }
+            } else if (wireFrom_.kind == PartKind::ExecIn) { // an exec input let go: onto an exec output, or the empty canvas
+              if (t.kind == PartKind::ExecOut && t.node != wireFrom_.node) {
+                if (GraphNode* n = copy(wireFrom_.node)) n->after = t.pin == "then" ? t.node : t.node + "." + t.pin;
+              } else if (t.kind == PartKind::None) {
+                const Hit from = wireFrom_;
+                drag_ = Drag::None;
+                wireFrom_ = wireDetach_ = {};
+                OpenLinkMenu(ui, model, e.x, e.y, from.node, "", LinkSide::ExecIn);
                 break;
               }
             } else if (wireFrom_.kind == PartKind::ExecOut) {
               const GraphNode* dst = t.node.empty() ? nullptr : d->graph->Find(t.node);
               const bool ok = dst && SpecOf(*dst).execIn && t.node != wireFrom_.node;
-              if (ok)
+              if (ok) {
                 if (GraphNode* n = copy(t.node)) n->after = wireFrom_.pin == "then" ? wireFrom_.node : wireFrom_.node + "." + wireFrom_.pin;
+              } else if (t.kind == PartKind::None && wireDetach_.kind == PartKind::None) { // GX-2: a new wire let go on the empty canvas
+                const Hit from = wireFrom_;
+                drag_ = Drag::None;
+                wireFrom_ = wireDetach_ = {};
+                OpenLinkMenu(ui, model, e.x, e.y, from.node, from.pin, LinkSide::ExecOut);
+                break;
+              }
+            } else if (wireFrom_.kind == PartKind::OutDot && t.kind == PartKind::None && wireDetach_.kind == PartKind::None) {
+              const Hit from = wireFrom_;
+              drag_ = Drag::None;
+              wireFrom_ = wireDetach_ = {};
+              OpenLinkMenu(ui, model, e.x, e.y, from.node, from.pin, LinkSide::Out);
+              break;
             } else if (wireFrom_.kind == PartKind::OutDot && (t.kind == PartKind::InDot || t.kind == PartKind::InField) && t.node != wireFrom_.node) {
               if (const GraphNode* src = d->graph->Find(wireFrom_.node))
                 if (GraphNode* n = copy(t.node)) {
@@ -1084,7 +1134,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
   Batch2D& b = ui.Batch();
   Layout(w);
   UpdateLive(model); // GX-1b: the played frame to draw, if this graph is the watched one
-  taken_ = chips_ = chipsOver_ = 0;
+  taken_ = chips_ = chipsOver_ = ghosts_ = 0;
   wireChips_.clear();
   symbols_.clear();
   const float fs = t.FontSize("label", 12);
@@ -1123,7 +1173,14 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
     const std::string info = std::format("{}%   노드 {}{}", (int)std::round(zoom * 100), d->graph->nodes.size(), ErrorNodes() ? std::format("   오류 {}", ErrorNodes()) : "");
     ui.Text(cx + 6, w.y + (kBar - fs) * 0.5f - 1, fs, ErrorNodes() ? t.C("axis-x") : t.C("fg-dim"), info);
   }
-  if (!error_.empty()) ui.Text(w.x + w.w - ui.Measure(fs, error_) - 10, w.y + (kBar - fs) * 0.5f - 1, fs, t.C("axis-x"), error_);
+  { // the node list's switch sits at the right end, so it never pushes the other buttons off a narrow view
+    const char* label = "노드 목록";
+    const float bw = ui.Measure(fs, label) + 20, saved = cx;
+    cx = w.x + w.w - bw - 8;
+    button("list", label, true, listOpen); // lit while the list is open
+    cx = saved;
+  }
+  if (!error_.empty()) ui.Text(w.x + w.w - ui.Measure(fs, error_) - 120, w.y + (kBar - fs) * 0.5f - 1, fs, t.C("axis-x"), error_);
 
   b.PushClip(viewX_, viewY_, viewW_, viewH_);
   b.Rect(viewX_, viewY_, viewW_, viewH_, t.C("canvas"));
@@ -1333,12 +1390,13 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
     }
   }
   DrawLive(b, ui, t, nfs); // GX-1b: breakpoints, values, where it stopped
+  DrawGhost(b, ui, t, nfs); // GX-2: where the hot item of the link list (or a row dragged from the node list) will land
   // a wire being dragged, and the selection box
   if (drag_ == Drag::Wire) {
     const NL* s = find(wireFrom_.node);
     float x0, y0;
     if (s && PinScreen(*s, wireFrom_.pin, wireFrom_.kind, x0, y0)) {
-      if (wireFrom_.kind == PartKind::InDot) Wire(b, mouseX_, mouseY_, x0, y0, th, t.C("prefab")); // from an input back to a node
+      if (wireFrom_.kind == PartKind::InDot || wireFrom_.kind == PartKind::ExecIn) Wire(b, mouseX_, mouseY_, x0, y0, th, wireFrom_.kind == PartKind::ExecIn ? t.C("fg") : t.C("prefab")); // from an input back to a node
       else Wire(b, x0, y0, mouseX_, mouseY_, th, wireFrom_.kind == PartKind::ExecOut ? t.C("fg") : t.C("prefab"));
     }
   }
@@ -1354,6 +1412,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
     b.Rect(x0, y0, std::fabs(mouseX_ - downX_), std::fabs(mouseY_ - downY_), A(t.C("focus"), 0.12f), 0, 1, t.C("focus"));
   }
   b.PopClip();
+  DrawList(b, ui, t, w); // GX-2: the node list on the left
 }
 
 // ---------------- test hooks ----------------

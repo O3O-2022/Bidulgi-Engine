@@ -34,6 +34,21 @@ bool ApplyGraphCommand(Scene&, Command& cmd, Command& inv, std::string* error) {
   };
   GraphDoc* d = GraphDocs::Instance().Get(str("doc"));
   if (!d) return fail("graph \"" + str("doc") + "\" is not open");
+  if (yyjson_val* vv = yyjson_obj_get(a, "vars")) { // GX-2: the graph's variables, all at once ({"name":{"type":..,"default":..}})
+    if (d->safeMode) return fail("this graph is open in safe mode (its last open crashed): read-only");
+    const char* text = yyjson_get_str(vv);
+    const std::string json = text && *text ? text : "{}";
+    const auto parsed = Graph::Parse("{\"v\":1,\"vars\":" + json + "}\n");
+    if (!parsed || !parsed->problems.empty()) return fail("bad vars: " + json);
+    const std::string old = GraphDocs::VarsJson(*d->graph);
+    d->graph->vars = parsed->vars;
+    d->graph->Validate();
+    ++d->rev;
+    inv.name = "graph";
+    inv.target = cmd.target;
+    inv.args = std::format(R"({{"doc":{},"vars":{}}})", Q(str("doc")), Q(old));
+    return true;
+  }
   const std::string id = str("id"), line = str("line");
   yyjson_val* iv = yyjson_obj_get(a, "index");
   int index = iv ? (int)yyjson_get_int(iv) : -1;
@@ -66,6 +81,7 @@ std::string LabelGraphCommand(const Scene&, const Command& cmd) {
   yyjson_val* a = doc ? yyjson_doc_get_root(doc.get()) : nullptr;
   const char* id = a ? yyjson_get_str(yyjson_obj_get(a, "id")) : nullptr;
   const char* line = a ? yyjson_get_str(yyjson_obj_get(a, "line")) : nullptr;
+  if (a && yyjson_obj_get(a, "vars")) return "Graph: variables";
   return std::format("Graph: {} {}", line && *line ? "edit" : "delete", id ? id : "node");
 }
 
@@ -168,6 +184,21 @@ bool GraphDocs::Save(const std::string& key, std::string* error) {
   }
   d->savedRev = d->rev;
   return true;
+}
+
+Command GraphDocs::EditVars(const std::string& doc, const std::string& varsJson) {
+  Command c;
+  c.name = "graph";
+  c.args = std::format(R"({{"doc":{},"vars":{}}})", Q(doc), Q(varsJson));
+  c.source = "ui";
+  return c;
+}
+
+std::string GraphDocs::VarsJson(const Graph& g) {
+  std::string o = "{";
+  for (size_t i = 0; i < g.vars.size(); ++i)
+    o += std::format("{}{}:{{\"type\":{},\"default\":{}}}", i ? "," : "", Q(g.vars[i].name), Q(g.vars[i].type), g.vars[i].defaultJson);
+  return o + "}";
 }
 
 Command GraphDocs::Edit(const std::string& doc, const std::string& id, const std::string& line, int index) {

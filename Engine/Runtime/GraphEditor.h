@@ -73,6 +73,34 @@ public:
   void OpenAddMenu(UIContext& ui, EditorModel& model, float x, float y, bool boolOnly = false, const std::string& linkNode = {}, const std::string& linkPin = {});
   void OpenFileMenu(UIContext& ui, EditorModel& model, float x, float y);
 
+  // GX-2: building by wires (Runtime/GraphEditorBuild.cpp). Let go of a wire on the empty canvas and the list offers only
+  // the nodes that can join that pin; the hot one shows as a dashed ghost where it will land, with a line about it.
+  enum class LinkSide { In, Out, ExecOut, ExecIn }; // the pin the wire came from: a value input / a value output / an exec output / an exec input
+  struct LinkChoice {
+    std::string op, label, desc, category, words;
+    std::string pin; // the new node's pin that joins the wire (an output for In, an input for Out, an exec pin for the others)
+  };
+  std::vector<LinkChoice> LinkChoices(const std::string& node, const std::string& pin, LinkSide side);
+  // Adds the node so the joined pin lands on (gx, gy) (graph units) and wires it: one undo step. Returns the new id.
+  std::string AddLinked(EditorModel& model, const LinkChoice& c, const std::string& node, const std::string& pin, LinkSide side, float gx, float gy);
+  bool Linked(const std::string& newId, const LinkChoice& c, const std::string& node, const std::string& pin, LinkSide side) const; // wired in the document, the types fit, no error
+  void OpenLinkMenu(UIContext& ui, EditorModel& model, float x, float y, const std::string& node, const std::string& pin, LinkSide side);
+  std::string NewVariable(EditorModel& model, const std::string& node, const std::string& pin, LinkSide side, float gx, float gy); // "새 변수로 만들기"; returns the variable's name
+  int CatalogSize() { return (int)Catalog().size(); }
+  // the node list on the left (노드 목록)
+  static constexpr float kListW = 208; // the node list's width (UI units)
+  bool listOpen = true; // on by default when the view is wide enough (>= 760 units), until the toolbar button is used
+  void SetListOpen(bool on) { listOpen = on; listUser_ = true; }
+  const std::set<std::string>& Favorites() const { return favorites_; }
+  void ToggleFavorite(const std::string& op);
+  int ListRows() const { return (int)listRows_.size(); }
+  struct PinRef { std::string node, pin, type; LinkSide side; };
+  std::vector<PinRef> PinsOf(const std::string& node); // every pin a wire can start from (test hook)
+  std::vector<std::string> ListOps(); // the nodes the list shows now (its search applied), by op (test hook)
+  int GhostShown() const { return ghosts_; } // dashed ghosts drawn in the last Draw (the hot item of the link list, or a row being dragged)
+  bool ListRowPos(const std::string& op, float& x, float& y) const; // test hook: a row's centre (UI units)
+  void SetListFilter(const std::string& f) { listFilter_ = f; }
+
   // GX-1b: what the game does, drawn over the graph. The editor sets these once (null = never live).
   GraphTrace* trace = nullptr;
   const GraphRunner* runner = nullptr;
@@ -108,6 +136,7 @@ public:
   int HotWires() const;                                                     // wires drawn highlighted by the hover
 
 private:
+  struct Box { float x, y, w, h; };
   struct Spec {
     std::string title, info; // info: the event's values ("dt  time"), shown dimmed
     int kind = 2;            // 0 event, 1 flow, 2 function, 3 value
@@ -134,11 +163,21 @@ private:
   struct Hit { PartKind kind = PartKind::None; std::string node, pin; };
   struct Edit { bool active = false; std::string node, pin, text; };
 
+  struct Entry { std::string op, label, desc, category, words; Spec spec; }; // one node the lists offer (GX-2)
+  const std::vector<Entry>& Catalog();
+  void Place(const Entry& e, PartKind kind, const std::string& pin, float gx, float gy, float& x, float& y);
+  void DrawGhost(Batch2D& b, UIContext& ui, const Theme& t, float nfs);
+  void DrawList(Batch2D& b, UIContext& ui, const Theme& t, const Widget& w);
+  bool ListEvent(const InputEvent& e, const Widget& view, EditorModel& model, UIContext& ui); // true = used
+  void BuildListRows();
+  void LoadFavorites(EditorModel& model);
   const Spec& SpecOf(const GraphNode& n);
+  Spec MakeSpec(const GraphNode& n) const;              // uncached (SpecOf caches it by id)
+  GraphNode FreshNode(const std::string& op) const;      // a new node of op with its default inputs (id, no position)
   void Layout(const Widget& view);
   Hit HitTest(float x, float y) const;
   bool PinScreen(const NL& l, const std::string& pin, PartKind kind, float& x, float& y) const;
-  void ApplyEdits(EditorModel& model, const std::string& label, const std::vector<std::pair<std::string, std::string>>& edits, int index = -1);
+  void ApplyEdits(EditorModel& model, const std::string& label, const std::vector<std::pair<std::string, std::string>>& edits, int index = -1, const std::string& varsJson = {});
   void Commit(EditorModel& model);
   std::string NewId(const std::string& base) const;
   void Refresh();
@@ -157,6 +196,27 @@ private:
   void DrawLive(Batch2D& b, UIContext& ui, const Theme& t, float nfs);
   void OpenWatchMenu(UIContext& ui, EditorModel& model, float x, float y);
 
+  // GX-2 state
+  std::vector<Entry> catalog_;
+  int ghosts_ = 0;
+  bool linkOpen_ = false;                       // the link list is open: its hot item is drawn as a ghost
+  std::string linkNode_, linkPin_;
+  LinkSide linkSide_ = LinkSide::In;
+  float linkGx_ = 0, linkGy_ = 0;               // where the wire was let go (graph units)
+  std::vector<LinkChoice> linkChoices_;
+  std::string ghostHint_;                       // the one-line description under the ghost
+  struct ListRow { int entry = -1; std::string text; int count = 0; bool header = false, fav = false; std::string section; };
+  std::vector<ListRow> listRows_;
+  std::set<std::string> favorites_;
+  std::set<std::string> foldedSections_;
+  std::string listFilter_, favPath_;
+  bool listFocus_ = false, listUser_ = false;
+  float listScroll_ = 0, listX_ = 0, listY_ = 0, listW_ = 0, listH_ = 0;
+  int listPress_ = -1;                          // the row a press started on
+  bool listDrag_ = false;
+  std::string listDragOp_;
+  uint64_t listRev_ = ~0ull;
+  std::vector<Box> listRects_;                  // each row's rect (UI units), by row index
   std::string doc_;
   uint64_t seenRev_ = ~0ull;
   std::vector<GraphNodeDesc> lib_;
@@ -191,7 +251,6 @@ private:
   bool held_ = false;      // the watched line waits at a node of this graph
   std::string stopped_;    // that node
   int taken_ = 0, chips_ = 0, chipsOver_ = 0;
-  struct Box { float x, y, w, h; };
   std::vector<Box> symbols_; // where each operator symbol was drawn this frame
   std::string whyNote_;
   struct Chip { float x, y; std::string text; };

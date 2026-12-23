@@ -3,6 +3,7 @@
 // bus, so every edit is logged, undoes and redoes like a scene edit, and the History panel lists it.
 //
 //   {"name":"graph","args":{"doc":"<key>","id":"<node id>","line":"<the node's new JSONL line, \"\" = delete>","index":<where>}}
+//   {"name":"graph","args":{"doc":"<key>","vars":"<the header's vars object as JSON text>"}}     (GX-2: the variables)
 //
 // One command replaces, inserts or deletes one node by its line (a move, a wire, an edited input are all "the node's
 // line changed"); several of them in one BeginGroup / EndGroup are one undo step. The inverse is the same command
@@ -37,6 +38,9 @@ public:
   void Close(const std::string& key) { docs_.erase(key); }
   // What the editor sends: a node's new line (id of the node, "" line = delete; index -1 = keep place / append).
   static Command Edit(const std::string& doc, const std::string& id, const std::string& line, int index = -1);
+  // GX-2: replaces the graph's variables ({"speed":{"type":"float","default":0}}); the inverse is the old set.
+  static Command EditVars(const std::string& doc, const std::string& varsJson);
+  static std::string VarsJson(const Graph& g);
 
 private:
   std::map<std::string, GraphDoc> docs_;
