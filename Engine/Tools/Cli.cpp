@@ -9,6 +9,7 @@
 #include "Core/Log.h"
 #include "Core/Reflection.h"
 #include "Core/Utf8Path.h"
+#include "Graph/Graph.h"
 #include "Scene/DefaultScene.h"
 #include "Scene/GraphLibrary.h"
 #include "Scene/SceneFile.h"
@@ -461,7 +462,41 @@ int CmdSimple(Ctx& c, const char* name) { // del <id>... / addcomp <id> <Type> /
   return ok && Save(c, pr, bus, before) ? 0 : 1;
 }
 
+// bdg validate <file.graph> [--fix] (5-1b): what is wrong with a graph file, without opening the editor
+int CmdValidateGraph(Ctx& c) {
+  const fs::path file = fs::path(c.pos[0]).is_absolute() ? fs::path(c.pos[0]) : c.cwd / c.pos[0];
+  std::string text;
+  if (!ReadTextU8(Utf8(file), text)) { c.err += std::format("오류: {} 을(를) 읽을 수 없습니다\n", Utf8(file)); return 1; }
+  auto g = Graph::Parse(text);
+  const std::string name = Utf8(file.filename());
+  int errors = 0;
+  for (const std::string& p : g->problems) {
+    c.out += std::format("오류 {}: {}\n", name, p);
+    ++errors;
+  }
+  if (c.Has("fix") && errors) {
+    const std::vector<std::string> log = g->Repair();
+    for (const std::string& l : log) c.out += std::format("고침 {}: {}\n", name, l);
+    if (!log.empty()) {
+      std::error_code ec;
+      const fs::path bak = fs::path(Utf8(file) + ".bak");
+      if (!fs::exists(bak, ec)) fs::copy_file(file, bak, ec);
+      std::ofstream o(file, std::ios::binary | std::ios::trunc);
+      const std::string out = g->Write();
+      o.write(out.data(), (std::streamsize)out.size());
+      c.out += std::format("{}: {}곳을 고쳤고 원본은 {}로 남겼습니다\n", name, log.size(), Utf8(bak.filename()));
+    }
+    int left = 0;
+    for (const GraphNode& n : g->nodes) left += !n.error.empty();
+    if (left) c.out += std::format("{}: 자동으로 못 고치는 노드 {}개가 남았습니다 (읽을 수 없는 줄·잘못된 식은 에디터에서 빨갛게 보입니다)\n", name, left);
+    return left ? 1 : 0;
+  }
+  if (!errors) c.out += std::format("{}: 문제 없음 (노드 {}개)\n", name, g->nodes.size());
+  return errors ? 1 : 0;
+}
+
 int CmdValidate(Ctx& c) {
+  if (!c.pos.empty() && c.pos[0].size() > 6 && c.pos[0].ends_with(".graph")) return CmdValidateGraph(c);
   Project pr;
   if (!Load(c, pr, c.pos.empty() ? "" : c.pos[0])) return 1;
   int errors = 0, warnings = 0;
@@ -975,7 +1010,7 @@ const char* kHelp =
     "  view [scene] | outline [scene] | query <pattern> [-f pos,Health.hp] | schema [Type]\n"
     "  set <target> path=value ... [--dry-run] | add <id> [--name N] [--parent P] [--pos x,y,z] [--comp Type]\n"
     "  del <id>... | addcomp <id> <Type> | rmcomp <id> <Type>\n"
-    "  validate [scene] | refs <asset> | unused\n"
+    "  validate [scene | 파일.graph [--fix]] | refs <asset> | unused   (--fix: 깨진 연결·겹친 id·순환 \"after\"를 고치고 원본은 .bak으로 남김)\n"
     "  csharp-bindings [file]  (C# 클래스 생성)\n"
     "  table import <csv> [out] | export <table.jsonl> [out] | check <file>  (데이터 테이블)\n"
     "  pkg add <폴더|.bdgpkg|git URL#태그|이름@범위> | remove | update | install | list | embed | why | pack  (패키지, --offline)\n"
@@ -1000,7 +1035,7 @@ int RunCli(const std::vector<std::string>& args, std::string& out, std::string& 
   }
   for (size_t i = 1; i < args.size(); ++i) {
     const std::string& a = args[i];
-    if (a == "--dry-run" || a == "--check" || a == "--zip" || a == "--bookmarks" || a == "--json" || a == "--offline" || a == "--clean") c.flags.insert(a.substr(2));
+    if (a == "--dry-run" || a == "--check" || a == "--zip" || a == "--bookmarks" || a == "--json" || a == "--offline" || a == "--fix" || a == "--clean") c.flags.insert(a.substr(2));
     else if ((a.rfind("--", 0) == 0 || a == "-f") && i + 1 < args.size()) c.opt[a.substr(a[1] == '-' ? 2 : 1)].push_back(args[++i]);
     else c.pos.push_back(a);
   }

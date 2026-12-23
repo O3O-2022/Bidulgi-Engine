@@ -1,6 +1,7 @@
 #include "Graph/GraphDoc.h"
 #include "Core/Utf8Path.h"
 #include <algorithm>
+#include <filesystem>
 #include <format>
 #include <yyjson.h>
 
@@ -36,6 +37,7 @@ bool ApplyGraphCommand(Scene&, Command& cmd, Command& inv, std::string* error) {
   const std::string id = str("id"), line = str("line");
   yyjson_val* iv = yyjson_obj_get(a, "index");
   int index = iv ? (int)yyjson_get_int(iv) : -1;
+  if (d->safeMode) return fail("this graph is open in safe mode (its last open crashed): read-only");
   Graph& g = *d->graph;
   auto it = std::find_if(g.nodes.begin(), g.nodes.end(), [&](const GraphNode& n) { return n.id == id; });
   const bool existed = it != g.nodes.end();
@@ -90,7 +92,36 @@ GraphDoc* GraphDocs::Open(const std::string& key, const std::string& file, bool 
     }
     text = "{\"v\":1}\n{\"id\":\"update\",\"op\":\"Event.Update\"}\n";
   }
-  doc.graph = Graph::Parse(text);
+  const std::string marker = file + ".opening";
+  std::error_code ec;
+  const bool crashedBefore = std::filesystem::exists(PathU8(marker), ec);
+  if (crashedBefore) {
+    std::filesystem::remove(PathU8(marker), ec); // safe mode lasts one open: closing and opening again tries the normal way
+    doc.safeMode = true;
+    doc.graph = std::make_shared<Graph>(); // every line a node that is shown red and never checked, compiled or run
+    size_t pos = 0, lineNo = 0;
+    while (pos <= text.size()) {
+      size_t end = text.find('\n', pos);
+      if (end == std::string::npos) end = text.size();
+      std::string line = text.substr(pos, end - pos);
+      pos = end + 1;
+      ++lineNo;
+      if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
+      GraphNode n;
+      n.id = std::format("line{}", lineNo);
+      n.op = "?";
+      n.raw = std::move(line);
+      n.error = "safe mode: not checked";
+      doc.graph->nodes.push_back(std::move(n));
+    }
+    doc.graph->problems.push_back("the last open of this graph crashed: it is shown read-only, nothing in it is checked or run");
+    if (error) *error = "the last open of this graph crashed: read-only";
+  } else {
+    if (std::FILE* m = OpenU8(marker, "wb")) std::fclose(m); // removed again as soon as the file is read and checked
+    doc.graph = Graph::Parse(text);
+    doc.loadProblems = doc.graph->problems.size();
+    std::filesystem::remove(PathU8(marker), ec);
+  }
   docs_[key] = std::move(doc);
   return &docs_[key];
 }
@@ -106,14 +137,35 @@ bool GraphDocs::Save(const std::string& key, std::string* error) {
     if (error) *error = "graph not open";
     return false;
   }
-  std::FILE* f = OpenU8(d->file, "wb");
+  if (d->safeMode) {
+    if (error) *error = "safe mode: this graph is read-only";
+    return false;
+  }
   const std::string text = d->graph->Write();
-  if (!f || std::fwrite(text.data(), 1, text.size(), f) != text.size()) {
-    if (f) std::fclose(f);
+  std::error_code ec;
+  if (d->loadProblems > 0 && std::filesystem::exists(PathU8(d->file), ec)) { // the file had unreadable or wrong parts: keep what was there
+    const std::string bak = d->file + ".bak";
+    if (!std::filesystem::exists(PathU8(bak), ec)) std::filesystem::copy_file(PathU8(d->file), PathU8(bak), ec);
+  }
+  const std::string tmp = d->file + ".tmp"; // written whole first: a failed write never leaves half a graph in place of a good one
+  std::FILE* f = OpenU8(tmp, "wb");
+  const bool wrote = f && std::fwrite(text.data(), 1, text.size(), f) == text.size();
+  if (f && std::fclose(f) != 0) {
+    std::filesystem::remove(PathU8(tmp), ec);
     if (error) *error = "cannot write " + d->file;
     return false;
   }
-  std::fclose(f);
+  if (!wrote) {
+    std::filesystem::remove(PathU8(tmp), ec);
+    if (error) *error = "cannot write " + d->file;
+    return false;
+  }
+  std::filesystem::rename(PathU8(tmp), PathU8(d->file), ec);
+  if (ec) {
+    std::filesystem::remove(PathU8(tmp), ec);
+    if (error) *error = "cannot replace " + d->file;
+    return false;
+  }
   d->savedRev = d->rev;
   return true;
 }

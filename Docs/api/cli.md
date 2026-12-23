@@ -9,12 +9,10 @@ bdg — 비둘기 엔진 명령줄 (에디터와 같은 명령 버스)
   view [scene] | outline [scene] | query <pattern> [-f pos,Health.hp] | schema [Type]
   set <target> path=value ... [--dry-run] | add <id> [--name N] [--parent P] [--pos x,y,z] [--comp Type]
   del <id>... | addcomp <id> <Type> | rmcomp <id> <Type>
-  validate [scene] | refs <asset> | unused
+  validate [scene | 파일.graph [--fix]] | refs <asset> | unused   (--fix: 깨진 연결·겹친 id·순환 "after"를 고치고 원본은 .bak으로 남김)
   csharp-bindings [file]  (C# 클래스 생성)
   table import <csv> [out] | export <table.jsonl> [out] | check <file>  (데이터 테이블)
   pkg add <폴더|.bdgpkg|git URL#태그|이름@범위> | remove | update | install | list | embed | why | pack  (패키지, --offline)
-  sdk <폴더>                       게임 C++ 모듈 SDK (헤더, CMakeLists.txt, 예제)
-  native build [--clean]           Native/의 C++ 모듈을 에디터처럼 빌드 (걸린 시간)
   build [--check] [--out <dir>] [--config Debug|Development|Shipping] [--zip] [--scripts a.dll;b.dll]  (게임 빌드)
   nodes [filter] | call <target> <Component.Function | Component.Get x | Component.Set x> [인자...]
   check <BDG_..._TEST> [--frames N] [--env 이름=값]...  (에디터 자동 검사 하나, 결과 줄 출력)

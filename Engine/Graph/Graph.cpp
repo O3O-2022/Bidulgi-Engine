@@ -7,6 +7,8 @@
 #include <cstring>
 #include <format>
 #include <set>
+#include <string_view>
+#include <unordered_map>
 #include <yyjson.h>
 
 namespace bdg {
@@ -101,6 +103,7 @@ namespace {
 struct Parser {
   const std::string& src;
   size_t p = 0;
+  int depth = 0; // nesting of ( ) and unary signs: a file cannot overflow the stack with "((((..."
   std::string err;
   explicit Parser(const std::string& s) : src(s) {}
   void Ws() { while (p < src.size() && std::isspace((unsigned char)src[p])) ++p; }
@@ -181,10 +184,18 @@ struct Parser {
     }
     return a;
   }
+  struct Nest {
+    Parser& ps;
+    bool ok;
+    explicit Nest(Parser& q) : ps(q), ok(++q.depth <= 48) { if (!ok) ps.err = "the expression is nested too deeply"; }
+    ~Nest() { --ps.depth; }
+  };
   std::unique_ptr<ENode> Unary() {
     Ws();
     if (p < src.size() && (src[p] == '-' || (src[p] == '!' && !(p + 1 < src.size() && src[p + 1] == '=')))) {
       const char c = src[p++];
+      Nest nest(*this);
+      if (!nest.ok) return nullptr;
       auto k = Unary();
       if (!k) return nullptr;
       auto n = Make(ENode::T::Unary, std::string(1, c));
@@ -199,6 +210,8 @@ struct Parser {
     const char c = src[p];
     if (c == '(') {
       ++p;
+      Nest nest(*this);
+      if (!nest.ok) return nullptr;
       auto e = Or();
       if (!e) return nullptr;
       if (!Eat(")")) { err = "missing )"; return nullptr; }
@@ -239,6 +252,8 @@ struct Parser {
       Ws();
       if (p < src.size() && src[p] == '(') { // a function call
         ++p;
+        Nest nest(*this);
+        if (!nest.ok) return nullptr;
         auto call = Make(ENode::T::Call, name);
         if (!Eat(")")) {
           do {
@@ -444,6 +459,10 @@ void CollectNames(const ENode& n, std::vector<std::string>& out) {
 
 bool GraphExprPtr::Compile(const std::string& text, std::string* error) {
   expr_.reset();
+  if (text.size() > 4000) { // a left-deep chain of thousands of terms would recurse that deep when it runs
+    if (error) *error = "the expression is too long (more than 4000 characters)";
+    return false;
+  }
   Parser ps(text);
   auto root = ps.Or();
   if (root) {
@@ -620,14 +639,17 @@ std::vector<const GraphNode*> Graph::Next(const GraphNode& from, const std::stri
   return out;
 }
 
-std::shared_ptr<Graph> Graph::Parse(const std::string& text) {
+std::shared_ptr<Graph> Graph::Parse(const std::string& fileText) {
   auto g = std::make_shared<Graph>();
+  // a UTF-8 byte order mark (Notepad adds one) is not part of the first line
+  const std::string_view text = fileText.compare(0, 3, "\xEF\xBB\xBF") == 0 ? std::string_view(fileText).substr(3) : std::string_view(fileText);
+  if (text.find('\0') != std::string_view::npos) g->problems.push_back("file: contains binary data, this is probably not a graph file");
   size_t pos = 0, lineNo = 0;
   bool first = true;
   while (pos <= text.size()) {
     size_t end = text.find('\n', pos);
     if (end == std::string::npos) end = text.size();
-    std::string line = text.substr(pos, end - pos);
+    std::string line(text.substr(pos, end - pos));
     pos = end + 1;
     ++lineNo;
     while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
@@ -642,10 +664,15 @@ std::shared_ptr<Graph> Graph::Parse(const std::string& text) {
       g->problems.push_back(std::format("line {}: {}", lineNo, why));
       g->nodes.push_back(std::move(n));
     };
+    if (line.size() > (1u << 20)) { // a node line is a few hundred bytes; this is a damaged or foreign file
+      bad("the line is longer than 1 MB");
+      first = false;
+      continue;
+    }
     yyjson_doc* d = yyjson_read(line.data(), line.size(), 0);
     yyjson_val* r = d ? yyjson_doc_get_root(d) : nullptr;
     if (!r || !yyjson_is_obj(r)) {
-      bad("not a JSON object");
+      bad(d ? "not a JSON object" : lineNo > 1 && pos > text.size() ? "not valid JSON (the file ends in the middle of this line?)" : "not valid JSON");
       if (d) yyjson_doc_free(d);
       first = false;
       continue;
@@ -653,7 +680,12 @@ std::shared_ptr<Graph> Graph::Parse(const std::string& text) {
     const bool isNode = yyjson_obj_get(r, "op") || yyjson_obj_get(r, "id");
     if (first && !isNode) { // the header
       first = false;
-      if (yyjson_val* v = yyjson_obj_get(r, "v")) g->version = (int)yyjson_get_int(v);
+      g->headerRaw = line;
+      if (yyjson_val* v = yyjson_obj_get(r, "v")) {
+        if (!yyjson_is_int(v)) g->problems.push_back(std::format("line {}: \"v\" is not a number", lineNo));
+        else if (yyjson_get_int(v) > 1) g->problems.push_back(std::format("line {}: written by a newer version (v{}), unknown parts are kept as they are", lineNo, (int)yyjson_get_int(v)));
+        g->version = (int)yyjson_get_int(v);
+      }
       if (yyjson_val* v = yyjson_obj_get(r, "class")) g->cls = yyjson_get_str(v) ? yyjson_get_str(v) : "";
       if (yyjson_val* v = yyjson_obj_get(r, "parent")) g->parent = yyjson_get_str(v) ? yyjson_get_str(v) : "";
       if (yyjson_val* vars = yyjson_obj_get(r, "vars"); vars && yyjson_is_obj(vars)) {
@@ -673,24 +705,31 @@ std::shared_ptr<Graph> Graph::Parse(const std::string& text) {
         }
       }
       yyjson_doc_free(d);
+      g->headerGen = g->HeaderLine();
       continue;
     }
     first = false;
     GraphNode n;
     n.raw = line;
     bool ok = true;
+    std::string why; // the first wrong type
     size_t i, cnt;
     yyjson_val *k, *v;
     yyjson_obj_foreach(r, i, cnt, k, v) {
       const std::string key = yyjson_get_str(k);
-      if (key == "id" && yyjson_is_str(v)) n.id = yyjson_get_str(v);
-      else if (key == "op" && yyjson_is_str(v)) n.op = yyjson_get_str(v);
-      else if (key == "after" && yyjson_is_str(v)) n.after = yyjson_get_str(v);
-      else if (key == "pos" && yyjson_is_arr(v) && yyjson_arr_size(v) == 2) {
-        n.x = (float)yyjson_get_num(yyjson_arr_get(v, 0));
-        n.y = (float)yyjson_get_num(yyjson_arr_get(v, 1));
-        n.hasPos = true;
-      } else if (key == "in" && yyjson_is_obj(v)) {
+      auto wrong = [&](const char* what) { ok = false; if (why.empty()) why = std::format("\"{}\" must be {}", key, what); };
+      if (key == "id" || key == "op" || key == "after") {
+        if (!yyjson_is_str(v)) wrong("text");
+        else (key == "id" ? n.id : key == "op" ? n.op : n.after) = yyjson_get_str(v);
+      } else if (key == "pos") {
+        if (!yyjson_is_arr(v) || yyjson_arr_size(v) != 2 || !yyjson_is_num(yyjson_arr_get(v, 0)) || !yyjson_is_num(yyjson_arr_get(v, 1))) wrong("[x, y]");
+        else {
+          n.x = (float)yyjson_get_num(yyjson_arr_get(v, 0));
+          n.y = (float)yyjson_get_num(yyjson_arr_get(v, 1));
+          n.hasPos = true;
+        }
+      } else if (key == "in") {
+        if (!yyjson_is_obj(v)) { wrong("an object of inputs"); continue; }
         size_t j, m;
         yyjson_val *pk, *pv;
         yyjson_obj_foreach(v, j, m, pk, pv) {
@@ -700,11 +739,11 @@ std::shared_ptr<Graph> Graph::Parse(const std::string& text) {
           else if (yyjson_is_num(pv) || yyjson_is_bool(pv)) {
             char* w = yyjson_val_write(pv, 0, nullptr);
             if (w) { in.text = w; std::free(w); }
-          } else ok = false;
+          } else { ok = false; if (why.empty()) why = std::format("input \"{}\" is not a number, bool or text", in.pin); }
           n.in.push_back(std::move(in));
         }
       } else if (yyjson_is_str(v)) n.next.emplace_back(key, yyjson_get_str(v)); // then / true / false / body
-      else ok = false;
+      else wrong("the id of a node (text)");
     }
     yyjson_doc_free(d);
     if (!ok || n.id.empty() || n.op.empty()) {
@@ -712,7 +751,7 @@ std::shared_ptr<Graph> Graph::Parse(const std::string& text) {
       b.raw = line;
       b.id = n.id.empty() ? std::format("line{}", lineNo) : n.id;
       b.op = n.op.empty() ? "?" : n.op;
-      b.error = !ok ? "a value that is not a number, bool or text" : n.id.empty() ? "no \"id\"" : "no \"op\"";
+      b.error = !ok ? why : n.id.empty() ? "no \"id\"" : "no \"op\"";
       g->problems.push_back(std::format("line {}: {}", lineNo, b.error));
       g->nodes.push_back(std::move(b));
       continue;
@@ -720,8 +759,23 @@ std::shared_ptr<Graph> Graph::Parse(const std::string& text) {
     n.raw.clear();
     g->nodes.push_back(std::move(n));
   }
+  if (!g->nodes.empty() && std::all_of(g->nodes.begin(), g->nodes.end(), [](const GraphNode& n) { return !n.raw.empty(); }) && g->headerRaw.empty())
+    g->problems.push_back("file: no line of it is a graph node, this is probably not a graph file");
   g->Validate();
   return g;
+}
+
+std::string Graph::HeaderLine() const {
+  std::string o = std::format("{{\"v\":{}", version);
+  if (!cls.empty()) o += ",\"class\":" + Quote(cls);
+  if (!parent.empty()) o += ",\"parent\":" + Quote(parent);
+  if (!vars.empty()) {
+    o += ",\"vars\":{";
+    for (size_t i = 0; i < vars.size(); ++i)
+      o += std::format("{}{}:{{\"type\":{},\"default\":{}}}", i ? "," : "", Quote(vars[i].name), Quote(vars[i].type), vars[i].defaultJson);
+    o += "}";
+  }
+  return o + "}";
 }
 
 void Graph::Validate() {
@@ -761,6 +815,102 @@ void Graph::Validate() {
       else if (!Find(id)) fail("\"" + pin + "\" names a node that is not there: " + id);
     }
   }
+  // circles (5-1b): an "after" chain that leads back to itself never starts (nothing in it is an event); value nodes that read
+  // each other have no value. Both are marked on the nodes that are in the circle; a loop through Branch / For is fine (a run is cut).
+  std::unordered_map<std::string, size_t> index;
+  for (size_t i = 0; i < nodes.size(); ++i) index.emplace(nodes[i].id, i);
+  auto baseOf = [](const std::string& ref) { return ref.substr(0, ref.find('.')); };
+  auto mark = [&](GraphNode& n, const char* why) {
+    if (!n.error.empty() || !n.raw.empty()) return;
+    n.error = why;
+    problems.push_back(std::format("node {}: {}", n.id, n.error));
+  };
+  std::vector<int> state(nodes.size(), 0); // 0 new, 1 on the current walk, 2 done
+  for (size_t start = 0; start < nodes.size(); ++start) {
+    std::vector<size_t> walk;
+    size_t cur = start;
+    bool moved = false;
+    while (state[cur] == 0) {
+      state[cur] = 1;
+      walk.push_back(cur);
+      moved = false;
+      if (!nodes[cur].raw.empty() || nodes[cur].after.empty()) break;
+      const auto it = index.find(baseOf(nodes[cur].after));
+      if (it == index.end()) break;
+      cur = it->second;
+      moved = true;
+    }
+    if (moved && state[cur] == 1) // came back to a node of this walk
+      for (auto w = std::find(walk.begin(), walk.end(), cur); w != walk.end(); ++w) mark(nodes[*w], "\"after\" leads back to this node (a circle: nothing in it ever starts)");
+    for (size_t w : walk) state[w] = 2;
+  }
+  std::vector<std::vector<size_t>> reads(nodes.size());
+  for (size_t i = 0; i < nodes.size(); ++i) {
+    if (!nodes[i].raw.empty() || !IsGraphValueOp(nodes[i].op)) continue;
+    std::vector<std::string> names;
+    for (const GraphNodeIn& in : nodes[i].in)
+      if (in.expr.Ok()) in.expr.Names(names);
+    for (const std::string& nm : names)
+      if (const auto it = index.find(baseOf(nm)); it != index.end() && nodes[it->second].raw.empty() && IsGraphValueOp(nodes[it->second].op)) reads[i].push_back(it->second);
+  }
+  std::fill(state.begin(), state.end(), 0);
+  for (size_t start = 0; start < nodes.size(); ++start) { // iterative DFS: a long chain must not recurse
+    if (state[start]) continue;
+    std::vector<std::pair<size_t, size_t>> stack{{start, 0}};
+    state[start] = 1;
+    while (!stack.empty()) {
+      auto& [v, k] = stack.back();
+      if (k < reads[v].size()) {
+        const size_t to = reads[v][k++];
+        if (state[to] == 1) {
+          bool in = false;
+          for (const auto& [sv, sk] : stack) {
+            in = in || sv == to;
+            if (in) mark(nodes[sv], "values that read each other in a circle");
+          }
+        } else if (state[to] == 0) {
+          state[to] = 1;
+          stack.push_back({to, 0});
+        }
+      } else {
+        state[v] = 2;
+        stack.pop_back();
+      }
+    }
+  }
+}
+
+std::vector<std::string> Graph::Repair() {
+  std::vector<std::string> log;
+  Validate();
+  std::set<std::string> seen;
+  for (GraphNode& n : nodes) {
+    if (!n.raw.empty()) continue;
+    if (!seen.insert(n.id).second) {
+      std::string fresh;
+      for (int k = 2; fresh.empty() || seen.count(fresh) || Find(fresh); ++k) fresh = n.id + "_" + std::to_string(k);
+      log.push_back(std::format("node {}: the id was used twice, renamed to {}", n.id, fresh));
+      n.id = fresh;
+      seen.insert(fresh);
+    }
+  }
+  Validate();
+  for (GraphNode& n : nodes) {
+    if (!n.raw.empty()) continue;
+    if (!n.after.empty() && (n.error.find("\"after\"") != std::string::npos)) {
+      log.push_back(std::format("node {}: dropped \"after\":\"{}\" ({})", n.id, n.after, n.error));
+      n.after.clear();
+      n.error.clear();
+    }
+    for (size_t i = 0; i < n.next.size();) {
+      if (!Find(n.next[i].second)) {
+        log.push_back(std::format("node {}: dropped \"{}\":\"{}\" (no such node)", n.id, n.next[i].first, n.next[i].second));
+        n.next.erase(n.next.begin() + (long)i);
+      } else ++i;
+    }
+  }
+  Validate();
+  return log;
 }
 
 std::string Graph::NodeLine(const GraphNode& n) {
@@ -790,16 +940,8 @@ GraphNode Graph::ParseNode(const std::string& line) {
 }
 
 std::string Graph::Write() const {
-  std::string o = std::format("{{\"v\":{}", version);
-  if (!cls.empty()) o += ",\"class\":" + Quote(cls);
-  if (!parent.empty()) o += ",\"parent\":" + Quote(parent);
-  if (!vars.empty()) {
-    o += ",\"vars\":{";
-    for (size_t i = 0; i < vars.size(); ++i)
-      o += std::format("{}{}:{{\"type\":{},\"default\":{}}}", i ? "," : "", Quote(vars[i].name), Quote(vars[i].type), vars[i].defaultJson);
-    o += "}";
-  }
-  o += "}\n";
+  const std::string gen = HeaderLine(); // a header the editor did not change is written as it was read (unknown keys survive)
+  std::string o = (!headerRaw.empty() && gen == headerGen ? headerRaw : gen) + "\n";
   for (const GraphNode& n : nodes) o += NodeLine(n) + "\n";
   return o;
 }
