@@ -29,7 +29,12 @@ struct GraphTraceFrame {
   const std::string* Value(const std::string& name) const;
   bool Ran(const std::string& node) const;
   bool Took(const std::string& from, const std::string& pin) const;
+  bool Took(const std::string& from, const std::string& pin, const std::string& to) const; // that exact line
 };
+
+// GX-1b: a recorded value (JSON) as the short text a chip on a wire shows: 6.75, True, "hi", (1, 0, 2.5); at most
+// maxChars characters (UTF-8 aware, "…" when cut).
+std::string GraphValueChip(const std::string& json, size_t maxChars = 16);
 
 class GraphTrace {
 public:
@@ -53,10 +58,13 @@ public:
   // Why the line came to this node in the last frame: the exec lines back to its event, with each Branch's condition
   // ("이벤트 Update → br: cond = 0 → false → hit"). Empty if the node did not run or was not reached.
   std::string Why(const std::string& node) const;
+  // The last Branch line on that way (its "true" / "false" edge), for "why this side"; null = no Branch on the way.
+  const GraphTraceEdge* LastBranch(const std::string& node) const;
   void Clear();
 
 private:
   GraphTraceFrame& Cur();
+  std::vector<const GraphTraceEdge*> PathTo(const std::string& node) const; // the exec lines into it, event first
   std::deque<GraphTraceFrame> frames_;
   std::string stoppedAt_;
   bool hit_ = false;

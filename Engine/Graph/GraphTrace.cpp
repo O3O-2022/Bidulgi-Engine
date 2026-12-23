@@ -1,5 +1,9 @@
 #include "Graph/GraphTrace.h"
 #include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <format>
 
 namespace bdg {
 
@@ -15,6 +19,71 @@ bool GraphTraceFrame::Took(const std::string& from, const std::string& pin) cons
   for (const GraphTraceEdge& e : edges)
     if (e.from == from && e.pin == pin) return true;
   return false;
+}
+
+bool GraphTraceFrame::Took(const std::string& from, const std::string& pin, const std::string& to) const {
+  for (const GraphTraceEdge& e : edges)
+    if (e.from == from && e.pin == pin && e.to == to) return true;
+  return false;
+}
+
+namespace {
+std::string Cut(std::string s, size_t maxChars) { // UTF-8: count code points, cut on one
+  size_t count = 0, i = 0;
+  for (; i < s.size(); ++i) {
+    if (((unsigned char)s[i] & 0xC0) == 0x80) continue;
+    if (count == maxChars) break;
+    ++count;
+  }
+  if (i >= s.size()) return s;
+  // room for the "…": drop one more code point
+  size_t j = i;
+  do --j; while (j > 0 && ((unsigned char)s[j] & 0xC0) == 0x80);
+  return s.substr(0, j) + "…";
+}
+std::string Number(const std::string& t) {
+  char* end = nullptr;
+  const double v = std::strtod(t.c_str(), &end);
+  if (end == t.c_str()) return t;
+  if (std::fabs(v) >= 1e6 || (v != 0 && std::fabs(v) < 1e-3)) return std::format("{:.3g}", v);
+  std::string o = std::format("{:.2f}", v);
+  while (!o.empty() && o.back() == '0') o.pop_back();
+  if (!o.empty() && o.back() == '.') o.pop_back();
+  return o == "-0" ? "0" : o;
+}
+} // namespace
+
+std::string GraphValueChip(const std::string& json, size_t maxChars) {
+  std::string j = json;
+  while (!j.empty() && std::isspace((unsigned char)j.front())) j.erase(j.begin());
+  while (!j.empty() && std::isspace((unsigned char)j.back())) j.pop_back();
+  if (j.empty()) return "—";
+  if (j == "true") return "True";
+  if (j == "false") return "False";
+  if (j == "null") return "없음";
+  if (j.front() == '"') { // a string: its text (escapes kept simple)
+    std::string t;
+    for (size_t i = 1; i + 1 < j.size(); ++i) {
+      if (j[i] == '\\' && i + 2 < j.size()) { ++i; t += j[i] == 'n' ? ' ' : j[i]; }
+      else t += j[i];
+    }
+    return Cut("\"" + t + "\"", maxChars);
+  }
+  if (j.front() == '[') { // numbers: (1, 0, 2.5)
+    std::string o = "(", cur;
+    bool first = true, simple = true;
+    for (size_t i = 1; i < j.size(); ++i) {
+      const char c = j[i];
+      if (c == ',' || c == ']') {
+        if (!cur.empty()) { o += (first ? "" : ", ") + Number(cur); first = false; }
+        cur.clear();
+      } else if (c == '[' || c == '{' || c == '"') { simple = false; break; }
+      else if (!std::isspace((unsigned char)c)) cur += c;
+    }
+    return Cut(simple ? o + ")" : std::string("[…]"), maxChars);
+  }
+  if (j.front() == '{') return "{…}";
+  return Cut(Number(j), maxChars);
 }
 
 GraphTraceFrame& GraphTrace::Cur() {
@@ -59,10 +128,10 @@ void GraphTrace::Stop(const std::string& node) {
   hit_ = true;
 }
 
-std::string GraphTrace::Why(const std::string& node) const {
-  const GraphTraceFrame* f = Last();
-  if (!f) return {};
+std::vector<const GraphTraceEdge*> GraphTrace::PathTo(const std::string& node) const {
   std::vector<const GraphTraceEdge*> path; // walk back: the last edge into each node
+  const GraphTraceFrame* f = Last();
+  if (!f) return path;
   std::string at = node;
   for (int guard = 0; guard < 64; ++guard) {
     const GraphTraceEdge* in = nullptr;
@@ -72,8 +141,14 @@ std::string GraphTrace::Why(const std::string& node) const {
     path.push_back(in);
     at = in->from;
   }
-  if (path.empty()) return {};
   std::reverse(path.begin(), path.end());
+  return path;
+}
+
+std::string GraphTrace::Why(const std::string& node) const {
+  const std::vector<const GraphTraceEdge*> path = PathTo(node);
+  if (path.empty()) return {};
+  const GraphTraceFrame* f = Last();
   std::string s = path.front()->from;
   for (const GraphTraceEdge* e : path) {
     if (e->pin == "true" || e->pin == "false") {
@@ -83,6 +158,13 @@ std::string GraphTrace::Why(const std::string& node) const {
     s += " → " + e->to;
   }
   return s;
+}
+
+const GraphTraceEdge* GraphTrace::LastBranch(const std::string& node) const {
+  const std::vector<const GraphTraceEdge*> path = PathTo(node);
+  for (auto it = path.rbegin(); it != path.rend(); ++it)
+    if ((*it)->pin == "true" || (*it)->pin == "false") return *it;
+  return nullptr;
 }
 
 void GraphTrace::Clear() {
