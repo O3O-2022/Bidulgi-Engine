@@ -365,6 +365,11 @@ void UIContext::ArrangeDock(Widget& w) {
     float contentH = std::max(bh, c->prefH);            // taller content scrolls inside the body
     c->scrollY = std::clamp(c->scrollY, 0.f, contentH - bh);
     Arrange(*c, r.x + 1, r.y + head - c->scrollY, bw, contentH);
+    for (auto& pinned : c->children) // floating + pinBottom: fixed to the body's bottom-right, not scrolled
+      if (pinned->floating && pinned->pinBottom && !pinned->hidden) {
+        const float pw = pinned->width.mode == Length::Mode::Fill ? bw : pinned->prefW;
+        Arrange(*pinned, r.x + 1 + bw - pw - pinned->floatR, r.y + head + bh - pinned->prefH - pinned->floatB, pw, pinned->prefH);
+      }
   }
 }
 

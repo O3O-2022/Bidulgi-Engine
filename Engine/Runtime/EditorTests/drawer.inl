@@ -2,8 +2,8 @@
 // BDG_DRAWER_TEST=1, BDG_ASSETS = a project with 10,000+ Img*.png and Snd0..Snd4.wav (Snd4 written last): the grid builds the
 // rows in view only and scrolling stays cheap, Ctrl+Space folds / unfolds the bottom row, the kind chips, newest first and
 // big previews work.
-// BDG_DETAILS_TEST=1, BDG_ASSETS = an empty project: 諛붽씔 媛?N (default / prefab), one revert (one undo step), 紐⑤몢 ?섎룎由ш린
-// (one undo step), ?먯＜ ?곕뒗 媛?/ ?꾩껜.
+// BDG_DETAILS_TEST=1, BDG_ASSETS = an empty project: 바꾼 값 N (default / prefab), one revert (one undo step), 모두 되돌리기
+// (one undo step), 자주 쓰는 값 / 전체.
 namespace drawertest {
 std::string window = "-", scroll = "-", fold = "-", kind = "-", recent = "-", big = "-";
 double worst = 0;
@@ -493,3 +493,83 @@ void InjectCaptureGameTest(bdg_engine* e, int frame, float scale) {
 }
 void ReportCaptureGameTest(bdg_engine*) { bdg::LogInfo("capture game test: saved={}", capturegametest::saved); }
 BDG_EDITOR_TEST("BDG_CAPTURE_GAME_TEST", InjectCaptureGameTest, ReportCaptureGameTest)
+
+// BDG_PROJECTPANEL_TEST=1, BDG_ASSETS = the drawer project (10,500 images in Tex/, Snd0..4.wav): the Unity-like Project panel.
+// Tex opened: the breadcrumb shows "Assets › Tex" and the "Assets" crumb goes up; ★ puts Tex under 즐겨찾기 and a saved search
+// too, both written to .cache/ProjectPanel.json and read back; the size slider at the far left is the list (virtual: few rows
+// built, each rebuild cheap while scrolling 10,000 rows, the rows follow); the footer is pinned to the panel's bottom edge and
+// names the selected file's path; the slider value is saved.
+namespace pptest { std::string crumbs = "-", favs = "-", saved = "-", list = "-", scroll = "-", footer = "-", size = "-"; double worst = 0; }
+void InjectProjectPanelTest(bdg_engine* e, int frame, float) {
+  using namespace pptest;
+  if (!e->editor || !e->model || !e->assetsOpen) return;
+  bdg::UIContext& ui = *e->editor;
+  bdg::EditorModel& m = *e->model;
+  bdg::Widget* dw = ui.Find("dock");
+  bdg::Widget* project = ui.Find("project");
+  if (!dw || !dw->dock || !project) return;
+  auto rows = [&] { return drawertest::Tiles(ui); };
+  if (frame == 2) dw->dock->SelectPanel("project");
+  if (frame == 3) drawertest::Press(ui, "p.item.Tex");
+  if (frame == 5) {
+    const bool c0 = ui.Find("p.crumb.0") != nullptr, c1 = ui.Find("p.crumb.1") != nullptr;
+    drawertest::Press(ui, "p.crumb.0"); // up to Assets
+    crumbs = c0 && c1 ? "pending" : std::format("0(crumb0 {} crumb1 {})", c0, c1);
+  }
+  if (frame == 7) {
+    if (crumbs == "pending") crumbs = m.ProjectFolder().empty() ? "1" : "0(" + m.ProjectFolder() + ")";
+    drawertest::Press(ui, "p.item.Tex");
+  }
+  if (frame == 9) {
+    drawertest::Press(ui, "p.star");
+    m.SaveFavSearch("Snd");
+  }
+  if (frame == 11) {
+    const bool fav = ui.Find("p.fav.f.Tex") != nullptr, search = ui.Find("p.fav.s.Snd") != nullptr;
+    m.projectFavFolders.clear(); // a restart: read back what was saved
+    m.projectFavSearches.clear();
+    m.LoadProjectPrefs();
+    favs = fav && search ? "1" : std::format("0(folder row {} search row {})", fav, search);
+    saved = m.projectFavFolders == std::vector<std::string>{"Tex"} && m.projectFavSearches == std::vector<std::string>{"Snd"} ? "1" : "0(not read back)";
+    if (const bdg::Widget* s = ui.Find("p.size")) { // the slider's own handler sets 0 = list
+      const_cast<bdg::Widget*>(s)->text2 = "0";
+      if (s->onChange) s->onChange(*const_cast<bdg::Widget*>(s));
+    }
+  }
+  if (frame == 13) {
+    const size_t n = rows();
+    list = !m.projectTiles && n > 8 && n < 200 ? "1" : std::format("0(tiles {} rows {})", m.projectTiles, n);
+  }
+  if (frame >= 15 && frame < 40) { // scroll through the 10,500 rows
+    project->scrollY = (float)(frame - 14) * 1800.f;
+    worst = std::max(worst, m.projectRebuildMs);
+  }
+  if (frame == 42) {
+    const size_t n = rows();
+    scroll = worst < 25.0 && n > 8 && n < 200 && project->scrollY > 10000 ? "1" : std::format("0(worst {:.1f} ms rows {} scroll {})", worst, n, project->scrollY);
+    project->scrollY = 0;
+  }
+  if (frame == 44) drawertest::Press(ui, "p.item.Tex/Img00000.png");
+  if (frame == 48) {
+    const bdg::Widget* f = ui.Find("p.footer");
+    const auto body = dw->dock->bodyRects["project"];
+    const bool pinned = f && std::abs(f->y + f->h - (body.y + body.h)) < 2.f && f->w > 100;
+    footer = pinned && m.ProjectSelected() == "Tex/Img00000.png" ? "1" : std::format("0(footer {} sel {})", f ? f->y + f->h - (body.y + body.h) : 999.f, m.ProjectSelected());
+    m.SetProjectThumb(60);
+  }
+  if (frame == 51) {
+    m.projectFavFolders.clear();
+    m.projectThumb = 0;
+    m.LoadProjectPrefs();
+    size = m.projectThumb == 60 && m.projectTiles ? "1" : std::format("0(thumb {})", m.projectThumb);
+    m.projectFavFolders = {};
+    m.projectFavSearches = {};
+    m.SetProjectThumb(25);
+    m.SaveProjectPrefs(); // leave the project as found
+  }
+}
+void ReportProjectPanelTest(bdg_engine*) {
+  using namespace pptest;
+  bdg::LogInfo("project panel test: crumbs={} favs={} saved={} list={} scroll={} footer={} size={}", crumbs, favs, saved, list, scroll, footer, size);
+}
+BDG_EDITOR_TEST("BDG_PROJECTPANEL_TEST", InjectProjectPanelTest, ReportProjectPanelTest)

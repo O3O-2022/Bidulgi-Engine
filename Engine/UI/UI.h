@@ -50,6 +50,7 @@ struct Widget {
   bool hidden = false;                // not laid out, drawn or hit (e.g. unselected dock tab)
   bool floating = false;              // not part of the parent's flow: placed floatR / floatB from its bottom-right corner (notification cards)
   float floatR = 0, floatB = 0;
+  bool pinBottom = false;             // with floating: a child of a dock panel stays at the body's bottom edge while the content scrolls (Project footer)
   float scrollY = 0;                  // dock panel content: scrolled distance (wheel, ScrollIntoView)
   std::shared_ptr<DockState> dock;    // Dock: split tree of tabbed panels (children = panel contents)
 
