@@ -78,9 +78,9 @@ std::string SceneView::ToolbarTooltip(const std::string& name) const {
 // ---- persistence (per project) ----
 std::string SceneView::ToolbarStateJson() const {
   return std::format(R"({{"snap":{{"grid":{},"gridOn":{},"rotate":{},"rotateOn":{},"scale":{},"scaleOn":{},"surface":{}}},)"
-                     R"("speedLevel":{},"speedScalar":{},"local":{},"wireframe":{},"bounds":{},"stats":{},"icons":{},"grid":{}}})",
+                     R"("speedLevel":{},"speedScalar":{},"local":{},"wireframe":{},"bounds":{},"stats":{},"icons":{},"grid":{},"quickBar":{}}})",
                      Num(snap.move), snap.always, Num(snap.rotate), snap.rotateOn, Num(snap.scale), snap.scaleOn, snap.surface, speedLevel,
-                     Num(speedScalar), localSpace, wireframe, bounds, statsPanel, iconSize, showGrid);
+                     Num(speedScalar), localSpace, wireframe, bounds, statsPanel, iconSize, showGrid, quickBar);
 }
 
 bool SceneView::LoadToolbarState() {
@@ -117,6 +117,7 @@ bool SceneView::LoadToolbarState() {
   statsPanel = flag(root, "stats", statsPanel);
   iconSize = std::clamp((int)num(root, "icons", (float)iconSize), 0, 3);
   showGrid = flag(root, "grid", showGrid);
+  quickBar = flag(root, "quickBar", quickBar); // UX-1
   yyjson_doc_free(doc);
   savedToolbar_ = ToolbarStateJson();
   return true;
@@ -166,6 +167,7 @@ void SceneView::OpenChipMenu(const Chip& chip, EditorModel& model) {
     items.push_back({"Stats", [this] { statsPanel = !statsPanel; }, true, statsPanel});
     items.push_back({BudgetOver() ? "Budget ⚠" : "Budget", [this] { budgetPanel = !budgetPanel; }, true, budgetPanel});
     items.push_back({"Grid", [this] { showGrid = !showGrid; }, true, showGrid});
+    items.push_back({"빠른 실행 줄", [this] { quickBar = !quickBar; }, true, quickBar}); // UX-1
     static const char* names[] = {"Icons: Off", "Icons: S", "Icons: M", "Icons: L"};
     for (int k = 0; k < 4; ++k) items.push_back({names[k], [this, k] { iconSize = k; }, true, iconSize == k});
   } else if (chip.name == "tool") {

@@ -834,6 +834,13 @@ bool SceneView::RaycastUI(const EditorModel& model, float x, float y, const std:
   float nx = (x - vx_) / vw_ * 2.f - 1.f, ny = 1.f - (y - vy_) / vh_ * 2.f;
   glm::vec4 a = inv * glm::vec4(nx, ny, -1, 1), b = inv * glm::vec4(nx, ny, 1, 1);
   glm::vec3 o = glm::vec3(a) / a.w, d = glm::normalize(glm::vec3(b) / b.w - o);
+  if (!RaycastWorld(model, o, d, skip, hit, normal, owner)) return false;
+  if (glm::dot(normal, d) > 0) normal = -normal; // facing the camera
+  return true;
+}
+
+bool SceneView::RaycastWorld(const EditorModel& model, const glm::vec3& o, const glm::vec3& d, const std::set<std::string>& skip, glm::vec3& hit,
+                             glm::vec3& normal, std::string* owner) const {
   float best = 1e30f;
   for (size_t i = 0; i < items_.size(); ++i) {
     if (!info_[i].cpu || !model.scene.Find(info_[i].owner) || Owned(model, info_[i].owner, skip)) continue;
@@ -849,7 +856,7 @@ bool SceneView::RaycastUI(const EditorModel& model, float x, float y, const std:
       hit = o + d * t;
       glm::vec3 n = glm::cross(p1 - p0, p2 - p0);
       normal = glm::dot(n, n) > 1e-20f ? glm::normalize(n) : glm::vec3(0, 1, 0);
-      if (glm::dot(normal, d) > 0) normal = -normal; // facing the camera
+      if (glm::dot(normal, d) > 0) normal = -normal; // facing the ray
       if (owner) *owner = info_[i].owner;
     }
   }
@@ -1308,6 +1315,12 @@ void SceneView::HandleEvents(std::vector<InputEvent>& events, const Widget& v, E
       events.erase(events.begin() + (std::ptrdiff_t)i);
       continue;
     }
+    if (quickDrag_ && (e.type == T::MouseMove || e.type == T::MouseUp)) { // UX-1: moving the quick-action row by its grip
+      quickOffset_ = glm::vec2(e.x, e.y) - quickDragFrom_;
+      if (e.type == T::MouseUp) quickDrag_ = false;
+      events.erase(events.begin() + (std::ptrdiff_t)i);
+      continue;
+    }
     if (drag_ == Drag::Fly && e.type != InputEvent::Type::Text) flyBoost_ = e.shift; // x3 only while Shift is held
     switch (e.type) {
       case T::MouseDown:
@@ -1332,6 +1345,9 @@ void SceneView::HandleEvents(std::vector<InputEvent>& events, const Widget& v, E
             if (hit->toolbar) ToolbarClick(*hit, model);
             else if (hit->name.starts_with("bud.sel.")) model.Select(hit->name.substr(8)); // the heavy object
             else if (hit->name.starts_with("bo.")) CreateBlock(model, hit->name[3] - '0'); // bo.<shape>
+            else if (hit->name == "qa.grip") { quickDrag_ = true; quickDragFrom_ = glm::vec2(e.x, e.y) - quickOffset_; } // UX-1
+            else if (hit->name == "qa.ground") DropToGround(model, false); // UX-1 quick actions
+            else if (hit->name.starts_with("qa.")) { if (onQuick) onQuick(hit->name.substr(3)); }
             else if (hit->name.starts_with("al.")) { // al.<axis>.<mode>
               const int axis = hit->name[3] - 'x';
               const std::string m = hit->name.substr(5);
@@ -2020,6 +2036,7 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
         ax2 += cw + (m[0] == 'd' ? 12 : 4);
       }
   }
+  if (model) DrawQuickBar(b, t, ui, w, *model, rowY + 26 + (several && alignOpen_ ? 26 : 0) + (model->tool == "blockout" ? 26 : 0)); // UX-1
   { // snap target (vertex / surface) and the ruler
     float sx, sy;
     if (hasSnapTarget_ && ProjectUI(snapTarget_, sx, sy)) b.Rect(sx - 5, sy - 5, 10, 10, {0, 0, 0, 0}, t.N("radius-xs", 2), 2.f, t.C("gizmo-hot"));

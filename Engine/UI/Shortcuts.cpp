@@ -32,6 +32,8 @@ const PresetRow kTable[] = {
     {"play.step", "Ctrl+Alt+P", "Ctrl+Alt+P"},
     {"graph.stepNode", "F10", "F10"}, // GX-1: at a graph breakpoint
     {"graph.continue", "F5", "F5"},
+    {"scene.dropToGround", "End", "End"},
+    {"scene.alignToSlope", "Shift+End", "Shift+End"},
     {"tool.view", "Q", ""},
     {"tool.select", "", "Q"},
     {"tool.move", "W", "W"},

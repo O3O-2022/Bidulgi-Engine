@@ -149,6 +149,19 @@ public:
   // Lines up the selected objects' bounds on an axis (0 x, 1 y, 2 z), or gives them equal gaps: one undo step.
   // false: too few objects (2, or 3 to distribute) or nothing to move.
   bool AlignSelection(EditorModel& model, int axis, AlignMode mode);
+  // UX-1 quick actions (Runtime/SceneViewQuickBar.cpp): a row over the selection (복제, 바닥에, 프리팹, 물리,
+  // 스크립트, …). It stays clear of the gizmo and the view's edges, hides while a drag or the camera moves, and can
+  // be switched off (kept with the toolbar settings). 바닥에 runs here; the others go to onQuick
+  // ("dup", "prefab", "physics", "script", "more").
+  bool quickBar = true;
+  std::function<void(const std::string&)> onQuick;
+  // Rests the selected objects on what is under them: the meshes below (no collider needed), else the ground
+  // (y = 0). alignSlope also turns each one to the surface's slope. One undo step; returns how many moved.
+  int DropToGround(EditorModel& model, bool alignSlope, std::string* note = nullptr);
+  bool QuickBarRect(LegendRect& out) const { out = quickRect_; return quickShown_; } // where it was drawn (tests)
+  // The nearest surface along a world ray, skipping the objects in `skip` and their children.
+  bool RaycastWorld(const EditorModel& model, const glm::vec3& origin, const glm::vec3& dir, const std::set<std::string>& skip, glm::vec3& hit,
+                    glm::vec3& normal, std::string* owner = nullptr) const;
   // The nearest surface under a UI point, skipping the objects in `skip` and their children.
   bool RaycastUI(const EditorModel& model, float x, float y, const std::set<std::string>& skip, glm::vec3& hit, glm::vec3& normal,
                  std::string* owner = nullptr) const;
@@ -305,6 +318,12 @@ private:
   std::vector<Icon> icons_;
   int gizmoLines_ = 0; // segments of the selected objects' shapes drawn last frame (test hook)
   void DrawSelectionShapes(Batch2D& b, const Theme& t, const EditorModel& model);
+  void DrawQuickBar(Batch2D& b, const Theme& t, UIContext& ui, const Widget& w, const EditorModel& model, float topLimit); // UX-1
+  bool LowestAlong(const EditorModel& model, const std::string& id, const glm::vec3& dir, float& out) const; // min dot(vertex, dir)
+  LegendRect quickRect_{0, 0, 0, 0};
+  bool quickShown_ = false, quickDrag_ = false;
+  glm::vec2 quickOffset_{0}, quickDragFrom_{0}; // the row moved by its grip (until the selection changes)
+  std::vector<std::string> quickFor_;
   struct Chip { std::string name; float x, y, w, h; bool toolbar = false; };
   LegendRect legendRect_{0, 0, 0, 0};
   std::vector<Chip> chips_; // clickable chips of the last Draw
