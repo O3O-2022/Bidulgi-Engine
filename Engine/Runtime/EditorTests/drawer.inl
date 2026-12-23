@@ -389,3 +389,70 @@ void InjectHelpTest(bdg_engine* e, int frame, float scale) {
 }
 void ReportHelpTest(bdg_engine*) { bdg::LogInfo("help test: shown={} opened={}", helptest::shown, helptest::opened); }
 BDG_EDITOR_TEST("BDG_HELP_TEST", InjectHelpTest, ReportHelpTest)
+
+// BDG_RECORD_TEST=1: Ctrl+Alt+R starts recording, again stops it: an MP4 (Windows' H.264 encoder) or, where that is missing,
+// a folder of PNG frames; either way it has frames in it.
+namespace recordtest { std::string result = "-", kind = "-"; }
+void InjectRecordTest(bdg_engine* e, int frame, float) {
+  auto key = [&] {
+    bdg::InputEvent k{bdg::InputEvent::Type::KeyDown, 0, 0};
+    k.key = bdg::Key::R;
+    k.ctrl = k.alt = true;
+    e->window.InjectEvent(k);
+  };
+  if (frame == 3 || frame == 20) key();
+  if (frame == 26) {
+    namespace fs = std::filesystem;
+    const fs::path p = bdg::PathU8(e->lastRecording);
+    std::error_code ec;
+    if (e->lastRecording.empty()) recordtest::result = "0(nothing recorded)";
+    else if (fs::is_directory(p, ec)) {
+      int n = 0;
+      for (auto& f : fs::directory_iterator(p, ec)) n += f.path().extension() == ".png";
+      recordtest::kind = "images";
+      recordtest::result = n >= 5 ? "1" : std::format("0({} frames)", n);
+    } else {
+      std::FILE* f = bdg::OpenU8(e->lastRecording, "rb");
+      unsigned char head[8] = {};
+      const size_t got = f ? std::fread(head, 1, 8, f) : 0;
+      if (f) std::fclose(f);
+      recordtest::kind = "mp4";
+      recordtest::result = got == 8 && head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p' && fs::file_size(p, ec) > 2000 ? "1" : std::format("0(mp4 {} bytes)", fs::file_size(p, ec));
+    }
+  }
+}
+void ReportRecordTest(bdg_engine*) { bdg::LogInfo("record test: ok={} kind={}", recordtest::result, recordtest::kind); }
+BDG_EDITOR_TEST("BDG_RECORD_TEST", InjectRecordTest, ReportRecordTest)
+
+// BDG_DEVICE_TEST=1: the Game view as a phone: iPhone 15 portrait then landscape. The picture takes the device's shape inside
+// the view (letterboxed), the safe area lies inside it with the notch / home-bar insets, the camera renders at that shape.
+namespace devicetest { std::string portrait = "-", landscape = "-", render = "-"; }
+void InjectDeviceTest(bdg_engine* e, int frame, float scale) {
+  using namespace devicetest;
+  bdg::Widget* game = e->editor ? e->editor->Find("game") : nullptr;
+  if (!game || !e->sceneView) return;
+  auto check = [&](bool land) {
+    const bdg::GameFrame& g = e->sceneView->gameFrame;
+    const float dw = land ? 852.f : 393.f, dh = land ? 393.f : 852.f;
+    const bool shape = g.aspect > 0 && std::abs(g.w / g.h - dw / dh) < 0.01f && g.x >= game->x - 0.5f && g.y >= game->y - 0.5f &&
+                       g.x + g.w <= game->x + game->w + 0.5f && g.y + g.h <= game->y + game->h + 0.5f;
+    const float k = g.w / dw; // points -> UI units
+    const float left = land ? 59.f : 0.f, top = land ? 0.f : 59.f, bottom = 34.f;
+    const bool safe = std::abs(g.sx - (g.x + left * k)) < 0.6f && std::abs(g.sy - (g.y + top * k)) < 0.6f &&
+                      std::abs(g.sw - (g.w - 2 * left * k)) < 0.6f && std::abs(g.sh - (g.h - (top + bottom) * k)) < 0.6f;
+    return shape && safe ? std::string("1") : std::format("0(shape {} safe {} frame {:.0f}x{:.0f} safe {:.0f},{:.0f} {:.0f}x{:.0f})", shape, safe, g.w, g.h, g.sx, g.sy, g.sw, g.sh);
+  };
+  if (frame == 1) if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel("game"); // the Game tab in front
+  if (frame == 2) e->gameDevice = 1; // iPhone 15
+  if (frame == 6) portrait = check(false);
+  if (frame == 7) e->gameLandscape = true;
+  if (frame == 11) landscape = check(true);
+  if (frame == 12) {
+    int32_t pw = 0, ph = 0;
+    bdg::Camera3D cam;
+    render = e->sceneView->GameCameraView(cam, pw, ph) && std::abs((float)pw / (float)ph - 852.f / 393.f) < 0.02f ? "1" : std::format("0({}x{})", pw, ph);
+  }
+  (void)scale;
+}
+void ReportDeviceTest(bdg_engine*) { bdg::LogInfo("device test: portrait={} landscape={} render={}", devicetest::portrait, devicetest::landscape, devicetest::render); }
+BDG_EDITOR_TEST("BDG_DEVICE_TEST", InjectDeviceTest, ReportDeviceTest)

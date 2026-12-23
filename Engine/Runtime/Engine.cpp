@@ -26,6 +26,7 @@
 #include "Scripting/ScriptApi.h"
 #include "Runtime/AnimEditor.h"
 #include "Runtime/DropGuide.h"
+#include "Runtime/VideoWriter.h"
 #include "Runtime/AnimGraphEditor.h"
 #include "Runtime/SequencerEditor.h"
 #include "Runtime/ConsoleView.h"
@@ -199,6 +200,12 @@ struct bdg_engine {
   std::string a11yResult, a11yNextPanel;
   bdg::Shortcuts shortcuts;  // named actions <-> keys (queue 1-5)
   std::string helpPage;      // the docs page the last "?" opened (Docs/features/<name>.md)
+  bdg::VideoWriter recorder; // convenience tools: Ctrl+Alt+R records the finished frames (MP4 through Media Foundation, else PNG files)
+  double recordStart = 0;
+  std::string lastRecording; // the .mp4 or folder of the last finished recording
+  bool recordToggle = false;
+  int gameDevice = -1;       // convenience tools: the Game view as this phone / tablet (index of GameDevices(), -1 = free)
+  bool gameLandscape = false;
   bool captureNext = false;  // convenience tools: the next finished frame is saved as Captures/Capture-<time>.png
   std::string lastCapture;   // the file the last capture wrote ("" = none yet / failed)
   std::string shortcutsPath; // ProjectSettings/Shortcuts.jsonl
@@ -1129,6 +1136,7 @@ void SetupShortcuts(bdg_engine* e) {
   s.Register("edit.delete", "Delete", [m] { m->DeleteSelected(); });
   s.Register("edit.createEmpty", "Create Empty", [m] { m->CreateObject("empty"); }); // UI review B1 (lane B)
   s.Register("view.capture", "Capture Screen", [e] { e->captureNext = true; });
+  s.Register("view.record", "Record Screen", [e] { e->recordToggle = true; });
   s.Register("view.drawer", "Asset Drawer", [e] { // UX-3: fold / unfold the bottom row on Project
     if (bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr)
       if (dw->dock) dw->dock->ToggleDrawer("project", 34.f);
@@ -1801,9 +1809,17 @@ void SetupMenuBar(bdg_engine* e) {
       open.push_back({"Package Manager", [e] {
                         if (bdg::Widget* dw = e->editor->Find("dock")) bdg::PackagesPanel::Open(*dw);
                       }});
+      std::vector<Item> devices; // the Game view as a phone or tablet, with its safe area
+      devices.push_back({"자유 (창 크기에 맞춤)", [e] { e->gameDevice = -1; }, true, e->gameDevice < 0});
+      for (int i = 0; i < (int)bdg::GameDevices().size(); ++i)
+        devices.push_back({std::format("{}  {}×{}", bdg::GameDevices()[(size_t)i].name, bdg::GameDevices()[(size_t)i].w, bdg::GameDevices()[(size_t)i].h),
+                           [e, i, panelOpen = panel("game")] { e->gameDevice = i; panelOpen(); }, true, e->gameDevice == i});
+      devices.push_back({"가로로 돌리기", [e] { e->gameLandscape = !e->gameLandscape; }, e->gameDevice >= 0, e->gameLandscape});
       it = {{"패널 열기 ▸", sub(x, y, open)},
+            {"Game 화면 크기 ▸", sub(x, y, devices)},
             {"에셋 서랍", action("view.drawer"), true, false, keys("view.drawer")},
             {"화면 캡처", action("view.capture"), true, false, keys("view.capture")},
+            {e->recorder.IsOpen() ? "녹화 끝내기" : "화면 녹화 시작", action("view.record"), true, false, keys("view.record")},
             {"UI 확대", action("view.zoomIn"), true, false, keys("view.zoomIn")},
             {"UI 축소", action("view.zoomOut"), true, false, keys("view.zoomOut")},
             {"UI 100%", action("view.zoomReset"), true, false, keys("view.zoomReset")}};
@@ -1849,7 +1865,7 @@ const ActionLabel kActionLabels[] = {
     {"edit.delete", "편집", "삭제"}, {"edit.rename", "편집", "이름 바꾸기"}, {"edit.createEmpty", "GameObject", "빈 오브젝트 만들기"},
     {"file.save", "파일", "장면 저장"}, {"file.saveAll", "파일", "모두 저장"}, {"file.new", "파일", "새 장면"},
     {"file.hub", "파일", "프로젝트 허브"}, {"file.quit", "파일", "종료"},
-    {"view.drawer", "보기", "에셋 서랍 열기 / 닫기"}, {"view.capture", "보기", "화면 캡처 (PNG로 저장)"}, {"view.zoomIn", "보기", "UI 확대"}, {"view.zoomOut", "보기", "UI 축소"}, {"view.zoomReset", "보기", "UI 100%"},
+    {"view.drawer", "보기", "에셋 서랍 열기 / 닫기"}, {"view.capture", "보기", "화면 캡처 (PNG로 저장)"}, {"view.record", "보기", "화면 녹화 시작 / 끝내기"}, {"view.zoomIn", "보기", "UI 확대"}, {"view.zoomOut", "보기", "UI 축소"}, {"view.zoomReset", "보기", "UI 100%"},
     {"view.focus", "보기", "선택한 오브젝트로 이동"}, {"view.nextPanel", "보기", "다음 패널로 이동"}, {"view.gallery", "도움말", "컴포넌트 갤러리"},
     {"play.toggle", "플레이", "플레이 / 정지"}, {"play.pause", "플레이", "일시정지"}, {"play.step", "플레이", "한 프레임 진행"}, {"graph.stepNode", "플레이", "그래프: 한 노드"}, {"graph.continue", "플레이", "그래프: 계속"},
     {"scene.dropToGround", "편집", "바닥에 붙이기"}, {"scene.alignToSlope", "편집", "바닥 기울기에 맞추기"},
@@ -2060,7 +2076,8 @@ bdg::GameUI& GameViewUI() {
 }
 void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   if (!e->model) return;
-  const bdg::GameUI::Rect r{w.x, w.y, w.w, w.h};
+  const bdg::GameFrame& gf = e->sceneView->gameFrame; // a picked device: the game's UI lives inside the safe area
+  const bdg::GameUI::Rect r = gf.aspect > 0 ? bdg::GameUI::Rect{gf.sx, gf.sy, gf.sw, gf.sh} : bdg::GameUI::Rect{w.x, w.y, w.w, w.h};
   bdg::InputSystem& in = bdg::InputSystem::Instance();
   const bdg::InputSystem::UIKeys keys = in.TakeUIKeys(); // typed text, Backspace, Enter, wheel (input fields, scroll views)
   if (e->play.Playing() && in.gameFocused)
@@ -2070,7 +2087,10 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   if (e->play.Playing() && e->sceneView) { // Debug.Draw* shapes over the game's picture (4-4b)
     bdg::Camera3D cam;
     int32_t pw = 0, ph = 0;
-    if (e->sceneView->GameCameraView(cam, pw, ph)) bdg::DebugDraw::Instance().Draw(ui.Batch(), &ui, cam, pw, ph, w.x, w.y, w.w, w.h);
+    if (e->sceneView->GameCameraView(cam, pw, ph)) {
+      if (gf.aspect > 0) bdg::DebugDraw::Instance().Draw(ui.Batch(), &ui, cam, pw, ph, gf.x, gf.y, gf.w, gf.h);
+      else bdg::DebugDraw::Instance().Draw(ui.Batch(), &ui, cam, pw, ph, w.x, w.y, w.w, w.h);
+    }
   }
   e->toast[2] = 0;
   if (e->play.Playing()) { // errors since Play started: a small red toast, a click opens the Console on the first one
@@ -3269,6 +3289,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           game && !game->hidden && game->w >= 2 && game->h >= 2)
       {
         e->sceneView->gameShake = e->play.Shake(); // camera shake while playing (E-9)
+        e->sceneView->gameFrame = bdg::FitGameFrame(game->x, game->y, game->w, game->h, e->gameDevice, e->gameLandscape);
         e->sceneView->RenderGame(*e->model, e->assetsOpen ? &e->assets : nullptr, *game, scale);
       }
       if (e->previewsReady && e->model && &ui == e->editor.get()) { // thumbnails a few per frame, the Inspector preview
@@ -3575,6 +3596,38 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       const bool ok = bdg::WritePNG(bdg::PathToU8(file).c_str(), w, h, px.data(), true);
       e->lastCapture = ok ? bdg::PathToU8(file) : std::string();
       bdg::LogInfo("capture: {} {}", ok ? "saved" : "FAILED", bdg::PathToU8(file));
+    }
+    if (e->recordToggle || e->recorder.IsOpen()) { // convenience tools: record the finished frames
+      using rclock = std::chrono::steady_clock;
+      const double nowS = std::chrono::duration<double>(rclock::now().time_since_epoch()).count();
+      if (e->recordToggle) {
+        e->recordToggle = false;
+        if (e->recorder.IsOpen()) {
+          const int n = e->recorder.Frames();
+          e->lastRecording = e->recorder.Output();
+          const bool video = e->recorder.IsVideo();
+          e->recorder.Close();
+          bdg::LogInfo("record: stopped, {} frames, {} {}", n, video ? "video" : "image sequence", e->lastRecording);
+        } else {
+          const std::filesystem::path base = e->assetsOpen ? std::filesystem::path(bdg::PathU8(e->assets.Root())).parent_path() : std::filesystem::current_path();
+          std::error_code ec;
+          std::filesystem::create_directories(base / "Captures", ec);
+          std::time_t tt = std::time(nullptr);
+          std::tm tmv{};
+          localtime_s(&tmv, &tt);
+          char stamp[32];
+          std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tmv);
+          if (e->recorder.Open(bdg::PathToU8(base / "Captures" / (std::string("Rec-") + stamp)), w, h, 30)) {
+            e->recordStart = nowS;
+            bdg::LogInfo("record: started {} ({})", e->recorder.Output(), e->recorder.IsVideo() ? "mp4" : "image sequence");
+          } else bdg::LogError("record: could not start");
+        }
+      }
+      if (e->recorder.IsOpen()) {
+        std::vector<uint8_t> px;
+        e->rhi.ReadPixels(w, h, px);
+        if (!e->recorder.AddFrame(px, nowS - e->recordStart)) bdg::LogWarn("record: a frame was not written");
+      }
     }
     if (e->frameProbe) { // a test looks at the finished frame
       std::vector<uint8_t> px;
