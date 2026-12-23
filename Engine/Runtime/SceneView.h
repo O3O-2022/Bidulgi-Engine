@@ -202,6 +202,9 @@ public:
   // 6-1: a .prefab from the Project panel dropped on the view: an instance where the mouse is (surface, else ground).
   std::string PlacePrefab(EditorModel& model, const std::string& prefabPath);
   std::string PlacePrefabAt(EditorModel& model, const std::string& prefabPath, float x, float y);
+  bool DropPoint(const EditorModel& model, float x, float y, glm::vec3& at) const; // where a prefab dropped at the view point (x, y) lands (UX-3)
+  float HoverX() const { return hoverX_; }
+  float HoverY() const { return hoverY_; }
   // Face handle of the selected block: 0 +X, 1 -X, 2 +Y, 3 -Y, 4 +Z, 5 -Z (test hook; false: none there).
   bool FaceHandlePoint(const EditorModel& model, int face, float& x, float& y) const;
   // Gizmo of the current tool and selection in the last view (false: no gizmo).

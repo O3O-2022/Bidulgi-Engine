@@ -484,7 +484,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **UX-1. 빠른 실행** — 선택 도구 모음, 선택에 맞는 명령 팔레트 [ux-upgrades](planning/ux-upgrades-2026-12.md)
 - [ ] **GX-P. 그래프 실행 속도** — 함수 호출 32,000ns → 300ns 이하, 계산 노드 100ns 이하 [ux-upgrades](planning/ux-upgrades-2026-12.md#gx-p-그래프-실행-속도)
 - [ ] **GX-2. 빠르게 만들기** — 선을 놓으면 맞는 노드만, 미리 보기, 노드 목록 [ux-upgrades](planning/ux-upgrades-2026-12.md)
-- [ ] **UX-3. 에셋 서랍** — 넓은 장면, 큰 미리 보기, 놓기 안내, 바꾼 값 보기 [ux-upgrades](planning/ux-upgrades-2026-12.md)
+- [x] **UX-3. 에셋 서랍** — 넓은 장면, 큰 미리 보기, 놓기 안내, 바꾼 값 보기 [ux-upgrades](planning/ux-upgrades-2026-12.md)
 - [ ] **GX-3. 문장으로 보기** — 그래프를 문장으로 읽고 고치기, 개요, 작은 지도 [ux-upgrades](planning/ux-upgrades-2026-12.md)
 - [ ] **편의 도구 묶음** — git 상태 표시, 모바일 기기 미리보기, 녹화·캡처(필름크래프트 내보내기), `bdg doctor` 상태 점검 화면, "?" 문서 버튼(첫 실행 튜토리얼은 허브와 함께 완료) [convenience-features](planning/convenience-features.md)
 

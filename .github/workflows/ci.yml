@@ -508,6 +508,15 @@ jobs:
             $log = Invoke-Editor 'Release' @{ BDG_DETAILS_TEST = '1'; BDG_ASSETS = "$dt/Assets"; BDG_UI_SCALE = $scale } 36
             if ($log -notmatch 'details test: count=1 revert=1 undo=1 all=1 undoall=1 views=1 prefab=1 prefabundo=1 rounded=1') { $errors += "details views test failed at scale $scale" }
           }
+          # UX-3: a prefab tile dragged over the Scene view shows the ring, "<name> 놓기" and the distance to the nearest copy;
+          # R turns it, Shift at the drop keeps placing (one copy per click), Esc ends, each copy is one undo step; both scales
+          foreach ($scale in @($wideScale, $narrowScale)) {
+            $dg = Join-Path $env:RUNNER_TEMP 'bdg-dropguide'
+            Remove-Item -Recurse -Force $dg -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force "$dg/Assets" | Out-Null
+            $log = Invoke-Editor 'Release' @{ BDG_DROPGUIDE_TEST = '1'; BDG_ASSETS = "$dg/Assets"; BDG_UI_SCALE = $scale } 36
+            if ($log -notmatch 'dropguide test: title=1 hint=1 turn=1 multi=1 ends=1 undo=1') { $errors += "prefab drop guide test failed at scale $scale" }
+          }
           # 4-4b console: identical errors collapse into one row with a count (the 묶기 button shows all), a click on a Lua error
           # opens its file at the line, a click on an error naming a Graph node opens the Graph editor on that node
           $cj = Join-Path $env:RUNNER_TEMP 'bdg-consolejump'

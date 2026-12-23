@@ -25,6 +25,7 @@
 #include "Debug/DebugDraw.h"
 #include "Scripting/ScriptApi.h"
 #include "Runtime/AnimEditor.h"
+#include "Runtime/DropGuide.h"
 #include "Runtime/AnimGraphEditor.h"
 #include "Runtime/SequencerEditor.h"
 #include "Runtime/ConsoleView.h"
@@ -240,6 +241,7 @@ struct bdg_engine {
   bdg::PackagesPanel packages;          // "Package Manager" (packages, Docs/features/packages.md)
   bdg::NativeWatcher native;            // 4-6: <project>/Native/* C++ modules, rebuilt and swapped in on save
   bdg::UIDesigner uiDesigner;  // the "UI Designer" workspace shows it in the Scene panel (7-3)
+  bdg::DropGuide dropGuide;    // UX-3: ring, distance and R / Shift while a prefab is placed in the Scene view
   bdg::AnimEditor animEditor;  // the "Animation" workspace shows it over the Scene panel (lane C)
   std::shared_ptr<bdg::DockState> animDock; // lane C: the Animation workspace's dock layout while another is shown
   bdg::GraphTrace graphTrace;          // GX-1: what the watched object's graph did (editor only)
@@ -1181,6 +1183,13 @@ void SetupShortcuts(bdg_engine* e) {
       if (bdg::Widget* b = e->editor->Find(id)) b->onClick = [e, p](bdg::Widget&) { UsePreset(e, p); };
   }
   e->editor->SetKeyHandler([e](const bdg::InputEvent& ev) {
+    if (ev.type == bdg::InputEvent::Type::KeyDown && ev.key == bdg::Key::R && !ev.ctrl && !ev.alt) { // UX-3: R turns what is being placed
+      const bdg::Widget* d = e->editor->DraggedWidget();
+      if (e->dropGuide.Active() || (d && d->id.starts_with("p.item.") && d->id.ends_with(".prefab"))) {
+        e->dropGuide.yaw = std::fmod(e->dropGuide.yaw + 45.f, 360.f);
+        return true;
+      }
+    }
     if (e->hierarchyKeys && e->model && ev.type == bdg::InputEvent::Type::KeyDown && !ev.ctrl && !ev.alt && !ev.shift &&
         e->model->HierarchyKey(ev.key))
       return true; // arrows in the Hierarchy (E-4b)
@@ -2465,11 +2474,22 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
             e->uiDesigner.Draw(w, ui, *e->model, e->hasFont ? &e->font : nullptr, e->rhi, assets);
           } else {
             e->sceneView->Draw(w, ui, e->model.get());
+            if (e->model) { // UX-3: a prefab tile over the view, or Shift keeps placing
+              const bdg::Widget* dragged = ui.DraggedWidget();
+              std::string prefab = e->dropGuide.placing;
+              if (dragged && ui.DragX() >= w.x && ui.DragY() >= w.y && ui.DragX() < w.x + w.w && ui.DragY() < w.y + w.h && dragged->id.starts_with("p.item.") && dragged->id.ends_with(".prefab")) prefab = dragged->id.substr(7);
+              e->dropGuide.Draw(ui, *e->sceneView, *e->model, prefab);
+            }
             if (AnimEditorActive(e) && e->model) e->animEditor.DrawViewport(w, ui, *e->model, *e->sceneView); // lane C
           }
         };
         scene->onDrop = [e](bdg::Widget& dropped) {
-          if (e->model && dropped.id.starts_with("p.item.") && dropped.id.ends_with(".prefab")) e->sceneView->PlacePrefab(*e->model, dropped.id.substr(7));
+          if (e->model && dropped.id.starts_with("p.item.") && dropped.id.ends_with(".prefab")) {
+            const std::string prefab = dropped.id.substr(7);
+            e->dropGuide.Place(*e->sceneView, *e->model, prefab, e->sceneView->HoverX(), e->sceneView->HoverY());
+            if (e->editor->DropShift()) e->dropGuide.placing = prefab; // Shift: keep placing with every click
+            else e->dropGuide.End();
+          }
           else if (e->model && dropped.id.starts_with("p.item.") && (dropped.id.ends_with(".lua") || dropped.id.ends_with(".cs"))) {
             const std::string target = e->sceneView->PickAtHover(*e->model); // a script dropped on an object in the Scene view
             if (!target.empty()) e->model->DropScript(dropped.id.substr(7), target);
@@ -3158,6 +3178,16 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         else if (sceneWidget && UIDesignerActive(e))
           e->uiDesigner.HandleEvents(events, *sceneWidget, *e->model, ui);
         else if (sceneWidget) {
+          if (e->dropGuide.Active() && e->model && !AnimEditorActive(e)) // UX-3: Shift placing: a click adds a copy, Esc or a right click ends it
+            std::erase_if(events, [&](const bdg::InputEvent& ev) {
+              const bool inPanel = ev.x >= sceneWidget->x && ev.y >= sceneWidget->y && ev.x < sceneWidget->x + sceneWidget->w && ev.y < sceneWidget->y + sceneWidget->h;
+              if (ev.type == bdg::InputEvent::Type::KeyDown && ev.key == bdg::Key::Escape) { e->dropGuide.End(); return true; }
+              if (!inPanel || ev.type != bdg::InputEvent::Type::MouseDown) return false;
+              if (ev.button == 3) { e->dropGuide.End(); return true; }
+              if (ev.button != 1) return false;
+              e->dropGuide.Place(*e->sceneView, *e->model, e->dropGuide.placing, ev.x, ev.y);
+              return true;
+            });
           if (AnimEditorActive(e) && !(focused && focused->kind == bdg::WidgetKind::Field)) e->animEditor.HandleEvents(events, *sceneWidget, *e->model, ui); // lane C
           e->sceneView->HandleEvents(events, *sceneWidget, *e->model, dt, focused && focused->kind == bdg::WidgetKind::Field);
         }
