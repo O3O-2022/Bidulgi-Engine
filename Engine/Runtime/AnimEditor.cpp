@@ -1585,13 +1585,14 @@ void AnimEditor::DrawTimeline(Widget& w, UIContext& ui) {
       const float sx = XAt(s.time), ex = XAt(i + 1 < md->sections.size() ? md->sections[i + 1].time : len);
       const bool selected = sel == Sel::Section && section == (int)i;
       if (sx > trX_ + trW_ + 2 || ex < trX_ - 2) continue;
-      b.Rect(std::max(sx, trX_), y + 3, std::max(std::min(ex, trX_ + trW_) - std::max(sx, trX_) - 1, 1.f), kStripH - 6,
-             Alpha(selected ? t.C("focus") : t.C("raise"), selected ? 0.45f : 0.9f), 3);
+      Color secText;
+      const Color secFill = ReadableFill(Alpha(selected ? t.C("focus") : t.C("raise"), selected ? 0.45f : 0.9f), t.C("sunk"), t.C("fg"), t.C("fg"), t.C("ground"), &secText);
+      b.Rect(std::max(sx, trX_), y + 3, std::max(std::min(ex, trX_ + trW_) - std::max(sx, trX_) - 1, 1.f), kStripH - 6, secFill, 3);
       b.Rect(sx, y + 2, 2, kStripH - 4, t.C("focus"));
       std::string lbl = s.name;
       if (s.next == s.name) lbl += " (반복)";
       else if (!s.next.empty() && (i + 1 >= md->sections.size() || md->sections[i + 1].name != s.next)) lbl += " > " + s.next;
-      ui.Text(sx + 6, y + (kStripH - fs) * 0.5f - 1, fs, t.C("fg"), ui.FitText(fs, lbl, std::max(ex - sx - 8, 20.f)));
+      ui.Text(sx + 6, y + (kStripH - fs) * 0.5f - 1, fs, secText, ui.FitText(fs, lbl, std::max(ex - sx - 8, 20.f)));
     }
     y += kStripH;
   }
@@ -1674,8 +1675,10 @@ void AnimEditor::DrawTimeline(Widget& w, UIContext& ui) {
     const float x0 = XAt(n.time);
     if (n.IsState()) {
       const float x1 = XAt(n.End());
-      b.Rect(x0, ry + 1, std::max(x1 - x0, 3.f), kSubH - 4, Alpha(col, selected ? 0.85f : 0.5f), 3, selected ? 2.f : 1.f, selected ? t.C("fg") : Alpha(col, 0.9f));
-      ui.Text(x0 + 5, ry + (kSubH - 2 - fs) * 0.5f - 1, fs, t.C("fg"), n.Label());
+      Color stText;
+      const Color stFill = ReadableFill(Alpha(col, selected ? 0.85f : 0.5f), t.C("sunk"), t.C("fg"), t.C("fg"), t.C("ground"), &stText);
+      b.Rect(x0, ry + 1, std::max(x1 - x0, 3.f), kSubH - 4, stFill, 3, selected ? 2.f : 1.f, selected ? t.C("fg") : Alpha(col, 0.9f));
+      ui.Text(x0 + 5, ry + (kSubH - 2 - fs) * 0.5f - 1, fs, stText, n.Label());
       notifyBoxes_.push_back({i, x0, x1, ry, kSubH - 2, true});
     } else {
       if (selected) Diamond(b, x0, ry + (kSubH - 2) * 0.5f, 8.5f, t.C("fg"));

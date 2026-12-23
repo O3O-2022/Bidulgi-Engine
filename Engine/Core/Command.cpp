@@ -408,7 +408,8 @@ void CommandBus::BeginGroup(std::string label, std::string source) {
 void CommandBus::EndGroup() {
   if (groupDepth_ == 0) return;
   log_.push_back("{\"cmd\":\"end\"}");
-  if (--groupDepth_ == 0 && !group_.forward.empty()) {
+  if (--groupDepth_ > 0) return; // a nested group belongs to the outer one: only the outermost End closes it
+  if (!group_.forward.empty()) {
     redo_.clear();
     undo_.push_back(std::move(group_));
   }

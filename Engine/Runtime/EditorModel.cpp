@@ -639,6 +639,10 @@ void EditorModel::Update() {
     SetFolded(pendingFold_, !folded_.count(pendingFold_), pendingFoldAll_);
     pendingFold_.clear();
   }
+  if (project_ && projectTiles && projectFirstRow_ >= 0) { // a tile grid built for the visible rows: scrolled to others -> rebuild
+    const float rowH = (projectBig ? 148.f : 96.f) + 6.f;
+    if ((int)(project_->scrollY / rowH) != projectFirstRow_) needProject_ = true;
+  }
   if (needProject_) RebuildProject();
   bool historyChanged = needRebuild_ || needRefresh_;
   if (needRebuild_) Rebuild();
@@ -988,6 +992,61 @@ void EditorModel::Rebuild() {
         pr.Add(MakeButton("insp.prefab.apply", "프리팹에 적용")).onClick = [this, root](Widget&) { ApplyPrefab(root); };
       }
     }
+    // ---- Details views (UX-3): 자주 쓰는 값 / 바꾼 값 N / 전체 ----
+    const std::vector<ChangedField> changed = ComputeChanged(const_cast<SceneObject*>(o));
+    changedKey_.clear();
+    for (const ChangedField& c : changed) changedKey_ += c.path + "=" + c.after + ";";
+    std::set<std::string> frequent; // the fields edited most; the Transform's three until the user has edited a few
+    {
+      std::vector<std::pair<int, std::string>> byUse;
+      for (auto& [p, n] : fieldUse_) byUse.push_back({-n, p});
+      std::sort(byUse.begin(), byUse.end());
+      for (size_t i = 0; i < byUse.size() && i < 8; ++i) frequent.insert(byUse[i].second);
+      if (frequent.size() < 4)
+        for (const char* p : {"Transform.position", "Transform.rotation", "Transform.scale"}) frequent.insert(p);
+    }
+    {
+      auto& views = inspector_->Add(MakeBox(Axis::Row, 4));
+      views.id = "insp.views";
+      views.padL = 8; views.padR = 10; views.padT = 2; views.padB = 4;
+      const std::pair<int, std::string> tabs[] = {{0, "자주 쓰는 값"}, {1, changed.empty() ? std::string("바꾼 값") : std::format("바꾼 값 {}", changed.size())}, {2, "전체"}};
+      for (auto& [v, label] : tabs) {
+        auto& b = views.Add(MakeButton(v == 0 ? "insp.view.frequent" : v == 1 ? "insp.view.changed" : "insp.view.all", label));
+        b.variant = 4;
+        b.selected = inspectorView == v;
+        b.onClick = [this, v](Widget&) { inspectorView = v; needRebuild_ = true; };
+      }
+    }
+    if (inspectorView == 1 && !multi) {
+      if (changed.empty()) inspector_->Add(MakeLabel("기본값에서 바꾼 값이 없습니다")).variant = 1;
+      int n = 0;
+      for (const ChangedField& ch : changed) {
+        auto& row = inspector_->Add(MakeBox(Axis::Row, 8));
+        row.id = std::format("insp.chg.{}", n);
+        row.padL = 10; row.padR = 10; row.padT = 2; row.padB = 2;
+        row.crossAlign = Align::Center;
+        auto& label = row.Add(MakeLabel(ch.label));
+        label.width = Length::Px(110);
+        auto& value = row.Add(MakeLabel(ch.before + "  →  " + ch.after));
+        value.width = Length::Fill();
+        value.variant = 1;
+        row.Add(MakeButton(std::format("insp.chg.revert.{}", n), "되돌리기")).onClick = [fn = ch.revert](Widget&) { fn(); };
+        ++n;
+      }
+      if (!changed.empty()) {
+        auto& all = inspector_->Add(MakeBox(Axis::Row));
+        all.padL = 10; all.padT = 8;
+        std::vector<std::function<void()>> fns;
+        for (const ChangedField& ch : changed) fns.push_back(ch.revert);
+        all.Add(MakeButton("insp.chg.all", "모두 되돌리기")).onClick = [this, fns](Widget&) {
+          bus.BeginGroup("바꾼 값 모두 되돌리기", "ui");
+          for (const auto& fn : fns) fn();
+          bus.EndGroup();
+          needRebuild_ = true;
+        };
+      }
+    }
+    if (inspectorView == 0 && !multi) inspector_->Add(MakeLabel("자주 고치는 값이 여기에 모입니다")).variant = 1;
     // Runs one command per target; several targets = one undo group.
     auto runAll = [this, targets](const std::string& label, const std::function<Command(const std::string&)>& make) {
       if (targets.size() > 1) bus.BeginGroup(label + std::format(" ({}개)", targets.size()), "ui");
@@ -1001,6 +1060,7 @@ void EditorModel::Rebuild() {
       needRefresh_ = true;
     };
     for (const Component& c : o->components) {
+      if (inspectorView == 1 && !multi) break; // the changed-values list replaces the cards
       const TypeInfo& t = *c.type;
       bool everywhere = true;
       for (auto& id : targets) everywhere = everywhere && scene.Find(id)->Find(t.name);
@@ -1013,6 +1073,12 @@ void EditorModel::Rebuild() {
         for (const TypeInfo* x = &t; x && !any; x = x->base)
           for (const FieldInfo& f : x->fields)
             any = any || ((f.flags & kEdit) && SearchMatches(inspectorSearch, {f.name, Pretty(f.name), KoreanName(t.name + "." + f.name)}));
+        if (!any) continue;
+      }
+      if (inspectorView == 0 && !multi) { // 자주 쓰는 값: a card shows up only when one of its fields is a busy one
+        bool any = false;
+        for (const TypeInfo* x = &t; x && !any; x = x->base)
+          for (const FieldInfo& f : x->fields) any = any || ((f.flags & kEdit) && frequent.count(t.name + "." + f.name));
         if (!any) continue;
       }
       auto& card = inspector_->Add(MakeCard("c." + t.name, Pretty(t.name), LanguageBadge(t)));
@@ -1028,6 +1094,7 @@ void EditorModel::Rebuild() {
           if (!f.meta.header.empty() && wholeCard) card.Add(MakeLabel(f.meta.header)).variant = 3; // section caption
           if (!ShowIfPasses(c, f.meta.showIf)) continue;                                // hidden until its condition holds
           std::string path = t.name + "." + f.name;
+          if (inspectorView == 0 && !multi && !frequent.count(path)) continue;           // 자주 쓰는 값: only the busy fields
           FieldType type = f.value.type;
           // Pick instead of type: an enum becomes segmented buttons (few short names) or a combo box, a bool a switch
           const std::string shown = DisplayFor(targets, path, type);
@@ -1041,6 +1108,10 @@ void EditorModel::Rebuild() {
             if (shown != "true" && shown != "false") made->text2 = shown; // several objects disagree: "—"
           } else {
             made = MakeField("f." + path, Pretty(f.name), shown);
+            if (type == FieldType::Int32 || type == FieldType::Float || type == FieldType::Double || IsVectorLike(type)) {
+              const std::string shortText = RoundNumbers(shown); // at most 4 decimals while nobody types; the full value stays in `full`
+              if (shortText != shown) made->full = shown, made->text2 = shortText;
+            }
           }
           auto& field = card.Add(std::move(made));
           field.tooltip = TermTooltip(t.name + "." + f.name, f.meta.tooltip); // first line: the Korean name (U12)
@@ -1067,7 +1138,10 @@ void EditorModel::Rebuild() {
             });
           };
           field.onChange = set;
-          field.onCommit = set;
+          field.onCommit = [this, set, path](Widget& w) {
+            if (w.text2 != kMixed) ++fieldUse_[path];
+            set(w);
+          };
           if (type == FieldType::Color && !multi) { // colour box + HSV picker under the field (E-4b)
             field.swatch = true;
             double rgba[4] = {0, 0, 0, 1};
@@ -1613,9 +1687,78 @@ void EditorModel::PrefabFilesChanged(const std::vector<std::string>& paths) {
   if (rebuilt > 0) needRebuild_ = true;
 }
 
+// UX-3: the fields of `o` that differ from the default (a plain object) or from the prefab (an instance), with the
+// action that puts the old value back.
+std::vector<EditorModel::ChangedField> EditorModel::ComputeChanged(SceneObject* op) {
+  SceneObject* o = op;
+  std::vector<ChangedField> changed;
+    {
+      const std::string root = InstanceRootOf(scene, o->id);
+      if (!root.empty()) { // a prefab instance: what differs from the prefab, back to the prefab's value
+        for (const PrefabOverride& ov : PrefabOverrides(scene, root)) {
+          if (ov.object != o->id) continue;
+          const std::string path = ov.path, id = o->id;
+          const std::string type = path.substr(0, path.find('.')), field = path.substr(path.find('.') + 1);
+          std::string cur;
+          const FieldInfo* fi = nullptr;
+          if (const Component* c = const_cast<SceneObject*>(o)->Find(type)) {
+            Registry::Get(c->data, *c->type, field, cur);
+            fi = c->type->FindField(field);
+          }
+          changed.push_back({path, Pretty(field), "프리팹", fi ? ToDisplay(cur, fi->value.type) : cur, [this, id, path] {
+            bus.BeginGroup("프리팹 값으로 되돌리기: " + path, "ui");
+            RevertPrefab(id, path);
+            bus.EndGroup();
+          }});
+        }
+      } else { // a plain object: what differs from a fresh component's defaults
+        for (const Component& c : o->components) {
+          const TypeInfo& t = *c.type;
+          if (!t.create) continue;
+          void* fresh = t.create();
+          for (const TypeInfo* x = &t; x; x = x->base)
+            for (const FieldInfo& f : x->fields) {
+              if (!(f.flags & kEdit) || !UIFieldShown(c, f.name)) continue;
+              std::string cur, def;
+              Registry::Get(c.data, t, f.name, cur);
+              Registry::Get(fresh, t, f.name, def);
+              if (cur == def) continue;
+              const std::string path = t.name + "." + f.name, id = o->id;
+              const FieldType ft = f.value.type;
+              const std::string defText = ToDisplay(def, ft);
+              changed.push_back({path, Pretty(f.name), defText, ToDisplay(cur, ft), [this, id, path, ft, defText] {
+                                   Command cmd;
+                                   cmd.name = "set";
+                                   cmd.target = id;
+                                   cmd.args = std::format("{{\"path\":{},\"value\":{}}}", Q(path), FromDisplay(defText, ft));
+                                   std::string err;
+                                   bus.BeginGroup("값 되돌리기: " + path, "ui"); // its own undo step, never merged into the edit before it
+                                   if (!bus.Execute(cmd, &err)) LogWarn("revert {}: {}", path, err);
+                                   bus.EndGroup();
+                                 }});
+            }
+          if (t.destroy) t.destroy(fresh);
+        }
+      }
+    }
+  return changed;
+}
+
 void EditorModel::Refresh() {
   needRefresh_ = false;
   if (ShowIfState() != showIfState_) { Rebuild(); return; } // a ShowIf condition flipped: fields appear or go away
+  if (inspector_ && selection_.size() == 1 && inspectAsset_.empty() && scene.Find(selection_[0])) { // UX-3: the 바꾼 값 count follows edits
+    const std::vector<ChangedField> now = ComputeChanged(scene.Find(selection_[0]));
+    std::string key;
+    for (const ChangedField& c : now) key += c.path + "=" + c.after + ";";
+    if (key != changedKey_) {
+      changedKey_ = key;
+      if (Widget* tab = ui_ ? ui_->Find("insp.view.changed") : nullptr) tab->text = now.empty() ? std::string("바꾼 값") : std::format("바꾼 값 {}", now.size()); // in place: no rebuild while typing
+      bool typing = false;
+      for (const Binding& b : bindings_) typing = typing || b.field->edited;
+      if (inspectorView == 1 && !typing) { Rebuild(); return; }
+    }
+  }
   if (inspector_) { // 7-1: a playing Animator shows its state and variables (rows appear with play, follow each frame)
     SceneObject* so = playing && selection_.size() == 1 ? scene.Find(selection_[0]) : nullptr;
     Component* ac = so ? so->Find("Animator") : nullptr;

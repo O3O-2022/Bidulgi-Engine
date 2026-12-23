@@ -39,6 +39,27 @@ int DockState::FindLeaf(const std::string& panel) const {
   return -1;
 }
 
+bool DockState::ToggleDrawer(const std::string& panel, float tabBarPx) {
+  const int leaf = FindLeaf(panel);
+  if (leaf < 0) return false;
+  int parent = -1;
+  for (size_t i = 0; i < nodes.size(); ++i)
+    if (nodes[i].split && nodes[i].axis == Axis::Column && nodes[i].b == leaf) parent = (int)i;
+  if (parent < 0) { SelectPanel(panel); return true; }
+  DockNode& split = nodes[(size_t)parent];
+  if (drawerRatio > 0.f) { // folded: open it on the panel
+    split.ratio = drawerRatio;
+    drawerRatio = 0.f;
+    SelectPanel(panel);
+    return true;
+  }
+  const DockNode& l = nodes[(size_t)leaf];
+  if (l.tabs[(size_t)std::clamp(l.sel, 0, (int)l.tabs.size() - 1)] != panel) { SelectPanel(panel); return true; }
+  drawerRatio = split.ratio;
+  split.ratio = std::clamp(1.f - (tabBarPx + kGap) / std::max(split.rect.h, 1.f), 0.5f, 0.98f);
+  return false;
+}
+
 bool DockState::SelectPanel(const std::string& panel) {
   int leaf = FindLeaf(panel);
   if (leaf < 0) return false;

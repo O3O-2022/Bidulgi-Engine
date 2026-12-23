@@ -978,13 +978,15 @@ void SequencerEditor::DrawDope(UIContext& ui, EditorModel* model) {
           Diamond(b, x0, cy, 6.5f, col);
           ui.Text(x0 + 10, y + (kRow - fs) * 0.5f - 1, fs, t.C("fg-dim"), lbl);
         } else {
-          b.Rect(x0, y + 3, std::max(x1 - x0, 3.f), kRow - 7, Alpha(col, ss ? 0.85f : 0.5f), 3, ss ? 2.f : 1.f, ss ? t.C("fg") : Alpha(col, 0.9f));
+          Color secText;
+          const Color secFill = ReadableFill(Alpha(col, ss ? 0.85f : 0.5f), t.C("sunk"), t.C("fg"), t.C("fg"), t.C("ground"), &secText);
+          b.Rect(x0, y + 3, std::max(x1 - x0, 3.f), kRow - 7, secFill, 3, ss ? 2.f : 1.f, ss ? t.C("fg") : Alpha(col, 0.9f));
           if (tr.kind == SeqTrack::Kind::Camera && sec.blend > 0 && s > 0) { // the blend in, as a ramp
             const float bx = XAt(sec.start + sec.blend);
             b.Line(x0, y + kRow - 5, bx, y + 4, 1.5f, t.C("fg"));
           }
           b.PushClip(x0, y, std::max(x1 - x0, 1.f), kRow);
-          ui.Text(x0 + 5, y + (kRow - 1 - fs) * 0.5f - 1, fs, t.C("fg"), lbl);
+          ui.Text(x0 + 5, y + (kRow - 1 - fs) * 0.5f - 1, fs, secText, lbl);
           b.PopClip();
         }
         boxes_.push_back({(int)i, (int)s, x0, x1, y, kRow});

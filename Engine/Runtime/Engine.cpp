@@ -1122,6 +1122,10 @@ void SetupShortcuts(bdg_engine* e) {
   s.Register("edit.duplicate", "Duplicate", [m] { m->Duplicate(); });
   s.Register("edit.delete", "Delete", [m] { m->DeleteSelected(); });
   s.Register("edit.createEmpty", "Create Empty", [m] { m->CreateObject("empty"); }); // UI review B1 (lane B)
+  s.Register("view.drawer", "Asset Drawer", [e] { // UX-3: fold / unfold the bottom row on Project
+    if (bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr)
+      if (dw->dock) dw->dock->ToggleDrawer("project", 34.f);
+  });
   m->shortcuts = &s; // keys shown in the Hierarchy / Add Component menus
   s.Register("edit.rename", "Rename", [e] {
     if (bdg::Widget* f = e->editor->Find("insp.name")) {
@@ -1774,6 +1778,7 @@ void SetupMenuBar(bdg_engine* e) {
                         if (bdg::Widget* dw = e->editor->Find("dock")) bdg::PackagesPanel::Open(*dw);
                       }});
       it = {{"패널 열기 ▸", sub(x, y, open)},
+            {"에셋 서랍", action("view.drawer"), true, false, keys("view.drawer")},
             {"UI 확대", action("view.zoomIn"), true, false, keys("view.zoomIn")},
             {"UI 축소", action("view.zoomOut"), true, false, keys("view.zoomOut")},
             {"UI 100%", action("view.zoomReset"), true, false, keys("view.zoomReset")}};
@@ -1819,7 +1824,7 @@ const ActionLabel kActionLabels[] = {
     {"edit.delete", "편집", "삭제"}, {"edit.rename", "편집", "이름 바꾸기"}, {"edit.createEmpty", "GameObject", "빈 오브젝트 만들기"},
     {"file.save", "파일", "장면 저장"}, {"file.saveAll", "파일", "모두 저장"}, {"file.new", "파일", "새 장면"},
     {"file.hub", "파일", "프로젝트 허브"}, {"file.quit", "파일", "종료"},
-    {"view.zoomIn", "보기", "UI 확대"}, {"view.zoomOut", "보기", "UI 축소"}, {"view.zoomReset", "보기", "UI 100%"},
+    {"view.drawer", "보기", "에셋 서랍 열기 / 닫기"}, {"view.zoomIn", "보기", "UI 확대"}, {"view.zoomOut", "보기", "UI 축소"}, {"view.zoomReset", "보기", "UI 100%"},
     {"view.focus", "보기", "선택한 오브젝트로 이동"}, {"view.nextPanel", "보기", "다음 패널로 이동"}, {"view.gallery", "도움말", "컴포넌트 갤러리"},
     {"play.toggle", "플레이", "플레이 / 정지"}, {"play.pause", "플레이", "일시정지"}, {"play.step", "플레이", "한 프레임 진행"}, {"graph.stepNode", "플레이", "그래프: 한 노드"}, {"graph.continue", "플레이", "그래프: 계속"},
     {"scene.dropToGround", "편집", "바닥에 붙이기"}, {"scene.alignToSlope", "편집", "바닥 기울기에 맞추기"},
@@ -2192,6 +2197,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/cppreload.inl" // 4-6: a game C++ module edited, broken and fixed while playing
 #include "Runtime/EditorTests/netproject.inl" // N-5: a "멀티플레이 기본" project plays with two players
 #include "Runtime/EditorTests/problems.inl"   // UX-2: the Problems tab
+#include "Runtime/EditorTests/drawer.inl"     // UX-3: asset drawer, Details views
 #include "Runtime/EditorTests/guide.inl"      // UX-2: the guide tab
 #include "Runtime/EditorTests/graphhistory.inl" // GX-1: the 실행 기록 tab
 #include "Runtime/EditorTests/graphdraw.inl"    // GX-1b: the graph editor while playing, notes
