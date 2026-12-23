@@ -46,6 +46,7 @@ AI 에이전트와 사람이 같은 방식으로 다루는 범용 게임 엔진�
 - [기능 백로그](planning/backlog.md)
 - [결정 기록과 미결 사항](planning/decisions.md)
 - [UI 시안 v0.2 계획](planning/mockup-v0.2.md)
+- [에디터 디자인 v0.4 (확정: 비둘기 청록, 카드형)](planning/design-v0.4.md)
 - [기획 검토 2026-11-20 (문제점·편의성·추가 기능)](planning/review-2026-11-20.md)
 - [다른 상용 엔진에 없는 기능](planning/unique-features.md)
 - [위험과 약점 대응 (1.0 범위 확정)](planning/risk-response.md)
