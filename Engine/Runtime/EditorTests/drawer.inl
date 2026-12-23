@@ -389,3 +389,37 @@ void InjectHelpTest(bdg_engine* e, int frame, float scale) {
 }
 void ReportHelpTest(bdg_engine*) { bdg::LogInfo("help test: shown={} opened={}", helptest::shown, helptest::opened); }
 BDG_EDITOR_TEST("BDG_HELP_TEST", InjectHelpTest, ReportHelpTest)
+
+// BDG_RECORD_TEST=1: Ctrl+Alt+R starts recording, again stops it: an MP4 (Windows' H.264 encoder) or, where that is missing,
+// a folder of PNG frames; either way it has frames in it.
+namespace recordtest { std::string result = "-", kind = "-"; }
+void InjectRecordTest(bdg_engine* e, int frame, float) {
+  auto key = [&] {
+    bdg::InputEvent k{bdg::InputEvent::Type::KeyDown, 0, 0};
+    k.key = bdg::Key::R;
+    k.ctrl = k.alt = true;
+    e->window.InjectEvent(k);
+  };
+  if (frame == 3 || frame == 20) key();
+  if (frame == 26) {
+    namespace fs = std::filesystem;
+    const fs::path p = bdg::PathU8(e->lastRecording);
+    std::error_code ec;
+    if (e->lastRecording.empty()) recordtest::result = "0(nothing recorded)";
+    else if (fs::is_directory(p, ec)) {
+      int n = 0;
+      for (auto& f : fs::directory_iterator(p, ec)) n += f.path().extension() == ".png";
+      recordtest::kind = "images";
+      recordtest::result = n >= 5 ? "1" : std::format("0({} frames)", n);
+    } else {
+      std::FILE* f = bdg::OpenU8(e->lastRecording, "rb");
+      unsigned char head[8] = {};
+      const size_t got = f ? std::fread(head, 1, 8, f) : 0;
+      if (f) std::fclose(f);
+      recordtest::kind = "mp4";
+      recordtest::result = got == 8 && head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p' && fs::file_size(p, ec) > 2000 ? "1" : std::format("0(mp4 {} bytes)", fs::file_size(p, ec));
+    }
+  }
+}
+void ReportRecordTest(bdg_engine*) { bdg::LogInfo("record test: ok={} kind={}", recordtest::result, recordtest::kind); }
+BDG_EDITOR_TEST("BDG_RECORD_TEST", InjectRecordTest, ReportRecordTest)

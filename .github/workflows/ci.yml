@@ -533,6 +533,12 @@ jobs:
             $log = Invoke-Editor 'Release' @{ BDG_HELP_TEST = '1'; BDG_ASSETS = "$hp/Assets"; BDG_UI_SCALE = $scale } 12
             if ($log -notmatch 'help test: shown=1 opened=1') { $errors += "panel help button test failed at scale $scale" }
           }
+          # convenience tools: Ctrl+Alt+R records the screen (an MP4 through Windows' encoder; image files where it is missing)
+          $rc = Join-Path $env:RUNNER_TEMP 'bdg-record'
+          Remove-Item -Recurse -Force $rc -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$rc/Assets" | Out-Null
+          $log = Invoke-Editor 'Release' @{ BDG_RECORD_TEST = '1'; BDG_ASSETS = "$rc/Assets"; BDG_UI_SCALE = '1' } 30
+          if ($log -notmatch 'record test: ok=1') { $errors += 'screen recording test failed' }
           # UX-3: a prefab tile dragged over the Scene view shows the ring, "<name> 놓기" and the distance to the nearest copy;
           # R turns it, Shift at the drop keeps placing (one copy per click), Esc ends, each copy is one undo step; both scales
           foreach ($scale in @($wideScale, $narrowScale)) {
