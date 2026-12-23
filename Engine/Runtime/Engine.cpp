@@ -30,6 +30,7 @@
 #include "Runtime/AnimGraphEditor.h"
 #include "Runtime/SequencerEditor.h"
 #include "Runtime/ConsoleView.h"
+#include "Core/FreezeWatchdog.h"
 #include "Runtime/ProblemsPanel.h"
 #include "Scene/SceneFile.h"
 #include "Runtime/GraphHistoryPanel.h"
@@ -2255,6 +2256,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/graphdraw.inl"    // GX-1b: the graph editor while playing, notes
 #include "Runtime/EditorTests/graphbuild.inl"   // GX-2: building a graph faster (link list, ghost, node list)
 #include "Runtime/EditorTests/graphsentence.inl" // GX-3: sentences, overview, small map
+#include "Runtime/EditorTests/freeze.inl"        // the freeze watchdog
 #include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
@@ -2826,7 +2828,9 @@ bdg_result bdg_engine_run(bdg_engine* e) {
   // the idle window starts at the first sleep (below); until then a generous cap, so a slow start (CI's software
   // OpenGL takes seconds for the first frames) cannot use up the window before anything is measured
   if (idleTestSec > 0) idleEnd = t0 + std::chrono::seconds(60);
+  bdg::StartFreezeWatchdog(); // a main loop that stands still for 5 s logs where the main thread is
   for (;;) {
+    bdg::FreezeBeat();
     if (!e->statusMsg.empty() && std::chrono::steady_clock::now() - e->statusMsgAt > std::chrono::seconds(4)) ShowStatusMessage(e, std::string());
     bdg::UIContext& active = Screen(e);
     int32_t waitMs = 0;
@@ -2863,7 +2867,10 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         });
       }
     }
-    if (!e->window.PumpEvents(waitMs)) { // the window's close button / Alt+F4: ask first (unsaved changes)
+    if (waitMs > 0) bdg::FreezeWaiting(true); // the idle wait is meant to be long
+    const bool keepGoing = e->window.PumpEvents(waitMs);
+    if (waitMs > 0) bdg::FreezeWaiting(false);
+    if (!keepGoing) { // the window's close button / Alt+F4: ask first (unsaved changes)
       if (RequestQuit(e)) break;
       pending = std::max(pending, 2);
     }
@@ -3727,6 +3734,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     if (last) break;
   }
   if (waker.joinable()) waker.join();
+  bdg::StopFreezeWatchdog();
   double sec = std::chrono::duration<double>(clock::now() - t0).count();
   bdg::LogInfo("frames: {} in {:.2f}s", frames, sec);
   if (!onDemand && frames > 1)
