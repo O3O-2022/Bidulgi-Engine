@@ -20,12 +20,16 @@ struct GraphDoc {
   std::string file; // where it is saved
   std::shared_ptr<Graph> graph;
   uint64_t rev = 0, savedRev = 0; // rev counts changes (commands, undo, redo); equal = saved
+  size_t loadProblems = 0;        // what the file had wrong when it was opened: the first save keeps a copy (<file>.bak)
+  bool safeMode = false;          // the last open of this file never finished (a crash): shown read-only, nothing is checked or run
   bool Dirty() const { return rev != savedRev; }
 };
 
 class GraphDocs {
 public:
   static GraphDocs& Instance();
+  // 5-1b: while a file is being opened, `<file>.opening` exists; one still there at the next open means that open crashed, so the
+  // file comes up in safe mode (every line as it is, read-only) once, and the marker is gone for the open after that.
   // Loads `file` (an empty or missing file with create = a new graph with an Update event) and keeps it under `key`.
   GraphDoc* Open(const std::string& key, const std::string& file, bool create, std::string* error = nullptr);
   GraphDoc* Get(const std::string& key);

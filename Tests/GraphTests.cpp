@@ -9,6 +9,8 @@
 #include "Scene/SampleComponents.h"
 #include "bdg_test.h"
 #include <cmath>
+#include <cstring>
+#include <format>
 #include <filesystem>
 #include <fstream>
 
@@ -298,4 +300,209 @@ TEST_CASE("graph easy-API nodes: the C# / Lua names as nodes, through the script
   bool coin = false;
   for (const std::string& id : f.scene.Roots()) coin |= f.scene.Find(id)->name == "Coin";
   CHECK(coin);
+}
+
+// ---- 5-1b: a graph file that is broken opens anyway, says what is wrong, and loses nothing on save -------------------------------
+
+namespace {
+const char* kGoodGraph =
+    "{\"v\":1,\"class\":\"Goblin\",\"vars\":{\"speed\":{\"type\":\"float\",\"default\":2}},\"note\":\"keep me\"}\n"
+    "{\"id\":\"upd\",\"op\":\"Event.Update\",\"pos\":[0,0]}\n"
+    "{\"id\":\"y\",\"op\":\"Expr\",\"in\":{\"v\":\"speed*dt\"}}\n"
+    "{\"id\":\"hit\",\"op\":\"Health.Damage\",\"after\":\"upd\",\"in\":{\"amount\":\"y\"}}\n"
+    "{\"id\":\"br\",\"op\":\"Branch\",\"after\":\"hit\",\"in\":{\"cond\":1},\"true\":\"hit\",\"false\":\"hit\"}\n";
+std::string FileText(const std::filesystem::path& p) {
+  std::string t;
+  ReadTextU8(p.string(), t);
+  return t;
+}
+} // namespace
+
+TEST_CASE("graph load safety: truncated, binary, wrong-type and BOM files open with errors on the right nodes") {
+  const std::string good = kGoodGraph;
+  { // cut in the middle of the last line: that line is red, the rest is fine
+    auto g = Graph::Parse(good.substr(0, good.size() - 25));
+    CHECK(g->nodes.size() == 4);
+    CHECK(g->Find("hit") && g->Find("hit")->error.empty());
+    const bool lastBad = !g->nodes.back().error.empty() && !g->nodes.back().raw.empty();
+    CHECK(lastBad);
+    CHECK(!g->problems.empty());
+  }
+  { // a BOM in front of the header does not turn the header into a bad line
+    auto g = Graph::Parse("\xEF\xBB\xBF" + good);
+    CHECK(g->cls == "Goblin");
+    CHECK(g->nodes.size() == 4);
+    CHECK(g->problems.empty());
+  }
+  { // not a graph at all
+    auto g = Graph::Parse(std::string("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16));
+    bool binary = false;
+    for (const std::string& p : g->problems) binary = binary || p.find("binary") != std::string::npos;
+    CHECK(binary);
+    auto arr = Graph::Parse("[1,2,3]\n{\"id\":5}\n");
+    CHECK(!arr->problems.empty());
+    for (const GraphNode& n : arr->nodes) CHECK(!n.error.empty());
+  }
+  { // wrong types name the key
+    auto g = Graph::Parse("{\"v\":1}\n{\"id\":\"a\",\"op\":\"Log\",\"in\":\"oops\"}\n{\"id\":\"b\",\"op\":\"Log\",\"pos\":\"x\"}\n{\"id\":3,\"op\":\"Log\"}\n{\"id\":\"c\",\"op\":\"Log\",\"in\":{\"text\":[1]}}\n");
+    CHECK(g->Find("a") && g->Find("a")->error.find("\"in\"") != std::string::npos);
+    CHECK(g->Find("b") && g->Find("b")->error.find("\"pos\"") != std::string::npos);
+    CHECK(g->Find("c") && g->Find("c")->error.find("\"text\"") != std::string::npos);
+    CHECK(g->nodes.size() == 4);
+  }
+  { // a header from a newer version is reported but its unknown keys survive a save
+    auto g = Graph::Parse("{\"v\":7,\"future\":{\"a\":1}}\n{\"id\":\"u\",\"op\":\"Event.Update\"}\n");
+    CHECK(!g->problems.empty());
+    CHECK(g->Write().find("\"future\"") != std::string::npos);
+  }
+  { // the header line of a good file comes back as it was (unknown key "note")
+    auto g = Graph::Parse(good);
+    CHECK(g->Write() == good);
+  }
+}
+
+TEST_CASE("graph load safety: circles are marked, loops through Branch are not, and nothing recurses") {
+  auto g = Graph::Parse(
+      "{\"v\":1}\n"
+      "{\"id\":\"up\",\"op\":\"Event.Update\"}\n"
+      "{\"id\":\"a\",\"op\":\"Log\",\"after\":\"b\",\"in\":{\"text\":\"1\"}}\n"
+      "{\"id\":\"b\",\"op\":\"Log\",\"after\":\"a\",\"in\":{\"text\":\"1\"}}\n"
+      "{\"id\":\"me\",\"op\":\"Log\",\"after\":\"me\",\"in\":{\"text\":\"1\"}}\n"
+      "{\"id\":\"v1\",\"op\":\"Expr\",\"in\":{\"v\":\"v2+1\"}}\n"
+      "{\"id\":\"v2\",\"op\":\"Expr\",\"in\":{\"v\":\"v1+1\"}}\n"
+      "{\"id\":\"ok1\",\"op\":\"Log\",\"after\":\"up\",\"in\":{\"text\":\"1\"}}\n"
+      "{\"id\":\"br\",\"op\":\"Branch\",\"after\":\"ok1\",\"in\":{\"cond\":\"1\"},\"true\":\"ok1\"}\n");
+  for (const char* id : {"a", "b", "me", "v1", "v2"}) CHECK((g->Find(id) && !g->Find(id)->error.empty()));
+  CHECK(g->Find("a")->error.find("circle") != std::string::npos);
+  CHECK(g->Find("v1")->error.find("circle") != std::string::npos);
+  CHECK(g->Find("ok1")->error.empty());
+  CHECK(g->Find("br")->error.empty());
+  { // a very long chain of "after" and of value nodes: no recursion, no crash
+    std::string t = "{\"v\":1}\n";
+    for (int i = 0; i < 20000; ++i) t += std::format("{{\"id\":\"n{}\",\"op\":\"Expr\",\"after\":\"n{}\",\"in\":{{\"v\":\"n{}+1\"}}}}\n", i, (i + 1) % 20000, (i + 1) % 20000);
+    auto big = Graph::Parse(t);
+    CHECK(big->nodes.size() == 20000);
+    CHECK(!big->nodes[0].error.empty());
+  }
+  { // expressions: deep nesting and huge chains are refused, not recursed into
+    GraphExprPtr e;
+    std::string err;
+    CHECK(!e.Compile(std::string(1000, '(') + "1" + std::string(1000, ')'), &err));
+    CHECK(err.find("deep") != std::string::npos);
+    CHECK(!e.Compile(std::string(1000, '-') + "1", &err));
+    std::string chain = "1";
+    for (int i = 0; i < 3000; ++i) chain += "+1";
+    CHECK(!e.Compile(chain, &err)); // over 4000 characters
+    CHECK(e.Compile("((((1+2))))*-(-3)", &err));
+  }
+}
+
+TEST_CASE("graph load safety: fuzzed files never crash and keep every line on a save (5-1b)") {
+  uint64_t seed = 0x9E3779B97F4A7C15ull;
+  auto rnd = [&](uint32_t n) {
+    seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
+    return (uint32_t)(seed % n);
+  };
+  const std::string good = kGoodGraph;
+  for (size_t cut = 0; cut <= good.size(); ++cut) { // every truncation point
+    auto g = Graph::Parse(good.substr(0, cut));
+    auto again = Graph::Parse(g->Write());
+    if (again->Write() != g->Write()) { CHECK(false); break; }
+  }
+  const char* junk[] = {"{", "}", "\"", "\\", "[", "]", ",", ":", "\n", "\0", "\xff", "((", "after", "\"after\":\"x\"", "\"in\":", "{\"id\":\"q\"}"};
+  for (int round = 0; round < 1500; ++round) {
+    std::string t = good;
+    for (int k = 1 + (int)rnd(6); k > 0; --k) {
+      const size_t at = t.empty() ? 0 : rnd((uint32_t)t.size());
+      switch (rnd(4)) {
+      case 0: if (!t.empty()) t.erase(at, 1 + rnd(8)); break;
+      case 1: t.insert(at, junk[rnd(16)], rnd(16) == 0 ? 1 : std::strlen(junk[rnd(16)])); break;
+      case 2: if (!t.empty()) t[at] = (char)rnd(256); break;
+      default: if (!t.empty()) t.insert(at, t.substr(rnd((uint32_t)t.size()), rnd(60))); break;
+      }
+    }
+    auto g = Graph::Parse(t);
+    const std::string w = g->Write();
+    auto g2 = Graph::Parse(w);
+    if (g2->nodes.size() != g->nodes.size()) { CHECK(false); break; } // nothing is dropped by a save ...
+    if (g2->Write() != w) { CHECK(false); break; }                    // ... and a second save changes nothing
+    g->Repair();
+    Graph::Parse(g->Write());
+  }
+  { // unreadable lines come back byte for byte
+    const std::string text = "{\"v\":1}\n{\"id\":\"a\",\"op\":\"Log\"\nnot json at all \xe2\x82\xac\n{\"id\":\"b\",\"op\":\"Log\",\"in\":{\"text\":\"'x'\"}}\n";
+    auto g = Graph::Parse(text);
+    CHECK(g->Write() == text);
+  }
+}
+
+TEST_CASE("graph load safety: a run that meets circles and broken nodes ends, and the rest still runs") {
+  Fixture f;
+  f.files["bad.graph"] =
+      "{\"v\":1}\n"
+      R"({"id":"up","op":"Event.Update"})" "\n"
+      R"({"id":"v1","op":"Expr","in":{"v":"v2+1"}})" "\n"
+      R"({"id":"v2","op":"Expr","in":{"v":"v1+1"}})" "\n"
+      R"({"id":"x","op":"Health.Damage","after":"up","in":{"amount":"v1"}})" "\n"
+      R"({"id":"d","op":"Health.Damage","after":"x","in":{"amount":4}})" "\n"
+      "garbage\n";
+  f.Attach("bad.graph");
+  f.runner.Begin(f.scene, f.bus, nullptr);
+  f.runner.Frame(f.scene, f.bus, 0.016);
+  CHECK(f.Hp().current <= 100); // the circle's node is skipped, nothing hangs or crashes
+}
+
+TEST_CASE("graph load safety: Repair fixes links to nothing, duplicate ids and circles; the document keeps a .bak and a crash opens safe mode") {
+  auto g = Graph::Parse(
+      "{\"v\":1}\n"
+      "{\"id\":\"up\",\"op\":\"Event.Update\"}\n"
+      "{\"id\":\"a\",\"op\":\"Log\",\"after\":\"ghost\",\"in\":{\"text\":\"'x'\"}}\n"
+      "{\"id\":\"a\",\"op\":\"Log\",\"after\":\"up\",\"in\":{\"text\":\"'y'\"}}\n"
+      "{\"id\":\"c\",\"op\":\"Branch\",\"after\":\"up\",\"in\":{\"cond\":\"1\"},\"true\":\"nowhere\"}\n"
+      "{\"id\":\"p\",\"op\":\"Log\",\"after\":\"q\",\"in\":{\"text\":\"'p'\"}}\n"
+      "{\"id\":\"q\",\"op\":\"Log\",\"after\":\"p\",\"in\":{\"text\":\"'q'\"}}\n"
+      "broken line\n");
+  CHECK(!g->problems.empty());
+  const auto log = g->Repair();
+  CHECK(log.size() >= 4);
+  size_t red = 0;
+  for (const GraphNode& n : g->nodes) red += !n.error.empty();
+  CHECK(red == 1); // only the unreadable line is left
+  CHECK(Graph::Parse(g->Write())->nodes.size() == g->nodes.size());
+
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "bdg-graph-safety";
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  const std::string file = (dir / "x.graph").string();
+  const std::string broken = std::string(kGoodGraph) + "this line is not json\n";
+  { std::ofstream(file, std::ios::binary) << broken; }
+  GraphDocs& docs = GraphDocs::Instance();
+  GraphDoc* d = docs.Open("x", file, false);
+  CHECK(d != nullptr);
+  if (!d) return;
+  CHECK(!d->safeMode);
+  CHECK(d->loadProblems > 0);
+  CHECK(!fs::exists(file + ".opening")); // the marker is gone once the file is read
+  std::string err;
+  CHECK(docs.Save("x", &err));
+  CHECK(FileText(file) == broken);                 // nothing lost, the bad line included
+  CHECK(FileText(file + ".bak") == broken);        // and the file as it was is kept
+  CHECK(!fs::exists(file + ".tmp"));
+  docs.Close("x");
+  { std::ofstream(file + ".opening") << "x"; }       // a crash while opening left its marker
+  d = docs.Open("x", file, false);
+  CHECK(d != nullptr);
+  if (!d) return;
+  CHECK(d->safeMode);
+  CHECK(!docs.Save("x", &err));                    // read-only
+  CHECK(FileText(file) == broken);
+  CHECK(!fs::exists(file + ".opening"));
+  docs.Close("x");
+  d = docs.Open("x", file, false); // the open after that is normal again
+  CHECK(d != nullptr);
+  if (!d) return;
+  CHECK(!d->safeMode);
+  docs.Close("x");
+  fs::remove_all(dir);
 }

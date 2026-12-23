@@ -9,7 +9,7 @@ bdg — 비둘기 엔진 명령줄 (에디터와 같은 명령 버스)
   view [scene] | outline [scene] | query <pattern> [-f pos,Health.hp] | schema [Type]
   set <target> path=value ... [--dry-run] | add <id> [--name N] [--parent P] [--pos x,y,z] [--comp Type]
   del <id>... | addcomp <id> <Type> | rmcomp <id> <Type>
-  validate [scene] | refs <asset> | unused
+  validate [scene | 파일.graph [--fix]] | refs <asset> | unused   (--fix: 깨진 연결·겹친 id·순환 "after"를 고치고 원본은 .bak으로 남김)
   csharp-bindings [file]  (C# 클래스 생성)
   table import <csv> [out] | export <table.jsonl> [out] | check <file>  (데이터 테이블)
   pkg add <폴더|.bdgpkg|git URL#태그|이름@범위> | remove | update | install | list | embed | why | pack  (패키지, --offline)
