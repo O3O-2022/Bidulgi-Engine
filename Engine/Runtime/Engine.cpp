@@ -193,6 +193,7 @@ struct bdg_engine {
   std::string shortcutsPath; // ProjectSettings/Shortcuts.jsonl
   uint64_t playLogBase = 0;  // log sequence at the start of Play: errors after it show as the Game view's red toast
   float toast[4] = {0, 0, 0, 0}; // the toast's rectangle (UI units; w = 0: none)
+  std::function<void(int, int, const std::vector<uint8_t>&)> frameProbe; // tests: sees the finished frame's pixels (bottom-up RGBA)
   std::string lastBuildDir;  // where the last successful build went (Build > 빌드 폴더 열기)
   std::string statusMsg;     // status bar message ("실행 취소: ...") and when it was set; cleared after a few seconds
   std::chrono::steady_clock::time_point statusMsgAt{};
@@ -881,7 +882,7 @@ void DrawThemeRow(bdg::Widget& w, bdg::UIContext& ui) {
   const std::string hex = bdg::Theme::FormatColor(t.C(w.text));
   const float hx = w.x + w.w - 10 - ui.Measure(t.FontSize("overlay", 11), hex, true);
   ui.Text(hx, w.y + (w.h - 11) * 0.5f - 1, t.FontSize("overlay", 11), t.Overridden(w.text) ? t.C("fg") : t.C("fg-faint"), hex, true);
-  if (t.Overridden(w.text)) b.Rect(hx - 10, w.y + w.h * 0.5f - 2.5f, 5, 5, t.C("accent"), 2.5f); // a dot
+  if (t.Overridden(w.text)) b.Rect(hx - 10, w.y + w.h * 0.5f - 2.5f, 5, 5, t.C("focus"), 2.5f); // a dot
 }
 
 void SaveTheme(bdg_engine* e) {
@@ -1286,16 +1287,36 @@ void FitNarrow(bdg_engine* e, float lw) {
       }
     }
   }
-  const bool narrow = lw < 1000, tight = lw < 720;
+  // One top row (design A): under 1280 units the speed, badges and Build go into "»"; under 1000 the eight menus
+  // fold into one button; under 720 also the Play options and one-frame buttons.
+  const bool narrow = lw < 1280, folded = lw < 1000, tight = lw < 720;
   for (const char* id : {"tool.timescale", "tool.quality", "tool.platform", "tool.build"})
     if (bdg::Widget* w = ui.Find(id)) w->hidden = narrow;
+  for (const char* m : {"file", "edit", "assets", "gameobject", "component", "build", "window", "help"})
+    if (bdg::Widget* w = ui.Find(std::string("menu.") + m)) w->hidden = folded;
+  if (bdg::Widget* w = ui.Find("menu.more")) w->hidden = !folded;
   for (const char* id : {"tool.playopts", "tool.step"})
     if (bdg::Widget* w = ui.Find(id)) w->hidden = tight;
   if (bdg::Widget* w = ui.Find("tool.more")) w->hidden = !narrow;
-  if (bdg::Widget* title = ui.Find("title.scene")) { // cut to the room right of the menus
-    const bdg::Widget* help = ui.Find("menu.help");
-    const float fs = title->fontSize > 0 ? title->fontSize : 12, room = help && help->w > 0 ? lw - (help->x + help->w) - 24 : 1e9f;
-    title->text = ui.FitText(fs, title->text, room);
+  if (bdg::Widget* title = ui.Find("title.scene")) { // cut to the room the top row has left (empty when under ~80 units)
+    const bdg::Widget* top = ui.Find("topbar");
+    float used = top ? top->padL + top->padR : 20.f, n = 0;
+    if (top)
+      for (const auto& c : top->children) {
+        if (c->hidden) continue;
+        ++n;
+        if (c.get() != title && c->width.mode != bdg::Length::Mode::Fill) used += c->width.mode == bdg::Length::Mode::Px ? c->width.value : c->prefW;
+      }
+    const float fs = title->fontSize > 0 ? title->fontSize : 12, gap = top ? top->gap : 4.f;
+    const float room = lw - used - gap * std::max(0.f, n - 1) - 2 * 28; // the two spacers keep Play in the middle
+    // No room in the top row: the title moves to the status bar (its unsaved dot with it).
+    const bool noRoom = room < 80;
+    if (bdg::Widget* st = ui.Find("status.title")) {
+      st->hidden = !noRoom;
+      if (noRoom) st->text = ui.FitText(10.5f, title->text, std::max(120.f, lw * 0.25f));
+    }
+    title->hidden = noRoom;
+    if (!noRoom) title->text = ui.FitText(fs, title->text, room);
   }
 }
 
@@ -1624,7 +1645,7 @@ void DrawWorkspaceEmpty(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   const char* label = "레벨로 돌아가기";
   const float bw = ui.Measure(fs, label) + 28, bh = t.N("size-row", 22) + 6, bx = w.x + (w.w - bw) * 0.5f, by = cy + 6;
   const bool hot = e->wsMouse[0] >= bx && e->wsMouse[1] >= by && e->wsMouse[0] < bx + bw && e->wsMouse[1] < by + bh;
-  b.Rect(bx, by, bw, bh, t.C("accent"), t.N("radius-md", 4), hot ? 1.5f : 1, hot ? t.C("fg") : t.C("accent"));
+  b.Rect(bx, by, bw, bh, t.C("focus"), t.N("radius-md", 4), hot ? 1.5f : 1, hot ? t.C("fg") : t.C("focus"));
   ui.Text(bx + 14, by + (bh - fs) * 0.5f - 1, fs, t.C("on-accent"), label);
   e->wsBack[0] = bx, e->wsBack[1] = by, e->wsBack[2] = bw, e->wsBack[3] = bh;
 }
@@ -1715,7 +1736,7 @@ void SetupMenuBar(bdg_engine* e) {
             {"빌드 폴더 열기", [e] { OpenBuildFolder(e); }, !e->lastBuildDir.empty()}};
     } else if (name == "window") {
       static const struct { const char* id; const char* label; } panels[] = {
-          {"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Inspector"}, {"project", "Project"},
+          {"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
           {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"}, {"settings", "Project Settings"}};
       std::vector<Item> open;
       for (auto& p : panels) open.push_back({p.label, panel(p.id)});
@@ -1741,6 +1762,18 @@ void SetupMenuBar(bdg_engine* e) {
         ui->OpenMenu(x, y, menus(n, x, y));
       };
   if (bdg::Widget* b = e->editor->Find("tool.build")) b->onClick = [e](bdg::Widget&) { RunBuild(e, false); }; // was a dead button
+  if (bdg::Widget* b = e->editor->Find("menu.more")) // a narrow window: the eight menus behind one button, each opening its own list
+    b->onClick = [ui, menus](bdg::Widget& w) {
+      const float x = w.x, y = w.y + w.h + 2;
+      std::vector<bdg::UIContext::MenuItem> items;
+      for (const char* name : {"file", "edit", "assets", "gameobject", "component", "build", "window", "help"}) {
+        std::string label = name;
+        label[0] = (char)std::toupper((unsigned char)label[0]);
+        if (label == "Gameobject") label = "GameObject";
+        items.push_back({label + " ▸", [ui, menus, n = std::string(name), x, y] { ui->OpenMenu(x, y, menus(n, x, y)); }});
+      }
+      ui->OpenMenu(x, y, std::move(items));
+    };
 }
 
 
@@ -1785,7 +1818,7 @@ void OpenPalette(bdg_engine* e, bool assetsFirst) {
                         }, true, false, e->shortcuts.KeysOf(a.name)});
   }
   auto panel = [e](const char* id) { return [e, id] { if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel(id); }; };
-  for (auto [id, label] : {std::pair{"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Inspector"}, {"project", "Project"},
+  for (auto [id, label] : {std::pair{"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
                            {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"},
                            {"settings", "Project Settings"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}})
     if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock && dw->dock->FindLeaf(id) >= 0)
@@ -2898,7 +2931,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       BDG_CHECK(frames < 0, "deliberate check failure (fault test)");
     }
     float lw = w / scale, lh = h / scale;
-    e->rhi.BeginFrame(w, h, e->theme.C("win"));
+    e->rhi.BeginFrame(w, h, e->theme.C("ground"));
     e->batch.Begin((int32_t)lw, (int32_t)lh);
     e->font.SetDeviceScale((float)w / (float)(int32_t)lw); // the hinted small-text path snaps to device pixels
     if (e->r3d) e->r3d->NewFrame();
@@ -3344,6 +3377,11 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         bool ok = bdg::WritePNG(shot, w, h, px.data(), true);
         bdg::LogInfo("screenshot {}: {}", ok ? "saved" : "FAILED", shot);
       }
+    }
+    if (e->frameProbe) { // a test looks at the finished frame
+      std::vector<uint8_t> px;
+      e->rhi.ReadPixels(w, h, px);
+      e->frameProbe(w, h, px);
     }
     double workMs = msd(clock::now() - now).count(); // CPU cost of the frame, without the vsync wait
     e->window.Present();

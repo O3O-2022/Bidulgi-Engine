@@ -58,7 +58,7 @@
 .bdg-kind.empty { border-style: dashed; }
 
 /* Badge */
-.bdg-pill { display: inline-flex; align-items: center; height: 18px; padding: 0 var(--space-3); border-radius: var(--radius-pill); background: var(--sunk); border: 1px solid var(--line); color: var(--fg-dim); font: 600 10px/1 var(--font-sans); }
+.bdg-pill { display: inline-flex; align-items: center; height: 18px; padding: 0 var(--space-3); border-radius: 0; background: none; border: 1px solid transparent; color: var(--fg-dim); font: 600 10px/1 var(--font-sans); }
 .bdg-pill.is-ok { color: var(--ok); } .bdg-pill.is-warn { color: var(--warn); } .bdg-pill.is-err { color: var(--err); }
 .bdg-src { display: inline-flex; align-items: center; padding: 3px 6px; border-radius: var(--radius-sm); border: 1px solid currentColor; font: 600 10px/1 var(--font-sans); letter-spacing: .04em; }
 .bdg-src.unity { color: var(--source-unity); } .bdg-src.unreal { color: var(--source-unreal); } .bdg-src.blender { color: var(--source-blender); } .bdg-src.native { color: var(--accent); background: var(--accent-soft); }

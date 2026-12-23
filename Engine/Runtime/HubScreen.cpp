@@ -345,7 +345,7 @@ void HubScreen::DrawCards(Widget& w, UIContext& ui) {
     const float x = w.x + (i % cols) * (cw + gap), y = w.y + (i / cols) * (ch + gap) - cardScroll_;
     cards_.push_back({h.name, {x, y, cw, ch}});
     const bool sel = h.name == selectedTemplate, hot = mouseX_ >= x && mouseY_ >= y && mouseX_ < x + cw && mouseY_ < y + ch;
-    b.Rect(x, y, cw, ch, hot ? t.C("raise-hover") : t.C("raise"), 8, sel ? 2.5f : 1.f, sel ? t.C("accent") : t.C("line"));
+    b.Rect(x, y, cw, ch, hot ? t.C("raise-hover") : t.C("raise"), 8, sel ? 2.5f : 1.f, sel ? t.C("focus") : t.C("line"));
     const float pw = cw - 12, ph = std::min(pw * 9.f / 16.f, ch - 70);
     if (TextureHandle tex = Picture(h.thumbnail); tex.Valid()) b.Image(x + 6, y + 6, pw, ph, tex);
     else b.Rect(x + 6, y + 6, pw, ph, t.C("sunk"), 6);
@@ -363,7 +363,7 @@ void HubScreen::DrawCards(Widget& w, UIContext& ui) {
       if (!rest.empty()) ui.Text(x + 10, ty + small * 1.4f, small, t.C("fg-dim"), ui.FitText(small, rest, cw - 20));
     }
     if (sel) {
-      b.Rect(x + cw - 30, y + 12, 20, 20, t.C("accent"), 10);
+      b.Rect(x + cw - 30, y + 12, 20, 20, t.C("focus"), 10);
       ui.Text(x + cw - 25, y + 12 + (20 - small) * 0.5f - 1, small, t.C("on-accent"), "✓");
     }
   }

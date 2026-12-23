@@ -392,7 +392,7 @@ void UIContext::Measure(Widget& w) {
       float main = 0, cross = 0;
       int n = 0;
       for (auto& c : w.children) {
-        if (c->hidden) continue;
+        if (c->hidden || c->floating) continue;
         float cw = c->width.mode == Length::Mode::Px ? c->width.value : c->prefW;
         float ch = c->height.mode == Length::Mode::Px ? c->height.value : c->prefH;
         main += w.axis == Axis::Row ? cw : ch;
@@ -465,17 +465,17 @@ void UIContext::Arrange(Widget& w, float x, float y, float width, float height) 
     return;
   }
   size_t shown = 0;
-  for (auto& c : w.children) shown += c->hidden ? 0 : 1;
+  for (auto& c : w.children) shown += c->hidden || c->floating ? 0 : 1;
   float avail = (row ? cw : ch) - w.gap * (float)(shown ? shown - 1 : 0), fillWeight = 0;
   for (auto& c : w.children) {
-    if (c->hidden) continue;
+    if (c->hidden || c->floating) continue;
     const Length& m = row ? c->width : c->height;
     if (m.mode == Length::Mode::Fill) fillWeight += m.value;
     else avail -= row ? c->prefW : c->prefH;
   }
   float pos = row ? cx : cy;
   for (auto& c : w.children) {
-    if (c->hidden) continue;
+    if (c->hidden || c->floating) continue;
     const Length& m = row ? c->width : c->height;
     const Length& crossLen = row ? c->height : c->width;
     float mainSize = m.mode == Length::Mode::Fill ? std::max(0.f, avail) * (m.value / std::max(fillWeight, 1e-4f))
@@ -492,6 +492,8 @@ void UIContext::Arrange(Widget& w, float x, float y, float width, float height) 
     else Arrange(*c, cx + crossOff, pos, crossSize, mainSize);
     pos += mainSize + w.gap;
   }
+  for (auto& c : w.children) // floating children: anchored to this box's bottom-right corner, drawn over the flow
+    if (!c->hidden && c->floating) Arrange(*c, x + width - c->prefW - c->floatR, y + height - c->prefH - c->floatB, c->prefW, c->prefH);
 }
 
 void UIContext::Layout(float width, float height) {
@@ -509,7 +511,13 @@ void UIContext::DrawWidget(Widget& w) {
   const float rsm = t.N("radius-sm", 3), rmd = t.N("radius-md", 4);
   const float s3 = t.N("space-3", 6), s5 = t.N("space-5", 10), s6 = t.N("space-6", 12);
   switch (w.kind) {
-    case WidgetKind::Box: break;
+    case WidgetKind::Box:
+      if (w.variant == 9) { // a notification card: a raised surface with a hairline edge
+        b.Shadow(w.x, w.y + 3, w.w, w.h, {0, 0, 0, 0.4f}, t.N("radius-lg", 4), 10); // soft shadow
+        b.Rect(w.x, w.y, w.w, w.h, t.C("raise"), t.N("radius-lg", 4), 1, t.C("line-strong"));
+      }
+      if (w.variant == 10) b.Rect(w.x, w.y, w.w, w.h, t.C("win")); // top bar / status bar
+      break;
     case WidgetKind::Label: {
       if (w.variant == 2) {
         b.Rect(w.x, w.y, w.w, w.h, t.C("raise"));
@@ -577,7 +585,7 @@ void UIContext::DrawWidget(Widget& w) {
         float bw = Measure(10, w.text2) + 12, bx = right - bw;
         Color c = t.C(key), soft = c;
         soft.a = 0.16f;
-        b.Rect(bx, w.y + 8, bw, 16, soft, 8, 1, c);
+        b.Rect(bx, w.y + 8, bw, 16, soft, rsm); // no outline (design A)
         Text(bx + 6, w.y + 10, 10, c, w.text2);
       }
       break;
@@ -611,8 +619,7 @@ void UIContext::DrawWidget(Widget& w) {
       for (size_t i = 0; i < w.items.size(); ++i) {
         float tw = Measure(fs, w.items[i]) + s6 * 2;
         bool on = (int)i == w.selectedIndex;
-        if (on && w.variant == 2) b.Rect(px, ty, tw, th, t.C("selection"), t.N("radius-sm", 3)); // the active workspace: a lighter grey chip
-        else if (on && ws) b.Rect(px, ty, tw, th, t.C("raise"), t.N("radius-lg", 4));
+        if (on && ws) b.Rect(px, ty, tw, th, t.C("selection"), t.N("radius-sm", 3)); // the active workspace: a lighter grey chip
         else if (on) b.Rect(px, w.y, tw, w.h, t.C("panel")); // a tab: the panel surface, no coloured line
         Text(px + s6, ty + (th - fs) * 0.5f - 1, fs, on ? t.C("fg") : t.C("fg-dim"), w.items[i]);
         px += tw + (ws ? t.N("space-1", 2) : 0);
@@ -766,7 +773,7 @@ void UIContext::DrawWidget(Widget& w) {
         b.Rect(kx, ky, 11, 11, {0, 0, 0, 0}, 2, 1.5f, dim);
       }
       const float fsType = t.FontSize("overlay", 11);
-      const bool typeCol = !w.text2.empty() && w.text2 != "Mesh" && w.w >= 220; // narrow rows drop the type column (U7)
+      const bool typeCol = !w.text2.empty() && w.text2 != "Mesh" && w.w >= 220 && w.id.rfind("h.", 0) != 0; // narrow rows drop the type column (U7); the Hierarchy never has one (design A: icon + tooltip)
       const float typeX = typeCol ? w.x + w.w - s5 - Measure(fsType, w.text2) : w.x + w.w - s5;
       const std::string name = FitText(fs, w.text, typeX - 8 - (kx + 18)); // cut to fit, with "…"
       Text(kx + 18, w.y + (w.h - fs) * 0.5f - 1, fs, w.variant == 1 ? t.C("fg-faint") : t.C("fg"), name); // 1: dimmed (undone step)
@@ -785,7 +792,7 @@ void UIContext::DrawWidget(Widget& w) {
         break;
       }
       static const char* pill[] = {"fg-dim", "ok", "warn", "err"};
-      b.Rect(w.x, w.y, w.w, w.h, t.C("sunk"), t.N("radius-pill", 12), 1, t.C("line"));
+      // design A: no pill; a status word in its colour
       Text(w.x + s3 + 1, w.y + (w.h - fs) * 0.5f - 1, fs, t.C(pill[std::clamp(w.variant, 0, 3)]), w.text);
       break;
     }

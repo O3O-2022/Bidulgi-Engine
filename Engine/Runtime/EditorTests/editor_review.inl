@@ -678,3 +678,53 @@ void ReportNarrowTest(bdg_engine*) {
   else bdg::LogInfo("narrow test: mode=wide rows={} vector={} wrap={}", a, b, c);
 }
 BDG_EDITOR_TEST("BDG_NARROW_TEST", InjectNarrowTest, ReportNarrowTest)
+
+// BDG_PIXELS_TEST=1 (design A): the same token gives the same pixels in every workspace. The Details panel is drawn in
+// Level (workspace 0) and in Graph (1, no Scene view in the frame); a card header, a vector field and the panel body
+// must come out the same.
+namespace pixelstest {
+struct Pt { float x, y; };
+std::vector<std::array<uint8_t, 3>> level, graph, latest;
+std::string result = "-";
+}
+void InjectPixelsTest(bdg_engine* e, int frame, float scale) {
+  using namespace pixelstest;
+  if (!e->editor || !e->model) return;
+  bdg::UIContext& ui = *e->editor;
+  if (frame == 1) {
+    e->model->Select("g6");
+    e->frameProbe = [e, scale](int w, int h, const std::vector<uint8_t>& px) {
+      std::vector<Pt> pts;
+      bdg::Widget* insp = e->editor->Find("inspector");
+      std::function<void(bdg::Widget&)> walk = [&](bdg::Widget& wd) {
+        if (wd.hidden) return;
+        if (wd.kind == bdg::WidgetKind::Card && pts.size() < 3) pts.push_back({wd.x + wd.w - 70, wd.y + 16}), pts.push_back({wd.x + wd.w * 0.3f, wd.y + wd.h - 2});
+        if (wd.kind == bdg::WidgetKind::Field && wd.axes > 0 && pts.size() < 6) pts.push_back({wd.x + wd.w - 6, wd.y + wd.h * 0.5f});
+        for (auto& c : wd.children) walk(*c);
+      };
+      if (insp) walk(*insp);
+      latest.clear();
+      for (const Pt& p : pts) {
+        const int x = std::clamp((int)(p.x * scale), 0, w - 1), y = std::clamp(h - 1 - (int)(p.y * scale), 0, h - 1);
+        const size_t i = ((size_t)y * w + x) * 4;
+        latest.push_back({px[i], px[i + 1], px[i + 2]});
+      }
+    };
+  }
+  if (frame == 6) level = latest;
+  if (frame == 7)
+    if (bdg::Widget* tabs = ui.Find("ws.tabs")) tabs->selectedIndex = 1;
+  if (frame == 12) graph = latest;
+  if (frame == 12) {
+    bool same = !level.empty() && level.size() == graph.size();
+    int worst = 0;
+    for (size_t i = 0; same && i < level.size(); ++i)
+      for (int k = 0; k < 3; ++k) worst = std::max(worst, std::abs((int)level[i][k] - (int)graph[i][k]));
+    result = same && worst <= 1 ? "1" : std::format("0(points {} vs {}, worst {})", level.size(), graph.size(), worst);
+  }
+}
+void ReportPixelsTest(bdg_engine* e) {
+  e->frameProbe = nullptr;
+  bdg::LogInfo("pixels test: same={}", pixelstest::result);
+}
+BDG_EDITOR_TEST("BDG_PIXELS_TEST", InjectPixelsTest, ReportPixelsTest)

@@ -838,7 +838,7 @@ void SequencerEditor::Draw(Widget& w, UIContext& ui) {
     const bool enabled = it.name == "seq" || d != nullptr;
     const Color fg = !enabled ? t.C("fg-faint") : on ? t.C("on-accent") : t.C("fg");
     if (it.kind != 2) {
-      b.Rect(x, y, it.w, h, on ? t.C("accent") : hover_ == it.name ? t.C("raise-hover") : t.C("raise"), 4);
+      b.Rect(x, y, it.w, h, on ? t.C("focus") : hover_ == it.name ? t.C("raise-hover") : t.C("raise"), 4);
       controls_.push_back({it.name, it.tip, x, y, it.w, h});
     }
     const float cx = x + it.w * 0.5f, cy = y + h * 0.5f;
@@ -881,7 +881,7 @@ void SequencerEditor::Draw(Widget& w, UIContext& ui) {
       const char* label = "새 시퀀스 만들기";
       const float bw = ui.Measure(fs, label) + 28, bh = 26, bx = w.x + 12, by = w.y + barH_ + 40;
       const bool hot = hover_ == "seq.new";
-      b.Rect(bx, by, bw, bh, t.C("accent"), 4, hot ? 1.5f : 1.f, hot ? t.C("fg") : t.C("accent"));
+      b.Rect(bx, by, bw, bh, t.C("focus"), 4, hot ? 1.5f : 1.f, hot ? t.C("fg") : t.C("focus"));
       ui.Text(bx + 14, by + (bh - fs) * 0.5f - 1, fs, t.C("on-accent"), label);
       controls_.push_back({"seq.new", "", bx, by, bw, bh});
     }
@@ -943,7 +943,7 @@ void SequencerEditor::DrawDope(UIContext& ui, EditorModel* model) {
     ui.Text(px_ + 10, y + (kRow - fs) * 0.5f - 1, fs, tr.mute ? t.C("fg-faint") : t.C("fg"), ui.FitText(fs, label, listW_ - 14));
     b.Rect(px_, y + kRow - 1, pw_, 1, Alpha(t.C("line"), 0.6f));
     const float cy = y + kRow * 0.5f;
-    const Color col = tr.kind == SeqTrack::Kind::Camera ? t.C("axis-z") : tr.kind == SeqTrack::Kind::Event ? t.C("accent") : tr.kind == SeqTrack::Kind::Audio ? t.C("axis-y")
+    const Color col = tr.kind == SeqTrack::Kind::Camera ? t.C("axis-z") : tr.kind == SeqTrack::Kind::Event ? t.C("focus") : tr.kind == SeqTrack::Kind::Audio ? t.C("axis-y")
                       : tr.kind == SeqTrack::Kind::Effect ? t.C("axis-x") : t.C("prefab");
     if (tr.Keyed()) {
       std::vector<float> times;
