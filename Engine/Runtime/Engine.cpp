@@ -204,6 +204,8 @@ struct bdg_engine {
   double recordStart = 0;
   std::string lastRecording; // the .mp4 or folder of the last finished recording
   bool recordToggle = false;
+  int gameDevice = -1;       // convenience tools: the Game view as this phone / tablet (index of GameDevices(), -1 = free)
+  bool gameLandscape = false;
   bool captureNext = false;  // convenience tools: the next finished frame is saved as Captures/Capture-<time>.png
   std::string lastCapture;   // the file the last capture wrote ("" = none yet / failed)
   std::string shortcutsPath; // ProjectSettings/Shortcuts.jsonl
@@ -1807,7 +1809,14 @@ void SetupMenuBar(bdg_engine* e) {
       open.push_back({"Package Manager", [e] {
                         if (bdg::Widget* dw = e->editor->Find("dock")) bdg::PackagesPanel::Open(*dw);
                       }});
+      std::vector<Item> devices; // the Game view as a phone or tablet, with its safe area
+      devices.push_back({"자유 (창 크기에 맞춤)", [e] { e->gameDevice = -1; }, true, e->gameDevice < 0});
+      for (int i = 0; i < (int)bdg::GameDevices().size(); ++i)
+        devices.push_back({std::format("{}  {}×{}", bdg::GameDevices()[(size_t)i].name, bdg::GameDevices()[(size_t)i].w, bdg::GameDevices()[(size_t)i].h),
+                           [e, i, panelOpen = panel("game")] { e->gameDevice = i; panelOpen(); }, true, e->gameDevice == i});
+      devices.push_back({"가로로 돌리기", [e] { e->gameLandscape = !e->gameLandscape; }, e->gameDevice >= 0, e->gameLandscape});
       it = {{"패널 열기 ▸", sub(x, y, open)},
+            {"Game 화면 크기 ▸", sub(x, y, devices)},
             {"에셋 서랍", action("view.drawer"), true, false, keys("view.drawer")},
             {"화면 캡처", action("view.capture"), true, false, keys("view.capture")},
             {e->recorder.IsOpen() ? "녹화 끝내기" : "화면 녹화 시작", action("view.record"), true, false, keys("view.record")},
@@ -2067,7 +2076,8 @@ bdg::GameUI& GameViewUI() {
 }
 void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   if (!e->model) return;
-  const bdg::GameUI::Rect r{w.x, w.y, w.w, w.h};
+  const bdg::GameFrame& gf = e->sceneView->gameFrame; // a picked device: the game's UI lives inside the safe area
+  const bdg::GameUI::Rect r = gf.aspect > 0 ? bdg::GameUI::Rect{gf.sx, gf.sy, gf.sw, gf.sh} : bdg::GameUI::Rect{w.x, w.y, w.w, w.h};
   bdg::InputSystem& in = bdg::InputSystem::Instance();
   const bdg::InputSystem::UIKeys keys = in.TakeUIKeys(); // typed text, Backspace, Enter, wheel (input fields, scroll views)
   if (e->play.Playing() && in.gameFocused)
@@ -2077,7 +2087,10 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   if (e->play.Playing() && e->sceneView) { // Debug.Draw* shapes over the game's picture (4-4b)
     bdg::Camera3D cam;
     int32_t pw = 0, ph = 0;
-    if (e->sceneView->GameCameraView(cam, pw, ph)) bdg::DebugDraw::Instance().Draw(ui.Batch(), &ui, cam, pw, ph, w.x, w.y, w.w, w.h);
+    if (e->sceneView->GameCameraView(cam, pw, ph)) {
+      if (gf.aspect > 0) bdg::DebugDraw::Instance().Draw(ui.Batch(), &ui, cam, pw, ph, gf.x, gf.y, gf.w, gf.h);
+      else bdg::DebugDraw::Instance().Draw(ui.Batch(), &ui, cam, pw, ph, w.x, w.y, w.w, w.h);
+    }
   }
   e->toast[2] = 0;
   if (e->play.Playing()) { // errors since Play started: a small red toast, a click opens the Console on the first one
@@ -3276,6 +3289,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           game && !game->hidden && game->w >= 2 && game->h >= 2)
       {
         e->sceneView->gameShake = e->play.Shake(); // camera shake while playing (E-9)
+        e->sceneView->gameFrame = bdg::FitGameFrame(game->x, game->y, game->w, game->h, e->gameDevice, e->gameLandscape);
         e->sceneView->RenderGame(*e->model, e->assetsOpen ? &e->assets : nullptr, *game, scale);
       }
       if (e->previewsReady && e->model && &ui == e->editor.get()) { // thumbnails a few per frame, the Inspector preview

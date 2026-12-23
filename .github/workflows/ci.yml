@@ -539,6 +539,14 @@ jobs:
           New-Item -ItemType Directory -Force "$rc/Assets" | Out-Null
           $log = Invoke-Editor 'Release' @{ BDG_RECORD_TEST = '1'; BDG_ASSETS = "$rc/Assets"; BDG_UI_SCALE = '1' } 30
           if ($log -notmatch 'record test: ok=1') { $errors += 'screen recording test failed' }
+          # convenience tools: the Game view as a phone (iPhone 15 portrait / landscape): picture shape, safe area, camera aspect; both scales
+          foreach ($scale in @($wideScale, $narrowScale)) {
+            $dp = Join-Path $env:RUNNER_TEMP 'bdg-device'
+            Remove-Item -Recurse -Force $dp -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force "$dp/Assets" | Out-Null
+            $log = Invoke-Editor 'Release' @{ BDG_DEVICE_TEST = '1'; BDG_ASSETS = "$dp/Assets"; BDG_UI_SCALE = $scale } 16
+            if ($log -notmatch 'device test: portrait=1 landscape=1 render=1') { $errors += "game device preview test failed at scale $scale" }
+          }
           # UX-3: a prefab tile dragged over the Scene view shows the ring, "<name> 놓기" and the distance to the nearest copy;
           # R turns it, Shift at the drop keeps placing (one copy per click), Esc ends, each copy is one undo step; both scales
           foreach ($scale in @($wideScale, $narrowScale)) {

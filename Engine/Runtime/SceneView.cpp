@@ -1882,7 +1882,8 @@ void SceneView::ReadPixels(int32_t& w, int32_t& h, std::vector<uint8_t>& rgba) {
 void SceneView::ReadGamePixels(int32_t& w, int32_t& h, std::vector<uint8_t>& rgba) { rhi_->ReadRenderTarget(gameRT_, w, h, rgba); }
 
 void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, const Widget& v, float scale) {
-  const int32_t pw = std::max(1, (int32_t)std::lround(v.w * scale)), ph = std::max(1, (int32_t)std::lround(v.h * scale));
+  const float fw = gameFrame.aspect > 0 ? gameFrame.w : v.w, fh = gameFrame.aspect > 0 ? gameFrame.h : v.h; // a picked device: its own shape
+  const int32_t pw = std::max(1, (int32_t)std::lround(fw * scale)), ph = std::max(1, (int32_t)std::lround(fh * scale));
   // The first Camera component in hierarchy order
   std::string camId;
   const Camera* cam = nullptr;
@@ -1954,6 +1955,20 @@ void SceneView::DrawGame(Widget& w, UIContext& ui, double playTime) {
     ui.Text(w.x + (w.w - ui.Measure(t.FontSize("label", 12), msg)) * 0.5f, w.y + w.h * 0.5f - 12, t.FontSize("label", 12), t.C("fg-faint"), msg);
     return;
   }
+  if (gameFrame.aspect > 0) { // a phone or tablet: the picture in its own shape, the safe area marked over it
+    b.Rect(w.x, w.y, w.w, w.h, t.C("ground"));
+    b.Image(gameFrame.x, gameFrame.y, gameFrame.w, gameFrame.h, rhi_->RenderTargetColor(gameRT_), 0, 1, 1, 0);
+    const Color band = WithAlpha(t.C("err"), 0.16f), edge = WithAlpha(t.C("err"), 0.7f);
+    const GameFrame& g = gameFrame;
+    b.Rect(g.x, g.y, g.w, g.sy - g.y, band);                                   // top
+    b.Rect(g.x, g.sy + g.sh, g.w, g.y + g.h - (g.sy + g.sh), band);            // bottom
+    b.Rect(g.x, g.sy, g.sx - g.x, g.sh, band);                                 // left
+    b.Rect(g.sx + g.sw, g.sy, g.x + g.w - (g.sx + g.sw), g.sh, band);          // right
+    b.Rect(g.sx, g.sy, g.sw, g.sh, {0, 0, 0, 0}, 0, 1, edge);
+    const float fs = t.FontSize("overlay", 11), lw = ui.Measure(fs, g.label + " · 안전 영역") + 16;
+    b.Rect(w.x + w.w - lw - 10, w.y + 8, lw, 22, WithAlpha(t.C("win"), 0.85f), t.N("radius-pill", 12), 1, t.C("line"));
+    ui.Text(w.x + w.w - lw - 2, w.y + 12, fs, t.C("fg-dim"), g.label + " · 안전 영역");
+  } else
   b.Image(w.x, w.y, w.w, w.h, rhi_->RenderTargetColor(gameRT_), 0, 1, 1, 0);
   const std::string badge = playTime >= 0 ? std::format("▶ Playing  {:.1f} s", playTime) : std::string("Game view (press Play)");
   const float bw = ui.Measure(t.FontSize("overlay", 11), badge) + 18;

@@ -22,6 +22,7 @@
 // file stem: Plane (1 x 1), Cube, Sphere, Cylinder, Cone (1 m). Anything else shows a placeholder cube.
 // Materials: a project .material / .matinst asset (path, guid: or file stem); without one, temporary rules by name
 // (M_Ground, M_Gold, M_Steel, M_Copper, M_Glass; others a stable colour from the name).
+#include "Runtime/GameDevice.h"
 #include "Platform/Window.h"
 #include "Render3D/Renderer3D.h"
 #include "Scene/CameraShake.h"
@@ -186,6 +187,7 @@ public:
   // Game view (queue 3-6): the scene seen by its first Camera component, no editor overlays. `playTime` < 0: not
   // playing (the corner badge says so).
   void RenderGame(EditorModel& model, const AssetDatabase* assets, const Widget& view, float scale);
+  GameFrame gameFrame; // convenience tools: the picked device's picture and safe area inside the Game view (set by Engine each frame)
   void DrawGame(Widget& w, UIContext& ui, double playTime);
   uint64_t GameFrames() const { return gameFrames_; } // test hook: game views rendered
   void ReadGamePixels(int32_t& w, int32_t& h, std::vector<uint8_t>& rgba);
