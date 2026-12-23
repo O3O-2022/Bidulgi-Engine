@@ -194,7 +194,7 @@ bdg validate                                           → 깨진 참조, 짝 �
 - **테스트**는 진짜 에이전트 대신 가짜 프로그램(`BDG_AI_AGENT=<.cmd>`)을 씁니다(`BDG_AI_TEST`). 진짜 `claude` 호출은 사용자의 한도를 쓰므로 자동 검사에서 돌리지 않습니다.
 
 **에이전트가 제안을 피해 가지 못하게 (6-6 보강)**
-- `claude`는 `-p --tools "" --strict-mcp-config --mcp-config <우리 설정> --allowedTools mcp__bidulgi --permission-mode dontAsk --disable-slash-commands --no-session-persistence`로 뜹니다: 내장 도구(셸·파일 수정·웹) 꺼짐, 사용자의 다른 MCP 서버 무시, 허용 안 된 것은 묻지 않고 거부, 권한 우회 플래그 없음. 이 PC의 `claude --help`로 옵션 이름을 확인했습니다.
+- `claude`는 `-p --tools "" --restricted --mcp-config <우리 설정> --strict-mcp-config --allowedTools mcp__bidulgi --permission-mode dontAsk --disable-slash-commands --no-session-persistence --output-format text`로 뜹니다(단위 테스트가 이 목록을 그대로 고정): 내장 도구(셸·파일 수정·웹) 꺼짐, 사용자·프로젝트 설정 파일(권한·훅) 무시, 사용자의 다른 MCP 서버 무시, 허용 안 된 것은 묻지 않고 거부, 권한 우회 플래그 없음. 이 PC의 `claude --help`로 옵션 이름을 확인했습니다.
 - `bdg mcp --propose`는 제안 기록 말고는 읽기 전용입니다(`shot`·`run_check`·`build`는 호출해도 거부, 다른 경로의 장면 거부). 단위 테스트가 모든 수정 도구를 부른 뒤 프로젝트 파일이 한 바이트도 안 바뀐 것을 확인합니다(`.cache`의 에셋 색인만 예외).
 - 에이전트가 읽는 글(에셋 이름, 스크립트, 로그)은 데이터입니다. 그 안의 지시를 따르지 않도록, 모든 변경이 목록에 나오고 자동 적용은 없습니다. 목록 맨 위에 항목 수와 값/줄 수가 보입니다.
 - **중단** 버튼과 시간 제한(10분): 에이전트와 그가 띄운 프로그램을 작업 개체(job object)째 끝냅니다. 패널을 닫거나 프로젝트를 바꾸거나 에디터가 끝나도 같습니다.

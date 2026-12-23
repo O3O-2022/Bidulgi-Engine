@@ -1,5 +1,6 @@
 // `bdg mcp` (AI-4): JSON-RPC framing, the MCP handshake and tool dispatch, with a fake `bdg` behind the tools.
 #include "bdg_test.h"
+#include "Runtime/AiPanel.h"
 #include "Tools/Cli.h"
 #include "Tools/Mcp.h"
 #include <algorithm>
@@ -205,4 +206,15 @@ TEST_CASE("mcp: propose mode changes nothing on disk, whatever the agent calls (
   CHECK(before == snapshot()); // not one byte of the project changed
   fs::remove_all(tmp, ec);
   fs::remove(out, ec);
+}
+
+TEST_CASE("ai: the claude command line keeps the agent to our MCP tools only (AI panel safety)") {
+  const std::vector<std::string> args = bdg::ClaudeAgentArgs("C:/cfg.json");
+  const std::vector<std::string> expected = {"-p", "--tools", "", "--restricted", "--mcp-config", "C:/cfg.json", "--strict-mcp-config", "--allowedTools", "mcp__bidulgi",
+                                             "--permission-mode", "dontAsk", "--disable-slash-commands", "--no-session-persistence", "--output-format", "text"};
+  CHECK(args == expected); // the exact list: dropping one (e.g. --tools "") would give the agent its own shell and file tools back
+  for (const std::string& a : args) { // never a bypass or auto mode, no other tool names
+    CHECK(a.find("dangerously") == std::string::npos && a.find("bypass") == std::string::npos && a != "auto" && a != "acceptEdits" && a != "bypassPermissions");
+    CHECK(a.find("Bash") == std::string::npos && a.find("Edit") == std::string::npos && a.find("Write") == std::string::npos);
+  }
 }

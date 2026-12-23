@@ -305,10 +305,11 @@ private:
 // The `claude` command line, non-interactive (`claude -p`), with our MCP server in propose mode as its only tool source.
 class ClaudeAgent : public AiAgent {
 public:
+  explicit ClaudeAgent(std::string path) : path_(std::move(path)) {}
   std::string Name() const override { return "Claude Code"; }
   bool Available(std::string& hint) const override {
 #ifdef _WIN32
-    if (Find().empty()) {
+    if (Find(path_).empty()) {
       hint = "claude 명령을 찾지 못했습니다. Claude Code를 설치하면 쓸 수 있습니다 (https://claude.com/claude-code). 엔진은 아무것도 내려받지 않습니다.";
       return false;
     }
@@ -326,11 +327,11 @@ public:
     WriteAll(cfg, std::format(R"({{"mcpServers":{{"bidulgi":{{"command":{},"args":["mcp","--project",{},"--propose",{}]}}}}}})", Q(bdg), Q(PathToU8(project)), Q(PathToU8(proposal))));
     const fs::path in = proposal.parent_path() / "ai-prompt.txt";
     WriteAll(in, prompt);
-    const fs::path exe = Find();
+    const fs::path exe = Find(path_);
     // Only our MCP tools: --tools "" turns every built-in tool off (shell, file edit, web), --strict-mcp-config ignores the user's other MCP
     // servers, dontAsk refuses whatever is not allowed (nothing can ask: no prompt), no skills / commands, nothing saved. No bypass flag.
-    const std::wstring args = L"-p --tools \"\" --mcp-config " + Quote(cfg.wstring()) +
-                              L" --strict-mcp-config --allowedTools mcp__bidulgi --permission-mode dontAsk --disable-slash-commands --no-session-persistence --output-format text";
+    std::wstring args;
+    for (const std::string& a : ClaudeAgentArgs(PathToU8(cfg))) args += (args.empty() ? L"" : L" ") + Quote(W(a));
     DWORD code = 1;
     std::string out;
     if (!RunProcess(Launcher(exe.wstring(), args), in, {}, project, ctl, out, code)) { error = "could not start claude"; return 1; }
@@ -345,8 +346,17 @@ public:
   }
 
 private:
+  std::string path_;
 #ifdef _WIN32
-  static fs::path Find() {
+  static fs::path Find(const std::string& configured) {
+    std::error_code ec;
+    if (!configured.empty()) return fs::exists(PathU8(configured), ec) ? PathU8(configured) : fs::path();
+    for (const wchar_t* var : {L"USERPROFILE", L"APPDATA", L"LOCALAPPDATA"}) { // the usual install folders
+      const wchar_t* base = _wgetenv(var);
+      if (!base) continue;
+      for (const wchar_t* rel : {L"\\.local\\bin\\claude.exe", L"\\.claude\\local\\claude.exe", L"\\npm\\claude.cmd", L"\\Programs\\claude\\claude.exe"})
+        if (fs::exists(fs::path(std::wstring(base) + rel), ec)) return fs::path(std::wstring(base) + rel);
+    }
     wchar_t buf[MAX_PATH * 2];
     for (const wchar_t* ext : {L".exe", L".cmd"}) {
       const DWORD n = SearchPathW(nullptr, L"claude", ext, (DWORD)std::size(buf), buf, nullptr);
@@ -371,9 +381,17 @@ std::string Wrap(const std::string& prefix, const std::string& text, size_t widt
 }
 } // namespace
 
-std::unique_ptr<AiAgent> MakeAgent() {
+std::vector<std::string> ClaudeAgentArgs(const std::string& mcpConfigPath) {
+  // Only our MCP tools: --tools "" = no built-in tool (shell, file edit, web); --restricted also ignores the user's, project's and local
+  // settings files (their permissions and hooks); --strict-mcp-config ignores every other MCP server; dontAsk refuses what is not
+  // allowed instead of asking; no skills / commands; nothing is saved. Never a bypass or auto permission mode.
+  return {"-p", "--tools", "", "--restricted", "--mcp-config", mcpConfigPath, "--strict-mcp-config", "--allowedTools", "mcp__bidulgi",
+          "--permission-mode", "dontAsk", "--disable-slash-commands", "--no-session-persistence", "--output-format", "text"};
+}
+
+std::unique_ptr<AiAgent> MakeAgent(const std::string& programPath) {
   if (const char* fake = std::getenv("BDG_AI_AGENT"); fake && *fake) return std::make_unique<CommandAgent>(fake);
-  return std::make_unique<ClaudeAgent>();
+  return std::make_unique<ClaudeAgent>(programPath);
 }
 
 // ---- the panel --------------------------------------------------------------------------------------------------------
@@ -404,7 +422,19 @@ void AiPanel::Install(Widget& dock) {
   auto& input = row.Add(MakeField("ai.input", "", ""));
   input.placeholder = "무엇을 할까요?  예: Player 이름을 Hero로 바꿔 줘";
   input.width = Length::Fill();
-  auto& send = row.Add(MakeButton("ai.send", "요청", true));
+  auto& send = row.Add(MakeButton("ai.send", "요청"));
+  auto& prow = p.Add(MakeBox(Axis::Row, 6));
+  prow.height = Length::Px(28);
+  prow.padL = 10;
+  prow.padR = 8;
+  prow.crossAlign = Align::Center;
+  prow.hidden = true;
+  auto& pf = prow.Add(MakeField("ai.path", "프로그램 위치", ""));
+  pf.placeholder = "비워 두면 자동으로 찾습니다 (예: C:\\Users\\me\\.local\\bin\\claude.exe)";
+  pf.width = Length::Fill();
+  pf.tooltip = "AI 프로그램(claude)의 위치. 비워 두면 PATH와 흔한 설치 폴더에서 찾습니다.";
+  pathRow_ = &prow;
+  pathField_ = &pf;
   auto& body = p.Add(MakeBox(Axis::Column, 0));
   body.id = "ai.body";
   panel_ = &p;
@@ -418,16 +448,18 @@ void AiPanel::Install(Widget& dock) {
 
 void AiPanel::LoadPrefs() {
   enabled_ = consented_ = false;
+  programPath.clear();
   if (root_.empty()) return;
   Doc d = Parse(ReadAll(root_ / ".cache" / "ai.json"));
   yyjson_val* r = d ? yyjson_doc_get_root(d.get()) : nullptr;
   consented_ = yyjson_get_bool(yyjson_obj_get(r, "consent"));
   enabled_ = consented_ && yyjson_get_bool(yyjson_obj_get(r, "enabled"));
+  programPath = Str(r, "program");
 }
 
 void AiPanel::SavePrefs() const {
   if (root_.empty()) return;
-  WriteAll(root_ / ".cache" / "ai.json", std::format(R"({{"enabled":{},"consent":{}}})", enabled_ ? "true" : "false", consented_ ? "true" : "false") + "\n");
+  WriteAll(root_ / ".cache" / "ai.json", std::format(R"({{"enabled":{},"consent":{},"program":{}}})", enabled_ ? "true" : "false", consented_ ? "true" : "false", Q(programPath)) + "\n");
 }
 
 void AiPanel::Log(const std::string& kind, size_t chars, size_t changes) const {
@@ -478,7 +510,7 @@ bool AiPanel::Ask(EditorModel& model, const std::string& request) {
   if (!enabled_) { status_ = "AI가 꺼져 있습니다"; dirty_ = true; return false; }
   if (run_.valid()) { status_ = "이전 요청이 아직 진행 중입니다"; return false; }
   if (root_.empty()) { status_ = "프로젝트가 열려 있지 않습니다"; dirty_ = true; return false; }
-  agent_ = MakeAgent(); // each request: the test's BDG_AI_AGENT is read now
+  agent_ = MakeAgent(programPath); // each request: the test's BDG_AI_AGENT is read now
   std::string hint;
   if (!agent_->Available(hint)) { status_ = hint; reply_.clear(); changes_.clear(); dirty_ = true; return false; }
   std::string selected;
@@ -670,6 +702,7 @@ void AiPanel::Rebuild() {
     for (const std::string& l : w) text(l, variant, padL);
   };
   inputRow_->hidden = !enabled_;
+  pathRow_->hidden = !enabled_;
   toggle_->hidden = !enabled_;
   toggle_->text = "AI 끄기";
   if (!enabled_) {
@@ -717,9 +750,14 @@ void AiPanel::Rebuild() {
     no.onClick = [this](Widget&) { Discard(); status_ = "버렸습니다. 아무것도 바뀌지 않았습니다"; };
     for (size_t i = 0; i < changes_.size(); ++i) {
       const AiChange& c = changes_[i];
-      text((c.refused.empty() ? "" : "[거부] ") + c.title, c.refused.empty() ? 0 : 1, 14, true);
+      // readable first (object, property, before -> after), the raw command dim below it
+      const bool useLine = !c.isFile && !c.lines.empty();
+      const std::string base = useLine ? c.lines[0] : c.title;
+      const std::string head = c.refused.empty() ? base : "[거부] " + base;
+      text(head, c.refused.empty() ? 0 : 1, 14, true);
       if (!c.refused.empty()) paragraph(c.refused, 1, 28, 60);
-      for (const std::string& l : c.lines) text(l, 1, 28);
+      for (size_t k = useLine ? 1 : 0; k < c.lines.size(); ++k) text(c.lines[k], 0, 28);
+      if (!c.isFile && !c.lines.empty()) text(c.title, 1, 28);
       if (c.refused.empty() && c.lines.empty()) text("(바뀌는 값 없음)", 1, 28);
     }
   }
@@ -741,6 +779,7 @@ void AiPanel::Tick(EditorModel& model, Widget& dock, const std::string& projectR
     if (run_.valid()) { Stop(); run_.wait(); run_ = {}; control_.reset(); } // another project: the old request ends
     root_ = r;
     LoadPrefs();
+    pathFieldSet_ = false;
     agent_.reset();
     changes_.clear();
     reply_.clear();
@@ -755,6 +794,10 @@ void AiPanel::Tick(EditorModel& model, Widget& dock, const std::string& projectR
     }
   };
   if (run_.valid() && run_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) Finish(model);
+  if (pathField_) {
+    pathField_->onCommit = [this](Widget& f) { programPath = f.text2; SavePrefs(); };
+    if (!pathFieldSet_) { pathField_->text2 = programPath; pathFieldSet_ = true; }
+  }
   send_->disabled = Busy() || !enabled_;
   statusLabel_->text = status_;
   if (dirty_) {

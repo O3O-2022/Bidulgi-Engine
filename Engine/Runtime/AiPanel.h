@@ -58,7 +58,9 @@ public:
   virtual int Run(const std::string& prompt, const std::filesystem::path& project, const std::filesystem::path& proposal,
                   AiRunControl& control, std::string& reply, std::string& error) = 0;
 };
-std::unique_ptr<AiAgent> MakeAgent(); // BDG_AI_AGENT (a test's fake program) or the `claude` command line
+std::unique_ptr<AiAgent> MakeAgent(const std::string& programPath = {}); // BDG_AI_AGENT (a test's fake program) or the `claude` command line
+// The exact arguments `claude` is started with (a unit test pins this list: dropping one would let the agent keep its own tools).
+std::vector<std::string> ClaudeAgentArgs(const std::string& mcpConfigPath);
 
 class AiPanel {
 public:
@@ -83,6 +85,7 @@ public:
   bool Apply(EditorModel& model); // the accepted changes, one undo step; text files are written (the old text is kept in .cache/ai-backup/)
   void Discard();                 // drops the proposal: nothing changes
   std::filesystem::path UsageLog() const { return root_.empty() ? std::filesystem::path() : root_ / ".cache" / "ai-usage.jsonl"; }
+  std::string programPath;       // "프로그램 위치" (empty = look on PATH and in the usual install folders)
   std::function<void()> openTab; // brings the AI tab forward (set by the editor)
 
 private:
@@ -97,7 +100,7 @@ private:
   std::unique_ptr<AiAgent> agent_;
   std::future<Result> run_;
   std::shared_ptr<AiRunControl> control_;
-  bool shownOnce_ = false;
+  bool shownOnce_ = false, pathFieldSet_ = false;
   std::vector<AiChange> changes_;
   std::string reply_, status_, request_;
   bool enabled_ = false, consented_ = false, dirty_ = true, showConsent_ = false;
@@ -105,6 +108,8 @@ private:
   Widget* body_ = nullptr;
   Widget* input_ = nullptr;
   Widget* inputRow_ = nullptr;
+  Widget* pathRow_ = nullptr;
+  Widget* pathField_ = nullptr;
   EditorModel* model_ = nullptr;
   Widget* send_ = nullptr;
   Widget* toggle_ = nullptr;
