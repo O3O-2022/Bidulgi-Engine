@@ -21,6 +21,7 @@ public:
   // Filled convex quad, corners in order (gizmo plane handles); no anti-aliased edge.
   void Quad(const float corners[4][2], Color fill);
   // One glyph quad sampled from the SDF text atlas (see SetTextAtlas).
+  void GlyphBitmap(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color c); // hinted coverage, mode 5
   void Glyph(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color color);
   void SetTextAtlas(TextureHandle atlas); // single atlas for now
   // Editor icons (UI/IconAtlas): their own texture slot, so icons never split the batch. uv as for Glyph.

@@ -982,6 +982,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
   if (!error_.empty()) ui.Text(w.x + w.w - ui.Measure(fs, error_) - 10, w.y + (kBar - fs) * 0.5f - 1, fs, t.C("axis-x"), error_);
 
   b.PushClip(viewX_, viewY_, viewW_, viewH_);
+  b.Rect(viewX_, viewY_, viewW_, viewH_, t.C("canvas"));
   if (!d) {
     const char* msg = "그래프 파일(.graph)을 열거나 새로 만드세요";
     ui.Text(w.x + (w.w - ui.Measure(fs + 2, msg)) * 0.5f, w.y + w.h * 0.5f - 10, fs + 2, t.C("fg-dim"), msg);
@@ -991,9 +992,10 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
   // grid
   const float step = 24 * zoom;
   if (step > 6) {
-    const Color g = A(t.C("line"), 0.5f);
-    for (float x = viewX_ + std::fmod(panX, step); x < viewX_ + viewW_; x += step) b.Rect(x, viewY_, 1, viewH_, g);
-    for (float y = viewY_ + std::fmod(panY, step); y < viewY_ + viewH_; y += step) b.Rect(viewX_, y, viewW_, 1, g);
+    // Faint dots on a 24-unit lattice (design A): quieter than any wire.
+    const Color g = A(t.C("line-strong"), 0.55f);
+    for (float y = viewY_ + std::fmod(panY, step); y < viewY_ + viewH_; y += step)
+      for (float x = viewX_ + std::fmod(panX, step); x < viewX_ + viewW_; x += step) b.Rect(x - 1, y - 1, 2, 2, g, 1);
   }
   // wires: routed once per change (RebuildRoutes); the one under the pointer, and the ones touching a hovered pin or node, are bright
   wires_ = 0;
@@ -1121,7 +1123,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
       const float fx = l.x + (s.compact ? 8.f : 10 + kNameW) * zoom, fw = s.compact ? 58.f * zoom : l.w - (20 + kNameW) * zoom;
       if (wired) continue;
       const bool editing = edit_.active && edit_.node == n.id && edit_.pin == p;
-      b.Rect(fx, py - kRow * 0.5f * zoom + 2, fw, (kRow - 4) * zoom, t.C("sunk"), 2 * zoom, 1, editing ? t.C("accent") : t.C("line-input"));
+      b.Rect(fx, py - kRow * 0.5f * zoom + 2, fw, (kRow - 4) * zoom, t.C("sunk"), 2 * zoom, 1, editing ? t.C("focus") : t.C("line-input"));
       b.PushClip(fx + 2, py - kRow * 0.5f * zoom, fw - 4, kRow * zoom);
       const std::string shown = editing ? edit_.text : in ? in->text : "";
       float tx = fx + 4 * zoom;

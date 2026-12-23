@@ -2900,6 +2900,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     float lw = w / scale, lh = h / scale;
     e->rhi.BeginFrame(w, h, e->theme.C("win"));
     e->batch.Begin((int32_t)lw, (int32_t)lh);
+    e->font.SetDeviceScale((float)w / (float)(int32_t)lw); // the hinted small-text path snaps to device pixels
     if (e->r3d) e->r3d->NewFrame();
     if (e->hubCreateDelay > 0 && --e->hubCreateDelay == 0) HubCreateNow(e); // after "만드는 중…" was drawn
     if (e->hubCreateDelay > 0 || e->thumbCountdown > 0) pending = std::max(pending, 2);
