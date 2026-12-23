@@ -4,6 +4,7 @@
 #include "Core/Log.h"
 #include "Runtime/EditorModel.h"
 #include "Debug/DebugDraw.h"
+#include "Scripting/NativeModule.h"
 #include "Scripting/GameSettings.h"
 #include "Scene/Components.h"
 #include "Scene/SceneFile.h"
@@ -50,6 +51,7 @@ bool PlayMode::Start(EditorModel& m) {
   GameTasks::Get().Begin(); // 4-6b: waits, events, posted worker results
   graphs_.Begin(m.scene, m.bus, m.assets);
   lua_.Begin(m.scene, m.bus, m.assets);
+  NativeModules::Instance().Play(true); // 4-6: game C++ modules (OnPlay)
   uiRt_.sendEvent = [this, &m](const std::string& object, const std::string& method, const std::string& json) {
     if (scripts_.Active()) scripts_.SendEvent(object, method.c_str(), json);
     if (lua_.Active()) lua_.SendEvent(m.scene, m.bus, object, method, json);
@@ -92,6 +94,7 @@ bool PlayMode::Stop(EditorModel& m) {
   uiRt_.End();
   DebugDraw::Instance().Clear();
   lua_.End();
+  NativeModules::Instance().Play(false); // 4-6 (OnStop)
   anim_.EndNotifies(); // lane C: notify states still running end (scripts still hear it)
   notify_.Dispatch(anim_.TakeNotifies(), anim_.TakeMontageEvents(), &scripts_);
   notify_.StopAll();
@@ -210,6 +213,10 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
   if (lua_.Active()) {
     lua_.Frame(m.scene, m.bus, dt);
     lua_.LateFrame(m.scene, m.bus, dt);
+    changed = true;
+  }
+  if (NativeModules::Instance().Count() > 0) { // 4-6: game C++ modules
+    NativeModules::Instance().Update(dt);
     changed = true;
   }
   uiRt_.Frame(m.scene, m.bus, dt); // bindings, subtitles, then clicks / changes since the last frame

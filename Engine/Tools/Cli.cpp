@@ -15,6 +15,7 @@
 #include "Scene/SceneFile.h"
 #include "Scripting/CSharpBindings.h"
 #include "Scripting/DataTable.h"
+#include "Scripting/NativeBuild.h"
 #include "Build/Build.h"
 #include "Build/Templates.h"
 #include "Packages/Packages.h"
@@ -25,6 +26,7 @@
 #include <windows.h>
 #endif
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -702,6 +704,85 @@ int CmdBuild(Ctx& c) {
   return 0;
 }
 
+// bdg sdk <folder> (4-6): the game C++ module SDK. Headers only: a module talks to the engine through the function
+// table it is handed at load (bdg/bdg_module.h), so there is no engine library to link and nothing of the engine
+// is rebuilt. Also a CMakeLists.txt for IDEs and an example module.
+int CmdSdk(Ctx& c) {
+  if (c.pos.empty()) {
+    c.err += "사용법: bdg sdk <폴더>  (게임 C++ 모듈용 SDK: include/bdg, CMakeLists.txt, 예제)\n";
+    return 2;
+  }
+  const std::string inc = NativeSdkInclude();
+  if (inc.empty()) {
+    c.err += "오류: SDK 헤더(bdg/game.h)를 찾지 못했습니다 → 엔진 폴더에서 실행하거나 BDG_SDK를 지정하세요\n";
+    return 1;
+  }
+  const fs::path out = U8(c.pos[0]).is_absolute() ? U8(c.pos[0]) : c.cwd / U8(c.pos[0]);
+  std::error_code ec;
+  fs::create_directories(out / "include" / "bdg", ec);
+  int files = 0;
+  for (const char* h : {"bdg_module.h", "game.h"})
+    if (fs::copy_file(U8(inc) / "bdg" / h, out / "include" / "bdg" / h, fs::copy_options::overwrite_existing, ec)) ++files;
+  std::ofstream(out / "CMakeLists.txt", std::ios::binary)
+      << "# Bidulgi Engine game C++ module SDK (bdg sdk). The editor builds <project>/Native/<Module>/ by itself;\n"
+         "# this file is for IDEs: cmake -S . -B build -DBDG_PROJECT=<project folder>\n"
+         "cmake_minimum_required(VERSION 3.20)\nproject(BidulgiModules CXX)\n"
+         "set(BDG_PROJECT \"${CMAKE_CURRENT_LIST_DIR}/Example\" CACHE PATH \"the game project folder\")\n"
+         "file(GLOB modules LIST_DIRECTORIES true \"${BDG_PROJECT}/Native/*\")\n"
+         "foreach(dir ${modules})\n  if(IS_DIRECTORY ${dir})\n    get_filename_component(name ${dir} NAME)\n"
+         "    file(GLOB_RECURSE src CONFIGURE_DEPENDS \"${dir}/*.cpp\")\n    add_library(${name} SHARED ${src})\n"
+         "    target_include_directories(${name} PRIVATE \"${CMAKE_CURRENT_LIST_DIR}/include\" ${dir})\n"
+         "    target_compile_features(${name} PRIVATE cxx_std_20)\n    if(MSVC)\n      target_compile_options(${name} PRIVATE /W4 /utf-8)\n    endif()\n"
+         "  endif()\nendforeach()\n";
+  CreateNativeModule(Utf8(out / "Example"), "Spinner");
+  c.out += std::format("SDK: {} (헤더 {}개, 엔진 라이브러리 없음: 모듈은 로드될 때 받는 함수 표로 엔진을 부릅니다)\n"
+                       "예제 모듈: {}\n프로젝트의 Native/<이름>/ 폴더에 .cpp를 두면 에디터가 저장할 때마다 빌드해 실행 중에 바꿉니다\n",
+                       Utf8(out), files, Utf8(out / "Example" / "Native" / "Spinner"));
+  return files == 2 ? 0 : 1;
+}
+
+// bdg native build [--clean] (4-6): builds every module in <project>/Native like the editor does, with times.
+int CmdNative(Ctx& c) {
+  const std::string sub = c.pos.empty() ? "build" : c.pos[0];
+  if (sub != "build") {
+    c.err += "사용법: bdg native build [--project <폴더>] [--clean]\n";
+    return 2;
+  }
+  const fs::path root = ProjectRoot(c), cache = root / ".cache" / "Native";
+  std::error_code ec;
+  if (c.Has("clean")) fs::remove_all(cache / "obj", ec);
+  std::vector<fs::path> mods;
+  for (const auto& d : fs::directory_iterator(root / "Native", ec))
+    if (d.is_directory(ec)) mods.push_back(d.path());
+  if (mods.empty()) {
+    c.out += std::format("C++ 모듈 없음: {}\n", Utf8(root / "Native"));
+    return 0;
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  std::vector<std::string> env;
+  std::string why;
+  const std::string inc = NativeSdkInclude();
+  if (inc.empty() || !NativeToolchain(Utf8(cache), env, &why)) {
+    c.err += std::format("오류: C++ 모듈을 빌드할 수 없습니다: {}\n", inc.empty() ? std::string("SDK 헤더 없음") : why);
+    return 1;
+  }
+  const double toolMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  int failed = 0;
+  std::sort(mods.begin(), mods.end());
+  for (const fs::path& m : mods) {
+    const NativeBuildResult r = BuildNativeModule(Utf8(m), Utf8(cache), inc, env);
+    c.out += std::format("{} {}: {:.2f}초, 파일 {}개 컴파일\n", r.ok ? "빌드됨" : "실패", Utf8(m.filename()), r.ms / 1000.0, r.compiled);
+    if (!r.ok) {
+      ++failed;
+      for (const std::string& e : r.errors) c.err += e + "\n";
+      if (r.errors.empty()) c.err += r.output.substr(0, 400) + "\n";
+    }
+  }
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  c.out += std::format("C++ 모듈 {}개{}: 전체 {:.2f}초 (컴파일러 준비 {:.2f}초)\n", mods.size(), c.Has("clean") ? " 클린 빌드" : "", ms / 1000.0, toolMs / 1000.0);
+  return failed ? 1 : 0;
+}
+
 // bdg pkg add|remove|update|install|list|embed|why|pack (packages, Docs/features/packages.md)
 int CmdPkg(Ctx& c) {
   const std::string sub = c.pos.empty() ? "" : c.pos[0];
@@ -933,6 +1014,8 @@ const char* kHelp =
     "  csharp-bindings [file]  (C# 클래스 생성)\n"
     "  table import <csv> [out] | export <table.jsonl> [out] | check <file>  (데이터 테이블)\n"
     "  pkg add <폴더|.bdgpkg|git URL#태그|이름@범위> | remove | update | install | list | embed | why | pack  (패키지, --offline)\n"
+    "  sdk <폴더>                       게임 C++ 모듈 SDK (헤더, CMakeLists.txt, 예제)\n"
+    "  native build [--clean]           Native/의 C++ 모듈을 에디터처럼 빌드 (걸린 시간)\n"
     "  build [--check] [--out <dir>] [--config Debug|Development|Shipping] [--zip] [--scripts a.dll;b.dll]  (게임 빌드)\n"
     "  nodes [filter] | call <target> <Component.Function | Component.Get x | Component.Set x> [인자...]\n"
     "  check <BDG_..._TEST> [--frames N] [--env 이름=값]...  (에디터 자동 검사 하나, 결과 줄 출력)\n"
@@ -952,7 +1035,7 @@ int RunCli(const std::vector<std::string>& args, std::string& out, std::string& 
   }
   for (size_t i = 1; i < args.size(); ++i) {
     const std::string& a = args[i];
-    if (a == "--dry-run" || a == "--check" || a == "--zip" || a == "--bookmarks" || a == "--json" || a == "--offline" || a == "--fix") c.flags.insert(a.substr(2));
+    if (a == "--dry-run" || a == "--check" || a == "--zip" || a == "--bookmarks" || a == "--json" || a == "--offline" || a == "--fix" || a == "--clean") c.flags.insert(a.substr(2));
     else if ((a.rfind("--", 0) == 0 || a == "-f") && i + 1 < args.size()) c.opt[a.substr(a[1] == '-' ? 2 : 1)].push_back(args[++i]);
     else c.pos.push_back(a);
   }
@@ -1037,6 +1120,8 @@ static int Dispatch(Ctx& c, const std::string& cmd) {
   if (cmd == "table") return CmdTable(c);
   if (cmd == "build") return CmdBuild(c);
   if (cmd == "pkg") return CmdPkg(c);
+  if (cmd == "sdk") return CmdSdk(c);
+  if (cmd == "native") return CmdNative(c);
   if (cmd == "shot") return CmdShot(c);
   if (cmd == "check") return CmdCheck(c);
   err += std::format("오류: 모르는 명령 '{}'\n", cmd);
