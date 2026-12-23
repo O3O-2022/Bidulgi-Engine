@@ -500,6 +500,19 @@ jobs:
           $log = Invoke-Editor 'Release' @{ BDG_RTDEBUG_TEST = '1'; BDG_ASSETS = "$rt/Assets"; BDG_UI_SCALE = $narrowScale } 64
           if ($log -notmatch 'rtdebug test: rows=1 lua=1 watch=1 break=1 frozen=1 mem=1 allocs=1 top=1 capture=1 compare=1') { $errors += 'runtime state / profiler test (7-3b) failed' }
           Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
+          # UX-2: the Problems tab ("문제 N" beside Project): a missing material, a second camera and a player with no collider made through
+          # the command bus show up; the row's fix and one undo; "모두 고치기" fixes only the sure two (the cameras stay), both scales
+          $pb = Join-Path $env:RUNNER_TEMP 'bdg-problems'
+          Remove-Item -Recurse -Force $pb -ErrorAction SilentlyContinue
+          & build/Release/bdg.exe new $pb --name 'Problems' | Out-Null
+          foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScale" })) {
+            $env:BDG_PROBLEMS_TEST = '1'; $env:BDG_UI_SCALE = $ui.v
+            $p = Start-Process "build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 240 -WorkingDirectory $pb -PassThru -Wait
+            Remove-Item Env:BDG_PROBLEMS_TEST, Env:BDG_UI_SCALE
+            $plog = Get-Content "$pb/Bidulgi.log" -Raw -Encoding utf8
+            Write-Host "----- problems ($($ui.n), exit $($p.ExitCode))"; Write-Host $plog
+            if ($p.ExitCode -ne 0 -or $plog -notmatch 'problems test: found=1 tab=1 fixed=1 undone=1 fixall=1') { $errors += "Problems tab test (UX-2) failed ($($ui.n))" }
+          }
           # UI polish: the command palette (Ctrl+K: commands, menu items, GameObject kinds, scene objects, assets; words narrow it, Enter runs),
           # the shortcut list (?), undo / redo say what they did in the status bar, an empty Inspector offers buttons
           $pal = Join-Path $env:RUNNER_TEMP 'bdg-palette'

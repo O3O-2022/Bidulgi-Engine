@@ -28,6 +28,7 @@
 #include "Runtime/AnimGraphEditor.h"
 #include "Runtime/SequencerEditor.h"
 #include "Runtime/ConsoleView.h"
+#include "Runtime/ProblemsPanel.h"
 #include "UI/Dock.h"
 #include "Net/PlaySession.h"
 #include "Runtime/AssetPreviews.h"
@@ -235,6 +236,7 @@ struct bdg_engine {
   bdg::UIDesigner uiDesigner;  // the "UI Designer" workspace shows it in the Scene panel (7-3)
   bdg::AnimEditor animEditor;  // the "Animation" workspace shows it over the Scene panel (lane C)
   std::shared_ptr<bdg::DockState> animDock; // lane C: the Animation workspace's dock layout while another is shown
+  bdg::ProblemsPanel problems;    // UX-2: the Problems tab (beside Project / Console)
   bdg::SequencerEditor sequencer; // 7-2: the Sequencer panel (Level layout, beside Project / Console)
   bdg::AnimGraphEditor animGraph;  // 7-1: the Anim Graph tab of the Animation workspace
   std::string animSavedSel, animSavedTool;  // lane C: the level's selection and tool, back when leaving
@@ -2079,6 +2081,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/physanim.inl" // 7-1b: foot placement on a slope, ragdoll from Lua, spring bones
 #include "Runtime/EditorTests/cppreload.inl" // 4-6: a game C++ module edited, broken and fixed while playing
 #include "Runtime/EditorTests/netproject.inl" // N-5: a "멀티플레이 기본" project plays with two players
+#include "Runtime/EditorTests/problems.inl"   // UX-2: the Problems tab
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
@@ -2315,6 +2318,7 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
       }
       if (bdg::Widget* dw = e->editor->Find("dock")) { // 7-2: the Sequencer panel; 7-3b: the runtime state panel
         e->sequencer.InstallPanel(*dw, [e] { return e->model.get(); });
+        e->problems.Install(*dw); // UX-2
         e->runtimeState.Install(*dw);
         e->packages.Install(
             *dw, [e] { return e->assetsOpen ? bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()) : std::string(); },
@@ -2962,6 +2966,10 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         if (e->editor && &ui == e->editor.get()) EnsureRuntimeStateTab(e);
         if (e->model && e->editor && &ui == e->editor.get()) e->runtimeState.Tick(*e->editor, *e->model, e->play); // 7-3b
         if (e->editor && &ui == e->editor.get()) e->packages.Tick(*e->editor);
+        if (e->model && e->editor && &ui == e->editor.get()) // UX-2: the problem finder, a few objects a frame
+          if (bdg::Widget* dw = e->editor->Find("dock"))
+            e->problems.Tick(*e->model, *dw, e->assetsOpen ? bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()) : std::string(),
+                             std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
         if (e->model && e->editor && &ui == e->editor.get()) e->sequencer.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1)); // 7-2
         if (e->model) { // fields changed while playing: marked in the Inspector (3-6b)
           std::set<std::string> keys;
