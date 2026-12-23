@@ -14,7 +14,7 @@ const std::map<std::string, std::string>& Labels() {
   static const std::map<std::string, std::string> m = {
       {"description", "설명"}, {"maps", "맵 & 모드"}, {"packaging", "패키징"}, {"platforms", "지원 플랫폼"},
       {"display", "화면·창"}, {"physics", "물리"}, {"localization", "언어"}, {"audio", "오디오"},
-      {"scripting", "스크립팅"}, {"saves", "저장·개인정보"},
+      {"scripting", "스크립팅"}, {"saves", "저장·개인정보"}, {"multiplayer", "멀티플레이"},
       {"name", "게임 이름"}, {"version", "버전"}, {"buildNumber", "빌드 번호"}, {"company", "회사"}, {"author", "제작자"},
       {"copyright", "저작권"}, {"homepage", "홈페이지"}, {"supportEmail", "문의 이메일"}, {"identifier", "식별자"},
       {"icon", "아이콘"}, {"splash", "시작 화면 이미지"}, {"gameStartScene", "게임 시작 장면"}, {"editorStartScene", "에디터 시작 장면"},

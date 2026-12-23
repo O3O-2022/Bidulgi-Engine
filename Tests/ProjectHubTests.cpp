@@ -2,6 +2,7 @@
 // hub's templates (scene templates write their scene, game templates copy their folder, a project is never overwritten).
 #include "bdg_test.h"
 #include "Core/Utf8Path.h"
+#include "Project/ProjectSettings.h"
 #include "Project/Projects.h"
 #include "Scene/DefaultScene.h"
 #include <filesystem>
@@ -123,4 +124,44 @@ TEST_CASE("Hub: a project from a game template; an existing project is never ove
   CHECK_EQ(ReadAll(dir / "Scenes" / "Main.scene"), before);
   CHECK(!CreateProject("nope", PathToU8(TempDir("nope") / "X"), "X", false, &err)); // unknown template
   CHECK_EQ(ProjectName(PathToU8(TempDir("plain") / "Folder Name")), std::string("Folder Name")); // no settings: the folder
+}
+
+TEST_CASE("Hub: \"멀티플레이 기본\" adds the network scene, scripts and the Play option; without it nothing changes (N-5)") {
+  const fs::path dir = TempDir("multiplayer") / "Net Game";
+  std::string err, note;
+  CHECK(CreateProject("basic3d", PathToU8(dir), "Net Game", false, &err, &note, true)); // no dotnet build in unit tests
+  for (const char* f : {"Game.csproj", "Directory.Build.props", "Assets/Scripts/NetPlayer.cs", "Assets/Scripts/GameRules.cs",
+                        "Assets/Scripts/PlayerView.cs", "Input/Actions.jsonl", "Input/Contexts/Play.jsonl"})
+    CHECK(fs::exists(dir / f));
+  CHECK(ReadAll(dir / "Assets" / "Scripts" / "GameRules.cs").find("[ServerOnly]") != std::string::npos);
+  CHECK(ReadAll(dir / "Assets" / "Scripts" / "PlayerView.cs").find("[ClientOnly]") != std::string::npos);
+  CHECK(ReadAll(dir / "Game.csproj").find("<AssemblyName>NetGame</AssemblyName>") != std::string::npos);
+  const std::string scene = ReadAll(dir / "Scenes" / "Main.scene");
+  CHECK(scene.find("\"Camera\"") != std::string::npos); // the basic 3D scene is still there
+  CHECK(scene.find(R"("GameMode":{"playerPrefab":"PlayerProto")") != std::string::npos);
+  CHECK(scene.find("\"PlayerStart\"") != std::string::npos);
+  CHECK(scene.find(R"("NetworkObject":{},"NetworkTransform")") != std::string::npos);
+  ProjectSettings ps;
+  CHECK(LoadProjectSettings(PathToU8(dir / "ProjectSettings" / "Project.json"), ps, &err));
+  CHECK(ps.multiplayer.enabled);
+  CHECK_EQ(ps.multiplayer.players, 2);
+  CHECK_EQ(ps.description.name, std::string("Net Game")); // kept
+  CHECK_EQ(note, std::string("멀티플레이 기본"));
+
+  // without the option: the same project as before (no scripts, no network objects, no multiplayer key)
+  const fs::path plain = TempDir("multiplayer-off") / "Plain";
+  CHECK(CreateProject("basic3d", PathToU8(plain), "Plain", false, &err));
+  CHECK(!fs::exists(plain / "Game.csproj"));
+  CHECK(!fs::exists(plain / "Assets" / "Scripts"));
+  CHECK(ReadAll(plain / "Scenes" / "Main.scene").find("GameMode") == std::string::npos);
+  CHECK(ReadAll(plain / "ProjectSettings" / "Project.json").find("multiplayer") == std::string::npos);
+  ProjectSettings off;
+  CHECK(LoadProjectSettings(PathToU8(plain / "ProjectSettings" / "Project.json"), off, &err));
+  CHECK(!off.multiplayer.enabled);
+
+  // game templates bring their own scenes: refused, nothing written
+  const fs::path game = TempDir("multiplayer-fps") / "Shooter";
+  CHECK(!CreateProject("fps", PathToU8(game), "Shooter", false, &err, nullptr, true));
+  CHECK(err.find("arena") != std::string::npos);
+  CHECK(!fs::exists(game / "Scenes"));
 }

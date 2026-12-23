@@ -20,6 +20,7 @@
 #include "Core/Image.h"
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
+#include "Scripting/NativeModule.h"
 #include "Platform/Window.h"
 #include "Project/ProjectSettings.h"
 #include "RHI/RHI.h"
@@ -127,6 +128,23 @@ bool MountPak(const fs::path& pakPath, fs::path& contentDir, bdg::ProjectSetting
   return true;
 }
 
+// Game C++ modules (4-6): a built game's Native/ (modules.txt), or with --project the editor's last builds in
+// <project>/.cache/Native. No watching or reloading here. A module that is missing or does not load is shown.
+void LoadNativeModules(bdg::EditorModel& model, const fs::path& dir, bool tell) {
+  std::error_code ec;
+  if (!fs::is_directory(dir, ec)) return;
+  bdg::NativeModules& n = bdg::NativeModules::Instance();
+  n.Attach(&model.scene, &model.bus);
+  std::vector<std::string> problems;
+  const int loaded = n.LoadShipped(U(dir), &problems);
+  if (loaded || !problems.empty()) bdg::LogInfo("player: {} C++ module(s) loaded from {}", loaded, U(dir));
+  if (!problems.empty() && tell) {
+    std::string text;
+    for (const std::string& s : problems) text += (text.empty() ? "" : "\n") + s;
+    ShowError(text);
+  }
+}
+
 void LoadScripts(const std::vector<fs::path>& dlls, const fs::path& managed) {
   if (dlls.empty()) return;
   bdg::DotNetHost& host = bdg::DotNetHost::Instance();
@@ -162,6 +180,7 @@ static std::string g_sceneOverride; // --scene: play this scene file instead of 
 //   --timeout S         a hard limit from the start, whatever happens (logged as a timeout)
 static double g_quitAfter = 0, g_timeout = 0;
 static int g_expectPlayers = 0;
+static fs::path g_nativeDir; // game C++ modules (4-6)
 static std::string g_quitFile;
 struct QuitClock {
   using clock = std::chrono::steady_clock;
@@ -213,6 +232,7 @@ static int RunDedicatedServer(const fs::path& content, const bdg::ProjectSetting
     bdg::LogError("server: cannot open the start scene {}", settings.maps.gameStartScene);
     return 1;
   }
+  LoadNativeModules(model, g_nativeDir, false);
   bdg::PlayMode play;
   play.Scripts().fixedStep = settings.physics.fixedTimestep;
   play.Scripts().maxFixedSteps = settings.physics.maxFixedSteps;
@@ -243,6 +263,8 @@ static int RunDedicatedServer(const fs::path& content, const bdg::ProjectSetting
   }
   bdg::LogInfo("server: {} ticks, {} player(s) at most, {}", frames, mostPlayers, play.Net().Describe());
   play.Stop(model);
+  bdg::NativeModules::Instance().UnloadAll(); // before the scene they talk to goes
+  bdg::NativeModules::Instance().Attach(nullptr, nullptr);
   return 0;
 }
 
@@ -296,6 +318,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     bdg::LoadProjectSettings(U(content / "ProjectSettings" / "Project.json"), settings, &err);
     for (const auto& f : fs::directory_iterator(content / ".cache" / "Scripts", ec))
       if (f.path().extension() == ".dll") dlls.push_back(f.path());
+    g_nativeDir = content / ".cache" / "Native";
     if (const char* env = std::getenv("BDG_SCRIPT_ASSEMBLIES"))
       for (std::string_view rest = env; !rest.empty();) {
         const size_t semi = rest.find(';');
@@ -308,6 +331,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     if (!MountPak(pak, content, settings)) return 1;
     for (const auto& f : fs::directory_iterator(exeDir / "Scripts", ec))
       if (f.path().extension() == ".dll") dlls.push_back(f.path());
+    g_nativeDir = exeDir / "Native";
   }
   const bdg::ProjectDisplay& d = settings.display;
   bdg::LogInfo("player: {} {} by {} — content {}", settings.description.name, settings.description.version, settings.description.company, U(content));
@@ -371,6 +395,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     return 1;
   }
   bdg::LogInfo("player: scene {} loaded ({} objects)", settings.maps.gameStartScene, model.scene.ObjectCount());
+  LoadNativeModules(model, g_nativeDir, true);
   bdg::PlayMode play;
   play.Scripts().fixedStep = settings.physics.fixedTimestep;
   play.Scripts().maxFixedSteps = settings.physics.maxFixedSteps;
@@ -479,6 +504,8 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     bdg::LogInfo("player: screenshot {} {} ({}x{}), ui elements {}", saved ? "saved" : "FAILED", shot, shotW, shotH, gameUi.Elements());
   }
   play.Stop(model); // OnDisable / OnDestroy of the behaviours
+  bdg::NativeModules::Instance().UnloadAll(); // before the scene they talk to goes
+  bdg::NativeModules::Instance().Attach(nullptr, nullptr);
   gameUi.Shutdown(rhi);
   if (haveFont) font.Shutdown();
   materials.Shutdown();

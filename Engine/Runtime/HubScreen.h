@@ -30,6 +30,7 @@ public:
   std::function<void()> onBack;                                             // back to the open project
   Page page = Page::Projects;
   std::string selectedTemplate = "basic3d";
+  bool multiplayer = false; // "멀티플레이 기본" was on when 만들기 was pressed (N-5)
   std::string status;
   bool projectOpen = false;
   RecentProjects recents;

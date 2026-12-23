@@ -69,6 +69,42 @@ TEST_CASE("native modules: reload keeps state, a failed load keeps the last good
   CHECK_EQ(m.Count(), 0);
 }
 
+TEST_CASE("native modules: a built game loads Native/modules.txt; missing and mismatched modules are explained") {
+  Scene s;
+  s.Create("g1", "probe");
+  s.AddComponent("g1", Transform::StaticType());
+  CommandBus bus(s);
+  NativeModules& m = NativeModules::Instance();
+  m.UnloadAll();
+  m.shadowDir = (fs::temp_directory_path() / "bdg-native-tests").string();
+  m.Attach(&s, &bus);
+  const fs::path dir = fs::temp_directory_path() / "bdg-native-shipped";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir);
+  fs::copy_file(TestModule(1), dir / "Probe.dll");
+  fs::copy_file(TestModule(5), dir / "Old.dll"); // only the ABI export: built against something else
+  std::ofstream(dir / "modules.txt", std::ios::binary) << "# list\nProbe\nOld\nGone\n";
+  std::vector<std::string> problems;
+  CHECK_EQ(m.LoadShipped(dir.string(), &problems), 1);
+  CHECK(m.Has("Probe") && !m.Has("Old") && !m.Has("Gone"));
+  CHECK_EQ(problems.size(), (size_t)2);
+  CHECK(problems.size() == 2 && problems[0].find("Old") != std::string::npos && problems[0].find("다시 빌드") != std::string::npos);
+  CHECK(problems.size() == 2 && problems[1].find("Gone") != std::string::npos && problems[1].find("없습니다") != std::string::npos);
+  m.Play(true);
+  m.Update(1.0 / 60);
+  CHECK_EQ(Pos(s).x, 10.f); // the shipped module runs
+  m.Play(false);
+  m.UnloadAll();
+  fs::remove(dir / "modules.txt", ec); // no list: every .dll in the folder
+  problems.clear();
+  CHECK_EQ(m.LoadShipped(dir.string(), &problems), 1);
+  CHECK_EQ(problems.size(), (size_t)1);
+  m.UnloadAll();
+  m.Attach(nullptr, nullptr);
+  fs::remove_all(dir, ec);
+}
+
 TEST_CASE("native modules: compiler error lines") {
   const std::string out = "Probe.cpp\r\nC:\\p\\Native\\Probe\\Probe.cpp(12): error C2065: 'x': undeclared identifier\r\n"
                           "C:\\p\\Native\\Probe\\Probe.cpp(3): warning C4100: unused\r\nLINK : fatal error LNK1104: cannot open file 'a.dll'\r\n";

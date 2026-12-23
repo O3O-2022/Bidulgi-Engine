@@ -113,6 +113,8 @@ std::unique_ptr<Widget> HubScreen::Build(const std::string& version) {
           if (Widget* l = ui_ ? ui_->Find("hub.location") : nullptr) l->text2 = folder;
         });
     };
+    auto& mp = pg.Add(MakeToggle("hub.multiplayer", "멀티플레이 기본", false)); // N-5
+    mp.tooltip = "Play가 리슨 서버 + 클라이언트 창으로 시작하고, 플레이어·서버 전용 규칙 스크립트가 들어갑니다 (기본 3D·2D·빈 장면)";
     auto& row = pg.Add(MakeBox(Axis::Row, 8));
     row.crossAlign = Align::Center;
     auto& st = row.Add(MakeLabel(""));
@@ -123,6 +125,8 @@ std::unique_ptr<Widget> HubScreen::Build(const std::string& version) {
     create.onClick = [this](Widget&) {
       const Widget* n = ui_ ? ui_->Find("hub.name") : nullptr;
       const Widget* l = ui_ ? ui_->Find("hub.location") : nullptr;
+      const Widget* mpw = ui_ ? ui_->Find("hub.multiplayer") : nullptr;
+      multiplayer = mpw && mpw->text2 == "true";
       const std::string nm = n ? n->text2 : std::string(), lc = l ? l->text2 : std::string();
       if (nm.empty() || nm.find_first_of("\\/:*?\"<>|") != std::string::npos) {
         status = "이름에 쓸 수 없는 글자가 있습니다";

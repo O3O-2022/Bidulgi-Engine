@@ -5,6 +5,7 @@
 #include "Scripting/ScriptApi.h"
 #include "bdg/bdg_module.h"
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <format>
 #ifdef _WIN32
@@ -62,6 +63,40 @@ void NativeModules::LogFrom(void*, int level, const char* text) {
   if (level >= 2) LogError("C++: {}", t);
   else if (level == 1) LogWarn("C++: {}", t);
   else LogInfo("C++: {}", t);
+}
+
+int NativeModules::LoadShipped(const std::string& dir, std::vector<std::string>* problems) {
+  std::error_code ec;
+  const fs::path d = PathU8(dir);
+  std::vector<std::string> names;
+  if (FILE* f = _wfopen((d / "modules.txt").c_str(), L"rb")) {
+    char line[512];
+    while (std::fgets(line, sizeof line, f)) {
+      std::string n = line;
+      while (!n.empty() && (n.back() == '\n' || n.back() == '\r' || n.back() == ' ')) n.pop_back();
+      if (!n.empty() && n[0] != '#') names.push_back(n);
+    }
+    std::fclose(f);
+  } else {
+    for (const auto& e : fs::directory_iterator(d, ec))
+      if (e.path().extension() == ".dll") names.push_back(PathToU8(e.path().stem()));
+  }
+  int loaded = 0;
+  for (const std::string& n : names) {
+    const fs::path dll = d / PathU8(n + ".dll");
+    std::string why;
+    if (!fs::exists(dll, ec)) why = std::format("C++ 모듈 {}이(가) 없습니다 (Native/{}.dll). 게임 폴더를 통째로 다시 받으세요", n, n);
+    else if (!Load(n, PathToU8(dll), &why))
+      why = std::format("C++ 모듈 {}을(를) 불러올 수 없습니다: {}. 이 엔진 버전으로 게임을 다시 빌드하세요", n, why);
+    else {
+      ++loaded;
+      LogInfo("C++ 모듈 {} 로드됨", n);
+      continue;
+    }
+    LogError("{}", why);
+    if (problems) problems->push_back(why);
+  }
+  return loaded;
 }
 
 bool NativeModules::Open(const std::string& name, const std::string& dll, const std::string& shadow, Mod& out, std::string* error) {

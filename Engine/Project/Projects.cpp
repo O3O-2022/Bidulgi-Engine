@@ -162,7 +162,8 @@ std::string ProjectName(const std::string& dir) {
   return PathToU8(PathU8(dir).filename());
 }
 
-bool CreateProject(const std::string& templ, const std::string& dir, const std::string& name, bool buildScripts, std::string* error, std::string* note) {
+bool CreateProject(const std::string& templ, const std::string& dir, const std::string& name, bool buildScripts, std::string* error, std::string* note,
+                   bool multiplayer) {
   auto fail = [&](std::string m) {
     if (error) *error = std::move(m);
     return false;
@@ -172,6 +173,7 @@ bool CreateProject(const std::string& templ, const std::string& dir, const std::
   std::error_code ec;
   if (fs::exists(root / "Assets", ec) || fs::exists(root / "Scenes", ec) || fs::exists(root / "ProjectSettings", ec))
     return fail("그 폴더에는 이미 프로젝트가 있습니다: " + dir);
+  if (multiplayer && IsGameTemplate(templ)) return fail("멀티플레이 기본은 기본 3D·기본 2D·빈 장면 템플릿에서 씁니다 (멀티플레이 게임은 arena 템플릿)");
   if (IsGameTemplate(templ)) {
     TemplateResult r;
     std::string err;
@@ -189,6 +191,11 @@ bool CreateProject(const std::string& templ, const std::string& dir, const std::
   const std::string game = name.empty() ? PathToU8(root.filename()) : name;
   std::ofstream(root / "ProjectSettings" / "Project.json", std::ios::binary) << std::format("{{\n  \"description\": {{\n    \"name\": {},\n    \"version\": \"0.1.0\"\n  }}\n}}\n", Quote(game));
   if (note) note->clear();
+  if (multiplayer) {
+    TemplateResult r;
+    if (!AddMultiplayerBasics(dir, game, r, &err, buildScripts)) return fail(err);
+    if (note) *note = r.scriptsBuilt ? "멀티플레이 기본, C# 스크립트를 빌드했습니다" : buildScripts ? "멀티플레이 기본, C# 스크립트를 빌드하지 못했습니다 (.NET SDK)" : "멀티플레이 기본";
+  }
   return true;
 }
 }

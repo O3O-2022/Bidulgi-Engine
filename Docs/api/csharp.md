@@ -74,6 +74,7 @@ Inspector attributes (4-3), Unity style. [Edit] shows a field in the Inspector a
 - `public static float time` — game seconds since Play
 - `public static int frameCount`
 - `public Action<Behaviour>? Awake, OnEnable, Start, Update, FixedUpdate, LateUpdate, OnDisable, OnDestroy`
+- `public int Place` — NetPlace: [ServerOnly] / [ClientOnly] (N-5)
 - `public required Behaviour B`
 - `public required Events E`
 - `public bool Enabled, Started`
@@ -364,6 +365,17 @@ A job started with Jobs.Run: pass it as `after` to start another job when it is 
 
 ### `public sealed class MulticastAttribute : Attribute`
 
+
+### `public sealed class ServerOnlyAttribute : Attribute`
+
+Where a behaviour runs at all (N-5): none of its events (Awake ... OnDestroy, RPCs, physics events) are called elsewhere.
+
+
+### `public sealed class ClientOnlyAttribute : Attribute`
+
+- `public const int Everywhere = 0, Server = 1, Client = 2`
+- `public static int Of(Type t)`
+- `public static bool Here(int place)`
 
 ### `public sealed record NetPlayerInfo(int Id, string Name)`
 

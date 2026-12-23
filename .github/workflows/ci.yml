@@ -1060,6 +1060,88 @@ jobs:
           Write-Host "----- built player (exit $($p.ExitCode))"; Write-Host $plog
           if ($p.ExitCode -ne 0 -or $plog -notmatch 'player: 90 frames, 1.50 s of game time, 2 C# behaviours, camera yes' -or $plog -notmatch 'probe: box .*update=90') { $errors += 'built game player failed' }
 
+          # 4-6 C++ modules in a built game: a new project with Native/Lifter (moves Box) -> bdg build compiles it (Release,
+          # MSVC) into Native/ + modules.txt -> the built game, started from another folder, runs it (log line from the
+          # module). A mismatched DLL and a missing one are explained; a compile error fails bdg build with its line.
+          $ng = Join-Path $env:RUNNER_TEMP 'bdg-native-game'
+          Remove-Item -Recurse -Force $ng -ErrorAction SilentlyContinue
+          & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" new $ng | Out-Null
+          Add-Content -Encoding ascii "$ng/Scenes/Main.scene" '{"id":"box","name":"Box","pos":[0,0.5,0],"MeshRenderer":{"mesh":"Cube"}}'
+          New-Item -ItemType Directory -Force "$ng/Native/Lifter" | Out-Null
+          $lifter = @(
+            '#include <bdg/game.h>', '#include <string>',
+            'struct LifterState { int frames = 0; };',
+            'struct Lifter : bdg::Module<LifterState> {',
+            '  void OnPlay() override { state = {}; bdg::Log("lifter: playing"); }',
+            '  void Update(double) override {',
+            '    const std::string box = bdg::Find("Box");',
+            '    if (box.empty()) return;',
+            '    bdg::Set(box, "Transform.position.y", 0.5 + ++state.frames * 0.01);',
+            '    if (state.frames == 60) bdg::Log("lifter: box y=" + std::to_string(bdg::GetNumber(box, "Transform.position.y")).substr(0, 4) + " at frame 60");',
+            '  }',
+            '};', 'BDG_MODULE(Lifter)')
+          [IO.File]::WriteAllLines("$ng/Native/Lifter/Lifter.cpp", $lifter)
+          Push-Location $ng
+          $out = & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" build | Out-String
+          $code = $LASTEXITCODE
+          Pop-Location
+          Write-Host $out
+          $nbuilt = "$ng/Builds/Windows-Development"
+          if ($code -ne 0 -or -not (Test-Path "$nbuilt/Native/Lifter.dll") -or -not (Test-Path "$nbuilt/Native/modules.txt")) { $errors += 'bdg build of a C++ module failed' }
+          if (Test-Path "$env:GITHUB_WORKSPACE/mesa/x64") { Copy-Item "$env:GITHUB_WORKSPACE/mesa/x64/*.dll" "$nbuilt/" -Force }
+          $env:BDG_PLAYER_CACHE = Join-Path $env:RUNNER_TEMP 'bdg-native-cache'; $env:BDG_PLAYER_QUIET = '1'
+          function Invoke-NativeGame {
+            Remove-Item "$nbuilt/Bidulgi.log" -ErrorAction SilentlyContinue
+            $p = Start-Process "$nbuilt/My Game.exe" -ArgumentList '--frames', 90 -WorkingDirectory $env:RUNNER_TEMP -PassThru -Wait # not the game folder
+            $l = Get-Content "$nbuilt/Bidulgi.log" -Raw -Encoding utf8
+            Write-Host "----- built game with a C++ module (exit $($p.ExitCode))"; Write-Host $l
+            if ($p.ExitCode -ne 0 -or $l -notmatch 'player: 90 frames') { $script:errors += 'built game with a C++ module did not run' }
+            return $l
+          }
+          $plog = Invoke-NativeGame
+          if ($plog -notmatch 'player: 1 C\+\+ module\(s\) loaded' -or $plog -notmatch 'C\+\+: lifter: box y=1\.10 at frame 60') { $errors += 'built game: the C++ module did not run' }
+          Copy-Item "$env:GITHUB_WORKSPACE/build/TestModules/Release/BdgTestModule5.dll" "$nbuilt/Native/Lifter.dll" -Force # exports only the ABI
+          $plog = Invoke-NativeGame
+          if ($plog -notmatch 'C\+\+ 모듈 Lifter을\(를\) 불러올 수 없습니다') { $errors += 'built game: no message for a mismatched C++ module' }
+          Remove-Item "$nbuilt/Native/Lifter.dll"
+          $plog = Invoke-NativeGame
+          if ($plog -notmatch 'C\+\+ 모듈 Lifter이\(가\) 없습니다') { $errors += 'built game: no message for a missing C++ module' }
+          Remove-Item Env:BDG_PLAYER_CACHE, Env:BDG_PLAYER_QUIET
+          Add-Content -Encoding ascii "$ng/Native/Lifter/Lifter.cpp" 'this is not C++'
+          Push-Location $ng
+          $out = & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" build | Out-String
+          $code = $LASTEXITCODE
+          Pop-Location
+          Write-Host $out
+          if ($code -eq 0 -or $out -notmatch 'Native\\Lifter\\Lifter\.cpp\(\d+\): .*error C\d{4}') { $errors += 'bdg build: a C++ compile error did not fail the build with its line' }
+
+          # N-5 "멀티플레이 기본": bdg new --multiplayer (C# built by dotnet) -> the editor in that folder plays it as the
+          # project says (a listen server + one client window, the N-4 multi-client Play, nothing set by the check): W held
+          # in the editor moves the host's player, the client's [ClientOnly] PlayerView logs seeing it move, the
+          # [ServerOnly] GameRules logs the join on the host and never runs in the client. A project made without the option
+          # plays standalone as before.
+          $mp = Join-Path $env:RUNNER_TEMP 'bdg-mp-project'
+          Remove-Item -Recurse -Force $mp, "$mp-plain" -ErrorAction SilentlyContinue
+          & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" new $mp --multiplayer --name 'Net Demo' | Out-String | Write-Host
+          if (-not (Test-Path "$mp/.cache/Scripts/NetDemo.dll")) { $errors += 'multiplayer project: scripts not built' }
+          $env:BDG_MPPROJECT_TEST = '1'; $env:BDG_AUDIO_NULL = '1'; $env:BDG_HIDDEN = '1'
+          $p = Start-Process "$env:GITHUB_WORKSPACE/build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 100000 -WorkingDirectory $mp -PassThru -Wait
+          $mlog = Get-Content "$mp/Bidulgi.log" -Raw -Encoding utf8
+          Write-Host "----- multiplayer project in the editor (exit $($p.ExitCode))"; Write-Host $mlog
+          if ($p.ExitCode -ne 0 -or $mlog -notmatch 'mp project test: option=1 spawn=1 moved=1 seen=1 serveronly=1') {
+            $errors += 'multiplayer project (N-5) play test failed'
+            Get-ChildItem "$mp/.cache/net/*.log" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "----- $($_.Name)"; Get-Content $_ -Raw -Encoding utf8 | Write-Host }
+          }
+          if ($mlog -match '(mp project test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+          & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" new "$mp-plain" | Out-Null
+          $env:BDG_MPPROJECT_TEST = 'plain'
+          $p = Start-Process "$env:GITHUB_WORKSPACE/build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 600 -WorkingDirectory "$mp-plain" -PassThru -Wait
+          Remove-Item Env:BDG_MPPROJECT_TEST, Env:BDG_AUDIO_NULL, Env:BDG_HIDDEN
+          $mlog = Get-Content "$mp-plain/Bidulgi.log" -Raw -Encoding utf8
+          if ($p.ExitCode -ne 0 -or $mlog -notmatch 'mp project test: plain=1') { $errors += 'a project without the multiplayer option no longer plays standalone' }
+          & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" new "$mp-fps" --template fps --multiplayer 2>&1 | Out-Null
+          if ($LASTEXITCODE -ne 2 -or (Test-Path "$mp-fps")) { $errors += 'bdg new --multiplayer with a game template was not refused' }
+
           # FPS template: bdg new --template fps (C# built by dotnet) -> the editor plays it in that folder with injected
           # input (walk, jump, shoot the first target: hit, pushed, score 1, look; the HUD score text and pixels change;
           # sparks fly, the best score 1 is saved to the default save folder %APPDATA%/My Studio/Range Test/Saves)

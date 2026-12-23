@@ -19,6 +19,7 @@ bdg build --scripts Scripts\bin\Debug\net8.0\MyGame.dll   # 스크립트 dll을 
 | `<게임 이름>.exe` | 게임 실행 파일(플레이어). `packaging.executableName`(비우면 `description.name`), 아이콘은 `description.icon`(PNG → 256 px로 exe에 넣음) |
 | `Content/game.bpak` | 묶은 게임 데이터: 실제로 쓰는 설정(`ProjectSettings/Project.json`), 빌드에 넣는 장면, 그 장면이 쓰는 에셋과 `.meta`, 쿠킹한 텍스처(`.cache/cooked`), `Data/` 표. zstd 압축(`packaging.compressAssets`) |
 | `Managed/`, `Scripts/*.dll` | C# 스크립트가 있을 때만: 엔진의 C# 연결 어셈블리와 게임 스크립트(.pdb는 Shipping + `debugSymbols` 끔이면 뺌) |
+| `Native/*.dll`, `Native/modules.txt` | 게임 C++ 모듈이 있을 때만 (`<프로젝트>/Native/<이름>/`, [C++ 모듈](native-modules.md)): 빌드가 Release로 컴파일, 플레이어가 목록 순서로 로드 |
 | `THIRD-PARTY-NOTICES.txt` | 엔진과 외부 라이브러리 고지문 (배포 의무) |
 | `build-report.txt` | 장면·스크립트·파일별 크기(묶은 크기 순)·단계별 시간·빼 놓은 에셋·경고 |
 | `../<이름>-<버전>-<구성>.zip` | `packaging.zipBuild` 또는 `--zip` |
@@ -57,6 +58,7 @@ bdg build --scripts Scripts\bin\Debug\net8.0\MyGame.dll   # 스크립트 dll을 
 - `Content/game.bpak`을 `%LOCALAPPDATA%/<회사>/<게임>/Content`에 **한 번 풀고**(바뀐 파일만 다시 씀, 묶음이 그대로면 바로 시작) 그 폴더에서 읽습니다. 지금 엔진의 로더들이 파일을 직접 읽기 때문에 고른 방법이고, 묶음에서 바로 읽기(가상 파일 시스템)는 다음 단계입니다.
 - 창: `display.width/height`, `windowMode`(창·테두리 없는 전체 화면·전체 화면), `resizable`, `vsync`, `frameLimit`, `showCursor`, 제목 = 게임 이름, 아이콘 = exe 아이콘. 품질 단계 = `display.startQuality`(Auto는 지금 Medium).
 - C# 스크립트: `Managed/`와 `Scripts/*.dll`을 장면보다 먼저 불러옴. 고정 스텝 = `physics.fixedTimestep`/`maxFixedSteps`.
+- C++ 모듈: 장면을 연 뒤 `Native/modules.txt`의 모듈을 로드 (감시·다시 로드 없음). 없거나 다른 엔진 버전으로 만든 DLL이면 이유와 고치는 법을 보여 주고 나머지 게임은 계속 실행. `--project`로 실행하면 에디터가 마지막으로 빌드한 `<프로젝트>/.cache/Native/*.dll`.
 - 시작 장면을 열고 바로 플레이 모드(에디터의 Play와 같은 코드: C# Behaviour, 기본 동작, 카메라 흔들림), 첫 Camera로 화면 전체에 그림.
 - 로그: exe 옆 `Bidulgi.log`. 문제가 있으면 메시지 상자로 알려 줌(데이터 없음, OpenGL 4.5 안 됨, .NET 없음, 시작 장면 없음).
 - 개발용: `--frames N`(N프레임 뒤 종료, 숨은 창, 게임 시간 1/60초 고정), `--project <폴더>`(묶지 않고 프로젝트 폴더를 바로 실행), `BDG_SCREENSHOT=파일.png`(마지막 화면), `BDG_PLAYER_CACHE`(푸는 곳), `BDG_PLAYER_QUIET=1`(메시지 상자 없이 로그만).

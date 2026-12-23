@@ -6,6 +6,8 @@
 //                               textures), Data/ tables
 //   <out>/Managed/              the C# runtime glue (only when the game has C# scripts)
 //   <out>/Scripts/*.dll         the game's script assemblies (.pdb too unless Shipping without debug symbols)
+//   <out>/Native/*.dll          the game's C++ modules (<project>/Native/<Module>/, compiled Release by the build with
+//                               MSVC) and modules.txt, the list the player loads
 //   <out>/THIRD-PARTY-NOTICES.txt, <out>/build-report.txt
 //   <outputFolder>/<Game>-<version>-<config>.zip  (packaging.zipBuild)
 //

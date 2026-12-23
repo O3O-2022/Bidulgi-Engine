@@ -47,7 +47,8 @@ std::vector<HubTemplate> HubTemplates();
 std::string TemplateThumbnailDir(); // <Templates>/thumbnails
 
 // dir must not hold a project yet (it may exist empty). note: what happened besides (scripts built or not).
+// multiplayer: "멀티플레이 기본" (N-5, scene templates only): AddMultiplayerBasics after the scene is written.
 bool CreateProject(const std::string& templ, const std::string& dir, const std::string& name, bool buildScripts, std::string* error = nullptr,
-                   std::string* note = nullptr);
+                   std::string* note = nullptr, bool multiplayer = false);
 std::string ProjectName(const std::string& dir); // ProjectSettings/Project.json "name", else the folder's name
 }
