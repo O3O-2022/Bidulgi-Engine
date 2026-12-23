@@ -28,6 +28,10 @@ public:
   // Live editor forwarding (set by RunMcp when .cache/editor.json names a running editor): a command line for the
   // editor's command bus; returns the editor's JSON answer, or "" when it could not be reached (then files are used).
   std::function<std::string(const std::string& requestJson)> live;
+  // Propose mode (`bdg mcp --propose <file>`, the editor's AI panel): the tools that would change the project append what
+  // they would do to this file (one JSON line each: {"cli":[...]} or {"file":"Assets/..","content":".."}) and change
+  // nothing; the editor shows the list and applies it only when the user says so. Empty = normal mode.
+  std::filesystem::path propose;
   bool initialized = false;
   std::string protocol = "2025-06-18";
 
@@ -41,7 +45,10 @@ private:
   std::filesystem::path project_, cwd_;
 };
 
-// `bdg mcp [--project <dir>]`: the server on this process's stdin / stdout.
+// A project-relative path an AI may write: no drive, no "..", under Assets/ or ProjectSettings/, not a .meta. "" when it is not.
+std::string SafeProjectPath(const std::string& path);
+
+// `bdg mcp [--project <dir>] [--propose <file>]`: the server on this process's stdin / stdout.
 int RunMcp(const std::vector<std::string>& args, const std::filesystem::path& cwd);
 
 std::string Base64(const unsigned char* data, size_t size);

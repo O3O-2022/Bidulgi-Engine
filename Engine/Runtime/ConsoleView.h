@@ -34,6 +34,8 @@ public:
   // A line that names a Graph node ("graph Menus.graph on hero: node dmg (Health.Damage): ...", "graph X.graph: node broken: ..."):
   // opens that graph in the Graph editor with the node selected. Set by the editor.
   std::function<void(const std::string& graph, const std::string& node)> openGraphNode;
+  // Right-click > "AI에게 설명": the line's text (set by the editor: it adds the source lines and asks the AI panel).
+  std::function<void(const std::string& text)> explain;
 
   void Bind(UIContext& ui);                 // the toolbar's buttons and search box
   void Sync(UIContext& ui);                 // new log lines; the toolbar's counts and states

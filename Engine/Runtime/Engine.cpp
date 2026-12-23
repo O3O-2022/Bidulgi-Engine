@@ -31,6 +31,7 @@
 #include "Runtime/SequencerEditor.h"
 #include "Runtime/ConsoleView.h"
 #include "Core/FreezeWatchdog.h"
+#include "Runtime/AiPanel.h"
 #include "Runtime/ProblemsPanel.h"
 #include "Scene/SceneFile.h"
 #include "Runtime/GraphHistoryPanel.h"
@@ -264,6 +265,7 @@ struct bdg_engine {
   bdg::GraphHistoryPanel graphHistory; // GX-1: the 실행 기록 tab
   bdg::GraphSentencePanel graphSentence; // GX-3: the 문장으로 보기 tab
   bool graphHeldShown = false;          // GX-1b: the graph was brought to the front for this stop
+  bdg::AiPanel ai;                // 6-6: the AI panel (propose, review, apply)
   bdg::ProblemsPanel problems;    // UX-2: the Problems tab (beside Project / Console)
   bdg::SequencerEditor sequencer; // 7-2: the Sequencer panel (Level layout, beside Project / Console)
   bdg::AnimGraphEditor animGraph;  // 7-1: the Anim Graph tab of the Animation workspace
@@ -1533,6 +1535,21 @@ void SetupConsoles(bdg_engine* e) {
       }
       e->window.OpenURL("file:///" + path); // the system's editor for that file type
     };
+    v->explain = [e, v](const std::string& text) { // "AI에게 설명": the error and the lines around its source (only what the user chose to send)
+      if (!e->model) return;
+      std::string snippet, name;
+      int line = 0;
+      if (bdg::ConsoleView::FindSource(text, name, line) && v->resolve) {
+        if (const std::string full = v->resolve(name); !full.empty()) {
+          std::ifstream in(bdg::PathU8(full), std::ios::binary);
+          int n = 0;
+          for (std::string l; std::getline(in, l) && n < line + 6; ) {
+            if (++n >= line - 6) snippet += std::format("{:>4}| {}\n", n, l.substr(0, 200));
+          }
+        }
+      }
+      e->ai.Explain(*e->model, text, snippet);
+    };
     v->openGraphNode = [e](const std::string& graph, const std::string& node) { // a log line naming a node: the Graph editor on it
       if (!e->model) return;
       if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 1;
@@ -1810,7 +1827,7 @@ void SetupMenuBar(bdg_engine* e) {
     } else if (name == "window") {
       static const struct { const char* id; const char* label; } panels[] = {
           {"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
-          {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"}, {"settings", "Project Settings"}};
+          {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"}, {"settings", "Project Settings"}, {"ai", "AI"}};
       std::vector<Item> open;
       for (auto& p : panels) open.push_back({p.label, panel(p.id)});
       open.push_back({"Package Manager", [e] {
@@ -1920,6 +1937,7 @@ void OpenPalette(bdg_engine* e, bool assetsFirst) {
   for (auto [id, label] : {std::pair{"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
                            {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"},
                            {"settings", "Project Settings"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}, {"problems", "문제"}, {"graphhistory", "실행 기록"}, {"graphsentence", "문장으로 보기"}})
+                           {"settings", "Project Settings"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}, {"problems", "문제"}, {"graphhistory", "실행 기록"}, {"ai", "AI"}})
     if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock && dw->dock->FindLeaf(id) >= 0)
       commands.push_back({std::string("창 › ") + label + " 열기", panel(id)});
   int wsIndex = 0;
@@ -2250,6 +2268,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/cppreload.inl" // 4-6: a game C++ module edited, broken and fixed while playing
 #include "Runtime/EditorTests/netproject.inl" // N-5: a "멀티플레이 기본" project plays with two players
 #include "Runtime/EditorTests/problems.inl"   // UX-2: the Problems tab
+#include "Runtime/EditorTests/ai.inl"         // 6-6: the AI panel (fake agent)
 #include "Runtime/EditorTests/drawer.inl"     // UX-3: asset drawer, Details views
 #include "Runtime/EditorTests/guide.inl"      // UX-2: the guide tab
 #include "Runtime/EditorTests/graphhistory.inl" // GX-1: the 실행 기록 tab
@@ -2496,6 +2515,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
       if (bdg::Widget* dw = e->editor->Find("dock")) { // 7-2: the Sequencer panel; 7-3b: the runtime state panel
         e->sequencer.InstallPanel(*dw, [e] { return e->model.get(); });
         e->problems.Install(*dw); // UX-2
+        e->ai.Install(*dw);       // 6-6
+        e->ai.openTab = [e] { if (bdg::Widget* d = e->editor->Find("dock"); d && d->dock) d->dock->SelectPanel("ai"); };
         e->graphHistory.Install(*dw); // GX-1
         e->graphSentence.Install(*dw); // GX-3
         if (bdg::Widget* sl = e->editor->Find("graphsentence.list")) sl->onDraw = [e](bdg::Widget& w, bdg::UIContext& ui) { e->graphSentence.Draw(w, ui, e->model.get(), e->graphEditor); };
@@ -3175,6 +3196,9 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           if (bdg::Widget* dw = e->editor->Find("dock"))
             e->problems.Tick(*e->model, *dw, e->assetsOpen ? bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()) : std::string(),
                              std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+        if (e->model && e->editor && &ui == e->editor.get()) // 6-6: the AI panel
+          if (bdg::Widget* dw = e->editor->Find("dock"))
+            e->ai.Tick(*e->model, *dw, e->assetsOpen ? bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()) : std::string());
         if (e->model && e->editor && &ui == e->editor.get()) // GX-1: the 실행 기록 tab
           if (bdg::Widget* dw = e->editor->Find("dock"))
           {

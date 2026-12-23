@@ -564,6 +564,16 @@ jobs:
             $log = Invoke-Editor 'Release' @{ BDG_SCAN_TEST = '1'; BDG_ASSETS = "$sp/Assets"; BDG_UI_SCALE = $scale } 200
             if ($log -notmatch 'scan test: button=1 listed=1 fixed=1 clean=1') { $errors += "project scan test failed at scale $scale" }
           }
+          # 6-6: the AI panel with a FAKE agent program (never the real one: a real call spends the user's quota): off by default,
+          # consent first, the proposal listed as object / property / before -> after and nothing changed yet, outside-project paths
+          # and other commands refused, 적용 = one undo step, 버리기 changes nothing, usage log, "AI에게 설명" prompt; both scales
+          foreach ($scale in @($wideScale, $narrowScale)) {
+            $ap = Join-Path $env:RUNNER_TEMP 'bdg-ai'
+            Remove-Item -Recurse -Force $ap -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force "$ap/Assets" | Out-Null
+            $log = Invoke-Editor 'Release' @{ BDG_AI_TEST = '1'; BDG_ASSETS = "$ap/Assets"; BDG_UI_SCALE = $scale } 900
+            if ($log -notmatch 'ai test: off=1 panel=1 proposed=1 refused=1 applied=1 undo=1 dropped=1 explain=1 log=1 conflict=1 stop=1 timeout=1') { $errors += "ai panel test failed at scale $scale" }
+          }
           # UX-3: a prefab tile dragged over the Scene view shows the ring, "<name> 놓기" and the distance to the nearest copy;
           # R turns it, Shift at the drop keeps placing (one copy per click), Esc ends, each copy is one undo step; both scales
           foreach ($scale in @($wideScale, $narrowScale)) {
