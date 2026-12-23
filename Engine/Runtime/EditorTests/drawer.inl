@@ -373,19 +373,30 @@ void InjectHelpTest(bdg_engine* e, int frame, float scale) {
   using T = bdg::InputEvent::Type;
   bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
   if (!dw || !dw->dock) return;
+  auto click = [&](float x, float y) {
+    e->window.InjectEvent(bdg::InputEvent{T::MouseMove, x * scale, y * scale, 0});
+    e->window.InjectEvent(bdg::InputEvent{T::MouseDown, x * scale, y * scale, 1});
+    e->window.InjectEvent(bdg::InputEvent{T::MouseUp, x * scale, y * scale, 1});
+  };
   if (frame == 2) dw->dock->SelectPanel("project");
   const int leaf = dw->dock->FindLeaf("project");
   if (frame == 4 && leaf >= 0) {
     const bdg::DockRect h = dw->dock->HelpRect(leaf);
-    helptest::shown = h.w > 0 ? "1" : "0(no ? on the Project leaf)";
-    if (h.w > 0) {
-      const float x = h.x + h.w * 0.5f, y = h.y + h.h * 0.5f;
-      e->window.InjectEvent(bdg::InputEvent{T::MouseMove, x * scale, y * scale, 0});
-      e->window.InjectEvent(bdg::InputEvent{T::MouseDown, x * scale, y * scale, 1});
-      e->window.InjectEvent(bdg::InputEvent{T::MouseUp, x * scale, y * scale, 1});
-    }
+    if (h.w > 0) { // room: the "?" itself
+      helptest::shown = "1";
+      click(h.x + h.w * 0.5f, h.y + h.h * 0.5f);
+    } else if (auto ov = dw->dock->overflowRects.find(leaf); ov != dw->dock->overflowRects.end()) { // narrow: the "»" list ends with the help
+      helptest::shown = "1(menu)";
+      click(ov->second.x + ov->second.w * 0.5f, ov->second.y + ov->second.h * 0.5f);
+    } else helptest::shown = "0(no ? and no overflow list on the Project leaf)";
   }
-  if (frame == 8) helptest::opened = e->helpPage == "materials-and-textures" ? "1" : "0(" + e->helpPage + ")";
+  if (frame == 6 && helptest::shown == "1(menu)") { // the last item of the open list
+    const auto& items = e->editor->Menu();
+    float mx, my, mw, mh;
+    if (!items.empty() && items.back().label.rfind("? ", 0) == 0 && e->editor->MenuItemRect(items.size() - 1, mx, my, mw, mh)) click(mx + mw * 0.5f, my + mh * 0.5f);
+    else helptest::shown = "0(no help item in the overflow list)";
+  }
+  if (frame == 10) helptest::opened = e->helpPage == "materials-and-textures" ? "1" : "0(" + e->helpPage + ")";
 }
 void ReportHelpTest(bdg_engine*) { bdg::LogInfo("help test: shown={} opened={}", helptest::shown, helptest::opened); }
 BDG_EDITOR_TEST("BDG_HELP_TEST", InjectHelpTest, ReportHelpTest)

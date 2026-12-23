@@ -502,6 +502,10 @@ bool UIContext::DockMouse(const InputEvent& e) {
               items.push_back({title != d.titles.end() ? title->second : t, [pd = &d, t] { pd->SelectPanel(t); }, true,
                                d.nodes[leaf].tabs[(size_t)d.nodes[leaf].sel] == t});
             }
+            if (d.onHelp && !d.nodes[leaf].tabs.empty()) { // no "?" here (the tabs overflow): the help is the last item
+              const std::string front = d.nodes[leaf].tabs[(size_t)std::clamp(d.nodes[leaf].sel, 0, (int)d.nodes[leaf].tabs.size() - 1)];
+              items.push_back({"? 이 패널의 도움말", [pd = &d, front] { pd->onHelp(front); }});
+            }
             OpenMenu(r.x, r.y + r.h + 2, std::move(items));
             return true;
           }

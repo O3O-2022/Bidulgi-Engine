@@ -531,7 +531,7 @@ jobs:
             Remove-Item -Recurse -Force $hp -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Force "$hp/Assets" | Out-Null
             $log = Invoke-Editor 'Release' @{ BDG_HELP_TEST = '1'; BDG_ASSETS = "$hp/Assets"; BDG_UI_SCALE = $scale } 12
-            if ($log -notmatch 'help test: shown=1 opened=1') { $errors += "panel help button test failed at scale $scale" }
+            if ($log -notmatch 'help test: shown=1(\(menu\))? opened=1') { $errors += "panel help button test failed at scale $scale" }
           }
           # convenience tools: Ctrl+Alt+R records the screen (an MP4 through Windows' encoder; image files where it is missing)
           $rc = Join-Path $env:RUNNER_TEMP 'bdg-record'
