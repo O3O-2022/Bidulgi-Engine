@@ -185,7 +185,13 @@ void InjectDetailsTest(bdg_engine* e, int frame, float) {
   }
   if (frame == 23) press("insp.view.changed");
   if (frame == 25) {
-    const bool listed = ChangedCount(ui) == 1 && ui.Find("insp.chg.0");
+    bool shows = false; // the row names the prefab's real value (50 → 9), not the word "프리팹"
+    std::function<void(bdg::Widget&)> walk = [&](bdg::Widget& w) {
+      if (w.text.find("50  →  9") != std::string::npos) shows = true;
+      for (auto& c : w.children) walk(*c);
+    };
+    if (bdg::Widget* row = ui.Find("insp.chg.0")) walk(*row);
+    const bool listed = ChangedCount(ui) == 1 && ui.Find("insp.chg.0") && shows;
     prefab = listed ? "pending" : std::format("0(count {})", ChangedCount(ui));
     press("insp.chg.revert.0");
   }
@@ -319,3 +325,43 @@ void ReportDropGuideTest(bdg_engine*) {
   bdg::LogInfo("dropguide test: title={} hint={} turn={} multi={} ends={} undo={}", title, hint, turn, multi, ends, undo);
 }
 BDG_EDITOR_TEST("BDG_DROPGUIDE_TEST", InjectDropGuideTest, ReportDropGuideTest)
+
+// BDG_GIT_TEST=1, BDG_ASSETS = <repo>/Assets with Mod.lua (committed, then changed), New.lua (untracked) and Tex/Inner.lua (untracked):
+// the Project panel's git state (M / + / folder shows what is inside) after the status is read.
+namespace gittest { std::string codes = "-", folder = "-", tile = "-"; }
+void InjectGitTest(bdg_engine* e, int frame, float) {
+  using namespace gittest;
+  if (!e->model || !e->assetsOpen) return;
+  if (frame == 3) e->model->RefreshGit();
+  if (frame == 5) {
+    const bdg::GitStatus& g = e->model->git;
+    codes = g.Available() && g.CodeFor("Mod.lua") == 'M' && g.CodeFor("New.lua") == '+' && g.CodeFor("Same.lua") == 0
+                ? "1" : std::format("0(avail {} Mod {} New {} Same {})", g.Available(), g.CodeFor("Mod.lua"), g.CodeFor("New.lua"), g.CodeFor("Same.lua"));
+    folder = g.CodeFor("Tex") == '+' ? "1" : std::format("0({})", g.CodeFor("Tex"));
+    tile = drawertest::FirstTile(*e->editor).empty() ? "0(no tiles)" : "1";
+  }
+}
+void ReportGitTest(bdg_engine*) { bdg::LogInfo("git test: codes={} folder={} tile={}", gittest::codes, gittest::folder, gittest::tile); }
+BDG_EDITOR_TEST("BDG_GIT_TEST", InjectGitTest, ReportGitTest)
+
+// BDG_CAPTURE_TEST=1: Ctrl+Alt+S saves the finished frame as Captures/Capture-<time>.png beside Assets (a real, non-empty PNG).
+namespace capturetest { std::string saved = "-"; }
+void InjectCaptureTest(bdg_engine* e, int frame, float) {
+  if (frame == 3) {
+    bdg::InputEvent k{bdg::InputEvent::Type::KeyDown, 0, 0};
+    k.key = bdg::Key::S;
+    k.ctrl = k.alt = true;
+    e->window.InjectEvent(k);
+  }
+  if (frame == 8) {
+    std::error_code ec;
+    std::FILE* f = e->lastCapture.empty() ? nullptr : bdg::OpenU8(e->lastCapture, "rb");
+    unsigned char sig[8] = {};
+    size_t got = f ? std::fread(sig, 1, 8, f) : 0;
+    const long size = f ? (std::fseek(f, 0, SEEK_END), std::ftell(f)) : 0;
+    if (f) std::fclose(f);
+    capturetest::saved = got == 8 && sig[1] == 'P' && sig[2] == 'N' && sig[3] == 'G' && size > 2000 ? "1" : std::format("0({} {} bytes)", e->lastCapture, size);
+  }
+}
+void ReportCaptureTest(bdg_engine*) { bdg::LogInfo("capture test: saved={}", capturetest::saved); }
+BDG_EDITOR_TEST("BDG_CAPTURE_TEST", InjectCaptureTest, ReportCaptureTest)

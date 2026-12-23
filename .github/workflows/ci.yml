@@ -508,6 +508,23 @@ jobs:
             $log = Invoke-Editor 'Release' @{ BDG_DETAILS_TEST = '1'; BDG_ASSETS = "$dt/Assets"; BDG_UI_SCALE = $scale } 36
             if ($log -notmatch 'details test: count=1 revert=1 undo=1 all=1 undoall=1 views=1 prefab=1 prefabundo=1 rounded=1') { $errors += "details views test failed at scale $scale" }
           }
+          # convenience tools: git state in the Project panel (modified, new, a folder shows what is inside)
+          $gt = Join-Path $env:RUNNER_TEMP 'bdg-gitstate'
+          Remove-Item -Recurse -Force $gt -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$gt/Assets/Tex" | Out-Null
+          git -C $gt init -q
+          'a' | Set-Content "$gt/Assets/Mod.lua"; 'a' | Set-Content "$gt/Assets/Same.lua"
+          git -C $gt add -A
+          git -C $gt -c user.email=ci@example.com -c user.name=ci commit -q -m init
+          'b' | Set-Content "$gt/Assets/Mod.lua"; 'n' | Set-Content "$gt/Assets/New.lua"; 'n' | Set-Content "$gt/Assets/Tex/Inner.lua"
+          $log = Invoke-Editor 'Release' @{ BDG_GIT_TEST = '1'; BDG_ASSETS = "$gt/Assets"; BDG_UI_SCALE = '1' } 12
+          if ($log -notmatch 'git test: codes=1 folder=1 tile=1') { $errors += 'git state test failed' }
+          # convenience tools: Ctrl+Alt+S saves the screen as Captures/Capture-<time>.png beside Assets
+          $cp = Join-Path $env:RUNNER_TEMP 'bdg-capture'
+          Remove-Item -Recurse -Force $cp -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$cp/Assets" | Out-Null
+          $log = Invoke-Editor 'Release' @{ BDG_CAPTURE_TEST = '1'; BDG_ASSETS = "$cp/Assets"; BDG_UI_SCALE = '1' } 14
+          if ($log -notmatch 'capture test: saved=1') { $errors += 'screen capture test failed' }
           # UX-3: a prefab tile dragged over the Scene view shows the ring, "<name> 놓기" and the distance to the nearest copy;
           # R turns it, Shift at the drop keeps placing (one copy per click), Esc ends, each copy is one undo step; both scales
           foreach ($scale in @($wideScale, $narrowScale)) {
