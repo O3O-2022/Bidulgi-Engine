@@ -471,7 +471,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 ## 1.0 준비
 
 - [x] **허브·시작 화면** — 프로젝트 없이 켜면 허브: 최근 프로젝트(그림·폴더·마지막으로 연 때, 열기·빼기), 열기…, 새 프로젝트(템플릿 카드 7개·이름·위치), 엔진 버전 표시, `--project`, File > 프로젝트 허브, 첫 실행 튜토리얼 6단계. `BDG_HUB_TEST` + 단위 테스트 6개 → CI (레인 C) [projects-and-templates](features/projects-and-templates.md#구현-현황--허브시작-화면-2026-12-11-10-레인-c)
-- [ ] **엔진 버전 관리** — 여러 버전 나란히 설치, `.bdgproject`, 런처 ([projects-and-templates](features/projects-and-templates.md#2-엔진-버전))
+- [x] **엔진 버전 관리** (로컬만: 내려받기·변환 도구·런처 exe는 아직 없음) — 여러 버전 나란히, `.bdgproject`, 허브·`bdg open`이 프로젝트의 엔진으로 엶, `bdg engine` ([projects-and-templates](features/projects-and-templates.md#2-엔진-버전))
 - [x] **템플릿**: 빈, 기본 3D·2D, 1인칭 슈팅, 3인칭, 2D 플랫포머(+ 멀티플레이 아레나), 템플릿마다 그림 `Templates/thumbnails/` (레인 C, 2026-12-11)
 - [ ] **Android·Web** (GLES 3.0 / WebGL2 백엔드, Emscripten)
 - [ ] **Halo GI Tier 0** — 라이트맵 + 프로브 + 반사 프로브 ([global-illumination](features/global-illumination.md))

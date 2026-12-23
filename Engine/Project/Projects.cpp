@@ -1,4 +1,5 @@
 #include "Project/Projects.h"
+#include "Project/EngineVersions.h"
 #include "Build/Templates.h"
 #include "Core/Utf8Path.h"
 #include "Scene/DefaultScene.h"
@@ -213,6 +214,7 @@ bool CreateProject(const std::string& templ, const std::string& dir, const std::
     std::string err;
     if (!CreateFromTemplate(templ, dir, name, r, &err, buildScripts)) return fail(err);
     if (note) *note = r.scriptsBuilt ? "C# 스크립트를 빌드했습니다" : buildScripts ? "C# 스크립트를 빌드하지 못했습니다 (.NET SDK)" : "";
+    WriteProjectFile(dir, name.empty() ? PathToU8(root.filename()) : name, CurrentEngineVersion()); // §2: the engine that made it
     return true;
   }
   SceneTemplate t = SceneTemplate::Basic3D;
@@ -230,6 +232,7 @@ bool CreateProject(const std::string& templ, const std::string& dir, const std::
     if (!AddMultiplayerBasics(dir, game, r, &err, buildScripts)) return fail(err);
     if (note) *note = r.scriptsBuilt ? "멀티플레이 기본, C# 스크립트를 빌드했습니다" : buildScripts ? "멀티플레이 기본, C# 스크립트를 빌드하지 못했습니다 (.NET SDK)" : "멀티플레이 기본";
   }
+  WriteProjectFile(dir, game, CurrentEngineVersion()); // §2: the engine that made it
   return true;
 }
 }

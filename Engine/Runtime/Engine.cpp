@@ -16,6 +16,7 @@
 #include "Runtime/SceneView.h"
 #include "Runtime/HubScreen.h"
 #include "Runtime/Tutorial.h"
+#include "Project/EngineVersions.h"
 #include "Project/Projects.h"
 #include "Runtime/UIDesigner.h"
 #include "Runtime/GraphEditor.h"
@@ -150,6 +151,7 @@ struct bdg_engine {
   bdg::HubScreen hubScreen;      // the project hub (1.0): at start without a project, File > 프로젝트 허브
   bool showHub = false;
   std::string relaunchPath;      // a project opened from the hub while another one is open: its own editor at exit
+  std::string relaunchExe;       // ... or the editor of the engine version the project records (EngineVersions)
   std::string hubCreateTempl, hubCreateName, hubCreateLoc; // 만들기 runs two frames later ("만드는 중…" shows first)
   int hubCreateDelay = -1;
   bdg::Tutorial tutorial;        // the first-run tutorial (1.0), the guide since UX-2
@@ -1597,13 +1599,41 @@ void ShowHub(bdg_engine* e) {
 // A project folder from the hub. None open yet: it opens in this editor (the working folder moves to it, so the
 // paths that hang on it follow); another one open: a new editor for it once this one has closed (unsaved changes are
 // asked about first). BDG_HUB_NOLAUNCH=1 (checks) only logs the new editor.
-bool OpenProjectFolder(bdg_engine* e, const std::string& dir, const std::string& templ = {}) {
+bool OpenProjectFolder(bdg_engine* e, const std::string& dir, const std::string& templ = {}, bool gated = false) {
   namespace fs = std::filesystem;
   const fs::path p = bdg::PathU8(dir);
   std::error_code ec;
   if (!fs::is_directory(p / "Assets", ec)) {
     e->hubScreen.status = "Assets 폴더가 없습니다: " + dir;
     return false;
+  }
+  bdg::ProjectFile pf;
+  if (!gated && bdg::ReadProjectFile(dir, pf) && !pf.engine.empty()) { // §2: the project's own engine version
+    const bdg::OpenDecision d = bdg::DecideOpen(pf.engine, bdg::CurrentEngineVersion(), bdg::EngineRegistry().List());
+    if (d.kind == bdg::OpenDecision::Kind::Launch) { // another installed engine opens it: this editor closes
+      e->relaunchPath = dir;
+      e->relaunchExe = d.editor;
+      bdg::LogInfo("hub: engine {} opens {} ({})", d.version, dir, d.editor);
+      if (!std::getenv("BDG_HUB_NOLAUNCH") && RequestQuit(e)) e->quitNow = true;
+      return true;
+    }
+    if (d.kind == bdg::OpenDecision::Kind::Choose || d.kind == bdg::OpenDecision::Kind::Blocked) {
+      bdg::UIContext::Dialog dlg;
+      dlg.title = d.kind == bdg::OpenDecision::Kind::Blocked ? "더 새로운 엔진으로 만든 프로젝트" : "다른 엔진 버전의 프로젝트";
+      dlg.message = d.message;
+      bdg::LogInfo("hub: {} {}: {}", d.kind == bdg::OpenDecision::Kind::Blocked ? "blocked" : "ask", dir, d.message);
+      if (d.kind == bdg::OpenDecision::Kind::Choose) {
+        dlg.buttons.push_back({"이 엔진으로 열기", [e, dir, templ](const bdg::UIContext::Dialog&) { OpenProjectFolder(e, dir, templ, true); }, true, false});
+        dlg.buttons.push_back({"열고 프로젝트 버전도 바꾸기", [e, dir, templ](const bdg::UIContext::Dialog&) {
+                                 std::string err;
+                                 if (!bdg::WriteProjectFile(dir, "", bdg::CurrentEngineVersion(), &err)) bdg::LogWarn("hub: {}", err);
+                                 OpenProjectFolder(e, dir, templ, true);
+                               }, false, false});
+        dlg.buttons.push_back({"취소", {}, false, true});
+      } else dlg.buttons.push_back({"확인", {}, true, true});
+      Screen(e).OpenDialog(std::move(dlg));
+      return true;
+    }
   }
   if (e->assetsOpen) {
     if (bdg::RecentProjects::SamePath(bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()), dir)) {
@@ -2257,6 +2287,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/graphbuild.inl"   // GX-2: building a graph faster (link list, ghost, node list)
 #include "Runtime/EditorTests/graphsentence.inl" // GX-3: sentences, overview, small map
 #include "Runtime/EditorTests/freeze.inl"        // the freeze watchdog
+#include "Runtime/EditorTests/enginever.inl"     // engine versions side by side (hub)
 #include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
@@ -3762,7 +3793,8 @@ void bdg_engine_destroy(bdg_engine* e) {
   e->hub.reset();
   if (!e->relaunchPath.empty() && !std::getenv("BDG_HUB_NOLAUNCH")) { // the hub opened another project: its own editor
     wchar_t exe[MAX_PATH] = {};
-    if (GetModuleFileNameW(nullptr, exe, MAX_PATH)) {
+    if (!e->relaunchExe.empty()) lstrcpynW(exe, bdg::PathU8(e->relaunchExe).wstring().c_str(), MAX_PATH);
+    if (!e->relaunchExe.empty() || GetModuleFileNameW(nullptr, exe, MAX_PATH)) {
       std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --project \"" + bdg::PathU8(e->relaunchPath).wstring() + L"\"";
       STARTUPINFOW si{};
       si.cb = sizeof si;
