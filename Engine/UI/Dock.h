@@ -35,6 +35,8 @@ struct DockState {
   // them to a layout saved without them (other known panels missing from a saved layout are added to its first leaf).
   std::unordered_set<std::string> menuOnly;
   std::unordered_map<std::string, DockRect> tabRects;  // computed each layout (only the tabs that fit)
+  std::function<void(const std::string& panel)> onHelp; // the "?" at the right end of a wide tab bar (convenience tools): opens the panel's page
+  DockRect HelpRect(int leaf) const;                     // where that "?" is (w = 0: this leaf shows none)
   std::unordered_map<int, DockRect> overflowRects;     // leaf -> its "»" button when some tabs do not fit (computed each layout)
   std::unordered_map<std::string, DockRect> bodyRects; // visible content area of each shown panel
   std::string layoutPath;                              // changes are saved here ("" = not saved)

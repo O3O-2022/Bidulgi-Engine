@@ -368,7 +368,18 @@ void UIContext::ArrangeDock(Widget& w) {
   }
 }
 
+DockRect DockState::HelpRect(int leaf) const {
+  const DockNode& n = nodes[(size_t)leaf];
+  if (!onHelp || n.split || !n.alive || n.rect.w < 300 || overflowRects.count(leaf) || n.tabs.empty()) return {};
+  DockRect r;
+  r.w = 20, r.h = 20;
+  r.x = n.rect.x + n.rect.w - 26;
+  r.y = n.rect.y + 6;
+  return r;
+}
+
 void UIContext::DrawDock(Widget& w) {
+  w.dock->onHelp = panelHelp_;
   const DockState& d = *w.dock;
   const Theme& t = theme_;
   Batch2D& b = batch_;
@@ -391,6 +402,11 @@ void UIContext::DrawDock(Widget& w) {
     if (auto ov = d.overflowRects.find(i); ov != d.overflowRects.end()) { // "»": the hidden tabs
       const DockRect& o = ov->second;
       Text(o.x + (o.w - Measure(fs, "»")) * 0.5f, o.y + (o.h - fs) * 0.5f - 1, fs, t.C("fg-dim"), "»");
+    }
+    if (const DockRect h = d.HelpRect(i); h.w > 0) { // "?": this panel's documentation
+      const bool hot = h.Contains(d.mouseX, d.mouseY);
+      b.Rect(h.x, h.y, h.w, h.h, hot ? t.C("raise-hover") : t.C("raise"), 10, 1, t.C("line"));
+      Text(h.x + (h.w - Measure(fs, "?")) * 0.5f, h.y + (h.h - fs) * 0.5f - 1, fs, hot ? t.C("fg") : t.C("fg-dim"), "?");
     }
     for (int k = 0; k < (int)n.tabs.size(); ++k) {
       auto rt = d.tabRects.find(n.tabs[k]);
@@ -425,6 +441,7 @@ void UIContext::DrawDockOverlay(Widget& w) {
 bool UIContext::DockMouse(const InputEvent& e) {
   for (Widget* w : docks_) {
     DockState& d = *w->dock;
+    d.onHelp = panelHelp_;
     if (w->hidden || d.root < 0) continue;
     bool inside = e.x >= w->x && e.y >= w->y && e.x < w->x + w->w && e.y < w->y + w->h;
     auto save = [&] {
@@ -471,6 +488,12 @@ bool UIContext::DockMouse(const InputEvent& e) {
           if (window_) window_->SetMouseCapture(true); // keep tracking outside the window
           return true;
         }
+        for (int i = 0; i < (int)d.nodes.size(); ++i)
+          if (const DockRect h = d.HelpRect(i); h.w > 0 && h.Contains(e.x, e.y)) { // "?"
+            const DockNode& n = d.nodes[(size_t)i];
+            if (n.sel >= 0 && n.sel < (int)n.tabs.size()) d.onHelp(n.tabs[(size_t)n.sel]);
+            return true;
+          }
         for (auto& [leaf, r] : d.overflowRects)
           if (r.Contains(e.x, e.y)) { // the hidden tabs as a list
             std::vector<MenuItem> items;

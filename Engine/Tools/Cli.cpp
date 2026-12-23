@@ -1,5 +1,6 @@
 #include "Tools/Cli.h"
 #include "Tools/Mcp.h"
+#include <sstream>
 #include <bdg/bdg_api.h>
 #include <cstdio>
 #include "Assets/AssetDatabase.h"
@@ -592,6 +593,52 @@ int CmdRefs(Ctx& c, bool unused) {
   return 0;
 }
 
+// bdg doctor [scene]: the project's health on one screen (convenience tools). Runs the scene / asset checks of
+// `validate`, counts assets nothing refers to, and says what to do for each group. Exit code 1 only for errors.
+int CmdDoctor(Ctx& c) {
+  std::string vout, verr;
+  Ctx sub{c.pos, c.opt, c.flags, vout, verr, c.cwd};
+  const int rc = CmdValidate(sub);
+  if (!verr.empty()) { c.err += verr; return rc ? rc : 1; }
+  std::vector<std::string> sceneLines, assetLines;
+  int errors = 0, warnings = 0;
+  std::istringstream in(vout);
+  for (std::string l; std::getline(in, l);) {
+    const bool err = l.rfind("오류 ", 0) == 0, warn = l.rfind("경고 ", 0) == 0;
+    if (!err && !warn) continue;
+    (err ? errors : warnings)++;
+    (l.find(" Assets/") != std::string::npos || l.rfind("경고 Assets/", 0) == 0 ? assetLines : sceneLines).push_back(l);
+  }
+  int unused = 0;
+  {
+    const fs::path root = ProjectRoot(c), assetsDir = root / "Assets";
+    AssetDatabase db;
+    if (fs::exists(assetsDir) && db.Open(Utf8(assetsDir), nullptr, Utf8(root / ".cache" / "assetdb.jsonl"))) {
+      std::vector<std::pair<std::string, std::string>> extra;
+      std::error_code ec;
+      for (auto& e : fs::directory_iterator(root / "Scenes", ec))
+        if (e.path().extension() == ".scene") {
+          std::ifstream sin(e.path(), std::ios::binary);
+          extra.emplace_back("Scenes/" + Utf8(e.path().filename()), std::string((std::istreambuf_iterator<char>(sin)), std::istreambuf_iterator<char>()));
+        }
+      AssetRefIndex index;
+      index.Build(db, extra);
+      unused = (int)index.Unused().size();
+    }
+  }
+  auto section = [&](const char* title, const std::vector<std::string>& lines, const char* todo) {
+    c.out += std::format("[{}] {}\n", title, lines.empty() ? "이상 없음" : std::format("{}건 → {}", lines.size(), todo));
+    for (size_t i = 0; i < lines.size() && i < 5; ++i) c.out += "  " + lines[i] + "\n";
+    if (lines.size() > 5) c.out += std::format("  … 그 밖에 {}건 (bdg validate로 모두 보기)\n", lines.size() - 5);
+  };
+  c.out += "프로젝트 상태 점검\n";
+  section("장면과 참조", sceneLines, "에셋 경로를 고치거나 빠진 에셋을 넣으세요 (Problems 탭의 고치기 버튼도 됩니다)");
+  section("에셋 규칙·라이선스·큰 텍스처", assetLines, "Project 패널의 '규칙' 보기에서 확인하고 고치세요");
+  c.out += std::format("[안 쓰는 에셋] {}\n", unused == 0 ? "이상 없음" : std::format("{}개 → bdg unused로 목록을 보고 지우세요", unused));
+  c.out += std::format("결과: {} (오류 {}, 경고 {}, 안 쓰는 에셋 {})\n", errors ? "고칠 것 있음" : warnings || unused ? "주의" : "양호", errors, warnings, unused);
+  return errors ? 1 : 0;
+}
+
 // Graph nodes from reflection (E-8): bdg nodes [filter]
 int CmdNodes(Ctx& c) {
   const auto lib = BuildGraphNodeLibrary(c.pos.empty() ? "" : c.pos[0]);
@@ -1019,6 +1066,7 @@ const char* kHelp =
     "  view [scene] | outline [scene] | query <pattern> [-f pos,Health.hp] | schema [Type]\n"
     "  set <target> path=value ... [--dry-run] | add <id> [--name N] [--parent P] [--pos x,y,z] [--comp Type]\n"
     "  del <id>... | addcomp <id> <Type> | rmcomp <id> <Type>\n"
+    "  doctor [scene]   (프로젝트 상태 점검: 깨진 참조, 에셋 규칙, 안 쓰는 에셋을 한 화면에)\n"
     "  validate [scene | 파일.graph [--fix]] | refs <asset> | unused   (--fix: 깨진 연결·겹친 id·순환 \"after\"를 고치고 원본은 .bak으로 남김)\n"
     "  csharp-bindings [file]  (C# 클래스 생성)\n"
     "  table import <csv> [out] | export <table.jsonl> [out] | check <file>  (데이터 테이블)\n"
@@ -1121,6 +1169,7 @@ static int Dispatch(Ctx& c, const std::string& cmd) {
   if (cmd == "add") return CmdAdd(c);
   if (cmd == "del" || cmd == "addcomp" || cmd == "rmcomp") return CmdSimple(c, cmd.c_str());
   if (cmd == "validate") return CmdValidate(c);
+  if (cmd == "doctor") return CmdDoctor(c);
   if (cmd == "refs") return CmdRefs(c, false);
   if (cmd == "unused") return CmdRefs(c, true);
   if (cmd == "new") return CmdNew(c);

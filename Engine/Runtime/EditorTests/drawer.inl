@@ -365,3 +365,27 @@ void InjectCaptureTest(bdg_engine* e, int frame, float) {
 }
 void ReportCaptureTest(bdg_engine*) { bdg::LogInfo("capture test: saved={}", capturetest::saved); }
 BDG_EDITOR_TEST("BDG_CAPTURE_TEST", InjectCaptureTest, ReportCaptureTest)
+
+// BDG_HELP_TEST=1: a wide panel shows "?" at the end of its tab bar; a click opens that panel's docs page (here: Project ->
+// materials-and-textures; the browser is not started in the test).
+namespace helptest { std::string shown = "-", opened = "-"; }
+void InjectHelpTest(bdg_engine* e, int frame, float scale) {
+  using T = bdg::InputEvent::Type;
+  bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
+  if (!dw || !dw->dock) return;
+  if (frame == 2) dw->dock->SelectPanel("project");
+  const int leaf = dw->dock->FindLeaf("project");
+  if (frame == 4 && leaf >= 0) {
+    const bdg::DockRect h = dw->dock->HelpRect(leaf);
+    helptest::shown = h.w > 0 ? "1" : "0(no ? on the Project leaf)";
+    if (h.w > 0) {
+      const float x = h.x + h.w * 0.5f, y = h.y + h.h * 0.5f;
+      e->window.InjectEvent(bdg::InputEvent{T::MouseMove, x * scale, y * scale, 0});
+      e->window.InjectEvent(bdg::InputEvent{T::MouseDown, x * scale, y * scale, 1});
+      e->window.InjectEvent(bdg::InputEvent{T::MouseUp, x * scale, y * scale, 1});
+    }
+  }
+  if (frame == 8) helptest::opened = e->helpPage == "materials-and-textures" ? "1" : "0(" + e->helpPage + ")";
+}
+void ReportHelpTest(bdg_engine*) { bdg::LogInfo("help test: shown={} opened={}", helptest::shown, helptest::opened); }
+BDG_EDITOR_TEST("BDG_HELP_TEST", InjectHelpTest, ReportHelpTest)
