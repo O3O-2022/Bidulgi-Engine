@@ -485,7 +485,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **GX-P. 그래프 실행 속도** — 함수 호출 32,000ns → 약 150ns, 식 하나 약 90ns, 오브젝트 100개×10노드 약 0.1ms/프레임 (예전 실행기와 무작위 그래프 400개 비교) [ux-upgrades](planning/ux-upgrades-2026-12.md#gx-p-그래프-실행-속도)
 - [x] **GX-2. 빠르게 만들기** — 선을 놓으면 맞는 노드만(점선 미리 보기·한 줄 설명·한국어 검색), 값 직접 쓰기, 새 변수로 만들기, 왼쪽 노드 목록(즐겨찾기·자주 쓴 것·전체, 끌어다 놓기) [ux-upgrades](planning/ux-upgrades-2026-12.md)
 - [x] **UX-3. 에셋 서랍** — 넓은 장면, 큰 미리 보기, 놓기 안내, 바꾼 값 보기 [ux-upgrades](planning/ux-upgrades-2026-12.md)
-- [ ] **GX-3. 문장으로 보기** — 그래프를 문장으로 읽고 고치기, 개요, 작은 지도 [ux-upgrades](planning/ux-upgrades-2026-12.md)
+- [x] **GX-3. 문장으로 보기** — 그래프를 문장으로 읽고 고치기(값·변수·비교 종류), 못 읽는 노드는 "그래프에서 보기" 링크, 개요 탭, 작은 지도 [ux-upgrades](planning/ux-upgrades-2026-12.md)
 - [ ] **편의 도구 묶음** — git 상태 표시, 모바일 기기 미리보기, 녹화·캡처(필름크래프트 내보내기), `bdg doctor` 상태 점검 화면, "?" 문서 버튼(첫 실행 튜토리얼은 허브와 함께 완료) [convenience-features](planning/convenience-features.md)
 
 ## 1.0 이후 — 멀티플레이와 공동 편집 (로블록스 스튜디오식)

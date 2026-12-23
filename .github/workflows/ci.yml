@@ -610,6 +610,19 @@ jobs:
             Write-Host "----- graph build ($($ui.n), exit $($p.ExitCode))"; Write-Host $glog
             if ($p.ExitCode -ne 0 -or $glog -notmatch 'graph build test: menu=1 hint=1 ghost=1 joined=1 var=1 varundo=1 execout=1 execin=1 korean=1 direct=1 list=1 fav=1 dragrow=1 click=1') { $errors += "graph build test (GX-2) failed ($($ui.n))" }
           }
+          # GX-3: the graph as sentences (bottom tab), chips edited in place (a value, a comparison kind; one undo step each, nothing
+          # else moves), a link for what the words cannot say, the overview tab, and the small map
+          foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScale" })) {
+            $gs = Join-Path $env:RUNNER_TEMP "bdg-graphsentence-$($ui.v)"
+            Remove-Item -Recurse -Force $gs -ErrorAction SilentlyContinue
+            & build/Release/bdg.exe new $gs --name 'GS' | Out-Null
+            $env:BDG_GRAPH_SENTENCE_TEST = '1'; $env:BDG_UI_SCALE = $ui.v
+            $p = Start-Process "build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 260 -WorkingDirectory $gs -PassThru -Wait
+            Remove-Item Env:BDG_GRAPH_SENTENCE_TEST, Env:BDG_UI_SCALE
+            $slog = Get-Content "$gs/Bidulgi.log" -Raw -Encoding utf8
+            Write-Host "----- graph sentences ($($ui.n), exit $($p.ExitCode))"; Write-Host $slog
+            if ($p.ExitCode -ne 0 -or $slog -notmatch 'graph sentence test: shown=1 links=1 value=1 kind=1 kept=1 undo=1 link=1 overview=1 varsel=1 map=1 mapclick=1') { $errors += "graph sentence test (GX-3) failed ($($ui.n))" }
+          }
           # UX-1: quick actions over the pick in the Scene view: clear of the gizmo, 바닥에 rests a box on a mesh without a
           # collider (one undo step), Shift+End lays one on a slope, never cut off at the view's corners or with two picked,
           # hidden while flying, and the palette lists the pick's actions first
