@@ -1936,8 +1936,7 @@ void OpenPalette(bdg_engine* e, bool assetsFirst) {
   auto panel = [e](const char* id) { return [e, id] { if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel(id); }; };
   for (auto [id, label] : {std::pair{"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
                            {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"},
-                           {"settings", "Project Settings"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}, {"problems", "문제"}, {"graphhistory", "실행 기록"}, {"graphsentence", "문장으로 보기"}})
-                           {"settings", "Project Settings"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}, {"problems", "문제"}, {"graphhistory", "실행 기록"}, {"ai", "AI"}})
+                           {"settings", "Project Settings"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}, {"problems", "문제"}, {"graphhistory", "실행 기록"}, {"graphsentence", "문장으로 보기"}, {"ai", "AI"}})
     if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock && dw->dock->FindLeaf(id) >= 0)
       commands.push_back({std::string("창 › ") + label + " 열기", panel(id)});
   int wsIndex = 0;
