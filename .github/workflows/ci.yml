@@ -532,7 +532,7 @@ jobs:
           $cg = Join-Path $env:RUNNER_TEMP 'bdg-capgame'
           Remove-Item -Recurse -Force $cg -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force "$cg/Assets" | Out-Null
-          $log = Invoke-Editor 'Release' @{ BDG_CAPTURE_GAME_TEST = '1'; BDG_ASSETS = "$cg/Assets"; BDG_UI_SCALE = '1' } 30
+          $log = Invoke-Editor 'Release' @{ BDG_CAPTURE_GAME_TEST = '1'; BDG_ASSETS = "$cg/Assets"; BDG_UI_SCALE = '1' } 36
           if ($log -notmatch 'capture game test: saved=1') { $errors += 'Game view capture test failed' }
           # convenience tools: "?" at the end of a wide panel's tab bar opens that panel's docs page (not started in the test), both scales
           foreach ($scale in @($wideScale, $narrowScale)) {
