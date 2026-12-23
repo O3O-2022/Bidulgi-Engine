@@ -860,14 +860,16 @@ void AnimGraphEditor::DrawMachine(UIContext& ui, const AnimGraphDef& d) {
     const AnimGraphDef::State& s = m.states[bx.index];
     const bool selected = sel == Sel::State && index == bx.index;
     const bool on = bx.index == active, entering = bx.index == next;
-    const Color fill = on ? Alpha(t.C("focus"), 0.85f) : entering ? Alpha(t.C("focus"), 0.2f) : s.conduit ? t.C("raise") : t.C("win");
+    const Color under = t.C("win"), light = t.C("fg"), dark = t.C("ground");
+    Color fg;
+    const Color fill = ReadableFill(on ? Alpha(t.C("focus"), 0.85f) : entering ? Alpha(t.C("focus"), 0.2f) : s.conduit ? t.C("raise") : t.C("win"), under,
+                                    on ? t.C("on-accent") : t.C("fg"), light, dark, &fg);
     b.Shadow(bx.x, bx.y + 2, bx.w, bx.h, Alpha(t.C("ground"), 0.5f), 8, 6);
     b.Rect(bx.x, bx.y, bx.w, bx.h, fill, s.conduit ? bx.h * 0.5f : 8, selected ? 2.f : 1.2f, selected ? t.C("fg") : t.C("line-strong"));
-    const Color fg = on ? t.C("on-accent") : t.C("fg");
     ui.Text(bx.x + 10, bx.y + 6, fs, fg, ui.FitText(fs, s.name, bx.w - 20));
     if (!s.conduit && bx.h >= fs * 2 + 12) {
       const std::string sub = s.IsMachine() ? "State Machine · " + s.machine : s.IsBlend() ? "Blend Space · " + s.blendX : s.clip.empty() ? s.name : s.clip;
-      ui.Text(bx.x + 10, bx.y + 8 + fs, fs - 1, on ? t.C("on-accent") : t.C("fg-faint"), ui.FitText(fs - 1, sub + (s.slot.empty() ? "" : " · Slot " + s.slot), bx.w - 20));
+      ui.Text(bx.x + 10, bx.y + 8 + fs, fs - 1, ReadableOn(fill, under, on ? fg : t.C("fg-faint"), light, dark), ui.FitText(fs - 1, sub + (s.slot.empty() ? "" : " · Slot " + s.slot), bx.w - 20));
     }
     if (on && rt) { // where it is in its clip
       const float f = rt->Current().duration > 0 ? std::clamp(rt->Current().time / rt->Current().duration, 0.f, 1.f) : 0.f;

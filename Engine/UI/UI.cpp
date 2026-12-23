@@ -48,6 +48,30 @@ std::unique_ptr<Widget> MakeTabs(std::string id, std::vector<std::string> tabs, 
 std::unique_ptr<Widget> MakeButton(std::string id, std::string text, bool primary) {
   auto w = Make(WidgetKind::Button, std::move(id), std::move(text)); w->primary = primary; w->focusable = true; return w;
 }
+std::string RoundNumbers(const std::string& text, int decimals) {
+  std::string out;
+  for (size_t i = 0; i < text.size();) {
+    const bool start = std::isdigit((unsigned char)text[i]) || (text[i] == '-' && i + 1 < text.size() && std::isdigit((unsigned char)text[i + 1]));
+    if (!start || (i > 0 && (std::isalnum((unsigned char)text[i - 1]) || text[i - 1] == '.' || text[i - 1] == '_'))) { out += text[i++]; continue; }
+    size_t j = i + 1;
+    while (j < text.size() && std::isdigit((unsigned char)text[j])) ++j;
+    size_t dot = std::string::npos;
+    if (j + 1 < text.size() && text[j] == '.' && std::isdigit((unsigned char)text[j + 1])) {
+      dot = j;
+      for (++j; j < text.size() && std::isdigit((unsigned char)text[j]); ++j) {}
+    }
+    const bool exp = j < text.size() && (text[j] == 'e' || text[j] == 'E');
+    if (dot == std::string::npos || exp || (int)(j - dot - 1) <= decimals) { out.append(text, i, j - i); i = j; continue; }
+    std::string n = std::format("{:.{}f}", std::atof(text.substr(i, j - i).c_str()), decimals);
+    while (n.back() == '0') n.pop_back();
+    if (n.back() == '.') n.pop_back();
+    if (n == "-0") n = "0";
+    out += n;
+    i = j;
+  }
+  return out;
+}
+
 std::unique_ptr<Widget> MakeField(std::string id, std::string label, std::string value) {
   auto w = Make(WidgetKind::Field, std::move(id), std::move(label)); w->text2 = std::move(value); w->focusable = true; return w;
 }
@@ -635,7 +659,7 @@ void UIContext::DrawWidget(Widget& w) {
         break;
       }
       Color fill = ButtonFill(w);
-      if (w.variant == 3 && w.selected) fill = t.C("selection"); // list item (hub navigation)
+      if ((w.variant == 3 || w.variant == 4) && w.selected) fill = t.C("selection"); // list item (hub navigation) / view chip (Details)
       if (fill.a > 0) b.Rect(w.x, w.y, w.w, w.h, fill, rmd); // flat until the mouse is over it (v0.4); no border
       float tx = w.variant == 3 ? w.x + s5 : w.x + (w.w - Measure(fs, w.text)) * 0.5f;
       if (w.variant == 1) { // status dot before the label
@@ -1626,12 +1650,14 @@ void UIContext::SetFocus(Widget* w) {
   if (focused_ && focused_->kind == WidgetKind::Field) {
     focused_->composing.clear();
     if (focused_->edited && focused_->onCommit) focused_->onCommit(*focused_);
+    if (!focused_->edited && !focused_->full.empty()) focused_->text2 = RoundNumbers(focused_->full); // not edited: back to the short form
     focused_->edited = false;
     focused_->undoStack.clear();
     focused_->redoStack.clear();
   }
   focused_ = w;
   focusedId_ = w ? w->id : std::string();
+  if (w && w->kind == WidgetKind::Field && !w->full.empty()) w->text2 = w->full; // editing shows every digit
   if (w && w->kind == WidgetKind::Field) { w->cursor = w->anchor = w->text2.size(); w->composing.clear(); }
   if (w) ScrollIntoView(*w);
   if (onFocus_) onFocus_(w); // screen readers announce the new focus
@@ -1698,6 +1724,7 @@ void UIContext::SliderSet(Widget& f, float mouseX) {
   }
   if (text == f.text2) return;
   f.text2 = text;
+  f.full.clear();
   f.cursor = f.anchor = text.size();
   f.edited = false; // the drag sends its own edits
   if (f.onChange) f.onChange(f);
@@ -1757,6 +1784,7 @@ void UIContext::ScrubTo(float x, bool fine) {
   if (scrubAxis_ < 0) {
     if (text == f.text2) return;
     f.text2 = text;
+    f.full.clear();
   } else {
     const auto parts = FieldParts(f.text2, f.axes);
     if (parts.empty()) return;

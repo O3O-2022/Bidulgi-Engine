@@ -8,9 +8,11 @@
 #include "Runtime/EditorModel.h"
 #include "Render2D/Batch2D.h"
 #include "UI/Theme.h"
+#include "UI/Dock.h"
 #include <sstream>
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <filesystem>
 #include <format>
 #include <map>
@@ -93,6 +95,11 @@ std::vector<std::string> EditorModel::ProjectItemFiles(const std::string& key) c
 }
 
 void EditorModel::RebuildProject() {
+  struct Timer {
+    double& out;
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    ~Timer() { out = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
+  } timer{projectRebuildMs};
   needProject_ = false;
   if (!project_ || !assets) return;
   if (projectView == ProjectView::References) shownRefs_ = projectSelected_.empty() ? std::vector<AssetRef>{} : FindReferences(projectSelected_);
@@ -153,6 +160,27 @@ void EditorModel::RebuildProject() {
     items.push_back({projectTiles ? "목록으로 보기" : "타일로 보기", [this] { SetProjectTiles(!projectTiles); }}); // E-1
     ui_->OpenMenu(w.x, w.y + w.h + 2, std::move(items));
   };
+  { // the drawer's filters (UX-3): kind chips, newest first, big previews
+    auto& chips = right.Add(MakeBox(Axis::Row, 4));
+    chips.id = "p.chips";
+    chips.padL = 8; chips.padR = 8; chips.padB = 4;
+    chips.crossAlign = Align::Center;
+    const std::pair<const char*, const char*> kinds[] = {{"", "전체"}, {"prefab", "프리팹"}, {"model", "모델"}, {"material", "머티리얼"}, {"audio", "소리"}, {"graph", "Graph"}};
+    for (auto& [kind, label] : kinds) {
+      auto& c = chips.Add(MakeButton(std::string("p.kind.") + (*kind ? kind : "all"), label));
+      c.variant = 4;
+      c.selected = projectKind == kind;
+      c.onClick = [this, k = std::string(kind)](Widget&) { projectKind = k; projectSelected_.clear(); projectFirstRow_ = -1; needProject_ = true; };
+    }
+    chips.Add(MakeBox(Axis::Row)).width = Length::Fill();
+    auto& recent = chips.Add(MakeButton("p.recent", projectRecent ? "최근 쓴 순서" : "이름 순서"));
+    recent.tooltip = "파일을 바꾼 시간 순서로 정렬";
+    recent.onClick = [this](Widget&) { projectRecent = !projectRecent; projectFirstRow_ = -1; needProject_ = true; };
+    auto& big = chips.Add(MakeButton("p.big", "큰 미리 보기"));
+    big.variant = 4;
+    big.selected = projectBig;
+    big.onClick = [this](Widget&) { projectBig = !projectBig; projectFirstRow_ = -1; needProject_ = true; };
+  }
   if (!projectSelected_.empty()) { // the selected item: rename, open, where it is used (2-5b), delete with a warning
     auto& sel = right.Add(MakeBox(Axis::Row, 6));
     sel.padL = 8; sel.padB = 4; sel.padR = 8;
@@ -226,14 +254,16 @@ void EditorModel::RebuildProject() {
   // the type icon over the name, as many per row as the panel is wide; list: one row each.
   struct Item { std::string key, name, type, icon; std::function<void()> click; int indent = 0; bool selected = false; };
   std::vector<Item> items;
-  const bool searching = !projectSearch.empty() && projectSearch.find_first_not_of(' ') != std::string::npos;
+  const bool searchText = !projectSearch.empty() && projectSearch.find_first_not_of(' ') != std::string::npos;
+  const bool searching = searchText || !projectKind.empty(); // a kind filter, like a search, looks in every folder
   std::string nameQuery, typeQuery; // "t:texture" asks for a kind
   if (searching) {
-    std::istringstream in(projectSearch);
+    std::istringstream in(searchText ? projectSearch : std::string());
     for (std::string w; in >> w;) (w.rfind("t:", 0) == 0 ? typeQuery : nameQuery) += (w.rfind("t:", 0) == 0 ? w.substr(2) : w) + " ";
   }
   auto found = [&](const AssetRecord& r) {
-    return SearchMatches(nameQuery, {FileName(r.path)}) && (typeQuery.empty() || SearchMatches(typeQuery, {r.importer, TypeLabel(r), Ext(r.path)}));
+    return (projectKind.empty() || r.importer == projectKind) && SearchMatches(nameQuery, {FileName(r.path)}) &&
+           (typeQuery.empty() || SearchMatches(typeQuery, {r.importer, TypeLabel(r), Ext(r.path)}));
   };
   if (!searching)
     for (const std::string& f : folders)
@@ -260,9 +290,16 @@ void EditorModel::RebuildProject() {
         items.push_back({"p.item." + r->path, FileName(r->path), IsHeader(Ext(r->path)) ? "Header" : "Source", IconFor(r, false, false), pick(r->path), 1,
                          r->path == projectSelected_});
   }
-  for (const AssetRecord* r : files) // searching: the folder next to the type
-    items.push_back({"p.item." + r->path, FileName(r->path), searching && !Folder(r->path).empty() ? TypeLabel(*r) + " · " + Folder(r->path) : TypeLabel(*r),
-                     IconFor(r, false, false), pick(r->path), 0, r->path == projectSelected_});
+  if (projectRecent) // newest first: the files changed last
+    std::stable_sort(files.begin(), files.end(), [](const AssetRecord* a, const AssetRecord* b) { return a->mtime > b->mtime; });
+  // The files are turned into items only when a row needs them (a 10,000-file folder builds the visible rows' items only).
+  const size_t lead = items.size(), count = lead + files.size();
+  auto itemAt = [&](size_t i) -> Item {
+    if (i < lead) return items[i];
+    const AssetRecord* r = files[i - lead]; // searching: the folder next to the type
+    return {"p.item." + r->path, FileName(r->path), searching && !Folder(r->path).empty() ? TypeLabel(*r) + " · " + Folder(r->path) : TypeLabel(*r),
+            IconFor(r, false, false), pick(r->path), 0, r->path == projectSelected_};
+  };
 
   // 6-1: an object dragged here from the Hierarchy becomes a prefab in this folder
   auto takeObject = [this](Widget& dropped) {
@@ -270,18 +307,35 @@ void EditorModel::RebuildProject() {
   };
   right.onDrop = takeObject;
   if (!projectTiles) {
-    for (Item& it : items) {
+    for (size_t i = 0; i < count; ++i) {
+      const Item it = itemAt(i);
       auto& row = right.Add(MakeListRow(it.key, it.name, it.type, it.indent));
       row.onDrop = takeObject;
       row.selected = it.selected;
       row.onClick = [click = it.click](Widget&) { click(); };
     }
   } else {
-    constexpr float kTileW = 84, kTileH = 96, kGap = 6;
+    constexpr float kGap = 6;
+    const float kTileW = projectBig ? 128.f : 84.f, kTileH = projectBig ? 148.f : 96.f, kThumb = projectBig ? 112.f : 64.f;
     const float width = std::max(0.f, project_->w - 221 - 16);
     const int cols = std::max(1, (int)((width + kGap) / (kTileW + kGap)));
+    // Many assets (a 10,000-item project): tiles are built for the rows in view (and a few around) only; two spacers
+    // keep the content as tall as the whole grid, so the scroll bar and the wheel behave as with every tile.
+    const float rowH = kTileH + kGap;
+    const int totalRows = (int)((count + (size_t)cols - 1) / (size_t)cols);
+    size_t from = 0, to = count;
+    if (count > 300) {
+      float viewH = 600;
+      if (Widget* dw = ui_ ? ui_->Find("dock") : nullptr)
+        if (dw->dock) viewH = std::max(200.f, dw->dock->bodyRects["project"].h);
+      const int first = std::max(0, (int)(project_->scrollY / rowH) - 2), last = std::min(totalRows, (int)((project_->scrollY + viewH) / rowH) + 3);
+      projectFirstRow_ = (int)(project_->scrollY / rowH);
+      from = (size_t)first * (size_t)cols;
+      to = std::min(count, (size_t)last * (size_t)cols);
+      if (first > 0) right.Add(MakeBox(Axis::Column)).height = Length::Px(first * rowH);
+    } else projectFirstRow_ = -1;
     Widget* rowBox = nullptr;
-    for (size_t i = 0; i < items.size(); ++i) {
+    for (size_t i = from; i < to; ++i) {
       if (i % (size_t)cols == 0) {
         rowBox = &right.Add(MakeBox(Axis::Row, kGap));
         rowBox->padL = 8;
@@ -290,14 +344,14 @@ void EditorModel::RebuildProject() {
         rowBox->padB = kGap;
         rowBox->onDrop = takeObject;
       }
-      Item& it = items[i];
+      const Item it = itemAt(i);
       const std::string path = it.key.substr(7), icon = it.icon;
-      auto& tile = rowBox->Add(MakeCustom(it.key, [this, path, icon](Widget& w, UIContext& ui) {
+      auto& tile = rowBox->Add(MakeCustom(it.key, [this, path, icon, kThumb](Widget& w, UIContext& ui) {
         const Theme& t = ui.Tokens();
         Batch2D& b = ui.Batch();
         if (w.selected) b.Rect(w.x, w.y, w.w, w.h, t.C("selection"), 4);
         else if (w.hovered) b.Rect(w.x, w.y, w.w, w.h, t.C("raise"), 4);
-        const float ts = 64, tx = w.x + (w.w - ts) * 0.5f, ty = w.y + 4;
+        const float ts = kThumb, tx = w.x + (w.w - ts) * 0.5f, ty = w.y + 4;
         const AssetRecord* r = assets ? assets->ByPath(path) : nullptr;
         TextureHandle tex = r && thumbnailFor ? thumbnailFor(*r) : TextureHandle{};
         if (tex.Valid()) {
@@ -323,6 +377,17 @@ void EditorModel::RebuildProject() {
         if (dropped.id.rfind("h.", 0) == 0) CreatePrefab(dropped.id.substr(2), path);
       }) : std::function<void(Widget&)>(takeObject);
     }
+  }
+  if (projectTiles && projectFirstRow_ >= 0) { // the rows after the built ones
+    const float kRowH = (projectBig ? 148.f : 96.f) + 6.f;
+    const float width = std::max(0.f, project_->w - 221 - 16);
+    const int cols = std::max(1, (int)((width + 6.f) / ((projectBig ? 128.f : 84.f) + 6.f)));
+    const int totalRows = (int)((count + (size_t)cols - 1) / (size_t)cols);
+    float viewH = 600;
+    if (Widget* dw = ui_ ? ui_->Find("dock") : nullptr)
+      if (dw->dock) viewH = std::max(200.f, dw->dock->bodyRects["project"].h);
+    const int last = std::min(totalRows, (int)((project_->scrollY + viewH) / kRowH) + 3);
+    if (totalRows > last) right.Add(MakeBox(Axis::Column)).height = Length::Px((totalRows - last) * kRowH);
   }
   auto& below = right.Add(MakeBox(Axis::Column)); // empty space under the items takes drops too
   below.height = Length::Fill();

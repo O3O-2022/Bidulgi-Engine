@@ -61,3 +61,46 @@ TEST_CASE("design tokens: text 4.5:1 on its surfaces, input borders 3:1 (UI revi
   }
   CHECK_EQ(t.N("radius-xs", -1), 2.f);
 }
+
+// Labels on bars and state boxes (timeline, Sequencer, Anim Graph): the text colour chosen for every bar colour at every
+// fill strength the editors use reads 4.5:1, and the two measured failures (grey blend-out state, grey SwordTrail bar) pass.
+TEST_CASE("bar and state labels: text stays 4.5:1 on every bar fill (UX review 2026-12)") {
+  Theme t;
+  CHECK(t.Load(std::string(BDG_SOURCE_DIR) + "/design-system/project/tokens.json"));
+  int failures = 0;
+  const Color under = t.C("sunk");
+  for (const char* tok : {"focus", "raise", "axis-x", "axis-y", "axis-z", "warn", "ok", "err", "prefab", "accent"})
+    for (float a : {0.2f, 0.45f, 0.5f, 0.85f, 0.9f}) {
+      Color fill = t.C(tok);
+      fill.a = a;
+      Color text;
+      fill = ReadableFill(fill, under, t.C("fg"), t.C("fg"), t.C("ground"), &text);
+      const double c = ContrastRatio(text, Composite(fill, under));
+      if (c + 1e-3 < 4.5) {
+        std::printf("  bar %s a=%.2f: %.2f\n", tok, a, c);
+        ++failures;
+      }
+    }
+  CHECK_EQ(failures, 0);
+  // the reported pixels: (215,215,215) on (106,106,106) and (230,230,230) on (127,127,127)
+  CHECK(ContrastRatio({215 / 255.f, 215 / 255.f, 215 / 255.f, 1}, {106 / 255.f, 106 / 255.f, 106 / 255.f, 1}) < 4.5);
+  for (float v : {106 / 255.f, 127 / 255.f}) { // the two measured greys: the fill gives way until the label reads
+    Color text;
+    const Color fill = ReadableFill({v, v, v, 1}, t.C("sunk"), t.C("fg"), t.C("fg"), t.C("ground"), &text);
+    CHECK(ContrastRatio(text, Composite(fill, t.C("sunk"))) >= 4.5);
+  }
+}
+
+// Details number fields: at most 4 decimals while nobody types, the data (and the field while editing) keeps every digit.
+#include "UI/UI.h"
+TEST_CASE("RoundNumbers: at most 4 decimals, zeros trimmed (UX review 2026-12)") {
+  CHECK_EQ(RoundNumbers("0.65908194"), std::string("0.6591"));
+  CHECK_EQ(RoundNumbers("1.5, 0.12345678, -3"), std::string("1.5, 0.1235, -3"));
+  CHECK_EQ(RoundNumbers("2.00001"), std::string("2"));
+  CHECK_EQ(RoundNumbers("-0.00001"), std::string("0"));
+  CHECK_EQ(RoundNumbers("0.25"), std::string("0.25"));
+  CHECK_EQ(RoundNumbers("Item1.234567"), std::string("Item1.234567")); // a name is not a number
+  auto f = MakeField("x", "X", "0.6591");
+  f->full = "0.65908194";
+  CHECK_EQ(f->text2, std::string("0.6591"));
+}

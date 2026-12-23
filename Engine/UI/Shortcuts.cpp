@@ -24,6 +24,7 @@ const PresetRow kTable[] = {
     {"file.new", "Ctrl+N", "Ctrl+N"},
     {"file.quit", "Ctrl+Q", "Ctrl+Q"},
     {"file.saveAll", "Ctrl+Shift+S", "Ctrl+Shift+S"},
+    {"view.drawer", "Ctrl+Space", "Ctrl+Space"}, // UX-3: the asset drawer
     {"view.zoomIn", "Ctrl+=", "Ctrl+="},
     {"view.zoomOut", "Ctrl+-", "Ctrl+-"},
     {"view.zoomReset", "Ctrl+0", "Ctrl+0"},

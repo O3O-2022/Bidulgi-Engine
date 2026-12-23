@@ -56,6 +56,11 @@ struct DockState {
   int AddLeaf(std::vector<std::string> tabs, int sel = 0);
   int AddSplit(Axis axis, float ratio, int a, int b);
   int FindLeaf(const std::string& panel) const;
+  // The asset drawer (Ctrl+Space, UX-3): the bottom row that holds `panel` folds down to its tab bar and comes back to the
+  // ratio it had; when it is open but another tab is in front, the first press brings the panel forward. Returns true when open.
+  bool ToggleDrawer(const std::string& panel, float tabBarPx);
+  bool DrawerFolded() const { return drawerRatio > 0.f; }
+  float drawerRatio = 0.f; // the split ratio to restore while folded
   bool SelectPanel(const std::string& panel);           // shows the panel's tab in its leaf
   void MovePanel(const std::string& panel, int targetLeaf, DockZone zone);
   DockRect ZoneRect(int leaf, DockZone zone) const;     // drop preview area

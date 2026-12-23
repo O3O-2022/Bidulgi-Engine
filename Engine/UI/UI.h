@@ -31,6 +31,7 @@ struct Length {
 
 struct Widget {
   WidgetKind kind = WidgetKind::Box;
+  std::string full;                   // Field: the exact value when text2 shows it rounded; typing starts from this one
   std::string id, text, text2;        // text2: secondary text (type column, node subtitle, cover subtitle)
   std::vector<std::string> items;     // Tabs / Panel header tabs; Node: pins "in|exec|Exec" / "out|float|Value"
   int selectedIndex = 0, indent = 0;
@@ -114,6 +115,8 @@ std::unique_ptr<Widget> MakePanel(std::string id, std::string title);
 std::unique_ptr<Widget> MakeTabs(std::string id, std::vector<std::string> tabs, int selected = 0);
 std::unique_ptr<Widget> MakeButton(std::string id, std::string text, bool primary = false);
 std::unique_ptr<Widget> MakeField(std::string id, std::string label, std::string value);
+// "0.65908194, 2" -> "0.659, 2" style: every number shows at most `decimals` decimals (zeros trimmed); the data keeps all digits.
+std::string RoundNumbers(const std::string& text, int decimals = 4);
 std::unique_ptr<Widget> MakeListRow(std::string id, std::string text, std::string type = {}, int indent = 0);
 std::unique_ptr<Widget> MakeBadge(std::string text, int variant = 0); // 1 = ok
 std::unique_ptr<Widget> MakeNode(std::string id, std::string title, std::string subtitle, int variant,

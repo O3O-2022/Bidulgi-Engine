@@ -10,6 +10,7 @@
 #include "Scene/Scene.h"
 #include "UI/UI.h"
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -65,6 +66,11 @@ public:
   std::function<TextureHandle(const AssetRecord&)> thumbnailFor;
   std::function<void(Widget&, UIContext&, const std::string& path)> drawPreview;
   bool projectTiles = true;                 // Project panel: tiles with thumbnails (false: list rows)
+  // Asset drawer (UX-3): a kind filter (importer name, "" = all folders' everything), newest first, bigger previews
+  std::string projectKind;
+  bool projectRecent = false, projectBig = false;
+  double projectRebuildMs = 0;              // how long the last Project rebuild took (a check keeps it small with 10,000 assets)
+  int projectFirstRow_ = -1;                // tile rows scrolled past (tiles are built for the visible rows only)
   void SetProjectTiles(bool on) { projectTiles = on; needProject_ = true; }
   // The asset the Inspector shows (a Project item was clicked); "" = the selected objects. Selecting an object
   // in the Hierarchy or the Scene view goes back to the objects.
@@ -160,6 +166,9 @@ public:
   // Search boxes (UI review B8): the Hierarchy (name, or t:Component), the Inspector (field names, English or Korean)
   // and the Project panel (file names in every folder, t:type) show only what matches.
   std::string hierarchySearch, inspectorSearch, projectSearch;
+  // Details views (UX-3): 0 자주 쓰는 값 (the fields edited most), 1 바꾼 값 (differs from the default / the prefab), 2 전체.
+  int inspectorView = 2;
+  std::map<std::string, int> fieldUse_; // "Type.field" -> times the user committed a value (feeds view 0)
   // The component card's ⋯ menu (UI review B7): each acts on every selected object, one undo step.
   void OpenComponentMenu(const std::string& type, float x, float y);
   bool PasteComponent(const std::string& type);  // the copied values (CopyComponent) of the same type
@@ -176,6 +185,9 @@ private:
   void BuildSampleScene();
   void Rebuild();
   void Refresh();
+  struct ChangedField { std::string path, label, before, after; std::function<void()> revert; };
+  std::vector<ChangedField> ComputeChanged(SceneObject* o);
+  std::string changedKey_; // the changed fields as last drawn (Details 바꾼 값)
   struct Binding { Widget* field; std::vector<std::string> targets; std::string path; FieldType type; };
   std::set<std::string> overridden_; // "id|Component.field" of the inspected instance that differ from the prefab (6-1)
   void UpdateOverrides();
