@@ -327,9 +327,9 @@ void SceneView::DrawToolbar(Batch2D& b, const Theme& t, UIContext& ui, const Wid
     const bool on = ToolbarOn(n);
     const bool warn = n == "show" && BudgetOver();
     const bool bake = n == "gi" && lightmapItems_ > 0 && lightmapKey_ != bakedLightmapKey_;
-    b.Rect(x, rowY, cw, kRowH, warn ? WithAlpha(t.C("warn"), 0.9f) : on || bake ? WithAlpha(t.C("accent"), 0.85f) : WithAlpha(t.C("win"), 0.85f), t.N("radius-pill", 12), 1,
-           t.C("line"));
-    const Color fg = on || warn || bake ? t.C("on-accent") : t.C("fg-dim");
+    // design A: flat inside the group's bar; only a lit chip gets a (light) surface
+    if (warn || on || bake) b.Rect(x, rowY, cw, kRowH, warn ? WithAlpha(t.C("warn"), 0.9f) : WithAlpha(t.C("fg"), 0.92f), t.N("radius-md", 3));
+    const Color fg = on || warn || bake ? t.C("ground") : t.C("fg-dim");
     float tx = x + 8;
     if (n == "speed") { // a little camera, then the level
       b.Rect(x + 7, rowY + 7, 8, 8, fg, t.N("radius-xs", 2));
@@ -346,12 +346,12 @@ void SceneView::DrawToolbar(Batch2D& b, const Theme& t, UIContext& ui, const Wid
   };
   auto drawIcon = [&](const std::string& n, float x, int segment) { // segment: 0 alone, 1 first, 2 middle, 3 last
     const bool on = ToolbarOn(n);
-    const float r = segment == 0 ? t.N("radius-pill", 12) : t.N("radius-md", 4);
-    b.Rect(x, rowY, kIconW, kRowH, on ? WithAlpha(t.C("accent"), 0.9f) : WithAlpha(t.C("win"), 0.85f), r, 1, t.C("line"));
-    const Color fg = on ? t.C("on-accent") : t.C("fg");
+    (void)segment;
+    if (on) b.Rect(x, rowY, kIconW, kRowH, WithAlpha(t.C("fg"), 0.92f), t.N("radius-md", 3)); // the active tool is light, not orange
+    const Color fg = on ? t.C("ground") : t.C("fg");
     const float cx = x + kIconW * 0.5f, cy = rowY + kRowH * 0.5f;
     const std::string icon = n == "gz.move" ? "tool-move" : n == "gz.rotate" ? "tool-rotate" : n == "gz.scale" ? "tool-scale" : n == "snap" ? "tool-snap" : "";
-    if (!icon.empty() && ui.HasIcon(icon)) ui.Icon(icon, cx - 7.5f, cy - 7.5f, 15);
+    if (!icon.empty() && ui.HasIcon(icon)) ui.Icon(icon, cx - 7.5f, cy - 7.5f, 15, on ? t.C("ground") : Color{1, 1, 1, 1}); // dark on the light active surface
     else if (n == "space") { // world: a globe; local: a cube
       if (!localSpace) {
         b.Rect(cx - 6, cy - 6, 12, 12, {0, 0, 0, 0}, t.N("radius-lg", 5), 1.3f, fg);
@@ -383,12 +383,19 @@ void SceneView::DrawToolbar(Batch2D& b, const Theme& t, UIContext& ui, const Wid
     chips_.push_back({n, x, rowY, kIconW, kRowH, true});
   };
   float px = x0;
+  float rx = x1 - (total({}, r, compact, !overflow_.empty()) - 12);
+  { // two flat groups (left: view; right: tools), one soft bar each, no pills
+    float lw = 0;
+    for (const std::string& n : l) lw += widthOf(n, compact) + kGap;
+    const Color bar = WithAlpha(t.C("win"), 0.88f);
+    if (!l.empty()) b.Rect(x0 - 4, rowY - 3, lw + 2, kRowH + 6, bar, t.N("radius-md", 3));
+    b.Rect(rx - 4, rowY - 3, x1 - rx + 8, kRowH + 6, bar, t.N("radius-md", 3));
+  }
   for (const std::string& n : l) {
     const float cw = widthOf(n, compact);
     drawChip(n, px, cw);
     px += cw + kGap;
   }
-  float rx = x1 - (total({}, r, compact, !overflow_.empty()) - 12);
   for (size_t k = 0; k < r.size(); ++k) {
     const std::string& n = r[k];
     const bool seg = n.starts_with("gz.");
@@ -421,7 +428,7 @@ void SceneView::DrawToolbar(Batch2D& b, const Theme& t, UIContext& ui, const Wid
       for (int k = 1; k <= 8; ++k) {
         const float cx = ppx + 10 + (k - 1) * 22;
         const bool on = k <= speedLevel;
-        b.Rect(cx, ppy + 24, 20, 16, on ? WithAlpha(t.C("accent"), k == speedLevel ? 1.f : 0.5f) : WithAlpha(t.C("sunk"), 0.9f), t.N("radius-sm", 3));
+        b.Rect(cx, ppy + 24, 20, 16, on ? WithAlpha(t.C("focus"), k == speedLevel ? 1.f : 0.5f) : WithAlpha(t.C("sunk"), 0.9f), t.N("radius-sm", 3));
         ui.Text(cx + 6, ppy + 25, t.FontSize("overlay", 11), on ? t.C("on-accent") : t.C("fg-dim"), std::format("{}", k));
         chips_.push_back({std::format("sp.l{}", k), cx, ppy + 24, 20, 16, true});
       }

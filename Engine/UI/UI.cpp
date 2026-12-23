@@ -224,8 +224,8 @@ void UIContext::DrawChoice(Widget& w) {
   const bool focus = focused_ == &w;
   const int cur = ChoiceIndex(w);
   if (w.overridden) b.Rect(w.x, w.y + 2, 2, w.h - 4, t.C("prefab"), 1); // prefab override (6-1): the prefab colour
-  if (w.marked) b.Rect(w.x + s6 - 8, w.y + w.h * 0.5f - 3, 6, 6, t.C("accent"), 3);
-  Text(w.x + s6, w.y + (w.h - fs) * 0.5f - 1, fs, w.marked ? t.C("accent") : w.hovered ? t.C("fg") : t.C("fg-dim"), w.text);
+  if (w.marked) b.Rect(w.x + s6 - 8, w.y + w.h * 0.5f - 3, 6, 6, t.C("focus"), 3);
+  Text(w.x + s6, w.y + (w.h - fs) * 0.5f - 1, fs, w.marked ? t.C("focus") : w.hovered ? t.C("fg") : t.C("fg-dim"), w.text);
   const float ty = iy + (ih - fs) * 0.5f - 1;
   const int style = ChoiceStyle(w);
   if (style == 2) { // toggle switch: pill track + knob, then the state in words
@@ -392,7 +392,7 @@ void UIContext::Measure(Widget& w) {
       float main = 0, cross = 0;
       int n = 0;
       for (auto& c : w.children) {
-        if (c->hidden) continue;
+        if (c->hidden || c->floating) continue;
         float cw = c->width.mode == Length::Mode::Px ? c->width.value : c->prefW;
         float ch = c->height.mode == Length::Mode::Px ? c->height.value : c->prefH;
         main += w.axis == Axis::Row ? cw : ch;
@@ -465,17 +465,17 @@ void UIContext::Arrange(Widget& w, float x, float y, float width, float height) 
     return;
   }
   size_t shown = 0;
-  for (auto& c : w.children) shown += c->hidden ? 0 : 1;
+  for (auto& c : w.children) shown += c->hidden || c->floating ? 0 : 1;
   float avail = (row ? cw : ch) - w.gap * (float)(shown ? shown - 1 : 0), fillWeight = 0;
   for (auto& c : w.children) {
-    if (c->hidden) continue;
+    if (c->hidden || c->floating) continue;
     const Length& m = row ? c->width : c->height;
     if (m.mode == Length::Mode::Fill) fillWeight += m.value;
     else avail -= row ? c->prefW : c->prefH;
   }
   float pos = row ? cx : cy;
   for (auto& c : w.children) {
-    if (c->hidden) continue;
+    if (c->hidden || c->floating) continue;
     const Length& m = row ? c->width : c->height;
     const Length& crossLen = row ? c->height : c->width;
     float mainSize = m.mode == Length::Mode::Fill ? std::max(0.f, avail) * (m.value / std::max(fillWeight, 1e-4f))
@@ -492,6 +492,8 @@ void UIContext::Arrange(Widget& w, float x, float y, float width, float height) 
     else Arrange(*c, cx + crossOff, pos, crossSize, mainSize);
     pos += mainSize + w.gap;
   }
+  for (auto& c : w.children) // floating children: anchored to this box's bottom-right corner, drawn over the flow
+    if (!c->hidden && c->floating) Arrange(*c, x + width - c->prefW - c->floatR, y + height - c->prefH - c->floatB, c->prefW, c->prefH);
 }
 
 void UIContext::Layout(float width, float height) {
@@ -509,7 +511,13 @@ void UIContext::DrawWidget(Widget& w) {
   const float rsm = t.N("radius-sm", 3), rmd = t.N("radius-md", 4);
   const float s3 = t.N("space-3", 6), s5 = t.N("space-5", 10), s6 = t.N("space-6", 12);
   switch (w.kind) {
-    case WidgetKind::Box: break;
+    case WidgetKind::Box:
+      if (w.variant == 9) { // a notification card: a raised surface with a hairline edge
+        b.Shadow(w.x, w.y + 3, w.w, w.h, {0, 0, 0, 0.4f}, t.N("radius-lg", 4), 10); // soft shadow
+        b.Rect(w.x, w.y, w.w, w.h, t.C("raise"), t.N("radius-lg", 4), 1, t.C("line-strong"));
+      }
+      if (w.variant == 10) b.Rect(w.x, w.y, w.w, w.h, t.C("win")); // top bar / status bar
+      break;
     case WidgetKind::Label: {
       if (w.variant == 2) {
         b.Rect(w.x, w.y, w.w, w.h, t.C("raise"));
@@ -553,9 +561,8 @@ void UIContext::DrawWidget(Widget& w) {
     case WidgetKind::Dock: DrawDock(w); break;
     case WidgetKind::Card: {
       float fs = t.FontSize("control", 12.5f);
-      b.Rect(w.x + 4, w.y + 2, w.w - 8, w.h - 4, t.C("panel"), t.N("radius-lg", 5), 1, t.C("line-strong"));
-      b.Rect(w.x + 5, w.y + 3, w.w - 10, 26, w.hovered ? t.C("line-strong") : t.C("raise"), t.N("radius-lg", 5));
-      b.Rect(w.x + 5, w.y + 3, w.w - 10, 1, t.C("line"));                      // .bdg-comp-head border-top
+      // Design A: no box around the block; only the title bar is a surface (raise), full width.
+      b.Rect(w.x, w.y + 3, w.w, 26, w.hovered ? t.C("raise-hover") : t.C("raise"));
       float cx = w.x + 16, cy = w.y + 16;
       if (w.collapsed) { b.Line(cx - 2, cy - 4, cx + 2, cy, 1.5f, t.C("fg-dim")); b.Line(cx + 2, cy, cx - 2, cy + 4, 1.5f, t.C("fg-dim")); }
       else { b.Line(cx - 4, cy - 2, cx, cy + 2, 1.5f, t.C("fg-dim")); b.Line(cx, cy + 2, cx + 4, cy - 2, 1.5f, t.C("fg-dim")); }
@@ -578,13 +585,13 @@ void UIContext::DrawWidget(Widget& w) {
         float bw = Measure(10, w.text2) + 12, bx = right - bw;
         Color c = t.C(key), soft = c;
         soft.a = 0.16f;
-        b.Rect(bx, w.y + 8, bw, 16, soft, 8, 1, c);
+        b.Rect(bx, w.y + 8, bw, 16, soft, rsm); // no outline (design A)
         Text(bx + 6, w.y + 10, 10, c, w.text2);
       }
       break;
     }
     case WidgetKind::Panel: {
-      float hh = t.N("size-panel-header", 30), fs = t.FontSize("label", 12);
+      float hh = t.N("size-panel-header", 32), fs = t.FontSize("label", 12);
       b.Rect(w.x, w.y, w.w, w.h, t.C("panel"), rsm, 1, t.C("line"));
       b.Rect(w.x + 1, w.y + 1, w.w - 2, hh - 1, t.C("win"));
       b.Rect(w.x + 1, w.y + hh - 1, w.w - 2, 1, t.C("line"));
@@ -595,7 +602,7 @@ void UIContext::DrawWidget(Widget& w) {
       for (size_t i = 0; i < tabs.size(); ++i) {
         float tw = Measure(fs, tabs[i]) + s6 * 2;
         bool on = w.items.empty() || (int)i == w.selectedIndex;
-        if (on) { b.Rect(px, w.y + 1, tw, hh - 1, t.C("panel")); b.Rect(px, w.y + 1, tw, 2, t.C("accent")); }
+        if (on) b.Rect(px, w.y + 1, tw, hh - 1, t.C("panel")); // no coloured line (design A)
         Text(px + s6, w.y + (hh - fs) * 0.5f - 1, fs, on ? t.C("fg") : t.C("fg-dim"), tabs[i]);
         px += tw;
         w.itemX.push_back(px);
@@ -612,8 +619,8 @@ void UIContext::DrawWidget(Widget& w) {
       for (size_t i = 0; i < w.items.size(); ++i) {
         float tw = Measure(fs, w.items[i]) + s6 * 2;
         bool on = (int)i == w.selectedIndex;
-        if (on && ws) { b.Rect(px, ty, tw, th, t.C("raise"), t.N("radius-lg", 5)); b.Rect(px + 2, ty + th - 2, tw - 4, 2, t.C("accent")); }
-        else if (on) { b.Rect(px, w.y, tw, w.h, t.C("panel")); b.Rect(px, w.y, tw, 2, t.C("accent")); }
+        if (on && ws) b.Rect(px, ty, tw, th, t.C("selection"), t.N("radius-sm", 3)); // the active workspace: a lighter grey chip
+        else if (on) b.Rect(px, w.y, tw, w.h, t.C("panel")); // a tab: the panel surface, no coloured line
         Text(px + s6, ty + (th - fs) * 0.5f - 1, fs, on ? t.C("fg") : t.C("fg-dim"), w.items[i]);
         px += tw + (ws ? t.N("space-1", 2) : 0);
         w.itemX.push_back(px);
@@ -628,8 +635,7 @@ void UIContext::DrawWidget(Widget& w) {
         break;
       }
       const Color fill = ButtonFill(w);
-      const Color border = w.disabled ? t.C("line") : w.primary ? t.C("accent") : (w.hovered ? t.C("fg-faint") : t.C("line-strong"));
-      b.Rect(w.x, w.y, w.w, w.h, fill, rmd, 1, border);
+      if (fill.a > 0) b.Rect(w.x, w.y, w.w, w.h, fill, rmd); // flat until the mouse is over it (v0.4); no border
       float tx = w.x + (w.w - Measure(fs, w.text)) * 0.5f;
       if (w.variant == 1) { // status dot before the label
         b.Rect(w.x + 1 + s5, w.y + (w.h - 8) * 0.5f, 8, 8, t.C("ok"), 4);
@@ -644,9 +650,9 @@ void UIContext::DrawWidget(Widget& w) {
       FieldInputBox(w, ix, iy, iw, ih);
       bool focus = focused_ == &w;
       if (w.overridden) b.Rect(w.x, w.y + 2, 2, w.h - 4, t.C("prefab"), 1); // prefab override (6-1): the prefab colour
-      if (w.marked) b.Rect(w.x + s6 - 8, w.y + w.h * 0.5f - 3, 6, 6, t.C("accent"), 3);
+      if (w.marked) b.Rect(w.x + s6 - 8, w.y + w.h * 0.5f - 3, 6, 6, t.C("focus"), 3);
       const float ly = FieldStacked(w) ? w.y + 4 : w.y + (w.h - fs) * 0.5f - 1; // stacked: the label on the first line
-      Text(w.x + s6, ly, fs, w.marked || scrub_ == &w ? t.C("accent") : w.scrub && w.hovered ? t.C("fg") : t.C("fg-dim"), w.text);
+      Text(w.x + s6, ly, fs, w.marked || scrub_ == &w ? t.C("focus") : w.scrub && w.hovered ? t.C("fg") : t.C("fg-dim"), w.text);
       const auto parts = w.axes > 0 ? FieldParts(w.text2, w.axes) : std::vector<std::pair<size_t, size_t>>{};
       if (!parts.empty() && w.composing.empty()) { // vector: one box per number with its axis tag (E-4b)
         static const char* tags[] = {"X", "Y", "Z", "W"};
@@ -658,16 +664,17 @@ void UIContext::DrawWidget(Widget& w) {
           AxisBox(w, k, bx, bw);
           const auto [a, z] = parts[(size_t)k];
           const bool here = focus && w.cursor >= a && w.cursor <= z;
-          b.Rect(bx, iy, bw, ih, t.C("sunk"), rsm, 1, here ? t.C("accent") : t.C("line-input"));
+          b.Rect(bx, iy, bw, ih, t.C("sunk"), rsm, 1, here ? t.C("focus") : t.C("line-input"));
           Color tag = t.C(tagColors[k]);
-          b.Rect(bx + 1, iy + 1, 14, ih - 2, WithAlphaUI(tag, scrub_ == &w && scrubAxis_ == k ? 0.55f : 0.28f), rsm);
-          Text(bx + 4, iy + (ih - 10) * 0.5f - 1, 10, tag, tags[k]);
-          const float tx = bx + 18, ty = iy + (ih - fs) * 0.5f - 1;
-          b.PushClip(bx + 16, iy, bw - 17, ih);
+          (void)tags; // the letter is in the tooltip / accessible name; the box shows a 3px bar (v0.4)
+          if (scrub_ == &w && scrubAxis_ == k) b.Rect(bx + 1, iy + 1, 14, ih - 2, WithAlphaUI(tag, 0.28f), rsm);
+          b.Rect(bx + 5, iy + (ih - 12) * 0.5f, 3, 12, tag, 1.5f);
+          const float tx = bx + 14, ty = iy + (ih - fs) * 0.5f - 1;
+          b.PushClip(bx + 12, iy, bw - 13, ih);
           if (focus && selZ > selA && selA < z && selZ > a) { // selection inside this number
             const size_t s0 = std::max(selA, a), s1 = std::min(selZ, z);
             const float sx = tx + Measure(fs, v.substr(a, s0 - a)), ex = tx + Measure(fs, v.substr(a, s1 - a));
-            b.Rect(sx, iy + 3, ex - sx, ih - 6, t.C("accent-soft"));
+            b.Rect(sx, iy + 3, ex - sx, ih - 6, t.C("selection"));
           }
           Text(tx, ty, fs, t.C("fg"), v.substr(a, z - a));
           if (here) {
@@ -689,12 +696,12 @@ void UIContext::DrawWidget(Widget& w) {
         float k = (float)std::clamp((sv - w.sliderMin) / (w.sliderMax - w.sliderMin), 0.0, 1.0);
         const bool active = sliderDrag_ == &w || focus; // the accent only while it is being changed
         b.Rect(ix + 1, iy + 1, (iw - 2) * k, ih - 2, SliderFill(w), rsm);
-        b.Rect(ix + 1 + (iw - 4) * k, iy + 2, 2, ih - 4, active ? t.C("accent") : t.C("fg-dim"));
+        b.Rect(ix + 1 + (iw - 4) * k, iy + 2, 2, ih - 4, active ? t.C("focus") : t.C("fg-dim"));
       }
       if (focus && w.cursor != w.anchor) { // selection
         size_t a = std::min(w.cursor, w.anchor), z = std::max(w.cursor, w.anchor);
         float sx = tx + Measure(fs, v.substr(0, a)), ex = tx + Measure(fs, v.substr(0, z));
-        b.Rect(sx, iy + 3, ex - sx, ih - 6, t.C("accent-soft"));
+        b.Rect(sx, iy + 3, ex - sx, ih - 6, t.C("selection"));
       }
       if (v.empty() && w.composing.empty() && !w.placeholder.empty()) Text(tx, ty, fs, t.C("fg-faint"), w.placeholder); // the hint
       std::string before = focus ? v.substr(0, w.cursor) : v, after = focus ? v.substr(w.cursor) : "";
@@ -702,7 +709,7 @@ void UIContext::DrawWidget(Widget& w) {
       float caretX = px;
       if (focus && !w.composing.empty()) { // IME composition: drawn inline with an underline
         float cw = Text(px, ty, fs, t.C("fg"), w.composing);
-        b.Rect(px, iy + ih - 5, cw, 1.5f, t.C("accent"));
+        b.Rect(px, iy + ih - 5, cw, 1.5f, t.C("focus"));
         px += cw;
         caretX = px;
       }
@@ -766,7 +773,7 @@ void UIContext::DrawWidget(Widget& w) {
         b.Rect(kx, ky, 11, 11, {0, 0, 0, 0}, 2, 1.5f, dim);
       }
       const float fsType = t.FontSize("overlay", 11);
-      const bool typeCol = !w.text2.empty() && w.text2 != "Mesh" && w.w >= 220; // narrow rows drop the type column (U7)
+      const bool typeCol = !w.text2.empty() && w.text2 != "Mesh" && w.w >= 220 && w.id.rfind("h.", 0) != 0; // narrow rows drop the type column (U7); the Hierarchy never has one (design A: icon + tooltip)
       const float typeX = typeCol ? w.x + w.w - s5 - Measure(fsType, w.text2) : w.x + w.w - s5;
       const std::string name = FitText(fs, w.text, typeX - 8 - (kx + 18)); // cut to fit, with "…"
       Text(kx + 18, w.y + (w.h - fs) * 0.5f - 1, fs, w.variant == 1 ? t.C("fg-faint") : t.C("fg"), name); // 1: dimmed (undone step)
@@ -785,7 +792,7 @@ void UIContext::DrawWidget(Widget& w) {
         break;
       }
       static const char* pill[] = {"fg-dim", "ok", "warn", "err"};
-      b.Rect(w.x, w.y, w.w, w.h, t.C("sunk"), t.N("radius-pill", 12), 1, t.C("line"));
+      // design A: no pill; a status word in its colour
       Text(w.x + s3 + 1, w.y + (w.h - fs) * 0.5f - 1, fs, t.C(pill[std::clamp(w.variant, 0, 3)]), w.text);
       break;
     }
@@ -817,7 +824,7 @@ void UIContext::DrawWidget(Widget& w) {
         }
         py += rowH + kPinGap;
       }
-      if (w.selected) b.Rect(w.x - 2, w.y - 2, w.w + 4, w.h + 4, {0, 0, 0, 0}, rmd + 2, 2, t.C("accent"));
+      if (w.selected) b.Rect(w.x - 2, w.y - 2, w.w + 4, w.h + 4, {0, 0, 0, 0}, rmd + 2, 2, t.C("focus"));
       break;
     }
     case WidgetKind::Cover: { // design-system Cover: canvas field, node, selection, accent slab, dot grid
@@ -833,10 +840,10 @@ void UIContext::DrawWidget(Widget& w) {
       break;
     }
   }
-  if (FocusRingShown(w)) { // focus-visible ring: 2 px accent, 1 px away (fields and choices: around the input box)
+  if (FocusRingShown(w)) { // focus-visible ring: 2 px focus colour, 1 px away (fields and choices: around the input box)
     float fx = w.x, fy = w.y, fw = w.w, fh = w.h;
     if (w.kind == WidgetKind::Field || w.kind == WidgetKind::Choice) FieldInputBox(w, fx, fy, fw, fh);
-    b.Rect(fx - 3, fy - 3, fw + 6, fh + 6, {0, 0, 0, 0}, rmd + 3, 2, t.C("accent"));
+    b.Rect(fx - 3, fy - 3, fw + 6, fh + 6, {0, 0, 0, 0}, rmd + 3, 2, t.C("focus"));
   }
   if (w.kind == WidgetKind::Dock) { // each panel's content stays inside its body
     for (auto& c : w.children) {
@@ -895,11 +902,11 @@ void UIContext::DrawDragOverlay() {
   const Theme& t = theme_;
   if (dropTarget_ && dropTarget_ != dragSource_) {
     Widget& d = *dropTarget_;
-    batch_.Rect(d.x + 1, d.y + 1, d.w - 2, d.h - 2, {0, 0, 0, 0}, t.N("radius-sm", 3), 2, t.C("accent"));
+    batch_.Rect(d.x + 1, d.y + 1, d.w - 2, d.h - 2, {0, 0, 0, 0}, t.N("radius-sm", 3), 2, t.C("focus"));
   }
   std::string label = dragSource_->text.empty() ? dragSource_->id : dragSource_->text;
   float fs = t.FontSize("label", 12), w = Measure(fs, label) + 20;
-  batch_.Rect(dragX_ + 12, dragY_ + 8, w, 22, t.C("raise"), t.N("radius-sm", 3), 1, t.C("accent"));
+  batch_.Rect(dragX_ + 12, dragY_ + 8, w, 22, t.C("raise"), t.N("radius-sm", 3), 1, t.C("focus"));
   Text(dragX_ + 22, dragY_ + 8 + (22 - fs) * 0.5f - 1, fs, t.C("fg"), label);
 }
 
@@ -1073,7 +1080,7 @@ void UIContext::DrawDialog() {
   DialogBox(x, y, w, h, &lines);
   b.Shadow(x, y + 8, w, h, {0, 0, 0, 0.5f}, 10, 28);
   b.Rect(x, y, w, h, t.C("raise"), 10, 1, t.C("line-strong"));
-  b.Rect(x, y, 4, h, t.C("accent"), 2); // brand edge
+  b.Rect(x, y, 4, h, t.C("focus"), 2); // brand edge
   const float fs = t.FontSize("control", 12.5f);
   Text(x + kDialogPad, y + kDialogPad - 2, kDialogTitle, t.C("fg"), dialog_->title);
   float ly = y + kDialogPad + kDialogTitle + 14;
@@ -1083,7 +1090,7 @@ void UIContext::DrawDialog() {
     DialogItemRect(0, lx, ly0, lw, lh);
     b.Rect(lx - 6, ly0 - 4, lw + 12, dialog_->items.size() * kDialogItemH + 8, t.C("sunk"), 6, 1, t.C("line"));
     auto box = [&](float bx, float by, bool on) {
-      b.Rect(bx, by, 16, 16, on ? t.C("accent") : t.C("sunk"), 3, 1, on ? t.C("accent") : t.C("line-input"));
+      b.Rect(bx, by, 16, 16, on ? t.C("selection") : t.C("sunk"), 3, 1, on ? t.C("focus") : t.C("line-input"));
       if (on) {
         b.Line(bx + 4, by + 8, bx + 7, by + 11.5f, 2, t.C("on-accent"));
         b.Line(bx + 7, by + 11.5f, bx + 12.5f, by + 4.5f, 2, t.C("on-accent"));
@@ -1105,7 +1112,7 @@ void UIContext::DrawDialog() {
   }
   if (!dialog_->check.empty()) {
     const float cy = y + h - kDialogPad - kDialogBtnH - 30 + 4;
-    b.Rect(x + kDialogPad, cy, 16, 16, dialog_->checked ? t.C("accent") : t.C("sunk"), 3, 1, dialog_->checked ? t.C("accent") : t.C("line-input"));
+    b.Rect(x + kDialogPad, cy, 16, 16, dialog_->checked ? t.C("selection") : t.C("sunk"), 3, 1, dialog_->checked ? t.C("focus") : t.C("line-input"));
     if (dialog_->checked) { // tick drawn with two lines (no glyph needed)
       b.Line(x + kDialogPad + 4, cy + 8, x + kDialogPad + 7, cy + 11.5f, 2, t.C("on-accent"));
       b.Line(x + kDialogPad + 7, cy + 11.5f, x + kDialogPad + 12.5f, cy + 4.5f, 2, t.C("on-accent"));
@@ -1120,7 +1127,7 @@ void UIContext::DrawDialog() {
     const bool hot = (int)i == dialogHot_;
     Color fill = btn.primary ? t.C("accent") : t.C("win");
     if ((int)i == dialogPressed_) fill.a *= 0.8f;
-    b.Rect(bx, by, bw, bh, fill, 5, hot ? 2.f : 1.f, hot ? (btn.primary ? t.C("fg") : t.C("accent")) : btn.primary ? t.C("accent") : t.C("line-strong"));
+    b.Rect(bx, by, bw, bh, fill, 5, hot ? 2.f : 1.f, hot ? (btn.primary ? t.C("fg") : t.C("focus")) : btn.primary ? t.C("accent") : t.C("line-strong"));
     Text(bx + (bw - Measure(lfs, btn.label)) * 0.5f, by + (bh - lfs) * 0.5f - 1, lfs, btn.primary ? t.C("on-accent") : t.C("fg"), btn.label);
   }
 }
@@ -1270,14 +1277,14 @@ Color UIContext::ButtonFill(const Widget& w) const {
   const Theme& t = theme_;
   if (w.disabled) return Alpha(t.C("raise"), 0.5f);
   if (w.primary) return w.pressed ? Alpha(t.C("accent"), 0.8f) : t.C("accent");
-  return w.pressed ? t.C("raise-press") : w.hovered ? t.C("raise-hover") : t.C("raise");
+  return w.pressed ? t.C("raise-press") : w.hovered ? t.C("raise") : Color{0, 0, 0, 0}; // flat until hovered (v0.4)
 }
 Color UIContext::ButtonText(const Widget& w) const {
   return w.disabled ? theme_.C("fg-faint") : w.primary ? theme_.C("on-accent") : theme_.C("fg");
 }
 Color UIContext::ToggleTrack(bool on) const { return on ? theme_.C("selection") : theme_.C("sunk"); }
 Color UIContext::SliderFill(const Widget& w) const {
-  if (sliderDrag_ == &w || focused_ == &w) return Alpha(theme_.C("accent"), 0.22f);
+  if (sliderDrag_ == &w || focused_ == &w) return Alpha(theme_.C("focus"), 0.22f);
   return Alpha(theme_.C("fg-faint"), 0.35f);
 }
 
@@ -1294,7 +1301,7 @@ void UIContext::DrawMenu() {
   const float fs = t.FontSize("control", 12.5f);
   if (menuSearch_) { // filter box: what was typed, or a hint
     const float y = menuY_ + kMenuPad;
-    b.Rect(menuX_ + 4, y + 2, menuW_ - 8, kMenuRow - 4, t.C("sunk"), 4, 1, t.C("accent"));
+    b.Rect(menuX_ + 4, y + 2, menuW_ - 8, kMenuRow - 4, t.C("sunk"), 4, 1, t.C("focus"));
     const bool empty = menuFilter_.empty();
     const float tw = Text(menuX_ + 12, y + (kMenuRow - fs) * 0.5f - 1, fs, empty ? t.C("fg-faint") : t.C("fg"), empty ? "검색..." : menuFilter_);
     if (!empty && (SteadyMs() / kCaretBlinkMs) % 2 == 0) b.Rect(menuX_ + 12 + tw + 1, y + 6, 1, kMenuRow - 12, t.C("fg"));
@@ -1310,12 +1317,12 @@ void UIContext::DrawMenu() {
       continue;
     }
     if ((int)i == menuHot_ && it.enabled) b.Rect(menuX_ + 3, y, menuW_ - 6, kMenuRow, t.C("selection"), 4);
-    if (it.checked) b.Rect(menuX_ + 6, y + 7, 3, kMenuRow - 14, t.C("accent"), 1.5f); // the current value
+    if (it.checked) b.Rect(menuX_ + 6, y + 7, 3, kMenuRow - 14, t.C("focus"), 1.5f); // the current value
     // a label ending in " ▸" opens a submenu: the arrow is drawn at the right (the font has ▶, not ▸)
     static const std::string kSub = " ▸";
     const std::string& label = it.label;
     const bool sub = label.size() > kSub.size() && label.compare(label.size() - kSub.size(), kSub.size(), kSub) == 0;
-    Text(menuX_ + 14, y + (kMenuRow - fs) * 0.5f - 1, fs, !it.enabled ? t.C("fg-faint") : it.checked ? t.C("accent") : t.C("fg"),
+    Text(menuX_ + 14, y + (kMenuRow - fs) * 0.5f - 1, fs, !it.enabled ? t.C("fg-faint") : it.checked ? t.C("focus") : t.C("fg"),
          sub ? label.substr(0, label.size() - kSub.size()) : label);
     if (sub) Text(menuX_ + menuW_ - 14 - Measure(fs * 0.6f, "▶"), y + (kMenuRow - fs * 0.6f) * 0.5f - 1, fs * 0.6f, it.enabled ? t.C("fg-dim") : t.C("fg-faint"), "▶");
     if (!it.keys.empty()) // the shortcut at the right
@@ -1782,7 +1789,7 @@ size_t UIContext::FieldHit(const Widget& f, float mouseX) const {
       AxisBox(f, k, bx, bw);
       if (mouseX < bx && k > 0) continue;
       const auto [a, z] = parts[(size_t)k];
-      const float local = mouseX - (bx + 18);
+      const float local = mouseX - (bx + 14);
       size_t best = a;
       float bestDist = 1e9f;
       for (size_t i = a;; i = NextBoundary(f.text2, i)) {

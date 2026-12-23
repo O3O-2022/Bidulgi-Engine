@@ -44,6 +44,27 @@ void Wire(Batch2D& b, float x0, float y0, float x1, float y1, float thick, Color
   }
 }
 
+// A routed wire drawn as a curve: every corner of the (orthogonal, overlap-free) path is rounded with a quadratic
+// Bezier, so the route stays where the router put it but reads as a smooth wire (design A).
+std::vector<std::pair<float, float>> SmoothPath(const std::vector<std::pair<float, float>>& pts, float radius) {
+  if (pts.size() < 3) return pts;
+  std::vector<std::pair<float, float>> out{pts.front()};
+  for (size_t i = 1; i + 1 < pts.size(); ++i) {
+    const auto &a = pts[i - 1], &c = pts[i], &d = pts[i + 1];
+    const float l0 = std::hypot(c.first - a.first, c.second - a.second), l1 = std::hypot(d.first - c.first, d.second - c.second);
+    const float r = std::min({radius, l0 * 0.5f, l1 * 0.5f});
+    if (r < 0.5f) { out.push_back(c); continue; }
+    const std::pair<float, float> p0{c.first + (a.first - c.first) / l0 * r, c.second + (a.second - c.second) / l0 * r};
+    const std::pair<float, float> p1{c.first + (d.first - c.first) / l1 * r, c.second + (d.second - c.second) / l1 * r};
+    for (int k = 0; k <= 8; ++k) {
+      const float u = k / 8.f, v = 1 - u;
+      out.push_back({v * v * p0.first + 2 * u * v * c.first + u * u * p1.first, v * v * p0.second + 2 * u * v * c.second + u * u * p1.second});
+    }
+  }
+  out.push_back(pts.back());
+  return out;
+}
+
 std::string Lower(std::string s) {
   for (char& c : s) c = (char)std::tolower((unsigned char)c);
   return s;
@@ -965,7 +986,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
   auto button = [&](const std::string& name, const std::string& text, bool enabled, bool primary = false) {
     const float bw = ui.Measure(fs, text) + 20, bh = 22, by = w.y + (kBar - bh) * 0.5f;
     const bool hot = enabled && In(mouseX_, mouseY_, cx, by, bw, bh);
-    b.Rect(cx, by, bw, bh, primary && enabled ? t.C("accent") : hot ? t.C("raise-hover") : t.C("raise"), t.N("radius-sm", 3), 1, hot ? t.C("fg-faint") : t.C("line-strong"));
+    b.Rect(cx, by, bw, bh, primary && enabled ? t.C("selection") : hot ? t.C("raise-hover") : t.C("raise"), t.N("radius-sm", 3), 1, hot ? t.C("fg-faint") : t.C("line-strong"));
     ui.Text(cx + 10, by + (bh - fs) * 0.5f - 1, fs, enabled ? (primary ? t.C("on-accent") : t.C("fg")) : t.C("fg-faint"), text);
     controls_.push_back({name, cx, by, bw, bh});
     cx += bw + 6;
@@ -982,6 +1003,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
   if (!error_.empty()) ui.Text(w.x + w.w - ui.Measure(fs, error_) - 10, w.y + (kBar - fs) * 0.5f - 1, fs, t.C("axis-x"), error_);
 
   b.PushClip(viewX_, viewY_, viewW_, viewH_);
+  b.Rect(viewX_, viewY_, viewW_, viewH_, t.C("canvas"));
   if (!d) {
     const char* msg = "그래프 파일(.graph)을 열거나 새로 만드세요";
     ui.Text(w.x + (w.w - ui.Measure(fs + 2, msg)) * 0.5f, w.y + w.h * 0.5f - 10, fs + 2, t.C("fg-dim"), msg);
@@ -991,9 +1013,10 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
   // grid
   const float step = 24 * zoom;
   if (step > 6) {
-    const Color g = A(t.C("line"), 0.5f);
-    for (float x = viewX_ + std::fmod(panX, step); x < viewX_ + viewW_; x += step) b.Rect(x, viewY_, 1, viewH_, g);
-    for (float y = viewY_ + std::fmod(panY, step); y < viewY_ + viewH_; y += step) b.Rect(viewX_, y, viewW_, 1, g);
+    // Faint dots on a 24-unit lattice (design A): quieter than any wire.
+    const Color g = A(t.C("line-strong"), 0.55f);
+    for (float y = viewY_ + std::fmod(panY, step); y < viewY_ + viewH_; y += step)
+      for (float x = viewX_ + std::fmod(panX, step); x < viewX_ + viewW_; x += step) b.Rect(x - 1, y - 1, 2, 2, g, 1);
   }
   // wires: routed once per change (RebuildRoutes); the one under the pointer, and the ones touching a hovered pin or node, are bright
   wires_ = 0;
@@ -1056,12 +1079,16 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
       const Color c = hot[i] ? (exec ? Color{1, 1, 1, 1} : Color{0.62f, 0.86f, 1.f, 1.f}) : exec ? A(t.C("fg"), 0.85f) : t.C("prefab");
       const WirePath& pa = r.path;
       bool onScreen = false;
-      for (size_t k = 1; k < pa.size(); ++k) {
-        const float ax = toX(pa[k - 1].first), ay = toY(pa[k - 1].second), bx = toX(pa[k].first), by = toY(pa[k].second);
+      std::vector<std::pair<float, float>> sp;
+      sp.reserve(pa.size());
+      for (const auto& q : pa) sp.push_back({toX(q.first), toY(q.second)});
+      sp = SmoothPath(sp, 24.f * zoom);
+      for (size_t k = 1; k < sp.size(); ++k) {
+        const float ax = sp[k - 1].first, ay = sp[k - 1].second, bx = sp[k].first, by = sp[k].second;
         if (std::max(ax, bx) < viewX_ || std::min(ax, bx) > viewX_ + viewW_ || std::max(ay, by) < viewY_ || std::min(ay, by) > viewY_ + viewH_) continue;
         onScreen = true;
         b.Line(ax, ay, bx, by, thick, c);
-        if (k + 1 < pa.size()) b.Rect(bx - thick * 0.5f, by - thick * 0.5f, thick, thick, c); // a square corner
+        if (k + 1 < sp.size()) b.Rect(bx - thick * 0.5f, by - thick * 0.5f, thick, thick, c, thick * 0.5f); // a round joint
       }
       wires_ += onScreen ? 1 : 0;
     }
@@ -1075,16 +1102,18 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
     const float rad = std::max(2.f, 4.f * zoom);
     b.Shadow(l.x, l.y + 2, l.w, l.h, {0, 0, 0, 0.35f}, rad, 8 * zoom);
     b.Rect(l.x, l.y, l.w, l.h, bad ? A(t.C("axis-x"), 0.22f) : t.C("raise"), rad, sel || hoverNodes_.count(n.id) ? 2.f : 1.f,
-           sel ? t.C("accent") : hoverNodes_.count(n.id) ? t.C("fg") : bad ? t.C("axis-x") : t.C("line-strong"));
-    const Color stripe = bad ? t.C("axis-x") : s.kind == 0 ? t.C("axis-x") : s.kind == 1 ? t.C("fg-faint") : s.kind == 2 ? t.C("prefab") : t.C("axis-y");
-    b.Rect(l.x + 1, l.y + 1, l.w - 2, std::max(2.f, 3.f * zoom), stripe, rad);
+           sel ? t.C("focus") : hoverNodes_.count(n.id) ? t.C("fg-dim") : bad ? t.C("axis-x") : t.C("line-strong"));
+    // the kind is a colour dot before the title (design A), not a stripe across the top
+    const Color kindColor = bad ? t.C("axis-x") : s.kind == 0 ? t.C("axis-x") : s.kind == 1 ? t.C("fg-faint") : s.kind == 2 ? t.C("prefab") : t.C("axis-y");
+    const float dotR = std::max(2.5f, 3.5f * zoom);
+    if (!s.compact) b.Rect(l.x + 10 * zoom, l.y + kHead * zoom * 0.5f - dotR, dotR * 2, dotR * 2, kindColor, dotR);
     if (lod) {
       if (zoom > 0.28f) ui.Text(l.x + 6, l.y + 6 * zoom, nfs, t.C("fg"), s.title);
       continue;
     }
     if (!s.compact) {
       b.PushClip(l.x, l.y, l.w, l.h);
-      ui.Text(l.x + 12 * zoom, l.y + (kHead * zoom - nfs) * 0.5f + 1, nfs, bad ? t.C("axis-x") : t.C("fg"), s.title);
+      ui.Text(l.x + 10 * zoom + dotR * 2 + 6 * zoom, l.y + (kHead * zoom - nfs) * 0.5f + 1, nfs, bad ? t.C("axis-x") : t.C("fg"), s.title);
       if (!s.info.empty()) ui.Text(l.x + l.w - ui.Measure(nfs - 1, s.info) - 14 * zoom, l.y + (kHead * zoom - nfs) * 0.5f + 2, nfs - 1, t.C("fg-faint"), s.info);
       b.PopClip();
     }
@@ -1121,7 +1150,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
       const float fx = l.x + (s.compact ? 8.f : 10 + kNameW) * zoom, fw = s.compact ? 58.f * zoom : l.w - (20 + kNameW) * zoom;
       if (wired) continue;
       const bool editing = edit_.active && edit_.node == n.id && edit_.pin == p;
-      b.Rect(fx, py - kRow * 0.5f * zoom + 2, fw, (kRow - 4) * zoom, t.C("sunk"), 2 * zoom, 1, editing ? t.C("accent") : t.C("line-input"));
+      b.Rect(fx, py - kRow * 0.5f * zoom + 2, fw, (kRow - 4) * zoom, t.C("sunk"), 2 * zoom, 1, editing ? t.C("focus") : t.C("line-input"));
       b.PushClip(fx + 2, py - kRow * 0.5f * zoom, fw - 4, kRow * zoom);
       const std::string shown = editing ? edit_.text : in ? in->text : "";
       float tx = fx + 4 * zoom;
@@ -1130,7 +1159,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
         const float tw = ui.Measure(nfs, shown);
         if (editing && tw > fw - 12) tx -= tw - (fw - 12); // the end stays in view
         ui.Text(tx, py - nfs * 0.5f - 1, nfs, in && in->expr.Ok() ? t.C("fg") : t.C("axis-x"), shown);
-        if (editing) b.Rect(tx + tw + 1, py - nfs * 0.5f - 1, 1, nfs + 2, t.C("accent"));
+        if (editing) b.Rect(tx + tw + 1, py - nfs * 0.5f - 1, 1, nfs + 2, t.C("focus"));
       }
       b.PopClip();
     }
@@ -1163,7 +1192,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
   }
   if (drag_ == Drag::Box) {
     const float x0 = std::min(downX_, mouseX_), y0 = std::min(downY_, mouseY_);
-    b.Rect(x0, y0, std::fabs(mouseX_ - downX_), std::fabs(mouseY_ - downY_), A(t.C("accent"), 0.12f), 0, 1, t.C("accent"));
+    b.Rect(x0, y0, std::fabs(mouseX_ - downX_), std::fabs(mouseY_ - downY_), A(t.C("focus"), 0.12f), 0, 1, t.C("focus"));
   }
   b.PopClip();
   (void)model;

@@ -72,9 +72,10 @@ namespace {
 void DrawToolIcon(Widget& w, UIContext& ui) {
   const Theme& t = ui.Tokens();
   Batch2D& b = ui.Batch();
-  const Color fill = w.primary ? t.C("accent") : w.hovered ? t.C("line-strong") : t.C("raise");
-  b.Rect(w.x, w.y, w.w, w.h, w.pressed ? Alpha(fill, 0.8f) : fill, t.N("radius-md", 4), 1, w.primary ? t.C("accent") : w.hovered ? t.C("fg-faint") : t.C("line-strong"));
-  const Color fg = w.primary ? t.C("on-accent") : t.C("fg");
+  // design A: no resting background; the lit state (paused) is the selection surface, never the accent
+  const Color fill = w.pressed ? t.C("raise-press") : w.primary ? t.C("selection") : w.hovered ? t.C("raise") : Color{0, 0, 0, 0};
+  if (fill.a > 0) b.Rect(w.x, w.y, w.w, w.h, fill, t.N("radius-md", 3));
+  const Color fg = t.C("fg");
   const float cx = w.x + w.w * 0.5f, cy = w.y + w.h * 0.5f;
   if (w.id == "tool.pause") {
     b.Rect(cx - 5, cy - 6, 3.5f, 12, fg, t.N("radius-xs", 2));
@@ -82,6 +83,8 @@ void DrawToolIcon(Widget& w, UIContext& ui) {
   } else if (w.id == "tool.step") {
     b.Triangle(cx - 6, cy - 6, 8, 12, fg);
     b.Rect(cx + 3, cy - 6, 3, 12, fg, t.N("radius-xs", 2));
+  } else if (w.id == "menu.more") { // a narrow window: the menus behind one button
+    for (int k = -1; k <= 1; ++k) b.Rect(cx - 6, cy + k * 4 - 0.75f, 12, 1.5f, fg, 0.75f);
   } else { // tool.playopts: a chevron pointing down
     const float tri[4][2] = {{cx - 5, cy - 2.5f}, {cx + 5, cy - 2.5f}, {cx, cy + 3.5f}, {cx, cy + 3.5f}};
     b.Quad(tri, fg);
@@ -166,51 +169,54 @@ void DrawBottomDock(Widget& w, UIContext& ui, const Widget* panel) {
 std::unique_ptr<Widget> BuildEditorScreen() {
   auto root = MakeBox(Axis::Column, 1);
 
-  // Menu bar: brand mark + menus + project name
-  auto& menu = root->Add(MakeBox(Axis::Row, 2));
-  menu.height = Length::Px(30);
-  menu.padL = 10; menu.padR = 12;
-  menu.crossAlign = Align::Center;
-  auto& mark = menu.Add(MakeCustom("brand", DrawBrandMark));
+  // One top row (design A, 40 px): brand, menus, workspaces | Play controls | quality, platform, Build, scene title.
+  // FitNarrow (Engine.cpp) folds the menus into one button and moves the right side into "»" as the window narrows.
+  auto& top = root->Add(MakeBox(Axis::Row, 4));
+  top.id = "topbar";
+  top.variant = 10; // the `win` surface
+  top.height = Length::Px(40);
+  top.padL = 10; top.padR = 10;
+  top.crossAlign = Align::Center;
+  auto& mark = top.Add(MakeCustom("brand", DrawBrandMark));
   mark.width = Length::Px(20); mark.height = Length::Px(28);
   for (const char* m : {"File", "Edit", "Assets", "GameObject", "Component", "Build", "Window", "Help"}) { // lists: Engine.cpp SetupMenuBar
     std::string id = std::string("menu.") + m;
     for (char& c : id) c = (char)std::tolower((unsigned char)c);
-    auto& b = menu.Add(MakeButton(id, m));
+    auto& b = top.Add(MakeButton(id, m));
     b.variant = 2;
     b.tooltip = std::string(m) + " 메뉴";
   }
-  menu.Add(Spacer());
-  menu.Add(DimLabel("SampleProject  ·  Main.scene", 12)).id = "title.scene"; // " ●" while there are unsaved changes
-
-  // Toolbar: workspaces, play controls, quality/platform
-  auto& ws = root->Add(MakeBox(Axis::Row, 8));
-  ws.height = Length::Px(40);
-  ws.padL = 8; ws.padR = 8;
-  ws.crossAlign = Align::Center;
-  auto& wsTabs = ws.Add(MakeTabs("ws.tabs", {"Level", "Graph", "Animation", "UI Designer", "Scripting"}, 0));
+  auto& menuMore = top.Add(MakeCustom("menu.more", DrawToolIcon)); // the menus of a narrow window
+  menuMore.text = "메뉴";
+  menuMore.tooltip = "메뉴";
+  menuMore.width = Length::Px(28);
+  menuMore.height = Length::Px(24);
+  menuMore.hidden = true;
+  top.Add(MakeBox(Axis::Row)).width = Length::Px(8);
+  auto& wsTabs = top.Add(MakeTabs("ws.tabs", {"Level", "Graph", "Animation", "UI Designer", "Scripting"}, 0));
   wsTabs.variant = 1;
-  ws.Add(Spacer());
-  ws.Add(MakeButton("tool.play", "▶  플레이", true)); // tooltips with the current keys: Engine.cpp
+  top.Add(Spacer());
+  top.Add(MakeButton("tool.play", "▶  플레이", true)); // tooltips with the current keys: Engine.cpp
   // icon buttons (UI review U11): multiplayer Play options (round 7), pause, one frame
   for (auto [id, name] : {std::pair{"tool.playopts", "플레이 옵션"}, std::pair{"tool.pause", "일시정지"}, std::pair{"tool.step", "한 프레임 진행"}}) {
-    auto& icon = ws.Add(MakeCustom(id, DrawToolIcon));
+    auto& icon = top.Add(MakeCustom(id, DrawToolIcon));
     icon.text = name;
     icon.width = Length::Px(28);
     icon.height = Length::Px(24);
   }
-  auto& speed = ws.Add(MakeButton("tool.timescale", "1×")); // game time scale (3-6b): a click lists 0.1× .. 4× (U22)
+  auto& speed = top.Add(MakeButton("tool.timescale", "1×")); // game time scale (3-6b): a click lists 0.1× .. 4× (U22)
   speed.width = Length::Px(56);
   speed.tooltip = "게임 속도 (플레이 중 시간 배율)";
-  ws.Add(Spacer());
+  top.Add(Spacer());
+  top.Add(DimLabel("SampleProject  ·  Main.scene", 12)).id = "title.scene"; // " ●" while there are unsaved changes
   for (auto [id, text, tip] : {std::tuple{"tool.quality", "보통", "품질 단계 (누르면 다음 단계)"}, std::tuple{"tool.platform", "Windows", "예산 막대의 대상 플랫폼 (누르면 다음)"}}) {
-    auto& badge = ws.Add(MakeBadge(text)); // quality tier (3-5) / budget platform (3-7); a click steps
+    auto& badge = top.Add(MakeBadge(text)); // quality tier (3-5) / budget platform (3-7); a click steps
     badge.id = id;
     badge.height = Length::Px(24); // a click target of 24 px (U19)
     badge.tooltip = tip;
   }
-  ws.Add(MakeButton("tool.build", "빌드")).tooltip = "게임을 빌드합니다 (결과는 Build Log)";
-  auto& more = ws.Add(MakeButton("tool.more", "»")); // a narrow window: what did not fit (Engine.cpp FitNarrow, U7)
+  top.Add(MakeButton("tool.build", "빌드")).tooltip = "게임을 빌드합니다 (결과는 Build Log)";
+  auto& more = top.Add(MakeButton("tool.more", "»")); // a narrow window: what did not fit (Engine.cpp FitNarrow, U7)
   more.tooltip = "더 보기";
   more.hidden = true;
 
@@ -218,7 +224,7 @@ std::unique_ptr<Widget> BuildEditorScreen() {
   auto state = std::make_shared<DockState>();
   state->titles = {{"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"project", "Project"},
                    {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"},
-                   {"inspector", "Inspector"}, {"settings", "Project Settings"}};
+                   {"inspector", "Details"}, {"settings", "Project Settings"}};
   // narrowest each may get (UI review U7); a window too narrow for all stacks the Hierarchy (Engine.cpp FitNarrow)
   state->minWidth = {{"hierarchy", 180.f}, {"inspector", 280.f}, {"settings", 280.f}, {"scene", 320.f}, {"game", 320.f}};
   int hierLeaf = state->AddLeaf({"hierarchy"});
@@ -228,16 +234,6 @@ std::unique_ptr<Widget> BuildEditorScreen() {
   int center = state->AddSplit(Axis::Column, 0.68f, sceneLeaf, bottomLeaf);
   int right = state->AddSplit(Axis::Row, 0.675f, center, inspLeaf);
   state->AddSplit(Axis::Row, 0.2f, hierLeaf, right);
-  // First run: choose the shortcut preset (hidden once a project shortcut file exists)
-  auto& banner = root->Add(MakeBox(Axis::Row, 8));
-  banner.id = "shortcut.banner";
-  banner.hidden = true;
-  banner.padL = 12; banner.padT = 4; banner.padB = 6;
-  banner.crossAlign = Align::Center;
-  banner.Add(MakeLabel("단축키를 어떤 방식으로 쓸까요? (Project Settings에서 언제든 바꿀 수 있습니다)"));
-  banner.Add(MakeButton("shortcut.unity", "Unity 방식", true));
-  banner.Add(MakeButton("shortcut.unreal", "Unreal 방식"));
-
   // After play mode: keep the values changed while playing? (queue 3-6)
   auto& keep = root->Add(MakeBox(Axis::Row, 8));
   keep.id = "play.keep.banner";
@@ -245,7 +241,7 @@ std::unique_ptr<Widget> BuildEditorScreen() {
   keep.padL = 12; keep.padT = 4; keep.padB = 6;
   keep.crossAlign = Align::Center;
   keep.Add(MakeLabel("")).id = "play.keep.text";
-  keep.Add(MakeButton("play.keep", "유지", true));
+  keep.Add(MakeButton("play.keep", "유지"));
   keep.Add(MakeButton("play.discard", "버리기"));
 
   auto& dock = root->Add(MakeDock("dock", state));
@@ -380,20 +376,39 @@ std::unique_ptr<Widget> BuildEditorScreen() {
 
   // Status bar: build state, live FPS / memory, branch, encoding
   auto& status = root->Add(MakeBox(Axis::Row, 10));
+  status.variant = 10; // the `win` surface
   status.height = Length::Px(24);
   status.padL = 10; status.padR = 10;
   status.crossAlign = Align::Center;
-  status.Add(MakeBadge("Build OK", 1));
+  status.Add(MakeBadge("빌드 정상", 1));
   auto& perf = status.Add(DimLabel("— fps", 10.5f));
   perf.id = "status.perf";
   status.Add(DimLabel("", 10.5f)).id = "status.msg"; // what the last undo / redo / save did (UI polish)
   status.Add(Spacer());
+  { auto& st = status.Add(DimLabel("", 10.5f)); st.id = "status.title"; st.hidden = true; } // the scene title when the top row has no room
   status.Add(DimLabel("main  ·  UTF-8  ·  ? 단축키", 10.5f)).id = "status.hint"; // the palette key is added by the editor (preset)
   auto& crash = status.Add(MakeButton("status.crash", "지난 실행이 비정상 종료됨 — 제보하기"));
   crash.height = Length::Px(20);
   crash.hidden = true; // shown by the engine when the previous session crashed
   auto& bug = status.Add(MakeButton("status.bug", "버그 제보 (Ctrl+Shift+B)"));
   bug.height = Length::Px(20);
+
+  // First run: choose the shortcut preset. A notification card over the lower right (it takes no row; once chosen
+  // it never comes back, and it uses no accent: that colour is for Play and a dialog's primary button).
+  auto& banner = root->Add(MakeBox(Axis::Column, 6));
+  banner.id = "shortcut.banner";
+  banner.variant = 9;
+  banner.hidden = true;
+  banner.floating = true;
+  banner.floatR = 16; banner.floatB = 34;
+  banner.Pad(12);
+  banner.width = Length::Px(320);
+  banner.Add(MakeLabel("단축키를 어떤 방식으로 쓸까요?"));
+  banner.Add(DimLabel("Project Settings에서 언제든 바꿀 수 있습니다", 11.5f));
+  auto& choices = banner.Add(MakeBox(Axis::Row, 8));
+  choices.padT = 4;
+  choices.Add(MakeButton("shortcut.unity", "Unity 방식"));
+  choices.Add(MakeButton("shortcut.unreal", "Unreal 방식"));
   return root;
 }
 
@@ -420,7 +435,7 @@ std::unique_ptr<Widget> BuildGalleryScreen(int* clickCounter) {
   hier.Add(MakeListRow("row.weapon", "Weapon", "", 1));
   hier.Add(MakeListRow("row.crystal", "Crystal", "Prefab"));
 
-  auto& insp = row.Add(MakePanel("panel.inspector", "Inspector"));
+  auto& insp = row.Add(MakePanel("panel.inspector", "Details"));
   insp.width = Length::Fill();
   insp.gap = 2;
   insp.Add(MakeField("field.position", "Position", "0, 1, 0"));
@@ -514,7 +529,7 @@ std::unique_ptr<Widget> BuildParityScreen(const std::string& c) {
     list.padT = list.padB = 2;
     list.Add(MakeListRow("panel.camera", "Main Camera", "Camera"));
     list.Add(MakeListRow("panel.sign", "Shop Sign", "Widget")).selected = true;
-    auto& right = r.Add(MakePanelTabs("panel.inspector", {"Inspector", "Text"}, 0));
+    auto& right = r.Add(MakePanelTabs("panel.inspector", {"Details", "Text"}, 0));
     right.width = Length::Fill();
     right.Add(MakeField("panel.name", "Name", "Shop Sign"));
     right.Add(MakeField("panel.space", "Space", "World"));

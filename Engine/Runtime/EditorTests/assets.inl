@@ -1855,7 +1855,7 @@ void InjectStatesTest(bdg_engine* e, int frame, float scale) {
   if (frame == 5 && at("insp.add", x, y)) e->window.InjectEvent({T::MouseMove, x, y});
   if (frame == 7) {
     bdg::Widget* b = ui.Find("insp.add");
-    hover = b && b->hovered && same(ui.ButtonFill(*b), th.C("raise-hover")) ? "1" : "0";
+    hover = b && b->hovered && same(ui.ButtonFill(*b), th.C("raise")) ? "1" : "0"; // v0.4: flat until hovered, then the raise fill
     if (at("insp.add", x, y)) e->window.InjectEvent({T::MouseDown, x, y, 1});
   }
   if (frame == 9) {
@@ -1893,7 +1893,7 @@ void InjectStatesTest(bdg_engine* e, int frame, float scale) {
     bdg::Widget* f = ui.Find("f.Light.intensity");
     ring = f && ui.Focused() == f && ui.FocusRingShown(*f) ? "1" : "0";
     slider = "0(not a range)";
-    if (f && f->slider) slider = same(ui.SliderFill(*f), bdg::Color{th.C("accent").r, th.C("accent").g, th.C("accent").b, 0.22f}) ? "focused" : "0(focused)";
+    if (f && f->slider) slider = same(ui.SliderFill(*f), bdg::Color{th.C("focus").r, th.C("focus").g, th.C("focus").b, 0.22f}) ? "focused" : "0(focused)";
     bdg::Widget* t = ui.Find("f.Light.castShadows");
     toggle = t && t->text2 == "true" && same(ui.ToggleTrack(true), th.C("selection")) && !same(ui.ToggleTrack(true), th.C("accent")) ? "1" : "0";
     if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("settings"); // Tab past the greyed Save

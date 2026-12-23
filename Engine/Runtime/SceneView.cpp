@@ -2011,7 +2011,7 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
     for (int s = 0; s < 4; ++s) {
       static const char* labels[] = {"+ Box", "+ Stairs", "+ Ramp", "+ Cylinder"};
       const float cw = ui.Measure(t.FontSize("overlay", 11), labels[s]) + 16;
-      b.Rect(bx2, by2, cw, 20, WithAlpha(t.C("win"), 0.85f), t.N("radius-pill", 12), 1, t.C("accent"));
+      b.Rect(bx2, by2, cw, 20, WithAlpha(t.C("win"), 0.85f), t.N("radius-pill", 12), 1, t.C("focus"));
       ui.Text(bx2 + 8, by2 + 3, t.FontSize("overlay", 11), t.C("fg"), labels[s]);
       chips_.push_back({std::format("bo.{}", s), bx2, by2, cw, 20});
       bx2 += cw + 4;
@@ -2116,7 +2116,7 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
   if (noteFrames_ > 0) { // the bookmark just jumped to
     --noteFrames_;
     float nw = ui.Measure(t.FontSize("control", 12.5f), bookmarkNote_) + 24;
-    b.Rect(w.x + (w.w - nw) * 0.5f, w.y + 44, nw, 28, WithAlpha(t.C("win"), 0.9f), 14, 1, t.C("accent"));
+    b.Rect(w.x + (w.w - nw) * 0.5f, w.y + 44, nw, 28, WithAlpha(t.C("win"), 0.9f), 14, 1, t.C("focus"));
     ui.Text(w.x + (w.w - nw) * 0.5f + 12, w.y + 49, t.FontSize("control", 12.5f), t.C("fg"), bookmarkNote_);
   }
   std::string stats = std::format("Draw {}  ·  Tris {}  ·  {:.2f} ms", r_->DrawsLastFrame(), r_->TrianglesLastFrame(), renderMs_);

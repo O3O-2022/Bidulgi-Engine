@@ -15,6 +15,10 @@ jobs:
     name: Windows (MSVC)
     runs-on: windows-latest
     timeout-minutes: 75  # build ~16 min + smoke tests ~25 min on software OpenGL (more as features land)
+    env: # no build servers left behind: Start-Process -Wait and the job would wait for them (15 min each)
+      MSBUILDDISABLENODEREUSE: '1'
+      UseSharedCompilation: 'false'
+      DOTNET_CLI_USE_MSBUILD_SERVER: '0'
     steps:
       - uses: actions/checkout@v4
 
@@ -66,7 +70,10 @@ jobs:
         run: |
           function Invoke-Editor([string]$cfg, [hashtable]$envs, [int]$frames) {
             foreach ($k in $envs.Keys) { Set-Item "Env:$k" $envs[$k] }
-            $p = Start-Process "build/$cfg/BidulgiEditor.exe" -ArgumentList '--frames', $frames -WorkingDirectory $PWD -PassThru -Wait
+            $p = Start-Process "build/$cfg/BidulgiEditor.exe" -ArgumentList '--frames', $frames -WorkingDirectory $PWD -PassThru
+            $null = $p.Handle # keeps ExitCode readable
+            # not -Wait: that also waits for child processes, and the C# build server a project build starts lives 15 min
+            if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Host "editor stopped after 10 min ($($envs.Keys -join ','))" }
             foreach ($k in $envs.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
             $log = Get-Content Bidulgi.log -Raw -Encoding utf8
             Write-Host "----- $cfg $($envs.Keys -join ',') (exit $($p.ExitCode))"; Write-Host $log
@@ -475,6 +482,9 @@ jobs:
           if ($log -notmatch 'narrow test: mode=wide rows=1 vector=1 wrap=1') { $errors += 'narrow panels test failed' }
           $log = Invoke-Editor 'Release' @{ BDG_NARROW_TEST = '1'; BDG_UI_SCALE = $narrowScale } 10
           if ($log -notmatch 'narrow test: mode=narrow stacked=1 toolbar=1 title=1 vector=1 more=1') { $errors += 'narrow window test failed' }
+          # design A: the same token gives the same pixels in every workspace (the Details panel in Level and in Graph)
+          $log = Invoke-Editor 'Release' @{ BDG_PIXELS_TEST = '1'; BDG_UI_SCALE = '1' } 14
+          if ($log -notmatch 'pixels test: same=1') { $errors += 'workspace pixel parity test failed' }
           # 4-4b console: identical errors collapse into one row with a count (the 묶기 button shows all), a click on a Lua error
           # opens its file at the line, a click on an error naming a Graph node opens the Graph editor on that node
           $cj = Join-Path $env:RUNNER_TEMP 'bdg-consolejump'

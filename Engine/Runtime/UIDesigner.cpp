@@ -764,13 +764,13 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     const char* label = "Panel로 첫 화면 만들기"; // the next step as a button (UI polish: empty states say what to do)
     const float bw = ui.Measure(fs, label) + 28, bh = 26, bx = screen_.x + (screen_.w - bw) * 0.5f, by = screen_.y + screen_.h * 0.5f + 16;
     const bool hot = mouseX_ >= bx && mouseY_ >= by && mouseX_ < bx + bw && mouseY_ < by + bh;
-    b.Rect(bx, by, bw, bh, t.C("accent"), 4, hot ? 1.5f : 1.f, hot ? t.C("fg") : t.C("accent"));
+    b.Rect(bx, by, bw, bh, t.C("focus"), 4, hot ? 1.5f : 1.f, hot ? t.C("fg") : t.C("focus"));
     ui.Text(bx + 14, by + (bh - fs) * 0.5f - 1, fs, t.C("on-accent"), label);
     emptyBtn_[0] = bx, emptyBtn_[1] = by, emptyBtn_[2] = bw, emptyBtn_[3] = bh;
   } else {
     emptyBtn_[2] = 0;
   }
-  if (preview) b.Rect(screen_.x - 2, screen_.y - 2, screen_.w + 4, screen_.h + 4, {0, 0, 0, 0}, 0, 2, t.C("accent")); // running (D3)
+  if (preview) b.Rect(screen_.x - 2, screen_.y - 2, screen_.w + 4, screen_.h + 4, {0, 0, 0, 0}, 0, 2, t.C("focus")); // running (D3)
   if (!preview) {
     for (const GameUI::Placed& p : placed_) { // every element's outline, faint (cut by scroll views as drawn)
       if (p.clipped) b.PushClip(p.clip.x, p.clip.y, p.clip.w, p.clip.h);
@@ -780,13 +780,13 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     for (const std::string& id : selected_) {
       const GameUI::Placed* p = Find(id);
       if (!p) continue;
-      b.Rect(p->r.x - 1, p->r.y - 1, p->r.w + 2, p->r.h + 2, {0, 0, 0, 0}, 0, 2, t.C("accent"));
+      b.Rect(p->r.x - 1, p->r.y - 1, p->r.w + 2, p->r.h + 2, {0, 0, 0, 0}, 0, 2, t.C("focus"));
       if (UIElement* e = ElementOf(model, id); e && e->anchor != UIAnchor::Stretch) { // the anchor point on the parent
         const int a = (int)e->anchor;
         const float ax = p->parentRect.x + (a % 3) * 0.5f * p->parentRect.w, ay = p->parentRect.y + (a / 3) * 0.5f * p->parentRect.h;
         const float q[4][2] = {{ax, ay - 6}, {ax + 6, ay}, {ax, ay + 6}, {ax - 6, ay}};
         b.Quad(q, WithAlpha(t.C("fg"), 0.9f));
-        b.Line(ax, ay, p->r.x + (a % 3) * 0.5f * p->r.w, p->r.y + (a / 3) * 0.5f * p->r.h, 1, WithAlpha(t.C("accent"), 0.6f));
+        b.Line(ax, ay, p->r.x + (a % 3) * 0.5f * p->r.w, p->r.y + (a / 3) * 0.5f * p->r.h, 1, WithAlpha(t.C("focus"), 0.6f));
       } else if (e) {
         b.Rect(p->parentRect.x, p->parentRect.y, p->parentRect.w, p->parentRect.h, {0, 0, 0, 0}, 0, 1, WithAlpha(t.C("fg"), 0.45f));
       }
@@ -794,7 +794,7 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     if (selected_.size() == 1)
       for (int h = 0; h < 8; ++h) {
         float x, y;
-        if (HandlePoint(h, x, y)) b.Rect(x - kHandle * 0.5f, y - kHandle * 0.5f, kHandle, kHandle, t.C("fg"), t.N("radius-xs", 2), 1, t.C("accent"));
+        if (HandlePoint(h, x, y)) b.Rect(x - kHandle * 0.5f, y - kHandle * 0.5f, kHandle, kHandle, t.C("fg"), t.N("radius-xs", 2), 1, t.C("focus"));
       }
     for (const Guide& g : guides_) // snap guides
       if (g.vertical) b.Line(g.at, g.from, g.at, g.to, 1.f, t.C("guide"));
@@ -825,7 +825,7 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     for (const std::string& k : PaletteKinds()) {
       const bool hot = drag_ == Drag::Place && placeKind_ == k, over = hover(ix, py, iw, 24) && py >= top && py + 24 <= top + clipH;
       b.Rect(ix, py, iw, 24, hot ? t.C("selection") : over ? t.C("raise-hover") : WithAlpha(t.C("win"), 0.9f), t.N("radius-md", 4), 1,
-             hot ? t.C("accent") : t.C("line"));
+             hot ? t.C("focus") : t.C("line"));
       DrawKindIcon(ui, k, narrow ? ix + (iw - 14) * 0.5f : ix + 6, py + 5, t.C(hot || over ? "fg" : "fg-dim"));
       if (!narrow) ui.Text(ix + 26, py + (24 - fsChip) * 0.5f - 1, fsChip, t.C("fg"), Spaced(k));
       if (py + 24 > top && py < top + clipH) controls_.push_back({"pal." + k, ix, std::max(py, top), iw, std::min(py + 24, top + clipH) - std::max(py, top)});
@@ -835,7 +835,7 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     paletteScroll_ = std::min(paletteScroll_, paletteMax_);
     b.PopClip();
     if (drag_ == Drag::Place && Inside(screen_, mouseX_, mouseY_)) // where it will land
-      b.Rect(mouseX_ - 40, mouseY_ - 16, 80, 32, WithAlpha(t.C("accent"), 0.35f), 4, 1.5f, t.C("accent"));
+      b.Rect(mouseX_ - 40, mouseY_ - 16, 80, 32, WithAlpha(t.C("focus"), 0.35f), 4, 1.5f, t.C("focus"));
   }
   // toolbar: preset, zoom, preview, anchor, align; what does not fit folds into "»" (D4)
   float x = w.x + 8 + paletteW_;
@@ -846,7 +846,7 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     const bool over = hover(x, y, cw, kChipH);
     // on: the selection colour with an accent edge and normal text (D3: no white on accent)
     b.Rect(x, y, cw, kChipH, on ? t.C("selection") : over ? t.C("raise-hover") : WithAlpha(t.C("win"), 0.9f), t.N("radius-pill", 12), 1,
-           on ? t.C("accent") : t.C("line"));
+           on ? t.C("focus") : t.C("line"));
     ui.Text(x + 10, y + (kChipH - fsChip) * 0.5f - 1, fsChip, t.C("fg"), label);
     if (menu) {
       const float cx = x + cw - 12, cy = y + kChipH * 0.5f;
@@ -901,13 +901,13 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
       for (int k = 0; k < 9; ++k) {
         const float cx = px + 8 + (k % 3) * cell, cy = py + 8 + (k / 3) * cell;
         b.Rect(cx, cy, cell - 4, cell - 4, k == cur ? t.C("selection") : hover(cx, cy, cell - 4, cell - 4) ? t.C("raise-hover") : WithAlpha(t.C("sunk"), 0.9f),
-               t.N("radius-md", 4), 1, k == cur ? t.C("accent") : t.C("line"));
+               t.N("radius-md", 4), 1, k == cur ? t.C("focus") : t.C("line"));
         const float dx = cx + 4 + (k % 3) * 0.5f * (cell - 12), dy = cy + 4 + (k / 3) * 0.5f * (cell - 12);
-        b.Rect(dx, dy, 4, 4, k == cur ? t.C("accent") : t.C("fg"), 1);
+        b.Rect(dx, dy, 4, 4, k == cur ? t.C("focus") : t.C("fg"), 1);
         controls_.push_back({std::format("anc.{}", k), cx, cy, cell - 4, cell - 4});
       }
       const float sy = py + 8 + 3 * cell;
-      b.Rect(px + 8, sy, cell * 3 - 4, 26, cur == 9 ? t.C("selection") : WithAlpha(t.C("sunk"), 0.9f), t.N("radius-md", 4), 1, cur == 9 ? t.C("accent") : t.C("line"));
+      b.Rect(px + 8, sy, cell * 3 - 4, 26, cur == 9 ? t.C("selection") : WithAlpha(t.C("sunk"), 0.9f), t.N("radius-md", 4), 1, cur == 9 ? t.C("focus") : t.C("line"));
       ui.Text(px + 8 + (cell * 3 - 4 - ui.Measure(fsChip, kAnchorKo[9])) * 0.5f, sy + (26 - fsChip) * 0.5f - 1, fsChip, t.C("fg"), kAnchorKo[9]);
       controls_.push_back({"anc.9", px + 8, sy, cell * 3 - 4, 26});
     }
