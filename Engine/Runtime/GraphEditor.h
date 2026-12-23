@@ -91,6 +91,7 @@ public:
   bool Live() const { return live_ != nullptr; }                          // the last Draw showed a played frame
   int TakenWires() const { return taken_; }                               // exec wires drawn as run
   int ValueChips() const { return chips_; }                               // values drawn on wires and fields
+  int ChipsOverSymbols() const { return chipsOver_; }                     // value chips that cover an operator's symbol (0)
   const std::string& WhyNote() const { return whyNote_; }                 // the "여기서 멈춤" note ("" = none)
   std::string WireType(const std::string& dst, const std::string& dstPin) const; // "exec", "number", "bool", "vector", "text", "object", "any"
   bool NoteRect(const std::string& id, float& x, float& y, float& w, float& h) const; // screen units
@@ -189,7 +190,9 @@ private:
   const GraphTraceFrame* live_ = nullptr;
   bool held_ = false;      // the watched line waits at a node of this graph
   std::string stopped_;    // that node
-  int taken_ = 0, chips_ = 0;
+  int taken_ = 0, chips_ = 0, chipsOver_ = 0;
+  struct Box { float x, y, w, h; };
+  std::vector<Box> symbols_; // where each operator symbol was drawn this frame
   std::string whyNote_;
   struct Chip { float x, y; std::string text; };
   std::vector<Chip> wireChips_;

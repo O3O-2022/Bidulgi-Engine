@@ -6,7 +6,7 @@
 void InjectQuickBarTest(bdg_engine* e, int frame, float scale) {
   bdg::EditorModel* m = e->model.get();
   if (!m || !e->editor || !e->sceneView) return;
-  static int stage = 0, stageFrame = 0, shown = 0, clear = 1, ground = 0, undo = 0, slope = 0, edge = 1, multi = 0, hide = 0, palette = 0;
+  static int stage = 0, stageFrame = 0, shown = 0, clear = 1, ground = 0, undo = 0, slope = 0, edge = 1, multi = 0, hide = 0, palette = 0, light = 0;
   const char* which = std::getenv("BDG_QUICKBAR_TEST");
   const bool beforeOnly = which && std::string(which) == "before";
   using T = bdg::InputEvent::Type;
@@ -73,6 +73,10 @@ void InjectQuickBarTest(bdg_engine* e, int frame, float scale) {
   case 1: // the row over the box, clear of the gizmo
     if (since < 10) break;
     shown = sv.QuickBarRect(r) && inView(r);
+    { // 바닥에 is light like the active tool, not orange (orange is Play and a dialog's OK)
+      const bdg::Color f = sv.QuickMainFill(), a = e->theme.C("accent"), fg = e->theme.C("fg");
+      light = std::fabs(f.r - fg.r) + std::fabs(f.g - fg.g) + std::fabs(f.b - fg.b) < 0.01f && std::fabs(f.r - a.r) + std::fabs(f.g - a.g) + std::fabs(f.b - a.b) > 0.1f;
+    }
     {
       bdg::GizmoMode gm;
       bdg::GizmoFrame gf;
@@ -159,8 +163,8 @@ void InjectQuickBarTest(bdg_engine* e, int frame, float scale) {
     break;
   case 20:
     if (since == 1 && !beforeOnly)
-      bdg::LogInfo("quick bar test: shown={} clear={} ground={} undo={} slope={} edge={} multi={} hide={} palette={}", shown, clear, ground, undo,
-                   slope, edge, multi, hide, palette);
+      bdg::LogInfo("quick bar test: shown={} clear={} ground={} undo={} slope={} edge={} multi={} hide={} palette={} light={}", shown, clear, ground,
+                   undo, slope, edge, multi, hide, palette, light);
     break;
   }
 }

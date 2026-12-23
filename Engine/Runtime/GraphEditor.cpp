@@ -1084,8 +1084,9 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
   Batch2D& b = ui.Batch();
   Layout(w);
   UpdateLive(model); // GX-1b: the played frame to draw, if this graph is the watched one
-  taken_ = chips_ = 0;
+  taken_ = chips_ = chipsOver_ = 0;
   wireChips_.clear();
+  symbols_.clear();
   const float fs = t.FontSize("label", 12);
   b.Rect(w.x, w.y, w.w, w.h, t.C("ground"));
   GraphDoc* d = Doc();
@@ -1323,6 +1324,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
     if (s.compact) { // the operator, large, in the middle (right of the inputs)
       const float big = nfs * 1.9f, tw = ui.Measure(big, s.symbol), cxm = l.x + (66.f + (kOpW - 66.f - 10.f) * 0.5f) * zoom;
       ui.Text(cxm - tw * 0.5f, l.y + l.h * 0.5f - big * 0.5f - 1, big, bad ? t.C("axis-x") : t.C("fg"), s.symbol);
+      symbols_.push_back({cxm - tw * 0.5f, l.y + l.h * 0.5f - big * 0.5f - 1, tw, big});
     }
     if (bad) {
       b.PushClip(l.x, l.y, l.w, l.h);

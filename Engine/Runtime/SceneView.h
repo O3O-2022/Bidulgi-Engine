@@ -159,6 +159,7 @@ public:
   // (y = 0). alignSlope also turns each one to the surface's slope. One undo step; returns how many moved.
   int DropToGround(EditorModel& model, bool alignSlope, std::string* note = nullptr);
   bool QuickBarRect(LegendRect& out) const { out = quickRect_; return quickShown_; } // where it was drawn (tests)
+  Color QuickMainFill() const { return quickMainFill_; } // the fill of the main button (바닥에), for tests
   // The nearest surface along a world ray, skipping the objects in `skip` and their children.
   bool RaycastWorld(const EditorModel& model, const glm::vec3& origin, const glm::vec3& dir, const std::set<std::string>& skip, glm::vec3& hit,
                     glm::vec3& normal, std::string* owner = nullptr) const;
@@ -324,6 +325,7 @@ private:
   void DrawQuickBar(Batch2D& b, const Theme& t, UIContext& ui, const Widget& w, const EditorModel& model, float topLimit); // UX-1
   bool LowestAlong(const EditorModel& model, const std::string& id, const glm::vec3& dir, float& out) const; // min dot(vertex, dir)
   LegendRect quickRect_{0, 0, 0, 0};
+  Color quickMainFill_{0, 0, 0, 0};
   bool quickShown_ = false, quickDrag_ = false;
   glm::vec2 quickOffset_{0}, quickDragFrom_{0}; // the row moved by its grip (until the selection changes)
   std::vector<std::string> quickFor_;

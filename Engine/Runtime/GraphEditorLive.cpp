@@ -248,6 +248,8 @@ void GraphEditor::DrawLive(Batch2D& b, UIContext& ui, const Theme& t, float nfs)
     const float w = ui.Measure(cfs, text) + 10 * std::max(0.6f, zoom), h = cfs + 6;
     const float x = centre ? cx - w * 0.5f : cx - w;
     b.Rect(x, cy - h * 0.5f, w, h, chipBg, 3, 1, A(t.C("fg"), 0.18f));
+    for (const Box& s : symbols_)
+      if (x < s.x + s.w && s.x < x + w && cy - h * 0.5f < s.y + s.h && s.y < cy + h * 0.5f) ++chipsOver_;
     ui.Text(x + (w - ui.Measure(cfs, text)) * 0.5f, cy - cfs * 0.5f - 1, cfs, chipFg, text);
     ++chips_;
   };
@@ -261,7 +263,10 @@ void GraphEditor::DrawLive(Batch2D& b, UIContext& ui, const Theme& t, float nfs)
         const std::string* v = live_->Value(n.id + "." + in.pin);
         float px, py;
         if (!v || !PinScreen(l, in.pin, PartKind::InDot, px, py)) continue;
-        chip(l.x + l.w - 4 * zoom, py, "= " + GraphValueChip(*v, 10), false);
+        // an operator node is small: its symbol sits right of the fields, so the value goes outside, left of the
+        // input dot (an expression input has no wire coming in there)
+        const float right = l.spec->compact ? l.x - std::max(4.f, 6.f * zoom) - 4 * zoom : l.x + l.w - 4 * zoom;
+        chip(right, py, "= " + GraphValueChip(*v, 10), false);
       }
     }
   // where the line waits: the node outlined, and a note under it with why

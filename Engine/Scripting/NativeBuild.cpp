@@ -375,16 +375,38 @@ void NativeWatcher::Start(const std::string& name) {
   buildingName_ = name;
   buildingStamp_ = m.stamp;
   LogInfo("C++ 모듈 {} 빌드 중…", name);
-  building_ = std::async(std::launch::async, [dir = m.dir, out = cache_, sdk = sdk_, env = env_, wake = wake] {
-    NativeBuildResult r = BuildNativeModule(dir, out, sdk, env);
+  const bool lookUp = !toolchainTried_;
+  toolchainTried_ = true;
+  building_ = std::async(std::launch::async, [dir = m.dir, out = cache_, sdk = sdk_, env = env_, wake = wake, lookUp] {
+    Job j;
+    j.sdk = sdk;
+    j.env = env;
+    if (lookUp) { // the first build: the SDK headers and MSVC's environment (cached in .cache/Native after the first time)
+      j.lookedUp = true;
+      j.sdk = NativeSdkInclude();
+      j.toolchainOk = !j.sdk.empty() && NativeToolchain(out, j.env, &j.error);
+    }
+    if (!lookUp || j.toolchainOk) j.build = BuildNativeModule(dir, out, j.sdk, j.env);
     if (wake) wake();
-    return r;
+    return j;
   });
 }
 
 void NativeWatcher::Finish() {
-  NativeBuildResult r = building_.get();
+  Job j = building_.get();
   building_ = {};
+  if (j.lookedUp) {
+    sdk_ = std::move(j.sdk);
+    env_ = std::move(j.env);
+    toolchainOk_ = j.toolchainOk;
+    if (sdk_.empty()) LogError("C++ 모듈: SDK 헤더(bdg/game.h)를 찾지 못했습니다 (BDG_SDK로 SDK 폴더를 지정하세요)");
+    else if (!toolchainOk_) LogError("C++ 모듈을 빌드할 수 없습니다: {}", j.error);
+    if (!toolchainOk_) { // nothing can be built: no module waits for it
+      for (auto& [name, m] : mods_) m.dirty = false;
+      return;
+    }
+  }
+  NativeBuildResult& r = j.build;
   ++stats_.builds;
   stats_.lastBuildMs = r.ms;
   Module& m = mods_[buildingName_];
@@ -438,15 +460,7 @@ bool NativeWatcher::Poll() {
   if (building_.valid()) return swapped;
   for (auto& [name, m] : mods_) {
     if (!m.dirty || m.stamp == m.built) continue;
-    if (!toolchainTried_) {
-      toolchainTried_ = true;
-      std::string err;
-      sdk_ = NativeSdkInclude();
-      toolchainOk_ = !sdk_.empty() && NativeToolchain(cache_, env_, &err);
-      if (sdk_.empty()) LogError("C++ 모듈: SDK 헤더(bdg/game.h)를 찾지 못했습니다 (BDG_SDK로 SDK 폴더를 지정하세요)");
-      else if (!toolchainOk_) LogError("C++ 모듈을 빌드할 수 없습니다: {}", err);
-    }
-    if (!toolchainOk_) {
+    if (toolchainTried_ && !toolchainOk_) { // the lookup failed (it runs with the first build, in the background)
       m.dirty = false;
       continue;
     }

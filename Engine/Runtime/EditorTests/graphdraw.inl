@@ -168,7 +168,8 @@ void InjectGraphDrawTest(bdg_engine* e, int frame, float scale) {
   case 3: // live: before hp < 20 the false side runs (thick exec lines, grey true), data wires have values
     if (since >= 3 && g.Live()) {
       live = g.TakenWires() >= 2;
-      chips = g.ValueChips() >= 2;
+      chips = g.ValueChips() >= 2 && g.ChipsOverSymbols() == 0; // and none covers an operator's < or *
+      if (g.ChipsOverSymbols()) bdg::LogInfo("graph draw test: {} value chips cover an operator symbol", g.ChipsOverSymbols());
       colors = g.WireType("br", "cond") == "bool" && g.WireType("flee", "value") == "number" && g.WireType("dec", "") == "exec";
       next(4);
     } else if (since > 60) next(4);
