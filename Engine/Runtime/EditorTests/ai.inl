@@ -8,10 +8,14 @@
 //   undo     ONE Ctrl+Z reverts every command of that request
 //   dropped  버리기 on a second proposal changes nothing
 //   log      .cache/ai-usage.jsonl has the request / apply lines
+//   conflict the scene changed after the review: 적용 marks the stale command and keeps it, applies the rest
+//   stop     중단 ends the agent and its child programs; timeout: the time limit does the same
 //   explain  "AI에게 설명" sends the error text and the source lines to the agent
 namespace aitest {
-std::string off = "-", proposed = "-", refused = "-", applied = "-", undo = "-", dropped = "-", explain = "-", panel = "-", usage = "-";
+std::string off = "-", proposed = "-", refused = "-", applied = "-", undo = "-", dropped = "-", explain = "-", panel = "-", usage = "-", conflict = "-", stop = "-", timeout = "-";
 int stage = 0, since = 0;
+std::chrono::steady_clock::time_point stopWatch;
+bool stopBtn = false;
 std::string beforeName;
 }
 void InjectAiTest(bdg_engine* e, int frame, float) {
@@ -114,16 +118,60 @@ void InjectAiTest(bdg_engine* e, int frame, float) {
     const std::string prompt((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     explain = prompt.find("NullReferenceException in Boom") != std::string::npos && prompt.find("var x = target.name;") != std::string::npos ? "1" : "0";
     e->ai.Discard();
+    stage = 5;
+    since = frame;
+    e->ai.Ask(*m, "conflict test"); // the user changes d1 while the agent's proposal waits
+    return;
+  }
+  if (stage == 5 && !e->ai.Busy() && waitFor(1)) { // 4: the scene changed after the review
+    { std::string o, er; bdg::RunCliLive({"set", "d1", "name=ChangedByUser"}, m->scene, m->bus, m->sceneName, m->scenePath, o, er, root); } // the user edits meanwhile
+    e->ai.Apply(*m);
+    size_t kept = 0;
+    for (const auto& c : e->ai.Changes()) kept += c.conflict;
+    conflict = nameOf("d1") == "ChangedByUser" && nameOf("d2") == "FromAI" && kept == 1 && e->ai.Changes().size() == 4 ? "1"
+               : std::format("0(d1 '{}' d2 '{}' kept {} left {})", nameOf("d1"), nameOf("d2"), kept, e->ai.Changes().size());
+    std::error_code ec;
+    fs::remove(script, ec);
+    e->ai.Discard();
+    _putenv_s("BDG_AI_AGENT", bdg::PathToU8(root / ".cache" / "slow-agent.cmd").c_str());
+    std::ofstream f(root / ".cache" / "slow-agent.cmd", std::ios::binary);
+    f << "@echo off\r\nping -n 40 127.0.0.1 >nul\r\n";
+    f.close();
+    stage = 6;
+    since = frame;
+    if (!e->ai.Ask(*m, "slow one")) bdg::LogError("ai test: slow Ask refused");
+    return;
+  }
+  if (stage == 6 && frame == since + 6) { // 3: 중단 ends the agent and its children
+    stopWatch = std::chrono::steady_clock::now();
+    if (const bdg::Widget* b = e->editor->Find("ai.stop")) stopBtn = b->onClick != nullptr;
+    e->ai.Stop();
+  }
+  if (stage == 6 && frame > since + 6 && !e->ai.Busy()) {
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - stopWatch).count();
+    stop = secs < 5.0 && stopBtn && e->ai.Changes().empty() && e->ai.Status().find("중단") != std::string::npos ? "1" : std::format("0({:.1f}s btn {} '{}')", secs, stopBtn, e->ai.Status());
+    _putenv_s("BDG_AI_TIMEOUT_MS", "700"); // the time limit
+    stopWatch = std::chrono::steady_clock::now();
+    stage = 7;
+    since = frame;
+    if (!e->ai.Ask(*m, "slow two")) bdg::LogError("ai test: timeout Ask refused");
+    return;
+  }
+  if (stage == 7 && frame > since + 1 && !e->ai.Busy()) {
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - stopWatch).count();
+    timeout = secs < 8.0 && e->ai.Status().find("시간 제한") != std::string::npos ? "1" : std::format("0({:.1f}s '{}')", secs, e->ai.Status());
+    _putenv_s("BDG_AI_TIMEOUT_MS", "");
     std::ifstream lg(e->ai.UsageLog(), std::ios::binary);
     const std::string logText((std::istreambuf_iterator<char>(lg)), std::istreambuf_iterator<char>());
     usage = logText.find("\"event\":\"request\"") != std::string::npos && logText.find("\"event\":\"apply\"") != std::string::npos &&
-                  logText.find("\"event\":\"discard\"") != std::string::npos && logText.find("sk-") == std::string::npos ? "1" : "0";
+                    logText.find("\"event\":\"discard\"") != std::string::npos && logText.find("sk-") == std::string::npos ? "1" : "0";
     e->ai.SetEnabled(false);
-    stage = 5;
+    stage = 8;
   }
+  if (stage == 6 || stage == 7) std::this_thread::sleep_for(std::chrono::milliseconds(15));
 }
 void ReportAiTest(bdg_engine*) {
   using namespace aitest;
-  bdg::LogInfo("ai test: off={} panel={} proposed={} refused={} applied={} undo={} dropped={} explain={} log={}", off, panel, proposed, refused, applied, undo, dropped, explain, usage);
+  bdg::LogInfo("ai test: off={} panel={} proposed={} refused={} applied={} undo={} dropped={} explain={} log={} conflict={} stop={} timeout={}", off, panel, proposed, refused, applied, undo, dropped, explain, usage, conflict, stop, timeout);
 }
 BDG_EDITOR_TEST("BDG_AI_TEST", InjectAiTest, ReportAiTest)

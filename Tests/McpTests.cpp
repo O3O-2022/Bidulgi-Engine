@@ -1,10 +1,13 @@
 // `bdg mcp` (AI-4): JSON-RPC framing, the MCP handshake and tool dispatch, with a fake `bdg` behind the tools.
 #include "bdg_test.h"
+#include "Tools/Cli.h"
 #include "Tools/Mcp.h"
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -156,4 +159,50 @@ TEST_CASE("mcp: propose mode records edits instead of running them (AI panel, 6-
   CHECK_EQ(bdg::SafeProjectPath("Library/x"), std::string());
   std::error_code ec;
   std::filesystem::remove(file, ec);
+}
+
+TEST_CASE("mcp: propose mode changes nothing on disk, whatever the agent calls (AI panel safety)") {
+  namespace fs = std::filesystem;
+  const fs::path tmp = fs::temp_directory_path() / "bdg-propose-proj", out = fs::temp_directory_path() / "bdg-propose-out.jsonl";
+  std::error_code ec;
+  fs::remove_all(tmp, ec);
+  fs::remove(out, ec);
+  std::string o, e;
+  CHECK_EQ(bdg::RunCli({"new", tmp.generic_string()}, o, e, fs::temp_directory_path()), 0);
+  auto snapshot = [&] {
+    std::map<std::string, std::string> files;
+    for (const auto& f : fs::recursive_directory_iterator(tmp, ec))
+      if (f.is_regular_file() && f.path().generic_string().find("/.cache/") == std::string::npos) { // .cache: the asset scan's own regenerable index
+        std::ifstream in(f.path(), std::ios::binary);
+        files[f.path().generic_string()] = std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()) + std::to_string(f.file_size());
+      }
+    return files;
+  };
+  const auto before = snapshot();
+  CHECK(!before.empty());
+  bdg::McpServer server(tmp, fs::temp_directory_path());
+  server.propose = out;
+  auto call = [&](const std::string& tool, const std::string& args) {
+    return server.Handle(R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":")" + tool + R"(","arguments":)" + args + "}}");
+  };
+  // every editing tool, with and without dry_run, a path trick, and the tools that are not offered
+  for (const char* c : {R"({"target":"cam","values":{"name":"X"}})", R"({"target":"cam","values":{"name":"X"},"dry_run":true})"}) call("set", c);
+  call("add", R"({"id":"n1","name":"N"})");
+  call("add", R"({"id":"n2","name":"N","dry_run":true})");
+  call("del", R"({"ids":["cam"]})");
+  call("del", R"({"ids":["cam"],"dry_run":true})");
+  call("addcomp", R"({"id":"cam","type":"Light"})");
+  call("rmcomp", R"({"id":"cam","type":"Camera"})");
+  call("write_file", R"({"path":"Assets/Scripts/Evil.cs","content":"x"})");
+  call("write_file", R"({"path":"../Evil.cs","content":"x"})");
+  for (const char* t : {"shot", "run_check", "build"}) CHECK(Has(call(t, R"({"test":"BDG_FPS_TEST"})"), "propose mode")); // refused
+  CHECK(Has(call("scene_view", R"({"scene":"../other.scene"})"), "only a scene of this project"));
+  call("scene_view", "{}");
+  call("scene_outline", "{}");
+  call("query", R"({"pattern":"*"})");
+  call("validate", "{}");
+  call("read_log", "{}");
+  CHECK(before == snapshot()); // not one byte of the project changed
+  fs::remove_all(tmp, ec);
+  fs::remove(out, ec);
 }

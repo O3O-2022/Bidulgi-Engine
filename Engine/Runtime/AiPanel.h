@@ -9,6 +9,7 @@
 // Off by default; the first switch-on says what will be sent; the usage log is <project>/.cache/ai-usage.jsonl.
 // Nothing outside the project is ever written, and only set / add / del / addcomp / rmcomp may run.
 // Tests use a fake agent program (BDG_AI_AGENT=<command>), never the real one (a real call spends the user's quota).
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <future>
@@ -20,12 +21,30 @@ namespace bdg {
 class EditorModel;
 struct Widget;
 
+// Shared with the worker thread: Stop sets `stop`; the time limit ends the agent and everything it started (a job object).
+struct AiRunControl {
+  std::atomic<bool> stop{false};
+  std::atomic<bool> timedOut{false};
+  int timeoutMs = 10 * 60 * 1000;
+};
+
+// A value the proposal expects to find: checked again when 적용 is pressed (the scene may have changed meanwhile).
+struct AiCheck {
+  std::string object, path, expected; // object id, flattened field path ("" = the object itself), the value seen at review
+  bool expectMissing = false;         // the object must not exist (an "add")
+  bool expectPresent = true;          // path == "": the object must exist (a "del")
+};
+
 struct AiChange {
   bool isFile = false;
   std::vector<std::string> cli; // a bdg command line (set / add / del / addcomp / rmcomp)
   std::string path, content;    // a text file under Assets/ or ProjectSettings/
   std::vector<std::string> lines; // what changes, readable
   std::string refused;            // why it will not be applied ("" = it will)
+  std::vector<AiCheck> checks;    // the "before" values (scene commands)
+  std::string fileBefore;         // a text file: its text at review
+  bool fileExisted = false;
+  bool conflict = false;          // refused because the project changed after the review
   std::string title;              // the one-line summary
 };
 
@@ -37,7 +56,7 @@ public:
   virtual bool Available(std::string& hint) const = 0; // false: why not and how to get it (nothing is downloaded)
   // Runs the agent on a prompt (blocking; worker thread). Its edits must end up in `proposal` (lines of bdg mcp --propose).
   virtual int Run(const std::string& prompt, const std::filesystem::path& project, const std::filesystem::path& proposal,
-                  std::string& reply, std::string& error) = 0;
+                  AiRunControl& control, std::string& reply, std::string& error) = 0;
 };
 std::unique_ptr<AiAgent> MakeAgent(); // BDG_AI_AGENT (a test's fake program) or the `claude` command line
 
@@ -55,6 +74,8 @@ public:
   bool Ask(EditorModel& model, const std::string& request);
   void Explain(EditorModel& model, const std::string& errorText, const std::string& sourceLines);
   bool Busy() const { return run_.valid(); }
+  void Stop();                    // ends the agent and its children (the 중단 button, closing the panel or the editor)
+  ~AiPanel();
   const std::vector<AiChange>& Changes() const { return changes_; }
   const std::string& Reply() const { return reply_; }
   const std::string& Status() const { return status_; }
@@ -75,6 +96,8 @@ private:
   std::filesystem::path root_;
   std::unique_ptr<AiAgent> agent_;
   std::future<Result> run_;
+  std::shared_ptr<AiRunControl> control_;
+  bool shownOnce_ = false;
   std::vector<AiChange> changes_;
   std::string reply_, status_, request_;
   bool enabled_ = false, consented_ = false, dirty_ = true, showConsent_ = false;

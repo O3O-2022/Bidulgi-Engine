@@ -139,6 +139,46 @@ std::vector<std::string> DescribeTextDiff(const std::string& before, const std::
   if (out.size() > 40) { const size_t n = out.size(); out.resize(40); out.push_back(std::format("… ({}줄 더)", n - 40)); }
   return out;
 }
+// What the proposal expects to find (the "before" values it was reviewed against), only for values the proposal itself
+// does not change earlier: a later command of the same request builds on the earlier ones.
+std::vector<AiCheck> MakeChecks(const std::map<std::string, ObjLine>& base, const std::map<std::string, ObjLine>& before, const std::map<std::string, ObjLine>& after) {
+  std::vector<AiCheck> out;
+  for (const auto& [id, o] : after) {
+    auto b = before.find(id);
+    if (b == before.end()) { // added by this command
+      if (!base.count(id)) out.push_back({id, "", "", true, false});
+      continue;
+    }
+    auto base_it = base.find(id);
+    if (base_it == base.end()) continue; // made by an earlier command of this request
+    for (const auto& [path, val] : o.fields) {
+      auto f = b->second.fields.find(path);
+      if (f != b->second.fields.end() && f->second != val) {
+        auto bf = base_it->second.fields.find(path);
+        if (bf != base_it->second.fields.end() && bf->second == f->second) out.push_back({id, path, f->second});
+      }
+    }
+  }
+  for (const auto& [id, o] : before) {
+    if (after.count(id) || !base.count(id)) continue;
+    out.push_back({id, "", "", false, true}); // deleted: it must still be there ...
+    for (const auto& [path, val] : o.fields) {
+      auto bf = base.at(id).fields.find(path);
+      if (bf != base.at(id).fields.end() && bf->second == val) out.push_back({id, path, val}); // ... and unchanged
+    }
+  }
+  return out;
+}
+std::string CheckNow(const AiCheck& c, const std::map<std::string, ObjLine>& now) {
+  auto it = now.find(c.object);
+  if (c.expectMissing) return it == now.end() ? "" : std::format("{}: 그 id의 오브젝트가 이미 생겼습니다", c.object);
+  if (it == now.end()) return std::format("{}: 오브젝트가 없어졌습니다", c.object);
+  if (c.path.empty()) return "";
+  auto f = it->second.fields.find(c.path);
+  const std::string cur = f == it->second.fields.end() ? "(없음)" : f->second;
+  if (cur != c.expected) return std::format("{} · {}: 검토할 때 {}, 지금은 {}", it->second.name.empty() ? c.object : it->second.name, c.path, c.expected, cur);
+  return "";
+}
 bool AllowedVerb(const std::string& v) { return v == "set" || v == "add" || v == "del" || v == "addcomp" || v == "rmcomp"; }
 
 // ---- running a program (Windows) ------------------------------------------------------------------------------------
@@ -154,8 +194,9 @@ std::string FromW(const std::wstring& w) {
   return s;
 }
 // Runs a command line with `stdinFile` as its input and extra environment variables; output (stdout + stderr) is collected.
+// The program runs inside a job object: Stop, the time limit, or the editor closing ends it AND everything it started.
 bool RunProcess(std::wstring cmdline, const fs::path& stdinFile, const std::vector<std::pair<std::wstring, std::wstring>>& env,
-                const fs::path& cwd, int timeoutMs, std::string& out, DWORD& code) {
+                const fs::path& cwd, AiRunControl& ctl, std::string& out, DWORD& code) {
   SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
   HANDLE rd = nullptr, wr = nullptr;
   if (!CreatePipe(&rd, &wr, &sa, 0)) return false;
@@ -176,19 +217,40 @@ bool RunProcess(std::wstring cmdline, const fs::path& stdinFile, const std::vect
   for (const auto& [k, v] : env) block += k + L"=" + v + L'\0';
   block += L'\0';
   PROCESS_INFORMATION pi{};
-  const BOOL ok = CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, block.data(),
+  HANDLE job = CreateJobObjectW(nullptr, nullptr);
+  if (job) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
+    li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; // the editor ending (or crashing) kills the agent too
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof(li));
+  }
+  const BOOL ok = CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED, block.data(),
                                  cwd.empty() ? nullptr : cwd.c_str(), &si, &pi);
   CloseHandle(wr);
   CloseHandle(in);
-  if (!ok) { CloseHandle(rd); return false; }
+  if (!ok) { CloseHandle(rd); if (job) CloseHandle(job); return false; }
+  if (job) AssignProcessToJobObject(job, pi.hProcess);
+  ResumeThread(pi.hThread);
+  std::atomic<bool> done{false};
   std::thread watchdog([&] {
-    if (WaitForSingleObject(pi.hProcess, (DWORD)timeoutMs) == WAIT_TIMEOUT) TerminateProcess(pi.hProcess, 124);
+    const auto start = std::chrono::steady_clock::now();
+    while (!done) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      const bool late = std::chrono::steady_clock::now() - start > std::chrono::milliseconds(ctl.timeoutMs);
+      if (ctl.stop || late) {
+        if (late) ctl.timedOut = true;
+        if (job) TerminateJobObject(job, 124); else TerminateProcess(pi.hProcess, 124);
+        return;
+      }
+    }
   });
   char buf[8192];
   DWORD got = 0;
   while (ReadFile(rd, buf, sizeof(buf), &got, nullptr) && got > 0) out.append(buf, got);
+  done = true;
   CloseHandle(rd);
   watchdog.join();
+  WaitForSingleObject(pi.hProcess, 5000);
+  if (job) CloseHandle(job);
   GetExitCodeProcess(pi.hProcess, &code);
   CloseHandle(pi.hProcess);
   CloseHandle(pi.hThread);
@@ -216,13 +278,13 @@ public:
   explicit CommandAgent(std::string command) : command_(std::move(command)) {}
   std::string Name() const override { return "test agent"; }
   bool Available(std::string&) const override { return true; }
-  int Run(const std::string& prompt, const fs::path& project, const fs::path& proposal, std::string& reply, std::string& error) override {
+  int Run(const std::string& prompt, const fs::path& project, const fs::path& proposal, AiRunControl& ctl, std::string& reply, std::string& error) override {
 #ifdef _WIN32
     const fs::path in = proposal.parent_path() / "ai-prompt.txt";
     WriteAll(in, prompt);
     DWORD code = 1;
     std::string out;
-    if (!RunProcess(Launcher(W(command_), L""), in, {{L"BDG_AI_PROPOSAL", proposal.wstring()}, {L"BDG_AI_PROJECT", project.wstring()}}, project, 60000, out, code)) {
+    if (!RunProcess(Launcher(W(command_), L""), in, {{L"BDG_AI_PROPOSAL", proposal.wstring()}, {L"BDG_AI_PROJECT", project.wstring()}}, project, ctl, out, code)) {
       error = "could not start " + command_;
       return 1;
     }
@@ -230,7 +292,7 @@ public:
     if (code != 0) error = std::format("exit {}", (unsigned)code);
     return (int)code;
 #else
-    (void)prompt; (void)project; (void)proposal; (void)reply;
+    (void)prompt; (void)project; (void)proposal; (void)ctl; (void)reply;
     error = "not supported on this platform";
     return 1;
 #endif
@@ -257,7 +319,7 @@ public:
     return false;
 #endif
   }
-  int Run(const std::string& prompt, const fs::path& project, const fs::path& proposal, std::string& reply, std::string& error) override {
+  int Run(const std::string& prompt, const fs::path& project, const fs::path& proposal, AiRunControl& ctl, std::string& reply, std::string& error) override {
 #ifdef _WIN32
     const fs::path cfg = proposal.parent_path() / "ai-mcp.json";
     const std::string bdg = PathToU8(ExeDir() / "bdg.exe");
@@ -265,15 +327,18 @@ public:
     const fs::path in = proposal.parent_path() / "ai-prompt.txt";
     WriteAll(in, prompt);
     const fs::path exe = Find();
-    const std::wstring args = L"-p --mcp-config " + Quote(cfg.wstring()) + L" --strict-mcp-config --allowedTools mcp__bidulgi --output-format text";
+    // Only our MCP tools: --tools "" turns every built-in tool off (shell, file edit, web), --strict-mcp-config ignores the user's other MCP
+    // servers, dontAsk refuses whatever is not allowed (nothing can ask: no prompt), no skills / commands, nothing saved. No bypass flag.
+    const std::wstring args = L"-p --tools \"\" --mcp-config " + Quote(cfg.wstring()) +
+                              L" --strict-mcp-config --allowedTools mcp__bidulgi --permission-mode dontAsk --disable-slash-commands --no-session-persistence --output-format text";
     DWORD code = 1;
     std::string out;
-    if (!RunProcess(Launcher(exe.wstring(), args), in, {}, project, 10 * 60 * 1000, out, code)) { error = "could not start claude"; return 1; }
+    if (!RunProcess(Launcher(exe.wstring(), args), in, {}, project, ctl, out, code)) { error = "could not start claude"; return 1; }
     reply = out;
     if (code != 0) error = std::format("claude exit {}: {}", (unsigned)code, out.substr(0, 300));
     return (int)code;
 #else
-    (void)prompt; (void)project; (void)proposal; (void)reply;
+    (void)prompt; (void)project; (void)proposal; (void)ctl; (void)reply;
     error = "not supported on this platform";
     return 1;
 #endif
@@ -413,7 +478,7 @@ bool AiPanel::Ask(EditorModel& model, const std::string& request) {
   if (!enabled_) { status_ = "AI가 꺼져 있습니다"; dirty_ = true; return false; }
   if (run_.valid()) { status_ = "이전 요청이 아직 진행 중입니다"; return false; }
   if (root_.empty()) { status_ = "프로젝트가 열려 있지 않습니다"; dirty_ = true; return false; }
-  if (!agent_) agent_ = MakeAgent();
+  agent_ = MakeAgent(); // each request: the test's BDG_AI_AGENT is read now
   std::string hint;
   if (!agent_->Available(hint)) { status_ = hint; reply_.clear(); changes_.clear(); dirty_ = true; return false; }
   std::string selected;
@@ -432,9 +497,12 @@ bool AiPanel::Ask(EditorModel& model, const std::string& request) {
   fs::remove(proposal, ec);
   Log("request", prompt.size(), 0);
   AiAgent* agent = agent_.get();
-  run_ = std::async(std::launch::async, [agent, prompt, project, proposal] {
+  control_ = std::make_shared<AiRunControl>();
+  if (const char* t = std::getenv("BDG_AI_TIMEOUT_MS"); t && *t) control_->timeoutMs = std::max(200, std::atoi(t)); // tests
+  auto control = control_;
+  run_ = std::async(std::launch::async, [agent, prompt, project, proposal, control] {
     Result r;
-    r.rc = agent->Run(prompt, project, proposal, r.reply, r.error);
+    r.rc = agent->Run(prompt, project, proposal, *control, r.reply, r.error);
     return r;
   });
   dirty_ = true;
@@ -456,6 +524,7 @@ void AiPanel::Review(EditorModel& model, const std::string& proposalText) {
   const std::string sceneText = WriteSceneText(model.scene, model.sceneName);
   ReadSceneText(copy, sceneText);
   std::string before = sceneText;
+  const auto baseObjs = ObjectsOf(sceneText);
   for (const std::string& line : Lines(proposalText)) {
     Doc d = Parse(line);
     yyjson_val* r = d ? yyjson_doc_get_root(d.get()) : nullptr;
@@ -483,6 +552,7 @@ void AiPanel::Review(EditorModel& model, const std::string& proposalText) {
         } else {
           const std::string after = WriteSceneText(copy, model.sceneName);
           c.lines = DescribeSceneChange(before, after);
+          c.checks = MakeChecks(baseObjs, ObjectsOf(before), ObjectsOf(after));
           before = after;
         }
       }
@@ -495,7 +565,9 @@ void AiPanel::Review(EditorModel& model, const std::string& proposalText) {
       else {
         const fs::path full = root_ / PathU8(c.path);
         const bool existed = fs::exists(full);
-        c.lines = DescribeTextDiff(existed ? ReadAll(full) : std::string(), c.content, existed);
+        c.fileExisted = existed;
+        c.fileBefore = existed ? ReadAll(full) : std::string();
+        c.lines = DescribeTextDiff(c.fileBefore, c.content, existed);
       }
     } else continue;
     changes_.push_back(std::move(c));
@@ -510,7 +582,11 @@ void AiPanel::Finish(EditorModel& model) {
   Review(model, ReadAll(proposal));
   std::error_code ec;
   fs::remove(proposal, ec);
-  if (r.rc != 0) status_ = "에이전트가 실패했습니다: " + r.error;
+  const bool stopped = control_ && control_->stop, late = control_ && control_->timedOut;
+  control_.reset();
+  if (stopped) { changes_.clear(); reply_.clear(); status_ = "중단했습니다. 아무것도 바뀌지 않았습니다"; }
+  else if (late) { changes_.clear(); reply_.clear(); status_ = "시간 제한을 넘겨 에이전트를 끝냈습니다. 아무것도 바뀌지 않았습니다"; }
+  else if (r.rc != 0) status_ = "에이전트가 실패했습니다: " + r.error;
   else if (changes_.empty()) status_ = "바꿀 것이 없습니다 (아래 답변만 있습니다)";
   else status_ = std::format("바꿀 내용 {}개를 확인해 주세요 (적용 전에는 아무것도 바뀌지 않았습니다)", changes_.size());
   Log("result", reply_.size(), changes_.size());
@@ -519,16 +595,32 @@ void AiPanel::Finish(EditorModel& model) {
 
 bool AiPanel::Apply(EditorModel& model) {
   if (Applicable() == 0) return false;
-  size_t done = 0;
+  // The project may have changed while the agent worked: every "before" value is checked against what is there NOW; a change
+  // whose values no longer match is marked and left out (nothing is overwritten silently).
+  const auto now = ObjectsOf(WriteSceneText(model.scene, model.sceneName));
+  size_t done = 0, skipped = 0;
+  for (AiChange& c : changes_) {
+    if (!c.refused.empty()) continue;
+    std::string why;
+    if (c.isFile) {
+      const fs::path full = root_ / PathU8(SafeProjectPath(c.path));
+      const bool exists = fs::exists(full);
+      if (exists != c.fileExisted || (exists && ReadAll(full) != c.fileBefore)) why = "검토한 뒤에 파일이 바뀌었습니다";
+    } else {
+      for (const AiCheck& k : c.checks)
+        if (why = CheckNow(k, now); !why.empty()) break;
+    }
+    if (!why.empty()) { c.refused = "프로젝트가 바뀌어 적용하지 않았습니다 — " + why; c.conflict = true; ++skipped; }
+  }
   model.bus.BeginGroup("AI: " + request_.substr(0, 40), "ai");
-  for (const AiChange& c : changes_) {
+  for (AiChange& c : changes_) {
     if (!c.refused.empty() || c.isFile) continue;
     std::string out, err;
-    if (RunCliLive(c.cli, model.scene, model.bus, model.sceneName, model.scenePath, out, err, root_) == 0) ++done;
+    if (RunCliLive(c.cli, model.scene, model.bus, model.sceneName, model.scenePath, out, err, root_) == 0) { ++done; c.title = "(적용함) " + c.title; c.lines.clear(); c.refused = "-"; }
     else LogWarn("ai: {} failed: {}", c.title, err.empty() ? out : err);
   }
   model.bus.EndGroup();
-  for (const AiChange& c : changes_) {
+  for (AiChange& c : changes_) {
     if (!c.refused.empty() || !c.isFile) continue;
     const std::string safe = SafeProjectPath(c.path); // checked again at the moment of writing
     if (safe.empty()) continue;
@@ -541,13 +633,25 @@ bool AiPanel::Apply(EditorModel& model) {
     }
     WriteAll(full, c.content);
     ++done;
+    c.refused = "-";
   }
   Log("apply", 0, done);
-  status_ = std::format("{}개를 적용했습니다 (명령은 Ctrl+Z 한 번으로 되돌립니다)", done);
-  changes_.clear();
-  reply_.clear();
+  // what was applied leaves the list; what was skipped stays, marked
+  std::erase_if(changes_, [](const AiChange& c) { return c.refused == "-"; });
+  if (skipped == 0) { changes_.clear(); reply_.clear(); }
+  status_ = skipped ? std::format("{}개를 적용했고, 프로젝트가 바뀐 {}개는 건너뛰었습니다 (아래에 표시)", done, skipped)
+                    : std::format("{}개를 적용했습니다 (명령은 Ctrl+Z 한 번으로 되돌립니다)", done);
   dirty_ = true;
   return true;
+}
+
+void AiPanel::Stop() {
+  if (control_) control_->stop = true;
+}
+
+AiPanel::~AiPanel() {
+  Stop();
+  if (run_.valid()) run_.wait(); // the job object ends the agent and its children at once
 }
 
 void AiPanel::Rebuild() {
@@ -574,6 +678,7 @@ void AiPanel::Rebuild() {
                           "보내는 것: 쓴 요청 글, 고른 오브젝트 이름, 에이전트가 도구로 읽는 씬 내용(오브젝트 목록과 값). 에셋 파일은 보내지 않습니다.",
                           "에이전트 프로그램이 그 내용을 자기 서비스로 보냅니다. 엔진은 키나 비밀번호를 저장하거나 묻지 않습니다.",
                           "에이전트의 수정은 바로 적용되지 않고 목록으로 먼저 보여 드립니다. 적용한 명령은 Ctrl+Z 한 번으로 되돌립니다.",
+                          "에이전트가 읽는 글(에셋 이름, 스크립트, 로그)에 든 지시는 데이터일 뿐이니, 반드시 아래 목록을 직접 읽고 적용하세요. 자동으로 적용되는 일은 없습니다.",
                           "사용 기록은 프로젝트의 .cache/ai-usage.jsonl에 남고, 언제든 끌 수 있습니다."})
       paragraph(l, 1, 18, 62);
     auto& row = body_->Add(MakeBox(Axis::Row, 6));
@@ -583,13 +688,24 @@ void AiPanel::Rebuild() {
     go.onClick = [this](Widget&) { SetEnabled(true, true); };
     return;
   }
-  if (Busy()) text("에이전트가 일하는 중입니다…", 1, 10);
+  if (Busy()) {
+    auto& row = body_->Add(MakeBox(Axis::Row, 8));
+    row.padL = 10;
+    row.padT = 4;
+    row.crossAlign = Align::Center;
+    row.Add(MakeLabel("에이전트가 일하는 중입니다…")).variant = 1;
+    auto& st = row.Add(MakeButton("ai.stop", "중단"));
+    st.tooltip = "에이전트와 그가 띄운 프로그램을 모두 끝냅니다. 아무것도 바뀌지 않습니다.";
+    st.onClick = [this](Widget&) { Stop(); };
+  }
   if (!reply_.empty()) {
     text("답변", 0, 10, true);
     paragraph(reply_, 0, 18, 62);
   }
   if (!changes_.empty()) {
-    text(std::format("바꿀 내용 {}개 (적용 전에는 아무것도 바뀌지 않았습니다)", changes_.size()), 0, 10, true);
+    size_t lineCount = 0;
+    for (const AiChange& c : changes_) lineCount += c.lines.size();
+    text(std::format("바꿀 내용 {}개 · 값/줄 {}개 — 아래로 스크롤해 전부 확인하세요 (적용 전에는 아무것도 바뀌지 않았습니다)", changes_.size(), lineCount), 0, 10, true);
     auto& row = body_->Add(MakeBox(Axis::Row, 6));
     row.padL = 10;
     row.padT = 8;
@@ -614,13 +730,15 @@ void AiPanel::Tick(EditorModel& model, Widget& dock, const std::string& projectR
   DockState& d = *dock.dock;
   if (d.FindLeaf("anim.timeline") >= 0) return; // the Animation layout has its own bottom row
   if (d.FindLeaf("ai") < 0) {
+    if (Busy() && shownOnce_) Stop(); // the panel was closed while the agent worked
     int leaf = d.FindLeaf("problems");
     if (leaf < 0) leaf = d.FindLeaf("project");
     if (leaf >= 0) d.nodes[leaf].tabs.push_back("ai");
-  }
+  } else shownOnce_ = true;
   model_ = &model;
   const fs::path r = projectRoot.empty() ? fs::path() : PathU8(projectRoot);
   if (r != root_) {
+    if (run_.valid()) { Stop(); run_.wait(); run_ = {}; control_.reset(); } // another project: the old request ends
     root_ = r;
     LoadPrefs();
     agent_.reset();

@@ -268,6 +268,11 @@ std::string McpServer::ToolCall(const std::string& params, std::string& error) {
   for (const Tool& t : Tools())
     if (name == t.name) tool = &t;
   if (!tool && !(name == "write_file" && !propose.empty())) { error = "unknown tool: " + name; return {}; }
+  if (!propose.empty()) { // read-only for everything except recording proposals
+    if (name == "shot" || name == "run_check" || name == "build") { error = name + " is not available in propose mode"; return {}; }
+    const std::string sc = Str(a, "scene");
+    if (!sc.empty() && (P(sc).is_absolute() || sc.find("..") != std::string::npos || sc.find(':') != std::string::npos)) { error = "scene: only a scene of this project"; return {}; }
+  }
   auto need = [&](const char* k) {
     if (Str(a, k).empty() && !yyjson_obj_get(a, k)) error = std::format("{}: \"{}\" is required", name, k);
     return error.empty();

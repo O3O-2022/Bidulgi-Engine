@@ -571,8 +571,8 @@ jobs:
             $ap = Join-Path $env:RUNNER_TEMP 'bdg-ai'
             Remove-Item -Recurse -Force $ap -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Force "$ap/Assets" | Out-Null
-            $log = Invoke-Editor 'Release' @{ BDG_AI_TEST = '1'; BDG_ASSETS = "$ap/Assets"; BDG_UI_SCALE = $scale } 600
-            if ($log -notmatch 'ai test: off=1 panel=1 proposed=1 refused=1 applied=1 undo=1 dropped=1 explain=1 log=1') { $errors += "ai panel test failed at scale $scale" }
+            $log = Invoke-Editor 'Release' @{ BDG_AI_TEST = '1'; BDG_ASSETS = "$ap/Assets"; BDG_UI_SCALE = $scale } 900
+            if ($log -notmatch 'ai test: off=1 panel=1 proposed=1 refused=1 applied=1 undo=1 dropped=1 explain=1 log=1 conflict=1 stop=1 timeout=1') { $errors += "ai panel test failed at scale $scale" }
           }
           # UX-3: a prefab tile dragged over the Scene view shows the ring, "<name> 놓기" and the distance to the nearest copy;
           # R turns it, Shift at the drop keeps placing (one copy per click), Esc ends, each copy is one undo step; both scales
