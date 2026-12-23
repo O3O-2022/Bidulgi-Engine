@@ -296,7 +296,7 @@ void UIContext::ArrangeDock(Widget& w) {
   docks_.push_back(&w);
   if (d.root < 0) return;
   LayoutNode(d, d.root, {w.x, w.y, w.w, w.h});
-  const float head = theme_.N("size-panel-header", 30), fs = theme_.FontSize("label", 12), s6 = theme_.N("space-6", 12);
+  const float head = theme_.N("size-panel-header", 32), fs = theme_.FontSize("label", 12), s6 = theme_.N("space-6", 12);
   d.tabRects.clear();
   d.overflowRects.clear();
   d.bodyRects.clear();
@@ -351,15 +351,15 @@ void UIContext::DrawDock(Widget& w) {
   const DockState& d = *w.dock;
   const Theme& t = theme_;
   Batch2D& b = batch_;
-  const float head = t.N("size-panel-header", 30), fs = t.FontSize("label", 12), s6 = t.N("space-6", 12);
+  const float head = t.N("size-panel-header", 32), fs = t.FontSize("label", 12), s6 = t.N("space-6", 12);
   for (int i = 0; i < (int)d.nodes.size(); ++i) {
     const DockNode& n = d.nodes[i];
     if (!n.alive) continue;
     if (n.split) {
       if (i == d.hoverSplit || i == d.dragSplit) { // highlight the splitter being dragged / hovered
         DockRect s = SplitterRect(d, i);
-        if (n.axis == Axis::Row) b.Rect(s.x + s.w * 0.5f - 1, s.y, 2, s.h, t.C("accent"));
-        else b.Rect(s.x, s.y + s.h * 0.5f - 1, s.w, 2, t.C("accent"));
+        if (n.axis == Axis::Row) b.Rect(s.x + s.w * 0.5f - 1, s.y, 2, s.h, t.C("focus"));
+        else b.Rect(s.x, s.y + s.h * 0.5f - 1, s.w, 2, t.C("focus"));
       }
       continue;
     }
@@ -376,7 +376,7 @@ void UIContext::DrawDock(Widget& w) {
       if (rt == d.tabRects.end()) continue;
       const DockRect& tr = rt->second;
       bool on = k == n.sel;
-      if (on) { b.Rect(tr.x, tr.y, tr.w, tr.h, t.C("panel")); b.Rect(tr.x, tr.y, tr.w, 2, t.C("accent")); }
+      if (on) b.Rect(tr.x, tr.y, tr.w, tr.h, t.C("panel")); // the active tab is a panel-coloured surface, no coloured line
       auto title = d.titles.find(n.tabs[k]);
       Text(tr.x + s6, tr.y + (tr.h - fs) * 0.5f - 1, fs, on ? t.C("fg") : t.C("fg-dim"),
            title != d.titles.end() ? title->second : n.tabs[k]);
@@ -390,14 +390,14 @@ void UIContext::DrawDockOverlay(Widget& w) {
   const Theme& t = theme_;
   if (d.dropLeaf >= 0 && d.dropZone != DockZone::None) { // where the tab will land
     DockRect z = d.ZoneRect(d.dropLeaf, d.dropZone);
-    Color soft = t.C("accent");
+    Color soft = t.C("focus");
     soft.a = 0.18f;
-    batch_.Rect(z.x + 2, z.y + 2, z.w - 4, z.h - 4, soft, t.N("radius-md", 4), 2, t.C("accent"));
+    batch_.Rect(z.x + 2, z.y + 2, z.w - 4, z.h - 4, soft, t.N("radius-md", 3), 2, t.C("focus"));
   }
   auto title = d.titles.find(d.pressTab); // ghost tab under the mouse
   std::string label = title != d.titles.end() ? title->second : d.pressTab;
   float fs = t.FontSize("label", 12), tw = Measure(fs, label) + 24;
-  batch_.Rect(d.mouseX - tw * 0.5f, d.mouseY - 14, tw, 26, t.C("raise"), t.N("radius-sm", 3), 1, t.C("accent"));
+  batch_.Rect(d.mouseX - tw * 0.5f, d.mouseY - 14, tw, 26, t.C("raise"), t.N("radius-sm", 3), 1, t.C("focus"));
   Text(d.mouseX - tw * 0.5f + 12, d.mouseY - 14 + (26 - fs) * 0.5f - 1, fs, t.C("fg"), label);
 }
 
@@ -415,7 +415,7 @@ bool UIContext::DockMouse(const InputEvent& e) {
         if (d.dragSplit >= 0) {
           DockNode& n = d.nodes[d.dragSplit];
           bool row = n.axis == Axis::Row;
-          float size = (row ? n.rect.w : n.rect.h) - DockState::kGap, pos = (row ? e.x - n.rect.x : e.y - n.rect.y);
+          float size = (row ? n.rect.w : n.rect.h) - DockState::kGap, pos = (row ? e.x - n.rect.x : e.y - n.rect.y) - DockState::kGap * 0.5f; // the mouse holds the middle of the gap
           float lo = std::min(0.5f, DockState::kMinPane / std::max(size, 1.f));
           n.ratio = std::clamp(pos / std::max(size, 1.f), lo, 1.f - lo);
           return true;
@@ -428,7 +428,7 @@ bool UIContext::DockMouse(const InputEvent& e) {
             if (d.dropLeaf >= 0) {
               const DockRect& r = d.nodes[d.dropLeaf].rect;
               float fx = (e.x - r.x) / r.w, fy = (e.y - r.y) / r.h;
-              bool header = e.y < r.y + theme_.N("size-panel-header", 30);
+              bool header = e.y < r.y + theme_.N("size-panel-header", 32);
               d.dropZone = header ? DockZone::Center : fx < 0.25f ? DockZone::Left : fx > 0.75f ? DockZone::Right
                          : fy < 0.25f ? DockZone::Top : fy > 0.75f ? DockZone::Bottom : DockZone::Center;
             }
@@ -469,7 +469,7 @@ bool UIContext::DockMouse(const InputEvent& e) {
             return true;
           }
         int leaf = LeafAt(d, e.x, e.y); // header background: swallow so nothing behind reacts
-        if (leaf >= 0 && e.y < d.nodes[leaf].rect.y + theme_.N("size-panel-header", 30)) return true;
+        if (leaf >= 0 && e.y < d.nodes[leaf].rect.y + theme_.N("size-panel-header", 32)) return true;
         break;
       }
       case InputEvent::Type::MouseUp: {

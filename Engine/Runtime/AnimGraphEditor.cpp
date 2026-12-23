@@ -700,14 +700,13 @@ void AnimGraphEditor::Draw(Widget& w, UIContext& ui) {
   vx_ = w.x, vy_ = w.y, vw_ = w.w, vh_ = w.h;
   const float fs = t.FontSize("caption", 12);
   controls_.clear();
-  b.Rect(w.x, w.y, w.w, w.h, t.C("sunk"));
+  b.Rect(w.x, w.y, w.w, w.h, t.C("canvas"));
   b.PushClip(w.x, w.y, w.w, w.h);
   // canvas grid
   const float step = 32 * zoom;
-  if (step > 8)
-    for (float gx = std::fmod(panX * zoom, step); gx < w.w; gx += step) b.Rect(w.x + gx, w.y + barH_, 1, w.h - barH_, Alpha(t.C("line"), 0.35f));
-  if (step > 8)
-    for (float gy = std::fmod(panY * zoom, step); gy < w.h - barH_; gy += step) b.Rect(w.x, w.y + barH_ + gy, w.w, 1, Alpha(t.C("line"), 0.35f));
+  if (step > 8) // faint dots (design A)
+    for (float gy = std::fmod(panY * zoom, step); gy < w.h - barH_; gy += step)
+      for (float gx = std::fmod(panX * zoom, step); gx < w.w; gx += step) b.Rect(w.x + gx - 1, w.y + barH_ + gy - 1, 2, 2, Alpha(t.C("line-strong"), 0.55f), 1);
   auto d = Doc();
   if (d) {
     if (Shown(*d)) DrawMachine(ui, *d);

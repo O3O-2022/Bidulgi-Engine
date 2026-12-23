@@ -235,7 +235,7 @@ std::unique_ptr<Widget> BuildEditorScreen() {
   banner.padL = 12; banner.padT = 4; banner.padB = 6;
   banner.crossAlign = Align::Center;
   banner.Add(MakeLabel("단축키를 어떤 방식으로 쓸까요? (Project Settings에서 언제든 바꿀 수 있습니다)"));
-  banner.Add(MakeButton("shortcut.unity", "Unity 방식", true));
+  banner.Add(MakeButton("shortcut.unity", "Unity 방식"));
   banner.Add(MakeButton("shortcut.unreal", "Unreal 방식"));
 
   // After play mode: keep the values changed while playing? (queue 3-6)
