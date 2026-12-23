@@ -55,6 +55,17 @@ void InjectCppReloadTest(bdg_engine* e, int frame, float) {
   };
   const auto now = std::chrono::steady_clock::now();
   const auto& st = e->native.GetStats();
+  { // on a slow machine the log must show where the time went: each step's start, and frames that took over a second
+    static const auto t0 = now;
+    static auto last = now;
+    static int seen = -1;
+    const double at = std::chrono::duration<double>(now - t0).count(), gap = std::chrono::duration<double>(now - last).count();
+    if (seen != phase || gap > 1)
+      bdg::LogInfo("cppreload test: step {} frame {} at {:.1f}s, last frame {:.2f}s, x {}, builds {}, failures {}, playing {}", phase, frame, at, gap,
+                   pos().x, st.builds, st.failures, m->playing);
+    seen = phase;
+    last = now;
+  }
   if (frame == 2) {
     m->NewScene(bdg::SceneTemplate::Empty);
     for (const std::string& id : std::vector<std::string>(m->scene.Roots())) run("del", id, "{}");
