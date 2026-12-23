@@ -379,6 +379,7 @@ void Tutorial::Draw(UIContext& ui, float windowW, float windowH) {
   Batch2D& b = ui.Batch();
   const Step& s = Steps()[(size_t)pointing];
   Widget* target = ui.Find(s.target);
+  if ((!target || target->hidden || target->w <= 0) && std::string(s.target).rfind("menu.", 0) == 0) target = ui.Find("menu.more"); // a narrow window: the menus are behind one button
   if (!target || target->hidden || target->w <= 0) return;
   // the thing to press: outlined (white, as the picture), the bubble below it, else above
   b.Rect(target->x - 3, target->y - 3, target->w + 6, target->h + 6, Color{0, 0, 0, 0}, 6, 2.f, t.C("fg"));

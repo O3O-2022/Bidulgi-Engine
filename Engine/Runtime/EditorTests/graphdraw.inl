@@ -49,9 +49,10 @@ void InjectGraphDrawTest(bdg_engine* e, int frame, float scale) {
   auto head = [&](const char* id, float& x, float& y) { // a free spot near a node's top-right corner (not a field or a pin)
     float w, h;
     if (!g.NodeRect(id, x, y, w, h)) return false;
-    const bool small = w < 150 * g.zoom; // an operator: no title row, its fields fill the left
-    x += small ? w - 12 * g.zoom : w * 0.5f;
-    y += small ? 5 * g.zoom : 12 * g.zoom;
+    const bool small = w < 150 * g.zoom; // an operator: no title row, its fields fill the left, the symbol is in the middle of the right part
+    // (a pin's hit circle is at least 6 px, so on a small node the spot is the symbol's, away from the output dot at the right edge)
+    x += small ? w * 0.72f : w * 0.5f;
+    y += small ? h * 0.5f : 12 * g.zoom;
     return true;
   };
   auto node = [&](const char* id) -> const bdg::GraphNode* { return g.Doc() ? g.Doc()->graph->Find(id) : nullptr; };
@@ -89,11 +90,11 @@ void InjectGraphDrawTest(bdg_engine* e, int frame, float scale) {
     if (since == 4 && head("flee", x, y)) { click(x, y); key(bdg::Key::F9); }
     if (since == 7) {
       bp = t.breakpoints.count("flee") > 0;
-      if (g.NodeRect("idle", x, y, w, h)) click(x + 2, y + 2);
+      if (g.NodeRect("idle", x, y, w, h)) click(x + 1, y + 1);
     }
     if (since == 9) {
       corner = t.breakpoints.count("idle") > 0;
-      if (g.NodeRect("idle", x, y, w, h)) click(x + 2, y + 2);
+      if (g.NodeRect("idle", x, y, w, h)) click(x + 1, y + 1);
     }
     if (since == 11) {
       corner = corner && !t.breakpoints.count("idle");
@@ -114,7 +115,7 @@ void InjectGraphDrawTest(bdg_engine* e, int frame, float scale) {
       lowX0 = node("low")->x;
       lowY0 = node("low")->y;
       noteW0 = nw;
-      drag(nx + 60, ny + 12, nx + 120, ny + 52); // the title, 60 x 40 units on screen
+      drag(nx + 60, ny + std::min(12.f, 15 * g.zoom), nx + 120, ny + std::min(12.f, 15 * g.zoom) + 40); // the title (30 units high at zoom 1, 9 px at 0.3), 60 x 40 px on screen
     }
     if (since == 18) {
       const float dx = 60 / g.zoom, dy = 40 / g.zoom;
@@ -125,7 +126,7 @@ void InjectGraphDrawTest(bdg_engine* e, int frame, float scale) {
     if (since == 20) {
       undo = std::fabs(node("low")->x - lowX0) < 0.5f && std::fabs(node("mul")->x - 480) < 0.5f;
       float nx = 0, ny = 0, nw = 0, nh = 0;
-      if (g.NoteRect(noteId, nx, ny, nw, nh)) click(nx + 60, ny + 12); // selected already: renames
+      if (g.NoteRect(noteId, nx, ny, nw, nh)) click(nx + 60, ny + std::min(12.f, 15 * g.zoom)); // selected already: renames
     }
     if (since == 22) {
       key(bdg::Key::Backspace);
@@ -166,11 +167,13 @@ void InjectGraphDrawTest(bdg_engine* e, int frame, float scale) {
     if (since > 60) next(3);
     break;
   case 3: // live: before hp < 20 the false side runs (thick exec lines, grey true), data wires have values
+    if (since == 1 && g.zoom < 0.5f) { g.zoom = 0.6f; g.panX = 12; g.panY = 12; } // a small window fits the graph at 0.3, where chips are left out: look closer
     if (since >= 3 && g.Live()) {
       live = g.TakenWires() >= 2;
       chips = g.ValueChips() >= 2 && g.ChipsOverSymbols() == 0; // and none covers an operator's < or *
       if (g.ChipsOverSymbols()) bdg::LogInfo("graph draw test: {} value chips cover an operator symbol", g.ChipsOverSymbols());
       colors = g.WireType("br", "cond") == "bool" && g.WireType("flee", "value") == "number" && g.WireType("dec", "") == "exec";
+      g.fitPending_ = true; // (the whole graph again for the stop note)
       next(4);
     } else if (since > 60) next(4);
     break;

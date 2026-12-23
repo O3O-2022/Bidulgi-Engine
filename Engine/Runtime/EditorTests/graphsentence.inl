@@ -62,7 +62,7 @@ void InjectGraphSentenceTest(bdg_engine* e, int frame, float scale) {
       if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 1;
       if (m->assets) m->assets->Refresh();
       g.Open(*m, "Graphs/Enemy.graph");
-      g.SetListOpen(true);
+      g.SetListOpen(true); // (closed again before the map: a small window has no room for both)
       g.listMode = beforeOnly ? 0 : 1; // the overview
       next(1);
     }
@@ -148,6 +148,7 @@ void InjectGraphSentenceTest(bdg_engine* e, int frame, float scale) {
     }
     break;
   case 6: // the small map: shown, every node in it, a click moves the view
+    if (since == 1) { const bdg::Widget* sc = e->editor->Find("scene"); if (sc && sc->w < 760) g.SetListOpen(false); }
     if (since == 3) {
       map = g.MinimapRect(x, y, w, h) && g.MinimapNodes() == (int)g.Doc()->graph->nodes.size();
       panBefore = g.panX;

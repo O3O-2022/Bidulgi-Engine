@@ -142,7 +142,7 @@ void GraphSentencePanel::HandleEvents(std::vector<InputEvent>& events, UIContext
       }
       if (!hit) // a click on a line: its node in the graph
         for (size_t k = 0; k < lines_.size(); ++k)
-          if (k < lineY_.size() && e.y >= lineY_[k] && e.y < lineY_[k] + kLineH && !lines_[k].node.empty()) {
+          if (k < lineY_.size() && k < lineH_.size() && e.y >= lineY_[k] && e.y < lineY_[k] + lineH_[k] && !lines_[k].node.empty()) {
             graph.SelectNode(lines_[k].node);
             break;
           }
@@ -175,53 +175,61 @@ void GraphSentencePanel::Draw(Widget& w, UIContext& ui, EditorModel* model, Grap
     lines_ = GraphSentences(*d->graph);
     if (editing_ && editLine_ >= (int)lines_.size()) editing_ = false;
   }
-  content_ = (float)lines_.size() * kLineH + 12;
-  scroll_ = std::clamp(scroll_, 0.f, std::max(0.f, content_ - w.h));
-  b.PushClip(w.x, w.y, w.w, w.h);
-  for (size_t li = 0; li < lines_.size(); ++li) {
+  // each line is laid out in rows: a segment that would pass the right edge starts a new row, a little further in (a small window)
+  auto place = [&](size_t li, float ly, bool draw) -> int {
     const SentenceLine& l = lines_[li];
-    const float ly = w.y + 6 + (float)li * kLineH - scroll_;
-    lineY_.push_back(ly);
-    if (ly + kLineH < w.y || ly > w.y + w.h) continue;
-    if (!l.node.empty() && graph.Selected().count(l.node)) b.Rect(w.x, ly, w.w, kLineH, A(t.C("selection"), 0.35f));
-    float x = w.x + kPadX + (float)l.indent * kIndent;
-    const float cy = ly + kLineH * 0.5f;
+    const float x0 = w.x + kPadX + (float)l.indent * kIndent, right = w.x + w.w - 10;
+    float x = x0;
+    int row = 0;
     for (size_t si = 0; si < l.segs.size(); ++si) {
       const SentenceSeg& s = l.segs[si];
       const bool editingThis = editing_ && editLine_ == (int)li && editSeg_ == (int)si;
       const float sfs = l.header ? fs + 1 : fs;
-      switch (s.kind) {
-        case SentenceSeg::Text: {
-          const float tw = ui.Measure(sfs, s.text);
-          ui.Text(x, cy - sfs * 0.5f - 1, sfs, l.header ? t.C("fg") : t.C("fg-dim"), s.text);
-          x += tw + 7;
-          break;
-        }
-        case SentenceSeg::Link: {
-          const float tw = ui.Measure(sfs, s.text);
-          const bool hot = In(mouseX_, mouseY_, x, ly, tw, kLineH);
+      const bool chip = s.kind == SentenceSeg::Value || s.kind == SentenceSeg::Var || s.kind == SentenceSeg::Compare;
+      const std::string shown = editingThis ? text_ : s.text;
+      const float tw = ui.Measure(chip ? fs : sfs, chip && shown.empty() ? std::string(" ") : shown);
+      const float sw = chip ? std::max(editingThis ? 60.f : 24.f, tw + 16) : tw;
+      if (x + sw > right && x > x0 + 0.5f) { x = x0 + kIndent; ++row; } // wrapped
+      const float cy = ly + (float)row * kLineH + kLineH * 0.5f;
+      if (draw) {
+        if (s.kind == SentenceSeg::Text) ui.Text(x, cy - sfs * 0.5f - 1, sfs, l.header ? t.C("fg") : t.C("fg-dim"), s.text);
+        else if (s.kind == SentenceSeg::Link) {
+          const bool hot = In(mouseX_, mouseY_, x, cy - kLineH * 0.5f, tw, kLineH);
           ui.Text(x, cy - sfs * 0.5f - 1, sfs, hot ? t.C("fg") : t.C("focus"), s.text);
           b.Rect(x, cy + sfs * 0.5f, tw, 1, hot ? t.C("fg") : t.C("focus"));
-          chips_.push_back({x, ly + 2, tw, kLineH - 4, (int)li, (int)si});
-          x += tw + 7;
-          break;
-        }
-        default: { // Value / Var / Compare: a chip
-          const std::string shown = editingThis ? text_ : s.text;
-          const float tw = ui.Measure(fs, shown.empty() ? std::string(" ") : shown), cw = std::max(editingThis ? 60.f : 24.f, tw + 16), ch = kLineH - 8;
-          const bool hot = In(mouseX_, mouseY_, x, cy - ch * 0.5f, cw, ch);
+          chips_.push_back({x, cy - kLineH * 0.5f + 2, tw, kLineH - 4, (int)li, (int)si});
+        } else { // Value / Var / Compare: a chip
+          const float ch = kLineH - 8;
+          const bool hot = In(mouseX_, mouseY_, x, cy - ch * 0.5f, sw, ch);
           const bool var = s.kind == SentenceSeg::Var; // a variable's name: tinted, so it reads differently from a number
-          b.Rect(x, cy - ch * 0.5f, cw, ch, editingThis ? t.C("ground") : hot ? t.C("raise-hover") : var ? A(t.C("focus"), 0.22f) : t.C("raise"), 4, 1,
+          b.Rect(x, cy - ch * 0.5f, sw, ch, editingThis ? t.C("ground") : hot ? t.C("raise-hover") : var ? A(t.C("focus"), 0.22f) : t.C("raise"), 4, 1,
                  editingThis ? t.C("focus") : hot ? t.C("fg-faint") : var ? A(t.C("focus"), 0.7f) : t.C("line-strong"));
-          const Color fg = s.kind == SentenceSeg::Compare ? t.C("fg-dim") : t.C("fg");
-          ui.Text(x + 8, cy - fs * 0.5f - 1, fs, editingThis ? t.C("fg") : fg, shown);
+          ui.Text(x + 8, cy - fs * 0.5f - 1, fs, editingThis ? t.C("fg") : s.kind == SentenceSeg::Compare ? t.C("fg-dim") : t.C("fg"), shown);
           if (editingThis) b.Rect(x + 8 + tw + 1, cy - fs * 0.5f - 1, 1, fs + 2, t.C("focus"));
-          chips_.push_back({x, cy - ch * 0.5f, cw, ch, (int)li, (int)si});
-          x += cw + 7;
-          break;
+          chips_.push_back({x, cy - ch * 0.5f, sw, ch, (int)li, (int)si});
         }
       }
+      x += sw + 7;
     }
+    return row + 1;
+  };
+  float total = 6;
+  for (size_t li = 0; li < lines_.size(); ++li) total += (float)place(li, 0, false) * kLineH;
+  content_ = total + 6;
+  scroll_ = std::clamp(scroll_, 0.f, std::max(0.f, content_ - w.h));
+  b.PushClip(w.x, w.y, w.w, w.h);
+  float ly = w.y + 6 - scroll_;
+  lineH_.clear();
+  for (size_t li = 0; li < lines_.size(); ++li) {
+    const int rows = place(li, 0, false);
+    const float lh = (float)rows * kLineH;
+    lineY_.push_back(ly);
+    lineH_.push_back(lh);
+    if (ly + lh >= w.y && ly <= w.y + w.h) {
+      if (!lines_[li].node.empty() && graph.Selected().count(lines_[li].node)) b.Rect(w.x, ly, w.w, lh, A(t.C("selection"), 0.35f));
+      place(li, ly, true);
+    }
+    ly += lh;
   }
   b.PopClip();
 }

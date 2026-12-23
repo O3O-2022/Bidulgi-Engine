@@ -34,15 +34,18 @@ void InjectGuideTest(bdg_engine* e, int frame, float scale) {
     if (shown("guide.close") && shown("guide.show")) {
       const bdg::Widget* dw = e->editor->Find("dock");
       const int leaf = dw && dw->dock ? dw->dock->FindLeaf("guide") : -1;
-      opened = t.active && t.doneCount == 0 && leaf >= 0 && dw->dock->nodes[leaf].tabs.front() == "guide" &&
-               dw->dock->FindLeaf("hierarchy") == leaf && e->editor->Find("guide.progress")->text == "6개 중 0개 완료";
+      // the first tab of the left-most group (beside Hierarchy when it is there; a narrow layout keeps Hierarchy on the right)
+      const bdg::Widget* scene = e->editor->Find("scene");
+      const bool left = scene && e->editor->Find("guide.close")->x < scene->x;
+      opened = t.active && t.doneCount == 0 && leaf >= 0 && dw->dock->nodes[leaf].tabs.front() == "guide" && left &&
+               e->editor->Find("guide.progress")->text == "6개 중 0개 완료";
       click("guide.show");
       next(1);
     } else if (frame > 120) next(9);
     break;
   case 1: // 위치 보기: the GameObject menu with its bubble
     if (since >= 3) {
-      point = t.pointing == 0 && shown("menu.gameobject");
+      point = t.pointing == 0 && (shown("menu.gameobject") || shown("menu.more")); // (a narrow window folds the menus behind one button)
       fit = fit && t.Fits();
       next(beforeOnly ? 9 : 2);
       if (beforeOnly) bdg::LogInfo("guide test: before opened={} point={}", opened, point);
