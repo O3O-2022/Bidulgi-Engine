@@ -105,6 +105,15 @@ public:
   struct PinRef { std::string node, pin, type; LinkSide side; };
   std::vector<PinRef> PinsOf(const std::string& node); // every pin a wire can start from (test hook)
   std::vector<std::string> ListOps(); // the nodes the list shows now (its search applied), by op (test hook)
+  bool CanvasRect(float& x, float& y, float& w, float& h) const { x = viewX_; y = viewY_; w = viewW_; h = viewH_; return viewW_ > 0; } // the drawing area (right of the node list, under the toolbar rows)
+  bool OverNode(float x, float y, float margin = 0) const { // a node (or the small map) is at this screen point (test hook)
+    for (const NL& l : vis_)
+      if (x >= l.x - margin && y >= l.y - margin && x < l.x + l.w + margin && y < l.y + l.h + margin) return true;
+    for (const NoteL& n : notes_)
+      if (x >= n.x - margin && y >= n.y - margin && x < n.x + n.w + margin && y < n.y + n.h + margin) return true;
+    float mx, my, mw, mh;
+    return MinimapRect(mx, my, mw, mh) && x >= mx - margin && y >= my - margin && x < mx + mw + margin && y < my + mh + margin;
+  }
   int GhostShown() const { return ghosts_; } // dashed ghosts drawn in the last Draw (the hot item of the link list, or a row being dragged)
   bool ListRowPos(const std::string& op, float& x, float& y) const; // test hook: a row's centre (UI units)
   void SetListFilter(const std::string& f) { listFilter_ = f; }
@@ -245,7 +254,7 @@ private:
   Hit wireFrom_;                 // where a wire drag started (an output pin)
   Hit wireDetach_;               // the left-hand pin it was picked up from (removed when dropped)
   Edit edit_;
-  float viewX_ = 0, viewY_ = 0, viewW_ = 0, viewH_ = 0;
+  float viewX_ = 0, viewY_ = 0, viewW_ = 0, viewH_ = 0, barH_ = 30; // barH_: the toolbar's height (a narrow view wraps it to more rows)
   int wires_ = 0;
   std::string tipText_;
   bool fitted_ = false;

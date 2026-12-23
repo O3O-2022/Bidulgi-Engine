@@ -805,7 +805,7 @@ bool GraphEditor::ChangeOp(EditorModel& model, const std::string& id, const std:
 GraphEditor::MiniMap GraphEditor::Mini() const {
   MiniMap m;
   const GraphDoc* d = Doc();
-  if (!d || d->graph->nodes.empty() || viewW_ < 360 || viewH_ < 220) return m;
+  if (!d || d->graph->nodes.empty() || viewW_ < 240 || viewH_ < 150) return m;
   float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
   for (const GraphNode& n : d->graph->nodes) {
     float w = kNodeW, h = 80;
@@ -817,8 +817,8 @@ GraphEditor::MiniMap GraphEditor::Mini() const {
   }
   const float vx0 = -panX / zoom, vy0 = -panY / zoom, vx1 = vx0 + viewW_ / zoom, vy1 = vy0 + viewH_ / zoom; // the visible part, graph units
   x0 = std::min(x0, vx0); y0 = std::min(y0, vy0); x1 = std::max(x1, vx1); y1 = std::max(y1, vy1);
-  m.w = 150;
-  m.h = 100;
+  m.w = viewW_ < 420 ? 104.f : 150.f; // a small view gets a smaller map
+  m.h = m.w * 0.66f;
   m.x = viewX_ + viewW_ - m.w - 10;
   m.y = viewY_ + viewH_ - m.h - 10;
   const float pad = 6;

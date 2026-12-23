@@ -36,7 +36,7 @@ private:
   void Commit(EditorModel* model, GraphEditor& graph);
   std::vector<SentenceLine> lines_;
   std::vector<Chip> chips_;
-  std::vector<float> lineY_; // each line's top (UI units, last Draw)
+  std::vector<float> lineY_, lineH_; // each line's top and height (UI units, last Draw; a long line wraps to more rows)
   float x_ = 0, y_ = 0, w_ = 0, h_ = 0, scroll_ = 0, content_ = 0;
   uint64_t rev_ = ~0ull;
   std::string doc_;

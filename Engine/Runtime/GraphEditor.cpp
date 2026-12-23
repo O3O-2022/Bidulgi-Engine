@@ -352,13 +352,13 @@ bool GraphEditor::PinGraph(const GraphNode& n, const Spec& s, PartKind kind, con
 void GraphEditor::Layout(const Widget& view) {
   if (!listUser_) listOpen = view.w >= 760;
   listX_ = view.x;
-  listY_ = view.y + kBar;
+  listY_ = view.y + barH_;
   listW_ = listOpen ? kListW : 0;
-  listH_ = view.h - kBar;
+  listH_ = view.h - barH_;
   viewX_ = view.x + listW_;
-  viewY_ = view.y + kBar;
+  viewY_ = view.y + barH_;
   viewW_ = view.w - listW_;
-  viewH_ = view.h - kBar;
+  viewH_ = view.h - barH_;
   Refresh();
   vis_.clear();
   notes_.clear();
@@ -404,8 +404,12 @@ GraphEditor::Hit GraphEditor::HitTest(float x, float y) const {
     float px, py;
     auto near = [&](float ax, float ay) { return std::fabs(x - ax) <= r + 2 && std::fabs(y - ay) <= r + 2; };
     const float br = std::max(4.f, 6.f * zoom); // GX-1b: the top-left corner sets a breakpoint
-    if (trace && !IsGraphValueOp(l.node->op) && std::fabs(x - l.x) <= br && std::fabs(y - l.y) <= br) return {PartKind::Break, l.node->id, ""};
-    if (PinScreen(l, "", PartKind::ExecIn, px, py) && near(px, py)) return {PartKind::ExecIn, l.node->id, ""};
+    const bool execIn = PinScreen(l, "", PartKind::ExecIn, px, py);
+    // (zoomed out, the exec input sits inside the corner's circle: whichever of the two the pointer is nearer to)
+    if (trace && !IsGraphValueOp(l.node->op) && std::fabs(x - l.x) <= br && std::fabs(y - l.y) <= br &&
+        !(execIn && std::hypot(x - px, y - py) <= std::hypot(x - l.x, y - l.y)))
+      return {PartKind::Break, l.node->id, ""};
+    if (execIn && near(px, py)) return {PartKind::ExecIn, l.node->id, ""};
     for (const std::string& p : s.execOut)
       if (PinScreen(l, p, PartKind::ExecOut, px, py) && near(px, py)) return {PartKind::ExecOut, l.node->id, p};
     for (const std::string& p : s.out)
@@ -705,7 +709,7 @@ void GraphEditor::Fit(const Widget& view) {
     x1 = std::max(x1, n.x + w);
     y1 = std::max(y1, n.y + h);
   }
-  const float vw = std::max(view.w - (listOpen ? kListW : 0.f), 100.f) - 48, vh = std::max(view.h - kBar, 100.f) - 48;
+  const float vw = std::max(view.w - (listOpen ? kListW : 0.f), 100.f) - 48, vh = std::max(view.h - barH_, 100.f) - 48;
   zoom = std::clamp(std::min(vw / std::max(x1 - x0, 1.f), vh / std::max(y1 - y0, 1.f)), kMinZoom, 1.f);
   panX = 24 - x0 * zoom;
   panY = 24 - y0 * zoom;
@@ -837,7 +841,7 @@ void GraphEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& vi
         downX_ = e.x;
         downY_ = e.y;
         const float bx = e.x, by = e.y;
-        if (by < view.y + kBar) { // the toolbar
+        if (by < view.y + barH_) { // the toolbar
           if (edit_.active) Commit(model);
           for (const Control& c : controls_)
             if (In(bx, by, c.x, c.y, c.w, c.h)) {
@@ -1078,7 +1082,7 @@ void GraphEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& vi
         break;
       }
       case T::Wheel:
-        if (open && overView && e.y >= view.y + kBar) {
+        if (open && overView && e.y >= view.y + barH_) {
           const float nz = std::clamp(zoom * std::pow(1.1f, e.wheel), kMinZoom, kMaxZoom);
           const float gx = (e.x - viewX_ - panX) / zoom, gy = (e.y - viewY_ - panY) / zoom;
           zoom = nz;
@@ -1140,55 +1144,68 @@ void GraphEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& vi
 void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
   const Theme& t = ui.Tokens();
   Batch2D& b = ui.Batch();
+  const float fs = t.FontSize("label", 12);
+  GraphDoc* d = Doc();
+  // toolbar: the buttons are listed first, so the bar can take as many rows as a narrow view needs (nothing is cut off)
+  struct Btn { std::string name, text; bool enabled, primary; };
+  std::vector<Btn> btns;
+  {
+    const bool narrowBar = w.w < 520;
+    std::string base = doc_;
+    if (narrowBar) base = base.substr(base.find_last_of('/') == std::string::npos ? 0 : base.find_last_of('/') + 1);
+    const std::string name = doc_.empty() ? std::string("그래프 선택 …") : base + (d && d->Dirty() ? " ●" : "") + " …";
+    btns.push_back({"file", name, true, false});
+    btns.push_back({"save", "저장", d != nullptr, d && d->Dirty()});
+    btns.push_back({"arrange", "정렬", d != nullptr, false});
+    btns.push_back({"fit", "맞추기", d != nullptr, false});
+    if (d && trace && !targets_.empty()) { // GX-1b: which object's run is drawn
+      std::string watching;
+      for (const auto& [id, nm] : targets_)
+        if (id == trace->object) watching = nm;
+      btns.push_back({"watch", watching.empty() ? std::string("볼 대상 ▼") : "보는 중: " + watching + " ▼", true, false});
+    }
+    if (held_) {
+      btns.push_back({"step", "한 노드 F10", true, false});
+      btns.push_back({"continue", "계속 F5", true, false});
+    }
+    btns.push_back({"list", "노드 목록", true, listOpen}); // lit while the list is open
+  }
+  int rows = 1;
+  {
+    float x = w.x + 8;
+    for (const Btn& bt : btns) {
+      const float bw = ui.Measure(fs, bt.text) + 20;
+      if (x + bw > w.x + w.w - 6 && x > w.x + 8) { ++rows; x = w.x + 8; }
+      x += bw + 6;
+    }
+  }
+  barH_ = kBar * (float)rows;
   Layout(w);
   UpdateLive(model); // GX-1b: the played frame to draw, if this graph is the watched one
   taken_ = chips_ = chipsOver_ = ghosts_ = 0;
   wireChips_.clear();
   symbols_.clear();
-  const float fs = t.FontSize("label", 12);
   b.Rect(w.x, w.y, w.w, w.h, t.C("ground"));
-  GraphDoc* d = Doc();
 
-  // toolbar
   controls_.clear();
-  b.Rect(w.x, w.y, w.w, kBar, t.C("panel"));
-  b.Rect(w.x, w.y + kBar - 1, w.w, 1, t.C("line"));
-  float cx = w.x + 8;
-  auto button = [&](const std::string& name, const std::string& text, bool enabled, bool primary = false) {
-    const float bw = ui.Measure(fs, text) + 20, bh = 22, by = w.y + (kBar - bh) * 0.5f;
-    const bool hot = enabled && In(mouseX_, mouseY_, cx, by, bw, bh);
-    b.Rect(cx, by, bw, bh, primary && enabled ? t.C("selection") : hot ? t.C("raise-hover") : t.C("raise"), t.N("radius-sm", 3), 1, hot ? t.C("fg-faint") : t.C("line-strong"));
-    ui.Text(cx + 10, by + (bh - fs) * 0.5f - 1, fs, enabled ? (primary ? t.C("on-accent") : t.C("fg")) : t.C("fg-faint"), text);
-    controls_.push_back({name, cx, by, bw, bh});
+  b.Rect(w.x, w.y, w.w, barH_, t.C("panel"));
+  b.Rect(w.x, w.y + barH_ - 1, w.w, 1, t.C("line"));
+  float cx = w.x + 8, rowY = w.y;
+  for (const Btn& bt : btns) {
+    const float bw = ui.Measure(fs, bt.text) + 20, bh = 22;
+    if (cx + bw > w.x + w.w - 6 && cx > w.x + 8) { cx = w.x + 8; rowY += kBar; }
+    const float by = rowY + (kBar - bh) * 0.5f;
+    const bool hot = bt.enabled && In(mouseX_, mouseY_, cx, by, bw, bh);
+    b.Rect(cx, by, bw, bh, bt.primary && bt.enabled ? t.C("selection") : hot ? t.C("raise-hover") : t.C("raise"), t.N("radius-sm", 3), 1, hot ? t.C("fg-faint") : t.C("line-strong"));
+    ui.Text(cx + 10, by + (bh - fs) * 0.5f - 1, fs, bt.enabled ? (bt.primary ? t.C("on-accent") : t.C("fg")) : t.C("fg-faint"), bt.text);
+    controls_.push_back({bt.name, cx, by, bw, bh});
     cx += bw + 6;
-  };
-  const std::string name = doc_.empty() ? std::string("그래프 선택 …") : doc_ + (d && d->Dirty() ? " ●" : "") + " …";
-  button("file", name, true);
-  button("save", "저장", d != nullptr, d && d->Dirty());
-  button("arrange", "정렬", d != nullptr);
-  button("fit", "맞추기", d != nullptr);
-  if (d && trace && !targets_.empty()) { // GX-1b: which object's run is drawn
-    std::string watching;
-    for (const auto& [id, nm] : targets_)
-      if (id == trace->object) watching = nm;
-    button("watch", watching.empty() ? std::string("볼 대상 ▼") : "보는 중: " + watching + " ▼", true);
   }
-  if (held_) {
-    button("step", "한 노드 F10", true);
-    button("continue", "계속 F5", true);
-  }
-  if (d) {
+  if (d) { // the zoom and node count, if there is room on the last row
     const std::string info = std::format("{}%   노드 {}{}", (int)std::round(zoom * 100), d->graph->nodes.size(), ErrorNodes() ? std::format("   오류 {}", ErrorNodes()) : "");
-    ui.Text(cx + 6, w.y + (kBar - fs) * 0.5f - 1, fs, ErrorNodes() ? t.C("axis-x") : t.C("fg-dim"), info);
+    if (cx + 6 + ui.Measure(fs, info) < w.x + w.w - 6) ui.Text(cx + 6, rowY + (kBar - fs) * 0.5f - 1, fs, ErrorNodes() ? t.C("axis-x") : t.C("fg-dim"), info);
   }
-  { // the node list's switch sits at the right end, so it never pushes the other buttons off a narrow view
-    const char* label = "노드 목록";
-    const float bw = ui.Measure(fs, label) + 20, saved = cx;
-    cx = w.x + w.w - bw - 8;
-    button("list", label, true, listOpen); // lit while the list is open
-    cx = saved;
-  }
-  if (!error_.empty()) ui.Text(w.x + w.w - ui.Measure(fs, error_) - 120, w.y + (kBar - fs) * 0.5f - 1, fs, t.C("axis-x"), error_);
+  if (!error_.empty()) ui.Text(std::max(w.x + 8, w.x + w.w - ui.Measure(fs, error_) - 10), w.y + barH_ - kBar + (kBar - fs) * 0.5f - 1, fs, t.C("axis-x"), error_); // (the last row)
 
   b.PushClip(viewX_, viewY_, viewW_, viewH_);
   b.Rect(viewX_, viewY_, viewW_, viewH_, t.C("canvas"));

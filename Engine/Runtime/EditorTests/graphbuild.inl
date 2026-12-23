@@ -9,6 +9,7 @@ void InjectGraphBuildTest(bdg_engine* e, int frame, float scale) {
   static int stage = 0, stageFrame = 0, menu = 0, hint = 0, ghost = 0, joined = 0, var = 0, varundo = 0, execout = 0, execin = 0, korean = 0, direct = 0,
              list = 0, fav = 0, dragrow = 0, click = 0;
   static size_t nodesBefore = 0, varsBefore = 0;
+  static bool wide = true;
   const char* which = std::getenv("BDG_GRAPH_BUILD_TEST");
   const bool beforeOnly = which && std::string(which) == "before";
   using T = bdg::InputEvent::Type;
@@ -51,13 +52,18 @@ void InjectGraphBuildTest(bdg_engine* e, int frame, float scale) {
     float w = 0, h = 0;
     return i >= 0 && ui.MenuItemRect((size_t)i, x, y, w, h) && ((x += w * 0.5f), (y += h * 0.5f), true);
   };
-  auto spot = [&](float fx, float fy, float& x, float& y) { // a place on the canvas, clear of the nodes
-    const bdg::Widget* scene = e->editor->Find("scene");
-    if (!scene) return false;
-    const float lw = g.listOpen ? bdg::GraphEditor::kListW : 0.f; // the canvas is right of the node list
-    x = scene->x + lw + (scene->w - lw) * fx;
-    y = scene->y + scene->h * fy;
-    return true;
+  auto spot = [&](float fx, float fy, float& x, float& y) { // a free place on the canvas near (fx, fy) of it: no node, note or map under it
+    float cx, cy, cw, ch;
+    if (!g.CanvasRect(cx, cy, cw, ch)) return false;
+    const float px = cx + cw * fx, py = cy + ch * fy;
+    float best = 1e9f;
+    for (float gy = cy + 12; gy < cy + ch - 12; gy += 10)
+      for (float gx = cx + 12; gx < cx + cw - 12; gx += 10) {
+        if (g.OverNode(gx, gy, 14)) continue;
+        const float d2 = (gx - px) * (gx - px) + (gy - py) * (gy - py);
+        if (d2 < best) { best = d2; x = gx; y = gy; }
+      }
+    return best < 1e9f;
   };
   const int since = frame - stageFrame;
   float x = 0, y = 0, x2 = 0, y2 = 0;
@@ -76,7 +82,11 @@ void InjectGraphBuildTest(bdg_engine* e, int frame, float scale) {
       if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 1;
       if (m->assets) m->assets->Refresh();
       g.Open(*m, "Graphs/Build.graph");
-      g.SetListOpen(!beforeOnly); // the narrow view keeps it too: this is what is tested
+      // a wide view has the node list open the whole time; a small window (the graph view is ~330 units wide) keeps it closed for the
+      // wires and opens it for its own steps, so the canvas has room
+      const bdg::Widget* sc = e->editor->Find("scene");
+      wide = sc && sc->w >= 760;
+      g.SetListOpen(!beforeOnly && wide);
       next(1);
     }
     break;
@@ -137,13 +147,14 @@ void InjectGraphBuildTest(bdg_engine* e, int frame, float scale) {
       for (const bdg::GraphNode& n : g.Doc()->graph->nodes)
         if (n.op == "Log" && n.id != "lg" && n.id != "lg2" && n.after == "lg") execout = n.error.empty();
     }
-    if (since == 9 && g.PinPos("lg2", "", "exec-in", x, y) && spot(0.50f, 0.93f, x2, y2)) drag(x, y, x2, y2);
-    if (since == 11) {
+    if (since == 8) g.fitPending_ = true; // the new node may have grown the graph past a small view
+    if (since == 10 && g.PinPos("lg2", "", "exec-in", x, y) && spot(0.50f, 0.93f, x2, y2)) drag(x, y, x2, y2);
+    if (since == 12) {
       const bool ok = ui.MenuOpen() && item("시작할 때") >= 0 && item("Log") >= 0 && item("Multiply") < 0;
       if (itemPos(item("시작할 때"), x, y) && ok) tap(x, y);
       else bdg::LogInfo("graph build test: exec-in list open {} start {} at {} {} (pin {})", ui.MenuOpen(), item("시작할 때"), x2, y2, g.PinPos("lg2", "", "exec-in", x, y));
     }
-    if (since == 13) {
+    if (since == 14) {
       const bdg::GraphNode* l2 = node("lg2");
       const std::string from = l2 ? l2->after.substr(0, l2->after.find('.')) : std::string();
       const bdg::GraphNode* ev = node(from.c_str());
@@ -168,6 +179,7 @@ void InjectGraphBuildTest(bdg_engine* e, int frame, float scale) {
     }
     break;
   case 5: // the node list: a favourite, a drag onto the canvas, a click (rows are found by their search words)
+    if (since == 1) g.SetListOpen(true);
     if (since == 2) g.SetListFilter("더하기");
     if (since == 4) {
       list = g.listOpen && g.ListRowPos("Op.+", x, y);
@@ -195,6 +207,7 @@ void InjectGraphBuildTest(bdg_engine* e, int frame, float scale) {
     }
     break;
   case 6: // the last frame shows the list open on a number input, the ghost on its hot item
+    if (since == 1 && !wide) g.SetListOpen(false);
     if (since == 3 && g.PinPos("fr", "from", "in", x, y) && spot(0.62f, 0.62f, x2, y2)) drag(x, y, x2, y2);
     if (since == 6 && itemPos(item("곱하기"), x, y)) at(T::MouseMove, x, y);
     if (since == 8) next(9);

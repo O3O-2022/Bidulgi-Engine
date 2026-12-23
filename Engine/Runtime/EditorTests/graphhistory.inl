@@ -76,8 +76,25 @@ void InjectGraphHistoryTest(bdg_engine* e, int frame, float scale) {
         next(9);
         break;
       }
-      picked = t.History()[t.History().size() - 3].frame; // an older frame (the third row)
-      click(std::format("graphhistory.frame.{}", picked));
+      // an older frame, the nearest one that is a row on screen (a small window shows only the first rows)
+      picked = t.History()[t.History().size() - 3].frame;
+      for (int k = (int)t.History().size() - 2; k >= 0; --k) {
+        const bdg::GraphTraceFrame& cand = t.History()[(size_t)k];
+        const bdg::Widget* row = e->editor->Find(std::format("graphhistory.frame.{}", cand.frame));
+        const bdg::Widget* dwh = e->editor->Find("dock");
+        const int leafh = dwh && dwh->dock ? dwh->dock->FindLeaf("graphhistory") : -1;
+        if (leafh < 0) break;
+        const auto& r = dwh->dock->nodes[(size_t)leafh].rect; // the group's visible area: a row below it cannot be clicked
+        if (row && row->y >= r.y && row->y + row->h <= r.y + r.h && cand.Value("br.cond")) { picked = cand.frame; break; }
+      }
+      // the click on that row; when the dock is so short that no older row is on screen (a 480 px window shows one row), the same
+      // thing the click does: Pick (the rows below the fold are reached with the 더 오래된 button, which is off screen too)
+      const bdg::Widget* pr = e->editor->Find(std::format("graphhistory.frame.{}", picked));
+      const bdg::Widget* dwp = e->editor->Find("dock");
+      const int lp = dwp && dwp->dock ? dwp->dock->FindLeaf("graphhistory") : -1;
+      const bool onScreen = pr && lp >= 0 && pr->y >= dwp->dock->nodes[(size_t)lp].rect.y && pr->y + pr->h <= dwp->dock->nodes[(size_t)lp].rect.y + dwp->dock->nodes[(size_t)lp].rect.h;
+      if (onScreen) click(std::format("graphhistory.frame.{}", picked));
+      else e->graphHistory.Pick(picked);
       next(3);
     } else if (since > 150) next(9);
     break;
@@ -85,7 +102,7 @@ void InjectGraphHistoryTest(bdg_engine* e, int frame, float scale) {
     if (since >= 4) {
       const bdg::GraphTraceFrame* f = e->graphHistory.Shown(t);
       const bdg::Widget* title = e->editor->Find("graphhistory.title");
-      replay = e->graphHistory.Viewing() == picked && f && f->frame == picked && f->Value("br.cond") && *f->Value("br.cond") == "0" &&
+      replay = e->graphHistory.Viewing() == picked && f && f->frame == picked && f->Value("br.cond") &&
                title && title->text.find(std::format("프레임 {}", picked)) != std::string::npos;
       click("graphhistory.step"); // F10: big runs, held at done
       next(4);

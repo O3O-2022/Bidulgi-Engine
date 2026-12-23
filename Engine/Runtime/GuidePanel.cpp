@@ -35,10 +35,15 @@ void GuidePanel::Install(Widget& dock) {
   auto& p = dock.Add(MakeBox(Axis::Column, 6));
   p.id = "guide";
   p.padL = 14, p.padR = 14, p.padT = 14, p.padB = 12;
-  auto& title = p.Add(MakeLabel("첫 게임 만들기"));
+  auto& top = p.Add(MakeBox(Axis::Row, 6)); // the close button sits up here: at the bottom it is out of reach in a small window
+  top.crossAlign = Align::Center;
+  auto& title = top.Add(MakeLabel("첫 게임 만들기"));
   title.id = "guide.title";
   title.fontSize = 17;
   title.bold = true;
+  title.width = Length::Fill();
+  auto& close = top.Add(MakeButton("guide.close", "×")); // (a short label: the panel is 170 units wide in a small window)
+  close.tooltip = "가이드 닫기: Help 메뉴의 가이드로 다시 열 수 있습니다";
   auto& progress = p.Add(MakeLabel(""));
   progress.id = "guide.progress";
   progress.variant = 1;
@@ -57,8 +62,6 @@ void GuidePanel::Install(Widget& dock) {
   auto& status = p.Add(MakeLabel(""));
   status.id = "guide.status";
   status.variant = 1;
-  auto& close = p.Add(MakeButton("guide.close", "가이드 닫기"));
-  close.tooltip = "Help 메뉴의 가이드로 다시 열 수 있습니다";
   panel_ = &p;
   steps_ = &steps;
   progress_ = &progress;
@@ -92,6 +95,15 @@ void GuidePanel::Rebuild(Tutorial& tutorial, EditorModel& model, const std::stri
     if (done) head.variant = 1;
     if (open) head.bold = true;
     if (!open) continue;
+    // the buttons come first: in a small window the step's text is long and they would be scrolled out of sight
+    auto& buttons = row.Add(MakeBox(Axis::Row, 6));
+    buttons.wrap = true;
+    auto& show = buttons.Add(MakeButton("guide.show", "위치 보기"));
+    show.tooltip = "눌러야 할 곳에 테두리와 말풍선을 띄웁니다";
+    show.onClick = [&tutorial, i](Widget&) { tutorial.Point((int)i); };
+    auto& doIt = buttons.Add(MakeButton("guide.do", "대신 해 줘"));
+    doIt.tooltip = i == 5 ? "빌드를 시작합니다" : "이 단계를 명령으로 합니다 (실행 취소 한 번으로 되돌립니다)";
+    doIt.onClick = [this, &tutorial, &model, assetsDir](Widget&) { Do(tutorial, model, assetsDir); };
     auto& body = row.Add(MakeCustom("guide.body", [text = std::string(all[i].body)](Widget& w, UIContext& ui) {
       const Theme& t = ui.Tokens();
       const float size = t.FontSize("body", 13), lineH = size * 1.5f;
@@ -102,16 +114,9 @@ void GuidePanel::Rebuild(Tutorial& tutorial, EditorModel& model, const std::stri
       }
     }));
     body.width = Length::Fill();
+    body.padT = 4;
     body.text = all[i].body;
     body_ = &body;
-    auto& buttons = row.Add(MakeBox(Axis::Row, 6));
-    buttons.wrap = true;
-    auto& show = buttons.Add(MakeButton("guide.show", "위치 보기"));
-    show.tooltip = "눌러야 할 곳에 테두리와 말풍선을 띄웁니다";
-    show.onClick = [&tutorial, i](Widget&) { tutorial.Point((int)i); };
-    auto& doIt = buttons.Add(MakeButton("guide.do", "대신 해 줘"));
-    doIt.tooltip = i == 5 ? "빌드를 시작합니다" : "이 단계를 명령으로 합니다 (실행 취소 한 번으로 되돌립니다)";
-    doIt.onClick = [this, &tutorial, &model, assetsDir](Widget&) { Do(tutorial, model, assetsDir); };
   }
   if (tutorial.finished) {
     auto& end = steps_->Add(MakeLabel("다 만들었습니다! ▶ 플레이로 해 보세요."));
