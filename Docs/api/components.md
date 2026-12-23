@@ -37,6 +37,17 @@
 | `smoothing` | 부드러움 | float | `14` |
 | `alignFeet` |  | bool | `true` |
 | `maxFootTilt` |  | float | `35` |
+| `elbowMin` |  | float | `15` |
+| `kneeMin` |  | float | `12` |
+| `handIK` |  | bool | `false` |
+| `leftHand` |  | string | `LeftHand` |
+| `rightHand` |  | string | `RightHand` |
+| `leftHandle` |  | string | — |
+| `rightHandle` |  | string | — |
+| `wallHands` |  | bool | `true` |
+| `handReach` |  | float | `0` |
+| `handOffset` |  | float | `0.03` |
+| `handWeight` |  | float | `1` |
 
 ## AudioListener (오디오 리스너(귀))
 

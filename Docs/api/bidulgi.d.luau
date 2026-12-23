@@ -36,6 +36,17 @@ export type AnimatorIK = {
   smoothing: number,
   alignFeet: boolean,
   maxFootTilt: number,
+  elbowMin: number,
+  kneeMin: number,
+  handIK: boolean,
+  leftHand: string,
+  rightHand: string,
+  leftHandle: string,
+  rightHandle: string,
+  wallHands: boolean,
+  handReach: number,
+  handOffset: number,
+  handWeight: number,
   [string]: any,
 }
 

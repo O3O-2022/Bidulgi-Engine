@@ -475,7 +475,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **템플릿**: 빈, 기본 3D·2D, 1인칭 슈팅, 3인칭, 2D 플랫포머(+ 멀티플레이 아레나), 템플릿마다 그림 `Templates/thumbnails/` (레인 C, 2026-12-11)
 - [ ] **Android·Web** (GLES 3.0 / WebGL2 백엔드, Emscripten)
 - [ ] **Halo GI Tier 0** — 라이트맵 + 프로브 + 반사 프로브 ([global-illumination](features/global-illumination.md))
-- [ ] **애니메이션 보강** — 손 IK·IK 리그 편집기, 부분 래그돌·히트 리액션 블렌드 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)
+- [x] **애니메이션 보강** — 손 IK(손잡이·벽, 팔꿈치·무릎 한계), 리그 보기(IK 체인·목표·래그돌 몸체 겹쳐 그리기); 부분 래그돌·히트 리액션 블렌드는 7-1b가 이미 함 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)
 - [x] **패키지 시스템** — `bdgpkg.json`, `Packages/manifest.json`·`lock.json`, 출처(폴더·.bdgpkg·git·정적 레지스트리), semver resolver, 사용자 캐시·해시 확인, `bdg pkg`, Package Manager 패널, 읽기 전용 패키지 에셋·embed, 모드용 겹치는 폴더 층 ([packages](features/packages.md)) (레인 C, 2026-12-11)
 - [ ] **디자인 일치 검사 CI**, 성능 회귀 CI
 - [x] **게임 기본 기능** — 설정 메뉴(품질·해상도·키 재설정·음량·언어·자막), 게임 접근성(자막·색각 필터·글자 크기), 원클릭 빌드 프로필, CI 템플릿 [convenience-features](planning/convenience-features.md)

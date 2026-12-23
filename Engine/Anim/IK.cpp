@@ -47,13 +47,19 @@ std::vector<int> JointChain(const Skeleton& sk, int tip, int count) {
 }
 
 bool TwoBoneIK(const Skeleton& sk, LocalPose& pose, std::vector<glm::mat4>& model, int upper, int mid, int end, const glm::vec3& target,
-               const glm::vec3& pole, float weight) {
+               const glm::vec3& pole, float weight, float minBend, float maxBend) {
   const int n = (int)pose.Size();
   if (upper < 0 || mid < 0 || end < 0 || upper >= n || mid >= n || end >= n || weight <= 0.f) return false;
   const glm::vec3 a = Pos(model[upper]), b = Pos(model[mid]), c = Pos(model[end]);
   const float lab = glm::length(b - a), lcb = glm::length(c - b);
   if (lab < 1e-5f || lcb < 1e-5f) return false;
-  const float lat = std::clamp(glm::length(target - a), 1e-4f, lab + lcb - 1e-4f);
+  float lat = std::clamp(glm::length(target - a), 1e-4f, lab + lcb - 1e-4f);
+  if (minBend > 0.5f || maxBend < 179.5f) { // joint limits: the angle at the middle joint for this distance, clamped, and the distance it gives
+    const float want = std::acos(std::clamp((lat * lat - lab * lab - lcb * lcb) / (-2.f * lab * lcb), -1.f, 1.f));
+    const float lo = glm::radians(std::clamp(minBend, 0.f, 179.f)), hi = glm::radians(std::clamp(maxBend, minBend + 1.f, 180.f));
+    const float got = std::clamp(want, lo, hi);
+    if (got != want) lat = std::clamp(std::sqrt(std::max(lab * lab + lcb * lcb - 2.f * lab * lcb * std::cos(got), 1e-8f)), 1e-4f, lab + lcb - 1e-4f);
+  }
   auto acosc = [](float x) { return std::acos(std::clamp(x, -1.f, 1.f)); };
   const float acab0 = acosc(glm::dot(SafeNormalize(c - a, {0, -1, 0}), SafeNormalize(b - a, {0, -1, 0})));
   const float babc0 = acosc(glm::dot(SafeNormalize(a - b, {0, 1, 0}), SafeNormalize(c - b, {0, -1, 0})));

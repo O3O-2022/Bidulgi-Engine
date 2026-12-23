@@ -1,4 +1,5 @@
 #include "Runtime/AnimEditor.h"
+#include "Anim/IK.h"
 #include "Anim/RagdollSetup.h"
 #include "Assets/AssetDatabase.h"
 #include "Core/Command.h"
@@ -677,11 +678,12 @@ void AnimEditor::Press(const std::string& name, EditorModel& model, UIContext& u
   else if (name == "unkey") DeleteKey(model);
   else if (name == "mode.rotate") mode = GizmoMode::Rotate;
   else if (name == "mode.move") mode = GizmoMode::Move;
+  else if (name == "rig") showRig = !showRig;
   else if (name == "track.add") AddTrack(model);
   else if (name == "more") {
     static const std::map<std::string, std::string> labels = {
         {"asset", "클립·몽타주 고르기"}, {"step.back", "이전 프레임"}, {"play", "재생 / 정지"}, {"step.fwd", "다음 프레임"},
-        {"key", "키 추가"}, {"unkey", "키 삭제"}, {"mode.rotate", "회전"}, {"mode.move", "이동"}, {"layer", "키 레이어"}};
+        {"key", "키 추가"}, {"unkey", "키 삭제"}, {"mode.rotate", "회전"}, {"mode.move", "이동"}, {"rig", "리그 보기"}, {"layer", "키 레이어"}};
     std::vector<UIContext::MenuItem> items;
     EditorModel* m = &model;
     UIContext* u = &ui;
@@ -1374,6 +1376,88 @@ void AnimEditor::DrawTooltip(UIContext& ui) {
     }
 }
 
+// The rig over the model: each IK chain the object's AnimatorIK solves (feet, hands, look-at, FABRIK) as a coloured line along its
+// bones, a ring where its target is (an object, or the wall point a hand reaches for), the elbow / knee limit written at the joint,
+// and the ragdoll's bodies as capsules. What each colour means is written under the model.
+void AnimEditor::DrawRig(Batch2D& b, UIContext& ui, const Theme& t, EditorModel& model) {
+  rigIK_ = rigTargets_ = rigBodies_ = 0;
+  if (!data_ || !haveView_) return;
+  const Skeleton& sk = data_->skeleton;
+  SceneObject* obj = model.scene.Find(object);
+  if (!obj) return;
+  const float fs = t.FontSize("caption", 11);
+  auto chain = [&](const std::vector<int>& js, Color c, const std::string& label, float limit) {
+    if (js.size() < 2) return;
+    float px = 0, py = 0;
+    bool have = false;
+    for (int j : js) {
+      float x, y;
+      if (!JointScreen(j, x, y)) { have = false; continue; }
+      if (have) b.Line(px, py, x, y, 4.5f, Alpha(c, 0.55f));
+      px = x, py = y;
+      have = true;
+    }
+    float x, y;
+    if (JointScreen(js.back(), x, y)) ui.Text(x + 8, y - fs - 2, fs, c, label);
+    if (limit > 0 && js.size() >= 3 && JointScreen(js[js.size() - 2], x, y)) {
+      b.Rect(x - 5, y - 5, 10, 10, Alpha(c, 0.25f), 5, 1.5f, c); // the joint with a limit
+      ui.Text(x + 7, y + 3, fs, Alpha(c, 0.9f), std::format("≥{:.0f}°", limit));
+    }
+    ++rigIK_;
+  };
+  auto ring = [&](const std::string& name, Color c, const char* what) {
+    const SceneObject* o = name.empty() ? nullptr : model.scene.Find(name);
+    glm::vec2 p;
+    if (!o || !view_.Project(glm::vec3(model.scene.WorldMatrix(name)[3]), p)) return;
+    b.Rect(p.x - 7, p.y - 7, 14, 14, {0, 0, 0, 0}, 7, 2.f, c);
+    b.Rect(p.x - 2, p.y - 2, 4, 4, c, 2);
+    ui.Text(p.x + 10, p.y - fs * 0.5f - 1, fs, c, std::string(what) + " " + name);
+    ++rigTargets_;
+  };
+  if (Component* ic = obj->Find("AnimatorIK")) {
+    const AnimatorIK& ik = *static_cast<const AnimatorIK*>(ic->data);
+    if (ik.footIK) {
+      chain(JointChain(sk, sk.Find(ik.leftFoot), 3), t.C("ok"), "발", ik.kneeMin);
+      chain(JointChain(sk, sk.Find(ik.rightFoot), 3), t.C("ok"), "발", ik.kneeMin);
+    }
+    if (ik.handIK) {
+      chain(JointChain(sk, sk.Find(ik.leftHand), 3), t.C("warn"), "손", ik.elbowMin);
+      chain(JointChain(sk, sk.Find(ik.rightHand), 3), t.C("warn"), "손", ik.elbowMin);
+      ring(ik.leftHandle, t.C("warn"), "손잡이");
+      ring(ik.rightHandle, t.C("warn"), "손잡이");
+    }
+    if (!ik.reachTarget.empty() && ik.reachWeight > 0) {
+      chain(JointChain(sk, sk.Find(ik.hand), 3), t.C("warn"), "손 뻗기", ik.elbowMin);
+      ring(ik.reachTarget, t.C("warn"), "목표");
+    }
+    if (!ik.lookAt.empty() && ik.lookWeight > 0) {
+      chain(JointChain(sk, sk.Find(ik.head), 3), t.C("prefab"), "시선", 0);
+      ring(ik.lookAt, t.C("prefab"), "시선");
+    }
+    if (!ik.chainEnd.empty() && !ik.chainTarget.empty()) {
+      chain(JointChain(sk, sk.Find(ik.chainEnd), std::max(ik.chainLength, 2)), t.C("focus"), "체인", 0);
+      ring(ik.chainTarget, t.C("focus"), "체인");
+    }
+  }
+  if (Component* rc = obj->Find("Ragdoll")) { // the ragdoll's bodies as they would be made from this pose
+    RagdollBuild build;
+    if (BuildRagdoll(sk, poseModel_, world_, *static_cast<const Ragdoll*>(rc->data), -1, build))
+      for (const PhysicsWorld::RagdollBone& rb : build.bones) {
+        const glm::vec3 axis = rb.rotation * glm::vec3(0, rb.halfHeight, 0);
+        glm::vec2 p0, p1, pr;
+        if (!view_.Project(rb.position - axis, p0) || !view_.Project(rb.position + axis, p1) || !view_.Project(rb.position + glm::vec3(0, rb.radius, 0), pr)) continue;
+        glm::vec2 pc;
+        view_.Project(rb.position, pc);
+        const float px = std::max(2.f, glm::length(pr - pc) * 2.f);
+        b.Line(p0.x, p0.y, p1.x, p1.y, px, Alpha(t.C("err"), 0.28f));
+        ++rigBodies_;
+        if (rb.parent >= 0 && view_.Project(rb.anchor, pr)) b.Rect(pr.x - 2.5f, pr.y - 2.5f, 5, 5, t.C("err"), 2.5f); // the joint to its parent
+      }
+  }
+  const std::string legend = std::format("리그: IK 체인 {} · 목표 {} · 래그돌 몸체 {}", rigIK_, rigTargets_, rigBodies_);
+  if (rigIK_ + rigTargets_ + rigBodies_ > 0) ui.Text(vx_ + 10, vy_ + vh_ - fs - 8, fs, t.C("fg-dim"), legend);
+}
+
 void AnimEditor::DrawViewport(Widget& view, UIContext& ui, EditorModel& model, SceneView& sv) {
   const Theme& t = ui.Tokens();
   Batch2D& b = ui.Batch();
@@ -1404,6 +1488,7 @@ void AnimEditor::DrawViewport(Widget& view, UIContext& ui, EditorModel& model, S
       const float r = s ? 5.f : 3.5f;
       b.Rect(x - r, y - r, r * 2, r * 2, s ? t.C("focus") : t.C("win"), r, 1.2f, t.C("fg"));
     }
+    if (showRig) DrawRig(b, ui, t, model);
     GizmoFrame f;
     if (bone >= 0 && MakeFrame(f)) DrawGizmo(b, t, mode, f, view_, drag_ == Drag::Gizmo ? gizmo_.Handle() : hot_);
   }
@@ -1427,6 +1512,7 @@ void AnimEditor::DrawViewport(Widget& view, UIContext& ui, EditorModel& model, S
       {"unkey", "", "키 삭제 (Delete)", 28, 0},
       {"mode.rotate", "", "회전 (E)", 28, 0},
       {"mode.move", "", "이동 (W)", 28, 0},
+      {"rig", "리그", "IK 체인·목표와 래그돌 몸체를 모델 위에 겹쳐 보기", ui.Measure(fs, "리그") + 16, 3},
       {"layer", layerText, "키 레이어: 고르기·가중치·뮤트·굽기", ui.Measure(fs, layerText) + 30, 1}};
   float total = 6;
   for (const Item& it : items) total += it.w + 4;
@@ -1440,7 +1526,7 @@ void AnimEditor::DrawViewport(Widget& view, UIContext& ui, EditorModel& model, S
       if (it.kind != 2) overflow_.push_back(it.name);
       continue;
     }
-    const bool on = (it.name == "play" && playing) || (it.name == "mode.rotate" && mode == GizmoMode::Rotate) || (it.name == "mode.move" && mode == GizmoMode::Move);
+    const bool on = (it.name == "rig" && showRig) || (it.name == "play" && playing) || (it.name == "mode.rotate" && mode == GizmoMode::Rotate) || (it.name == "mode.move" && mode == GizmoMode::Move);
     const bool hot = hoverName_ == it.name;
     const bool enabled = data_ && ((it.name != "key" && it.name != "unkey") || bone >= 0);
     const Color fg = !enabled ? t.C("fg-faint") : on ? t.C("on-accent") : t.C("fg");
@@ -1449,7 +1535,9 @@ void AnimEditor::DrawViewport(Widget& view, UIContext& ui, EditorModel& model, S
       controls_.push_back({it.name, it.tip, x, y, it.w, h});
     }
     const float cx = x + it.w * 0.5f, cy = y + h * 0.5f;
-    if (it.kind == 1) {
+    if (it.kind == 3) {
+      ui.Text(x + (it.w - ui.Measure(fs, it.label)) * 0.5f, y + (h - fs) * 0.5f - 1, fs, fg, it.label);
+    } else if (it.kind == 1) {
       ui.Text(x + 9, y + (h - fs) * 0.5f - 1, fs, fg, ui.FitText(fs, it.label, it.w - 30));
       TriDown(b, x + it.w - 16, cy - 2, 8, 5, fg);
     } else if (it.kind == 2) {

@@ -1171,7 +1171,7 @@ jobs:
             Remove-Item -Recurse -Force $ae -ErrorAction SilentlyContinue
             & "$PWD/build/Release/bdg.exe" new $ae | Out-Null
             $log = Invoke-Editor 'Release' @{ BDG_ANIMEDIT_TEST = '1'; BDG_ASSETS = "$ae/Assets"; BDG_UI_SCALE = $aeScale } 170 # BDG_SCRIPT_ASSEMBLIES: set above
-            if ($log -notmatch 'animedit test: select=1 gizmo=1 key=1 undo=1 notifies=1 montage=1 menu=1 stack=1 fit=1 begin=1 end=1 sound=1 effect=1 interrupted=1 csharp=1') { $errors += "animation editing test failed (scale $aeScale)" }
+            if ($log -notmatch 'animedit test: select=1 gizmo=1 key=1 undo=1 notifies=1 montage=1 menu=1 stack=1 fit=1 begin=1 end=1 sound=1 effect=1 interrupted=1 csharp=1 rig=1') { $errors += "animation editing test failed (scale $aeScale)" }
           }
           # 7-1 Anim Graph editor: a new graph from the Anim Graph tab's menu, open its state machine, two states from the
           # canvas menu, a transition dragged from Idle's rim, rules (Speed > 0.5, Speed > 3, the Stop trigger); Play
