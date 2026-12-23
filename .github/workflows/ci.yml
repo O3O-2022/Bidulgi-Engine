@@ -531,7 +531,7 @@ jobs:
             Remove-Item -Recurse -Force $hp -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Force "$hp/Assets" | Out-Null
             $log = Invoke-Editor 'Release' @{ BDG_HELP_TEST = '1'; BDG_ASSETS = "$hp/Assets"; BDG_UI_SCALE = $scale } 12
-            if ($log -notmatch 'help test: shown=1 opened=1') { $errors += "panel help button test failed at scale $scale" }
+            if ($log -notmatch 'help test: shown=1(\(menu\))? opened=1') { $errors += "panel help button test failed at scale $scale" }
           }
           # convenience tools: Ctrl+Alt+R records the screen (an MP4 through Windows' encoder; image files where it is missing)
           $rc = Join-Path $env:RUNNER_TEMP 'bdg-record'
@@ -546,6 +546,14 @@ jobs:
             New-Item -ItemType Directory -Force "$dp/Assets" | Out-Null
             $log = Invoke-Editor 'Release' @{ BDG_DEVICE_TEST = '1'; BDG_ASSETS = "$dp/Assets"; BDG_UI_SCALE = $scale } 16
             if ($log -notmatch 'device test: portrait=1 landscape=1 render=1') { $errors += "game device preview test failed at scale $scale" }
+          }
+          # convenience tools: Problems tab > 프로젝트 전체 검사 (bdg doctor in the background): lists a stray .meta, 고치기 deletes it, both scales
+          foreach ($scale in @($wideScale, $narrowScale)) {
+            $sp = Join-Path $env:RUNNER_TEMP 'bdg-scan'
+            Remove-Item -Recurse -Force $sp -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force "$sp/Assets" | Out-Null
+            $log = Invoke-Editor 'Release' @{ BDG_SCAN_TEST = '1'; BDG_ASSETS = "$sp/Assets"; BDG_UI_SCALE = $scale } 200
+            if ($log -notmatch 'scan test: button=1 listed=1 fixed=1 clean=1') { $errors += "project scan test failed at scale $scale" }
           }
           # UX-3: a prefab tile dragged over the Scene view shows the ring, "<name> 놓기" and the distance to the nearest copy;
           # R turns it, Shift at the drop keeps placing (one copy per click), Esc ends, each copy is one undo step; both scales

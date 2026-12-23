@@ -1,4 +1,5 @@
 #include "Tools/Cli.h"
+#include "Project/Projects.h"
 #include "Tools/Mcp.h"
 #include <sstream>
 #include <bdg/bdg_api.h>
@@ -515,7 +516,9 @@ int CmdValidate(Ctx& c) {
       }
     }
   }
+  const std::set<std::string> scripts = ProjectScriptNames(Utf8(pr.root)); // the project's own behaviours load at Play: not unknown
   for (const std::string& w : pr.warnings) {
+    if (const std::string type = UnknownComponentName(w); !type.empty() && scripts.count(type)) continue;
     c.out += std::format("경고 {}: {}\n", scene, w);
     ++warnings;
   }
@@ -628,8 +631,9 @@ int CmdDoctor(Ctx& c) {
   }
   auto section = [&](const char* title, const std::vector<std::string>& lines, const char* todo) {
     c.out += std::format("[{}] {}\n", title, lines.empty() ? "이상 없음" : std::format("{}건 → {}", lines.size(), todo));
-    for (size_t i = 0; i < lines.size() && i < 5; ++i) c.out += "  " + lines[i] + "\n";
-    if (lines.size() > 5) c.out += std::format("  … 그 밖에 {}건 (bdg validate로 모두 보기)\n", lines.size() - 5);
+    const size_t shown = c.Has("all") ? lines.size() : 5; // --all: every line (the editor's Problems tab reads them)
+    for (size_t i = 0; i < lines.size() && i < shown; ++i) c.out += "  " + lines[i] + "\n";
+    if (lines.size() > shown) c.out += std::format("  … 그 밖에 {}건 (bdg validate로 모두 보기)\n", lines.size() - 5);
   };
   c.out += "프로젝트 상태 점검\n";
   section("장면과 참조", sceneLines, "에셋 경로를 고치거나 빠진 에셋을 넣으세요 (Problems 탭의 고치기 버튼도 됩니다)");
@@ -908,7 +912,7 @@ int CmdNew(Ctx& c) {
   for (const char* sub : {"Assets", "ProjectSettings", "Scenes"}) fs::create_directories(dir / sub, ec);
   std::string error;
   if (!WriteDefaultScene(Utf8(dir / "Scenes" / "Main.scene"), t, "Main", &error)) { c.err += "오류: " + error + "\n"; return 1; }
-  if (!fs::exists(dir / ".gitignore")) std::ofstream(dir / ".gitignore", std::ios::binary) << ".cache/\n";
+  if (!fs::exists(dir / ".gitignore")) std::ofstream(dir / ".gitignore", std::ios::binary) << ".cache/\nCaptures/\n";
   c.out += std::format("새 프로젝트 ({}): {}\n", SceneTemplateName(t), Utf8(dir));
   if (multiplayer) {
     TemplateResult r;
@@ -1066,7 +1070,7 @@ const char* kHelp =
     "  view [scene] | outline [scene] | query <pattern> [-f pos,Health.hp] | schema [Type]\n"
     "  set <target> path=value ... [--dry-run] | add <id> [--name N] [--parent P] [--pos x,y,z] [--comp Type]\n"
     "  del <id>... | addcomp <id> <Type> | rmcomp <id> <Type>\n"
-    "  doctor [scene]   (프로젝트 상태 점검: 깨진 참조, 에셋 규칙, 안 쓰는 에셋을 한 화면에)\n"
+    "  doctor [scene] [--all]   (프로젝트 상태 점검: 깨진 참조, 에셋 규칙, 안 쓰는 에셋을 한 화면에; --all: 모든 줄)\n"
     "  validate [scene | 파일.graph [--fix]] | refs <asset> | unused   (--fix: 깨진 연결·겹친 id·순환 \"after\"를 고치고 원본은 .bak으로 남김)\n"
     "  csharp-bindings [file]  (C# 클래스 생성)\n"
     "  table import <csv> [out] | export <table.jsonl> [out] | check <file>  (데이터 테이블)\n"
@@ -1093,7 +1097,7 @@ int RunCli(const std::vector<std::string>& args, std::string& out, std::string& 
   for (size_t i = 1; i < args.size(); ++i) {
     const std::string& a = args[i];
     if (a == "--dry-run" || a == "--check" || a == "--zip" || a == "--bookmarks" || a == "--json" || a == "--offline" || a == "--fix" || a == "--clean" ||
-        a == "--multiplayer") c.flags.insert(a.substr(2));
+        a == "--multiplayer" || a == "--all") c.flags.insert(a.substr(2));
     else if ((a.rfind("--", 0) == 0 || a == "-f") && i + 1 < args.size()) c.opt[a.substr(a[1] == '-' ? 2 : 1)].push_back(args[++i]);
     else c.pos.push_back(a);
   }
