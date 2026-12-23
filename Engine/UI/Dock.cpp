@@ -367,8 +367,9 @@ void UIContext::ArrangeDock(Widget& w) {
     Arrange(*c, r.x + 1, r.y + head - c->scrollY, bw, contentH);
     for (auto& pinned : c->children) // floating + pinBottom: fixed to the body's bottom-right, not scrolled
       if (pinned->floating && pinned->pinBottom && !pinned->hidden) {
-        const float pw = pinned->width.mode == Length::Mode::Fill ? bw : pinned->prefW;
-        Arrange(*pinned, r.x + 1 + bw - pw - pinned->floatR, r.y + head + bh - pinned->prefH - pinned->floatB, pw, pinned->prefH);
+        const float pw = pinned->width.mode == Length::Mode::Fill ? bw : pinned->width.mode == Length::Mode::Px ? pinned->width.value : pinned->prefW;
+        const float ph = pinned->height.mode == Length::Mode::Px ? pinned->height.value : pinned->prefH;
+        Arrange(*pinned, r.x + 1 + bw - pw - pinned->floatR, r.y + head + bh - ph - pinned->floatB, pw, ph);
       }
   }
 }

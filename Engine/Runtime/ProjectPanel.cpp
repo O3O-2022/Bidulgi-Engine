@@ -206,6 +206,7 @@ void EditorModel::RebuildProject() {
     for (const std::string& f : projectFavFolders) {
       if (!folders.count(f)) continue; // a folder that is gone
       auto& row = tree.Add(MakeListRow("p.fav.f." + f, "★ " + FileName(f), "", 0));
+      row.icon = "folder";
       row.selected = f == projectFolder_ && projectSearch.empty() && projectKind.empty();
       row.tooltip = "Assets/" + f;
       row.onClick = [this, f](Widget&) { projectFolder_ = f; projectSearch.clear(); projectKind.clear(); projectSelected_.clear(); needProject_ = true; };
@@ -215,6 +216,7 @@ void EditorModel::RebuildProject() {
     }
     for (const std::string& s : projectFavSearches) {
       auto& row = tree.Add(MakeListRow("p.fav.s." + s, "검색: " + s, "", 0));
+      row.icon = "file";
       row.selected = projectSearch == s;
       row.onClick = [this, s](Widget&) { projectSearch = s; projectKind.clear(); projectSelected_.clear(); needProject_ = true; };
       row.onContext = [this, s](Widget&, float x, float y) {
@@ -224,7 +226,7 @@ void EditorModel::RebuildProject() {
     if (projectFavFolders.empty() && projectFavSearches.empty()) {
       auto& hintRow = tree.Add(MakeBox(Axis::Row));
       hintRow.padL = 10;
-      auto& hint = hintRow.Add(MakeLabel("폴더의 ★ 나 \"검색 저장\"으로 모아 두세요"));
+      auto& hint = hintRow.Add(MakeLabel("★ 로 폴더를 모아 두세요"));
       hint.variant = 1;
       hint.fontSize = 11;
     }
@@ -235,11 +237,13 @@ void EditorModel::RebuildProject() {
     assetsRow.Add(MakeLabel("폴더")).variant = 3;
   }
   auto& rootRow = tree.Add(MakeListRow("p.folder.", "Assets", "Folder"));
+  rootRow.icon = "folder";
   rootRow.selected = projectFolder_.empty();
   rootRow.onClick = [this](Widget&) { projectFolder_.clear(); projectSelected_.clear(); needProject_ = true; };
   for (const std::string& f : folders) {
     int depth = (int)std::count(f.begin(), f.end(), '/') + 1;
     auto& row = tree.Add(MakeListRow("p.folder." + f, FileName(f), "", depth));
+    row.icon = "folder";
     row.selected = f == projectFolder_;
     row.onClick = [this, f](Widget&) { projectFolder_ = f; projectSelected_.clear(); needProject_ = true; };
   }
@@ -370,6 +374,11 @@ void EditorModel::RebuildProject() {
           if (const std::string g = GitStatus::Describe(git.CodeFor(projectSelected_)); !g.empty()) text += "  ·  " + g;
         const float fs = 11, room = std::max(40.f, w.w - 160.f);
         ui.Text(w.x + 10, w.y + (w.h - fs) * 0.5f - 1, fs, t.C("fg-dim"), Ellipsize(ui, fs, text, room));
+        const float cy = w.y + w.h * 0.5f, rx = w.x + w.w - 30.f; // the slider ends here; small and large thumbnail marks beside it
+        b.Rect(rx - 110.f - 16.f, cy - 4, 8, 8, {0, 0, 0, 0}, 1.5f, 1.2f, t.C("fg-faint"));
+        b.Rect(rx + 6.f, cy - 7, 14, 14, {0, 0, 0, 0}, 2.f, 1.2f, t.C("fg-faint"));
+        b.Line(rx + 8.f, cy + 4, rx + 12.f, cy - 1, 1.2f, t.C("fg-faint"));
+        b.Line(rx + 12.f, cy - 1, rx + 18.f, cy + 4, 1.2f, t.C("fg-faint"));
       });
       foot->floating = foot->pinBottom = true;
       foot->width = Length::Fill();
@@ -377,13 +386,13 @@ void EditorModel::RebuildProject() {
     }
     if (!size) {
       size = MakeField("p.size", "", std::to_string(projectThumb));
-      size->slider = size->sliderInteger = true;
+      size->slider = size->sliderInteger = size->track = true;
       size->sliderMin = 0;
       size->sliderMax = 100;
       size->floating = size->pinBottom = true;
-      size->floatR = 8;
+      size->floatR = 30;
       size->floatB = 2;
-      size->width = Length::Px(120);
+      size->width = Length::Px(110);
       size->height = Length::Px(20);
       size->tooltip = "미리 보기 크기 (맨 왼쪽: 목록)";
       size->onChange = [this](Widget& w) { SetProjectThumb(std::atoi(w.text2.c_str())); };
@@ -526,6 +535,7 @@ void EditorModel::RebuildProject() {
       const std::string gitText = GitStatus::Describe(git.CodeFor(it.key.substr(7)));
       auto& row = right.Add(MakeListRow(it.key, it.name, gitText.empty() ? it.type : it.type + " · " + gitText, it.indent));
       row.onDrop = takeObject;
+      row.icon = it.icon;
       row.selected = it.selected;
       row.onClick = [click = it.click](Widget&) { click(); };
     }

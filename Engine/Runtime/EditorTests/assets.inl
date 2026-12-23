@@ -1758,6 +1758,8 @@ void InjectSearchTest(bdg_engine* e, int frame, float scale) {
   };
   if (frame == 2)
     if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("project");
+  const auto showPanel = [&](const char* id) { if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel(id); }; // a narrow window stacks the Hierarchy and Details as tabs: pick the tab first
+  if (frame == 3) showPanel("hierarchy");
   if (frame == 4) click("h.search");
   if (frame == 6) type("main cam");
   if (frame == 9) {
@@ -1779,6 +1781,7 @@ void InjectSearchTest(bdg_engine* e, int frame, float scale) {
       if (m->scene.Find(r)->name == "Sun") sun = r;
     click(("h." + sun).c_str());
   }
+  if (frame == 17) showPanel("inspector");
   if (frame == 18) click("insp.search");
   if (frame == 20) type("강도");
   if (frame == 23) {
