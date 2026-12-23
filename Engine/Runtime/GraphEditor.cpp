@@ -807,6 +807,14 @@ void GraphEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& vi
     bool used = false;
     if (ui.MenuOpen() && mouse && drag_ == Drag::None) { ++i; continue; } // an open list owns the mouse
     if (open && ListEvent(e, view, model, ui)) { events.erase(events.begin() + (std::ptrdiff_t)i); continue; } // GX-2: the node list on the left
+    if (open && mouse && ui.MenuOpen() == false) { // GX-3: the small map: a press or a drag in it moves the view
+      const MiniMap mm = Mini();
+      bool took = false;
+      if (mm.on && mmDrag_ && e.type == T::MouseMove) { MinimapPan(e.x, e.y); took = true; }
+      else if (mmDrag_ && e.type == T::MouseUp) { mmDrag_ = false; took = true; }
+      else if (mm.on && e.type == T::MouseDown && e.button == 1 && drag_ == Drag::None && In(e.x, e.y, mm.x, mm.y, mm.w, mm.h)) { mmDrag_ = true; MinimapPan(e.x, e.y); took = true; }
+      if (took) { events.erase(events.begin() + (std::ptrdiff_t)i); continue; }
+    }
     if (mouse && !overView && drag_ == Drag::None) { ++i; continue; }
     switch (e.type) {
       case T::MouseMove: {
@@ -1390,6 +1398,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
     }
   }
   DrawLive(b, ui, t, nfs); // GX-1b: breakpoints, values, where it stopped
+  DrawMinimap(b, ui, t);    // GX-3: the small map
   DrawGhost(b, ui, t, nfs); // GX-2: where the hot item of the link list (or a row dragged from the node list) will land
   // a wire being dragged, and the selection box
   if (drag_ == Drag::Wire) {

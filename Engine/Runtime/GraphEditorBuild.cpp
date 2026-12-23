@@ -6,6 +6,7 @@
 #include "Assets/AssetDatabase.h"
 #include "Core/Utf8Path.h"
 #include "Graph/GraphDoc.h"
+#include "Graph/GraphText.h"
 #include "Render2D/Batch2D.h"
 #include "Runtime/EditorModel.h"
 #include "Runtime/GraphEditor.h"
@@ -549,6 +550,58 @@ bool GraphEditor::ListRowPos(const std::string& op, float& x, float& y) const {
   return false;
 }
 
+void GraphEditor::BuildOverviewRows() { // GX-3: "개요": the events (with how many nodes each starts) and the variables
+  listRows_.clear();
+  const GraphDoc* d = Doc();
+  if (!d) return;
+  bool events = false, vars = false;
+  for (const OverviewRow& o : GraphOverview(*d->graph)) {
+    if (o.kind == "event" && !events) {
+      events = true;
+      ListRow h;
+      h.header = true;
+      h.text = "언제";
+      h.section = "ev";
+      listRows_.push_back(std::move(h));
+    }
+    if (o.kind == "var" && !vars) {
+      vars = true;
+      ListRow h;
+      h.header = true;
+      h.text = "변수";
+      h.section = "var";
+      listRows_.push_back(std::move(h));
+    }
+    ListRow r;
+    r.text = o.title;
+    r.detail = o.detail;
+    r.kind = o.kind;
+    r.node = o.node;
+    r.count = o.count;
+    listRows_.push_back(std::move(r));
+  }
+  if (listRows_.empty()) {
+    ListRow r;
+    r.header = true;
+    r.text = "이벤트도 변수도 없습니다";
+    listRows_.push_back(std::move(r));
+  }
+}
+
+bool GraphEditor::OverviewRowPos(const std::string& kind, const std::string& title, float& x, float& y) const {
+  for (size_t i = 0; i < listRows_.size() && i < listRects_.size(); ++i)
+    if (listRows_[i].kind == kind && listRows_[i].text == title && listRects_[i].w > 0) {
+      x = listRects_[i].x + listRects_[i].w * 0.5f;
+      y = listRects_[i].y + listRects_[i].h * 0.5f;
+      return true;
+    }
+  return false;
+}
+
+namespace {
+constexpr float kListTab = 24;
+}
+
 void GraphEditor::DrawList(Batch2D& b, UIContext& ui, const Theme& t, const Widget& w) {
   listRects_.clear();
   if (!listOpen) return;
@@ -556,12 +609,26 @@ void GraphEditor::DrawList(Batch2D& b, UIContext& ui, const Theme& t, const Widg
   const float x = listX_, y = listY_, pw = listW_, ph = listH_;
   b.Rect(x, y, pw, ph, t.C("panel"));
   b.Rect(x + pw - 1, y, 1, ph, t.C("line"));
-  BuildListRows();
-  // search box
-  b.Rect(x + 6, y + 4, pw - 12, kSearchH - 6, t.C("sunk"), 3, 1, listFocus_ ? t.C("focus") : t.C("line-input"));
-  const bool empty = listFilter_.empty();
-  ui.Text(x + 12, y + 4 + (kSearchH - 6 - fs) * 0.5f - 1, fs, empty ? t.C("fg-faint") : t.C("fg"), empty ? "노드 검색…" : listFilter_);
-  const float top = y + kSearchH + 2, bottom = y + ph;
+  for (int k = 0; k < 2; ++k) { // the tabs: 노드 / 개요
+    const char* label = k == 0 ? "노드" : "개요";
+    const float tw = (pw - 1) * 0.5f, tx = x + (float)k * tw;
+    if (listMode == k) {
+      b.Rect(tx, y, tw, kListTab, A(t.C("fg"), 0.06f));
+      b.Rect(tx, y + kListTab - 2, tw, 2, t.C("focus"));
+    }
+    ui.Text(tx + (tw - ui.Measure(fs, label)) * 0.5f, y + (kListTab - fs) * 0.5f - 1, fs, listMode == k ? t.C("fg") : t.C("fg-dim"), label);
+  }
+  b.Rect(x, y + kListTab - 1, pw - 1, 1, t.C("line"));
+  float head = kListTab;
+  if (listMode == 0) {
+    BuildListRows();
+    const float sy = y + kListTab;
+    b.Rect(x + 6, sy + 4, pw - 12, kSearchH - 6, t.C("sunk"), 3, 1, listFocus_ ? t.C("focus") : t.C("line-input"));
+    const bool empty = listFilter_.empty();
+    ui.Text(x + 12, sy + 4 + (kSearchH - 6 - fs) * 0.5f - 1, fs, empty ? t.C("fg-faint") : t.C("fg"), empty ? "노드 검색…" : listFilter_);
+    head += kSearchH;
+  } else BuildOverviewRows();
+  const float top = y + head + 2, bottom = y + ph;
   const float total = (float)listRows_.size() * kListRow, maxScroll = std::max(0.f, total - (bottom - top));
   listScroll_ = std::clamp(listScroll_, 0.f, maxScroll);
   listRects_.assign(listRows_.size(), {0, 0, 0, 0});
@@ -575,10 +642,20 @@ void GraphEditor::DrawList(Batch2D& b, UIContext& ui, const Theme& t, const Widg
     if (r.header) {
       b.Rect(x, ry, pw - 1, kListRow, A(t.C("fg"), 0.05f));
       const bool folded = foldedSections_.count(r.section) > 0;
-      ui.Text(x + 8, ry + (kListRow - fs) * 0.5f - 1, fs - 1, t.C("fg-dim"), std::format("{} {}  ({})", folded ? "+" : "−", r.text, r.count));
+      const bool plain = listMode == 1 || r.section == "search";
+      ui.Text(x + 8, ry + (kListRow - fs) * 0.5f - 1, fs - 1, t.C("fg-dim"),
+              listMode == 1 ? r.text : plain ? std::format("{}  ({})", r.text, r.count) : std::format("{} {}  ({})", folded ? "+" : "−", r.text, r.count));
       continue;
     }
     if (hot) b.Rect(x + 2, ry, pw - 5, kListRow, t.C("raise-hover"), 3);
+    if (listMode == 1) { // an event or a variable: its name, and at the right the node count / the default value
+      b.PushClip(x + 8, ry, pw - 14, kListRow);
+      const float dw = ui.Measure(fs - 1, r.detail);
+      ui.Text(x + 12, ry + (kListRow - fs) * 0.5f - 1, fs, t.C("fg"), r.text);
+      ui.Text(x + pw - 14 - dw, ry + (kListRow - fs) * 0.5f - 1, fs - 1, t.C("fg-dim"), r.detail);
+      b.PopClip();
+      continue;
+    }
     const bool star = r.fav;
     ui.Text(x + 8, ry + (kListRow - fs) * 0.5f - 1, fs, star ? t.C("selection") : hot ? t.C("fg-dim") : t.C("fg-faint"), star ? "★" : "☆");
     b.PushClip(x + 24, ry, pw - 30, kListRow);
@@ -595,17 +672,17 @@ void GraphEditor::DrawList(Batch2D& b, UIContext& ui, const Theme& t, const Widg
 
 bool GraphEditor::ListEvent(const InputEvent& e, const Widget& view, EditorModel& model, UIContext& ui) {
   using T = InputEvent::Type;
-  (void)ui;
   if (!listOpen || !Doc()) return false;
   const bool mouse = e.type == T::MouseDown || e.type == T::MouseUp || e.type == T::MouseMove || e.type == T::Wheel;
   const bool inPanel = In(e.x, e.y, listX_, listY_, listW_, listH_);
+  const float head = kListTab + (listMode == 0 ? kSearchH : 0.f);
   auto rowAt = [&](float x, float y) {
     for (size_t i = 0; i < listRects_.size(); ++i)
-      if (listRects_[i].w > 0 && In(x, y, listRects_[i].x, listRects_[i].y, listRects_[i].w, listRects_[i].h) && y >= listY_ + kSearchH + 2) return (int)i;
+      if (listRects_[i].w > 0 && In(x, y, listRects_[i].x, listRects_[i].y, listRects_[i].w, listRects_[i].h) && y >= listY_ + head + 2) return (int)i;
     return -1;
   };
   if (!mouse) {
-    if (!listFocus_) return false;
+    if (!listFocus_ || listMode != 0) return false;
     if (e.type == T::Text) { listFilter_ += e.text; listScroll_ = 0; return true; }
     if (e.type == T::KeyDown) {
       if (e.key == Key::Backspace) {
@@ -678,13 +755,32 @@ bool GraphEditor::ListEvent(const InputEvent& e, const Widget& view, EditorModel
   if (e.type == T::MouseDown && e.button == 1) {
     downX_ = e.x;
     downY_ = e.y;
-    if (e.y < listY_ + kSearchH) { listFocus_ = true; return true; }
+    if (e.y < listY_ + kListTab) { // the tabs
+      listMode = e.x < listX_ + listW_ * 0.5f ? 0 : 1;
+      listScroll_ = 0;
+      listFocus_ = false;
+      return true;
+    }
+    if (listMode == 0 && e.y < listY_ + head) { listFocus_ = true; return true; }
     listFocus_ = false;
     const int row = rowAt(e.x, e.y);
     if (row < 0) return true;
     const ListRow& r = listRows_[(size_t)row];
     if (r.header) {
-      if (!foldedSections_.erase(r.section)) foldedSections_.insert(r.section);
+      if (listMode == 0 && !foldedSections_.erase(r.section)) foldedSections_.insert(r.section);
+      return true;
+    }
+    if (listMode == 1) { // the overview: an event shows its node, a variable selects the nodes that use it
+      if (r.kind == "event") FocusNode(model, doc_, r.node);
+      else if (const GraphDoc* d = Doc()) {
+        selected_.clear();
+        for (const GraphNode& n : d->graph->nodes)
+          for (const GraphNodeIn& in : n.in) {
+            std::vector<std::string> names;
+            in.expr.Names(names);
+            if (std::find(names.begin(), names.end(), r.text) != names.end() || (n.op == "Set" && in.pin == "var" && in.text == r.text)) selected_.insert(n.id);
+          }
+      }
       return true;
     }
     if (e.x < listX_ + 24) { ToggleFavorite(catalog_[(size_t)r.entry].op); return true; }
@@ -693,6 +789,90 @@ bool GraphEditor::ListEvent(const InputEvent& e, const Widget& view, EditorModel
   }
   (void)view;
   return e.type == T::MouseDown || e.type == T::MouseUp; // other buttons on the panel do nothing
+}
+
+bool GraphEditor::ChangeOp(EditorModel& model, const std::string& id, const std::string& op) {
+  GraphDoc* d = Doc();
+  const GraphNode* n = d ? d->graph->Find(id) : nullptr;
+  if (!n || !n->raw.empty() || n->op == op || !FindGraphOp(op)) return false;
+  GraphNode c = *n;
+  c.op = op;
+  ApplyEdits(model, std::format("{} -> {}", id, op), {{id, Graph::NodeLine(c)}});
+  return true;
+}
+
+// ---------------- the small map ----------------
+GraphEditor::MiniMap GraphEditor::Mini() const {
+  MiniMap m;
+  const GraphDoc* d = Doc();
+  if (!d || d->graph->nodes.empty() || viewW_ < 360 || viewH_ < 220) return m;
+  float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+  for (const GraphNode& n : d->graph->nodes) {
+    float w = kNodeW, h = 80;
+    if (n.op == "Note") NoteSize(n, w, h);
+    x0 = std::min(x0, n.x);
+    y0 = std::min(y0, n.y);
+    x1 = std::max(x1, n.x + w);
+    y1 = std::max(y1, n.y + h);
+  }
+  const float vx0 = -panX / zoom, vy0 = -panY / zoom, vx1 = vx0 + viewW_ / zoom, vy1 = vy0 + viewH_ / zoom; // the visible part, graph units
+  x0 = std::min(x0, vx0); y0 = std::min(y0, vy0); x1 = std::max(x1, vx1); y1 = std::max(y1, vy1);
+  m.w = 150;
+  m.h = 100;
+  m.x = viewX_ + viewW_ - m.w - 10;
+  m.y = viewY_ + viewH_ - m.h - 10;
+  const float pad = 6;
+  m.sc = std::min((m.w - 2 * pad) / std::max(x1 - x0, 1.f), (m.h - 2 * pad) / std::max(y1 - y0, 1.f));
+  m.ox = m.x + pad + ((m.w - 2 * pad) - (x1 - x0) * m.sc) * 0.5f - x0 * m.sc;
+  m.oy = m.y + pad + ((m.h - 2 * pad) - (y1 - y0) * m.sc) * 0.5f - y0 * m.sc;
+  m.on = true;
+  return m;
+}
+
+bool GraphEditor::MinimapRect(float& x, float& y, float& w, float& h) const {
+  const MiniMap m = Mini();
+  x = m.x; y = m.y; w = m.w; h = m.h;
+  return m.on;
+}
+
+bool GraphEditor::MinimapClickPoint(const std::string& node, float& x, float& y) const {
+  const MiniMap m = Mini();
+  const GraphDoc* d = Doc();
+  const GraphNode* n = d && m.on ? d->graph->Find(node) : nullptr;
+  if (!n) return false;
+  x = m.ox + (n->x + kNodeW * 0.5f) * m.sc;
+  y = m.oy + (n->y + 20) * m.sc;
+  return true;
+}
+
+void GraphEditor::MinimapPan(float mx, float my) { // the map point under the pointer comes to the middle of the view
+  const MiniMap m = Mini();
+  if (!m.on) return;
+  const float gx = (mx - m.ox) / m.sc, gy = (my - m.oy) / m.sc;
+  panX = viewW_ * 0.5f - gx * zoom;
+  panY = viewH_ * 0.5f - gy * zoom;
+}
+
+void GraphEditor::DrawMinimap(Batch2D& b, UIContext& ui, const Theme& t) {
+  mmNodes_ = 0;
+  const MiniMap m = Mini();
+  if (!m.on) return;
+  (void)ui;
+  b.Rect(m.x, m.y, m.w, m.h, A(t.C("win"), 0.92f), 4, 1, t.C("line"));
+  const GraphDoc* d = Doc();
+  b.PushClip(m.x + 1, m.y + 1, m.w - 2, m.h - 2);
+  for (const GraphNode& n : d->graph->nodes) {
+    float w = kNodeW, h = 80;
+    if (n.op == "Note") NoteSize(n, w, h);
+    else if (auto it = specs_.find(n.id); it != specs_.end()) { w = it->second.compact ? kOpW : kNodeW; h = NodeHeight(it->second, n); }
+    const bool sel = selected_.count(n.id) > 0;
+    const Color c = n.op == "Note" ? A(t.C("fg"), 0.10f) : sel ? Color{1, 1, 1, 0.95f} : A(t.C("fg"), 0.45f);
+    b.Rect(m.ox + n.x * m.sc, m.oy + n.y * m.sc, std::max(2.f, w * m.sc), std::max(2.f, h * m.sc), c, 1);
+    ++mmNodes_;
+  }
+  const float vx0 = -panX / zoom, vy0 = -panY / zoom;
+  b.Rect(m.ox + vx0 * m.sc, m.oy + vy0 * m.sc, viewW_ / zoom * m.sc, viewH_ / zoom * m.sc, {0, 0, 0, 0}, 0, 1.5f, t.C("fg"));
+  b.PopClip();
 }
 
 } // namespace bdg

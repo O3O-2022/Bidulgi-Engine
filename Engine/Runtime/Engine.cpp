@@ -33,6 +33,7 @@
 #include "Runtime/ProblemsPanel.h"
 #include "Scene/SceneFile.h"
 #include "Runtime/GraphHistoryPanel.h"
+#include "Runtime/GraphSentencePanel.h"
 #include "Graph/GraphTrace.h"
 #include "Runtime/GuidePanel.h"
 #include "UI/Dock.h"
@@ -258,6 +259,7 @@ struct bdg_engine {
   std::shared_ptr<bdg::DockState> animDock; // lane C: the Animation workspace's dock layout while another is shown
   bdg::GraphTrace graphTrace;          // GX-1: what the watched object's graph did (editor only)
   bdg::GraphHistoryPanel graphHistory; // GX-1: the 실행 기록 tab
+  bdg::GraphSentencePanel graphSentence; // GX-3: the 문장으로 보기 tab
   bool graphHeldShown = false;          // GX-1b: the graph was brought to the front for this stop
   bdg::ProblemsPanel problems;    // UX-2: the Problems tab (beside Project / Console)
   bdg::SequencerEditor sequencer; // 7-2: the Sequencer panel (Level layout, beside Project / Console)
@@ -1912,7 +1914,7 @@ void OpenPalette(bdg_engine* e, bool assetsFirst) {
   auto panel = [e](const char* id) { return [e, id] { if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel(id); }; };
   for (auto [id, label] : {std::pair{"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
                            {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"},
-                           {"settings", "Project Settings"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}, {"problems", "문제"}, {"graphhistory", "실행 기록"}})
+                           {"settings", "Project Settings"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}, {"problems", "문제"}, {"graphhistory", "실행 기록"}, {"graphsentence", "문장으로 보기"}})
     if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock && dw->dock->FindLeaf(id) >= 0)
       commands.push_back({std::string("창 › ") + label + " 열기", panel(id)});
   int wsIndex = 0;
@@ -2248,6 +2250,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/graphhistory.inl" // GX-1: the 실행 기록 tab
 #include "Runtime/EditorTests/graphdraw.inl"    // GX-1b: the graph editor while playing, notes
 #include "Runtime/EditorTests/graphbuild.inl"   // GX-2: building a graph faster (link list, ghost, node list)
+#include "Runtime/EditorTests/graphsentence.inl" // GX-3: sentences, overview, small map
 #include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
@@ -2488,6 +2491,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
         e->sequencer.InstallPanel(*dw, [e] { return e->model.get(); });
         e->problems.Install(*dw); // UX-2
         e->graphHistory.Install(*dw); // GX-1
+        e->graphSentence.Install(*dw); // GX-3
+        if (bdg::Widget* sl = e->editor->Find("graphsentence.list")) sl->onDraw = [e](bdg::Widget& w, bdg::UIContext& ui) { e->graphSentence.Draw(w, ui, e->model.get(), e->graphEditor); };
         e->graphHistory.step = [e] { GraphStepNode(e); };
         e->graphHistory.resume = [e] { GraphContinue(e); };
         e->play.Graphs().trace = &e->graphTrace; // only the editor records (a built game has no trace)
@@ -3133,6 +3138,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       bdg::Widget* sceneWidget = e->sceneView && e->model && &ui == e->editor.get() ? ui.Find("scene") : nullptr;
       if (sceneWidget && (sceneWidget->hidden || sceneWidget->w < 2 || sceneWidget->h < 2)) sceneWidget = nullptr;
       HandleDrops(e, events, &ui == e->editor.get() ? sceneWidget : nullptr);
+      if (&ui == e->editor.get()) e->graphSentence.HandleEvents(events, ui, e->model.get(), e->graphEditor); // GX-3: chips edited in place (before the shortcuts see the keys)
       {
         static auto lastFrame = std::chrono::steady_clock::now();
         auto nowFrame = std::chrono::steady_clock::now();
@@ -3161,6 +3167,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         if (e->model && e->editor && &ui == e->editor.get()) // GX-1: the 실행 기록 tab
           if (bdg::Widget* dw = e->editor->Find("dock"))
           {
+            e->graphSentence.Tick(*dw); // GX-3
             e->graphHistory.Tick(*e->model, e->play.Graphs(), e->graphTrace, *dw,
                                  std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
             // GX-1b: stopped at a breakpoint in the Graph workspace: the graph comes to the front, where and why it stopped

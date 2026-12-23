@@ -89,11 +89,19 @@ public:
   int CatalogSize() { return (int)Catalog().size(); }
   // the node list on the left (노드 목록)
   static constexpr float kListW = 208; // the node list's width (UI units)
+  // GX-3: the sentence view and the overview use these
+  void SelectNode(const std::string& id) { selected_ = {id}; }
+  bool ChangeOp(EditorModel& model, const std::string& id, const std::string& op); // a comparison / arithmetic node becomes another kind (one undo step)
+  int listMode = 0;                                                                 // 0 노드, 1 개요 (the left panel's tab)
+  bool MinimapRect(float& x, float& y, float& w, float& h) const; // the small map's place (UI units); false = not shown
+  int MinimapNodes() const { return mmNodes_; }                   // nodes drawn in it in the last Draw
+  bool MinimapClickPoint(const std::string& node, float& x, float& y) const; // where that node is inside the map (test hook)
   bool listOpen = true; // on by default when the view is wide enough (>= 760 units), until the toolbar button is used
   void SetListOpen(bool on) { listOpen = on; listUser_ = true; }
   const std::set<std::string>& Favorites() const { return favorites_; }
   void ToggleFavorite(const std::string& op);
   int ListRows() const { return (int)listRows_.size(); }
+  bool OverviewRowPos(const std::string& kind, const std::string& title, float& x, float& y) const; // test hook: an overview row's centre
   struct PinRef { std::string node, pin, type; LinkSide side; };
   std::vector<PinRef> PinsOf(const std::string& node); // every pin a wire can start from (test hook)
   std::vector<std::string> ListOps(); // the nodes the list shows now (its search applied), by op (test hook)
@@ -205,12 +213,18 @@ private:
   float linkGx_ = 0, linkGy_ = 0;               // where the wire was let go (graph units)
   std::vector<LinkChoice> linkChoices_;
   std::string ghostHint_;                       // the one-line description under the ghost
-  struct ListRow { int entry = -1; std::string text; int count = 0; bool header = false, fav = false; std::string section; };
+  struct ListRow { int entry = -1; std::string text; int count = 0; bool header = false, fav = false; std::string section, detail, kind, node; };
   std::vector<ListRow> listRows_;
   std::set<std::string> favorites_;
   std::set<std::string> foldedSections_;
   std::string listFilter_, favPath_;
-  bool listFocus_ = false, listUser_ = false;
+  bool listFocus_ = false, listUser_ = false, mmDrag_ = false;
+  int mmNodes_ = 0;
+  struct MiniMap { float x = 0, y = 0, w = 0, h = 0, ox = 0, oy = 0, sc = 1; bool on = false; };
+  MiniMap Mini() const;
+  void DrawMinimap(Batch2D& b, UIContext& ui, const Theme& t);
+  void MinimapPan(float mx, float my);
+  void BuildOverviewRows();
   float listScroll_ = 0, listX_ = 0, listY_ = 0, listW_ = 0, listH_ = 0;
   int listPress_ = -1;                          // the row a press started on
   bool listDrag_ = false;
