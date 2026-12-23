@@ -107,10 +107,12 @@ TEST_CASE("GX-P speed: a Set, two operator nodes, a function call, 100 objects x
   std::printf("graph speed (ns per pass, old -> new): set %.0f -> %.0f, ops %.0f -> %.0f, call %.0f -> %.0f; 100 objects x 10 nodes: %.3f -> %.3f ms\n",
               set0, set1, ops0, ops1, call0, call1, f0, f1);
   // targets: 100 / 300 / 300 ns; a slow CI machine gets room (the numbers above are the record)
+#ifndef BDG_ASAN // AddressSanitizer makes everything 10-30 times slower: there only the numbers and the memory checks count
   CHECK(set1 < 400);
   CHECK(ops1 < 1200);
   CHECK(call1 < 1200);
   CHECK(f1 < 1.0);
+#endif
 }
 
 TEST_CASE("GX-P: a warm frame of 100 graphs allocates nothing (numbers only)") {
