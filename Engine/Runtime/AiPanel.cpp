@@ -396,10 +396,8 @@ std::unique_ptr<AiAgent> MakeAgent(const std::string& programPath) {
 
 // ---- the panel --------------------------------------------------------------------------------------------------------
 void AiPanel::Install(Widget& dock) {
-  if (dock.dock) {
-    dock.dock->titles["ai"] = "AI";
-    dock.dock->menuOnly.insert("ai");
-  }
+  // the tab's title is registered in Tick (after the saved layout is loaded): Load drops tabs it has no title for, so the AI tab
+  // joins the way the Sequencer and Runtime State tabs do and the saved order comes back the same after a restart
   auto& p = dock.Add(MakeBox(Axis::Column, 0));
   p.id = "ai";
   auto& bar = p.Add(MakeBox(Axis::Row, 6));
@@ -766,6 +764,8 @@ void AiPanel::Rebuild() {
 void AiPanel::Tick(EditorModel& model, Widget& dock, const std::string& projectRoot) {
   if (!panel_ || !dock.dock) return;
   DockState& d = *dock.dock;
+  d.titles["ai"] = "AI";
+  d.menuOnly.insert("ai");
   if (d.FindLeaf("anim.timeline") >= 0) return; // the Animation layout has its own bottom row
   if (d.FindLeaf("ai") < 0) {
     if (Busy() && shownOnce_) Stop(); // the panel was closed while the agent worked

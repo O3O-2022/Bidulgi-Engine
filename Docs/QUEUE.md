@@ -231,6 +231,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - **새 자동 검사는 등록식**(`BDG_EDITOR_TEST`)으로 자기 레인의 `.inl`에 — `Engine.cpp`의 `bdg_engine` 구조체·검사 분기에 줄을 더하지 않습니다.
 - `Engine.cpp`·`EditorModel.cpp`·`UI.*`처럼 공용 파일은 꼭 필요할 때만, 작게 고치고 커밋 메시지에 적습니다.
 - CI(`ci.yml`)에는 자기 검사 줄을 **같은 분야 검사들 옆**에 넣습니다(서로 다른 곳에 넣어야 합칠 때 충돌이 적음).
+- **CI 검사 줄은 이제 `tools/ci/groups/*.ps1`에 있습니다** (`ci.yml`이 아님). 그룹은 core / ui / project / game / unit / perf, 같은 파일을 로컬에서 `tools/ci/run.ps1 -Group <이름>`으로 돌립니다 (CI와 같은 1280x720 화면 크기로). 설명은 [tools/ci/README.md](../tools/ci/README.md).
 - 이 파일(`QUEUE.md`)은 **자기 항목의 `[ ]`→`[x]`와, 완료 표의 자기 행**만 고칩니다. 완료 표 행은 표 맨 끝이 아니라 **같은 분야 행 바로 아래**에 넣습니다.
 - 커밋은 자기 브랜치에. 푸시·main 합치기는 허브가 합니다.
 
@@ -477,7 +478,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [ ] **Halo GI Tier 0** — 라이트맵 + 프로브 + 반사 프로브 ([global-illumination](features/global-illumination.md))
 - [ ] **애니메이션 보강** — 손 IK·IK 리그 편집기, 부분 래그돌·히트 리액션 블렌드 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)
 - [x] **패키지 시스템** — `bdgpkg.json`, `Packages/manifest.json`·`lock.json`, 출처(폴더·.bdgpkg·git·정적 레지스트리), semver resolver, 사용자 캐시·해시 확인, `bdg pkg`, Package Manager 패널, 읽기 전용 패키지 에셋·embed, 모드용 겹치는 폴더 층 ([packages](features/packages.md)) (레인 C, 2026-12-11)
-- [ ] **디자인 일치 검사 CI**, 성능 회귀 CI
+- [x] **디자인 일치 검사 CI**, 성능 회귀 CI — 디자인 일치는 이미 CI에 있었고(`compare.py`: 토큰 + 부품 8개 레이아웃) 이제 `unit` 그룹으로 분리. 성능은 `perf` 그룹(고정 장면의 프레임 시간·시작 시간·메모리·그래프 속도를 `tools/ci/perf-baseline.json`과 비교, 1.5배 경고·2배 실패). CI는 빌드 1회(Debug·Release 병렬) 뒤 검사 6그룹 병렬 [tools/ci/README.md](../tools/ci/README.md)
 - [x] **게임 기본 기능** — 설정 메뉴(품질·해상도·키 재설정·음량·언어·자막), 게임 접근성(자막·색각 필터·글자 크기), 원클릭 빌드 프로필, CI 템플릿 [convenience-features](planning/convenience-features.md)
 - [x] **UX-2. 가이드와 문제 고치기** — 단계별 첫 게임 안내, 플레이 전 문제 목록과 고치기 버튼 [ux-upgrades](planning/ux-upgrades-2026-12.md)
 - [x] **GX-1. 실행이 보이는 그래프** — 지나간 선, 실제 값, 중단점, 실행 기록 [ux-upgrades](planning/ux-upgrades-2026-12.md)
