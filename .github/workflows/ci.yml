@@ -649,6 +649,15 @@ jobs:
             Write-Host "----- graph build ($($ui.n), exit $($p.ExitCode))"; Write-Host $glog
             if ($p.ExitCode -ne 0 -or $glog -notmatch 'graph build test: menu=1 hint=1 ghost=1 joined=1 var=1 varundo=1 execout=1 execin=1 korean=1 direct=1 list=1 fav=1 dragrow=1 click=1') { $errors += "graph build test (GX-2) failed ($($ui.n))" }
           }
+          # freeze watchdog: the main thread stands still for 7 s; the log must name where it was (a PDB sits next to the exe)
+          $fz = Join-Path $env:RUNNER_TEMP 'bdg-freeze'
+          Remove-Item -Recurse -Force $fz -ErrorAction SilentlyContinue
+          & build/Release/bdg.exe new $fz --name 'Freeze' | Out-Null
+          $env:BDG_FREEZE_TEST = '1'
+          $p = Start-Process "build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 30 -WorkingDirectory $fz -PassThru -Wait
+          Remove-Item Env:BDG_FREEZE_TEST
+          $zlog = Get-Content "$fz/Bidulgi.log" -Raw -Encoding utf8
+          if ($p.ExitCode -ne 0 -or $zlog -notmatch 'freeze test: reports=1 stack=1' -or $zlog -notmatch 'InjectFreezeTest') { Write-Host $zlog; $errors += 'freeze watchdog test failed' }
           # GX-3: the graph as sentences (bottom tab), chips edited in place (a value, a comparison kind; one undo step each, nothing
           # else moves), a link for what the words cannot say, the overview tab, and the small map
           foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScale" })) {

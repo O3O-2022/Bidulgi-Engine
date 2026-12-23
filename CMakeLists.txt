@@ -101,6 +101,13 @@ if(BDG_ASAN AND MSVC)
   add_compile_definitions(BDG_ASAN=1)
 endif()
 
+# A PDB next to the Release executables: the freeze watchdog (Core/FreezeWatchdog) names functions from it, and a crash dump opens
+# with symbols. The code is the same (the PDB is a separate file; /OPT:REF is the linker's default for Release anyway).
+if(MSVC AND NOT BDG_ASAN)
+  add_compile_options($<$<CONFIG:Release>:/Zi> $<$<CONFIG:Release>:/FS>)
+  add_link_options($<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF>)
+endif()
+
 # ---- Reflection: Bidulgi Header Tool (queue 1-2) ----
 # bdg_reflect(<target> <header>...): runs tools/bht/bht.py on each header (only when it or the tool changed)
 # and adds <stem>.gen.cpp plus <target>_reflect.cpp, which defines bdg_reflect_register_<target>().
@@ -231,7 +238,7 @@ add_library(BidulgiEngine STATIC
   Engine/Core/Log.h        Engine/Core/Log.cpp
   Engine/Core/Math.h       Engine/Core/Handle.h
   Engine/Core/Space.h      Engine/Core/Space.cpp
-  Engine/Core/Crash.h      Engine/Core/Crash.cpp
+  Engine/Core/Crash.h      Engine/Core/Crash.cpp Engine/Core/FreezeWatchdog.h Engine/Core/FreezeWatchdog.cpp
   Engine/Core/Guard.h      Engine/Core/Guard.cpp
   Engine/Core/Reflection.h Engine/Core/Reflection.cpp
   Engine/Core/Command.h    Engine/Core/Command.cpp
