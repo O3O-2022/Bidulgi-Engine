@@ -343,3 +343,25 @@ void InjectGitTest(bdg_engine* e, int frame, float) {
 }
 void ReportGitTest(bdg_engine*) { bdg::LogInfo("git test: codes={} folder={} tile={}", gittest::codes, gittest::folder, gittest::tile); }
 BDG_EDITOR_TEST("BDG_GIT_TEST", InjectGitTest, ReportGitTest)
+
+// BDG_CAPTURE_TEST=1: Ctrl+Alt+S saves the finished frame as Captures/Capture-<time>.png beside Assets (a real, non-empty PNG).
+namespace capturetest { std::string saved = "-"; }
+void InjectCaptureTest(bdg_engine* e, int frame, float) {
+  if (frame == 3) {
+    bdg::InputEvent k{bdg::InputEvent::Type::KeyDown, 0, 0};
+    k.key = bdg::Key::S;
+    k.ctrl = k.alt = true;
+    e->window.InjectEvent(k);
+  }
+  if (frame == 8) {
+    std::error_code ec;
+    std::FILE* f = e->lastCapture.empty() ? nullptr : bdg::OpenU8(e->lastCapture, "rb");
+    unsigned char sig[8] = {};
+    size_t got = f ? std::fread(sig, 1, 8, f) : 0;
+    const long size = f ? (std::fseek(f, 0, SEEK_END), std::ftell(f)) : 0;
+    if (f) std::fclose(f);
+    capturetest::saved = got == 8 && sig[1] == 'P' && sig[2] == 'N' && sig[3] == 'G' && size > 2000 ? "1" : std::format("0({} {} bytes)", e->lastCapture, size);
+  }
+}
+void ReportCaptureTest(bdg_engine*) { bdg::LogInfo("capture test: saved={}", capturetest::saved); }
+BDG_EDITOR_TEST("BDG_CAPTURE_TEST", InjectCaptureTest, ReportCaptureTest)

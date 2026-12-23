@@ -519,6 +519,12 @@ jobs:
           'b' | Set-Content "$gt/Assets/Mod.lua"; 'n' | Set-Content "$gt/Assets/New.lua"; 'n' | Set-Content "$gt/Assets/Tex/Inner.lua"
           $log = Invoke-Editor 'Release' @{ BDG_GIT_TEST = '1'; BDG_ASSETS = "$gt/Assets"; BDG_UI_SCALE = '1' } 12
           if ($log -notmatch 'git test: codes=1 folder=1 tile=1') { $errors += 'git state test failed' }
+          # convenience tools: Ctrl+Alt+S saves the screen as Captures/Capture-<time>.png beside Assets
+          $cp = Join-Path $env:RUNNER_TEMP 'bdg-capture'
+          Remove-Item -Recurse -Force $cp -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$cp/Assets" | Out-Null
+          $log = Invoke-Editor 'Release' @{ BDG_CAPTURE_TEST = '1'; BDG_ASSETS = "$cp/Assets"; BDG_UI_SCALE = '1' } 14
+          if ($log -notmatch 'capture test: saved=1') { $errors += 'screen capture test failed' }
           # UX-3: a prefab tile dragged over the Scene view shows the ring, "<name> 놓기" and the distance to the nearest copy;
           # R turns it, Shift at the drop keeps placing (one copy per click), Esc ends, each copy is one undo step; both scales
           foreach ($scale in @($wideScale, $narrowScale)) {

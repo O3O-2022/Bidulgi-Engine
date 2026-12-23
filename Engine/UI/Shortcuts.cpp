@@ -25,6 +25,7 @@ const PresetRow kTable[] = {
     {"file.quit", "Ctrl+Q", "Ctrl+Q"},
     {"file.saveAll", "Ctrl+Shift+S", "Ctrl+Shift+S"},
     {"view.drawer", "Ctrl+Space", "Ctrl+Space"}, // UX-3: the asset drawer
+    {"view.capture", "Ctrl+Alt+S", "Ctrl+Alt+S"}, // convenience tools: save the screen as a PNG
     {"view.zoomIn", "Ctrl+=", "Ctrl+="},
     {"view.zoomOut", "Ctrl+-", "Ctrl+-"},
     {"view.zoomReset", "Ctrl+0", "Ctrl+0"},
