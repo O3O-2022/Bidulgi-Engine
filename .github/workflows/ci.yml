@@ -502,6 +502,9 @@ jobs:
           foreach ($scale in @($wideScale, $narrowScale)) {
             $log = Invoke-Editor 'Release' @{ BDG_DRAWER_TEST = '1'; BDG_ASSETS = "$dr/Assets"; BDG_UI_SCALE = $scale } 50
             if ($log -notmatch 'drawer test: window=1 scroll=1 fold=1 kind=1 recent=1 big=1') { $errors += "asset drawer test failed at scale $scale" }
+            # Unity-like Project panel: breadcrumb, favourites (saved and read back), the size slider (0 = a virtual list), the pinned footer
+            $log = Invoke-Editor 'Release' @{ BDG_PROJECTPANEL_TEST = '1'; BDG_ASSETS = "$dr/Assets"; BDG_UI_SCALE = $scale } 60
+            if ($log -notmatch 'project panel test: crumbs=1 favs=1 saved=1 list=1 scroll=1 footer=1 size=1') { $errors += "project panel test failed at scale $scale" }
             $dt = Join-Path $env:RUNNER_TEMP 'bdg-details'
             Remove-Item -Recurse -Force $dt -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Force "$dt/Assets" | Out-Null
@@ -525,6 +528,12 @@ jobs:
           New-Item -ItemType Directory -Force "$cp/Assets" | Out-Null
           $log = Invoke-Editor 'Release' @{ BDG_CAPTURE_TEST = '1'; BDG_ASSETS = "$cp/Assets"; BDG_UI_SCALE = '1' } 14
           if ($log -notmatch 'capture test: saved=1') { $errors += 'screen capture test failed' }
+          # convenience tools: Ctrl+Alt+Shift+S saves only the Game view's picture at its own size
+          $cg = Join-Path $env:RUNNER_TEMP 'bdg-capgame'
+          Remove-Item -Recurse -Force $cg -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$cg/Assets" | Out-Null
+          $log = Invoke-Editor 'Release' @{ BDG_CAPTURE_GAME_TEST = '1'; BDG_ASSETS = "$cg/Assets"; BDG_UI_SCALE = '1' } 30
+          if ($log -notmatch 'capture game test: saved=1') { $errors += 'Game view capture test failed' }
           # convenience tools: "?" at the end of a wide panel's tab bar opens that panel's docs page (not started in the test), both scales
           foreach ($scale in @($wideScale, $narrowScale)) {
             $hp = Join-Path $env:RUNNER_TEMP 'bdg-help'

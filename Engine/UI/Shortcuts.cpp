@@ -26,6 +26,7 @@ const PresetRow kTable[] = {
     {"file.saveAll", "Ctrl+Shift+S", "Ctrl+Shift+S"},
     {"view.drawer", "Ctrl+Space", "Ctrl+Space"}, // UX-3: the asset drawer
     {"view.record", "Ctrl+Alt+R", "Ctrl+Alt+R"}, // convenience tools: start / stop recording the screen
+    {"view.capture.game", "Ctrl+Alt+Shift+S", "Ctrl+Alt+Shift+S"}, // convenience tools: only the Game view's picture
     {"view.capture", "Ctrl+Alt+S", "Ctrl+Alt+S"}, // convenience tools: save the screen as a PNG
     {"view.zoomIn", "Ctrl+=", "Ctrl+="},
     {"view.zoomOut", "Ctrl+-", "Ctrl+-"},
