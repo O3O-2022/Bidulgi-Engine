@@ -7,6 +7,7 @@
 #include "Assets/AssetImport.h"
 #include "Scene/DefaultScene.h"
 #include "Core/Command.h"
+#include "Runtime/GitStatus.h"
 #include "Scene/Scene.h"
 #include "UI/UI.h"
 #include <functional>
@@ -56,6 +57,8 @@ public:
   // Project panel (queue 2-5, ProjectPanel.cpp): folder tree + list, C++ .h/.cpp pairs as one item.
   void AttachProject(Widget& panel, AssetDatabase* db);
   void RebuildProject();
+  GitStatus git;                                          // convenience tools: git state of the Assets folder (Project tiles and rows)
+  void RefreshGit();                                      // ask git now (also every few seconds from Update)
   void ProjectChanged() { needProject_ = true; }         // the asset database changed on disk
   bool RenameProjectItem(const std::string& newName);  // a pair renames both files
   bool OpenProjectItem();                              // default app (a pair opens both files)
@@ -69,6 +72,7 @@ public:
   // Asset drawer (UX-3): a kind filter (importer name, "" = all folders' everything), newest first, bigger previews
   std::string projectKind;
   bool projectRecent = false, projectBig = false;
+  double gitAt_ = -1000;                    // steady-clock seconds of the last git status
   double projectRebuildMs = 0;              // how long the last Project rebuild took (a check keeps it small with 10,000 assets)
   int projectFirstRow_ = -1;                // tile rows scrolled past (tiles are built for the visible rows only)
   void SetProjectTiles(bool on) { projectTiles = on; needProject_ = true; }

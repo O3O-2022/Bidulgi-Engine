@@ -309,7 +309,8 @@ void EditorModel::RebuildProject() {
   if (!projectTiles) {
     for (size_t i = 0; i < count; ++i) {
       const Item it = itemAt(i);
-      auto& row = right.Add(MakeListRow(it.key, it.name, it.type, it.indent));
+      const std::string gitText = GitStatus::Describe(git.CodeFor(it.key.substr(7)));
+      auto& row = right.Add(MakeListRow(it.key, it.name, gitText.empty() ? it.type : it.type + " · " + gitText, it.indent));
       row.onDrop = takeObject;
       row.selected = it.selected;
       row.onClick = [click = it.click](Widget&) { click(); };
@@ -346,7 +347,8 @@ void EditorModel::RebuildProject() {
       }
       const Item it = itemAt(i);
       const std::string path = it.key.substr(7), icon = it.icon;
-      auto& tile = rowBox->Add(MakeCustom(it.key, [this, path, icon, kThumb](Widget& w, UIContext& ui) {
+      const char gitCode = git.CodeFor(path);
+      auto& tile = rowBox->Add(MakeCustom(it.key, [this, path, icon, kThumb, gitCode](Widget& w, UIContext& ui) {
         const Theme& t = ui.Tokens();
         Batch2D& b = ui.Batch();
         if (w.selected) b.Rect(w.x, w.y, w.w, w.h, t.C("selection"), 4);
@@ -364,6 +366,12 @@ void EditorModel::RebuildProject() {
         const std::string name = Ellipsize(ui, fs, w.text, w.w - 6);
         ui.Text(w.x + (w.w - ui.Measure(fs, name)) * 0.5f, ty + ts + 6, fs, w.selected ? t.C("fg") : t.C("fg-dim"), name);
         if (w.indent > 0) b.Rect(w.x + 3, w.y + 3, 3, ts - 6, t.C("line-strong"), 1.5f); // a file of a C++ class
+        if (gitCode) { // git state: a small badge in the tile's corner (M modified, + new, D deleted, ! conflict)
+          const Color c = gitCode == '!' ? t.C("err") : gitCode == 'D' ? t.C("fg-faint") : gitCode == '+' ? t.C("ok") : t.C("warn");
+          b.Rect(w.x + w.w - 18, w.y + 4, 14, 14, t.C("win"), 7, 1.2f, c);
+          const std::string s(1, gitCode);
+          ui.Text(w.x + w.w - 18 + (14 - ui.Measure(10, s)) * 0.5f, w.y + 4, 10, c, s);
+        }
       }));
       tile.text = it.name;
       tile.text2 = it.type;

@@ -282,7 +282,7 @@ add_library(BidulgiEngine STATIC
   Engine/UI/Shortcuts.h    Engine/UI/Shortcuts.cpp
   Engine/Runtime/Screens.h Engine/Runtime/Screens.cpp
   Engine/Runtime/EditorModel.h Engine/Runtime/EditorModel.cpp Engine/Runtime/ProjectPanel.cpp
-  Engine/Runtime/SceneView.h Engine/Runtime/SceneView.cpp Engine/Runtime/SceneViewToolbar.cpp Engine/Runtime/SceneViewQuickBar.cpp Engine/Runtime/DropGuide.h Engine/Runtime/DropGuide.cpp
+  Engine/Runtime/SceneView.h Engine/Runtime/SceneView.cpp Engine/Runtime/SceneViewToolbar.cpp Engine/Runtime/SceneViewQuickBar.cpp Engine/Runtime/DropGuide.h Engine/Runtime/DropGuide.cpp Engine/Runtime/GitStatus.h Engine/Runtime/GitStatus.cpp
   Engine/Runtime/UIDesigner.h Engine/Runtime/UIDesigner.cpp Engine/Runtime/GraphEditor.h Engine/Runtime/GraphEditor.cpp Engine/Runtime/GraphEditorLive.cpp Engine/Runtime/AnimEditor.h Engine/Runtime/AnimEditor.cpp Engine/Runtime/SequencerEditor.h Engine/Runtime/SequencerEditor.cpp Engine/Runtime/AnimGraphEditor.h Engine/Runtime/AnimGraphEditor.cpp
   Engine/Runtime/ConsoleView.h Engine/Runtime/ConsoleView.cpp
   Engine/Runtime/Gizmo.h Engine/Runtime/Gizmo.cpp Engine/Runtime/Snapping.h Engine/Runtime/Snapping.cpp Engine/Runtime/PlayMode.h Engine/Runtime/PlayMode.cpp Engine/Runtime/Budget.h Engine/Runtime/Budget.cpp

@@ -1,5 +1,6 @@
 #include "UI/EditorNames.h"
 #include "Runtime/EditorModel.h"
+#include <chrono>
 #include "Core/Utf8Path.h"
 #include "Core/Expr.h"
 #include "UI/Theme.h"
@@ -563,7 +564,13 @@ bool EditorModel::DeleteSelected() {
   return true;
 }
 
+void EditorModel::RefreshGit() {
+  gitAt_ = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  if (assets && git.Refresh(assets->Root())) needProject_ = true;
+}
+
 void EditorModel::Update() {
+  if (assets && std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - gitAt_ > 8.0) RefreshGit();
   // Field-level change records (Registry::Set) are the replication feed later (queue N-2); until a network
   // layer consumes them, drain them every frame so they do not pile up for the whole session.
   fieldChanges += Registry::Instance().TakeChanges().size();

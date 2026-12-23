@@ -325,3 +325,21 @@ void ReportDropGuideTest(bdg_engine*) {
   bdg::LogInfo("dropguide test: title={} hint={} turn={} multi={} ends={} undo={}", title, hint, turn, multi, ends, undo);
 }
 BDG_EDITOR_TEST("BDG_DROPGUIDE_TEST", InjectDropGuideTest, ReportDropGuideTest)
+
+// BDG_GIT_TEST=1, BDG_ASSETS = <repo>/Assets with Mod.lua (committed, then changed), New.lua (untracked) and Tex/Inner.lua (untracked):
+// the Project panel's git state (M / + / folder shows what is inside) after the status is read.
+namespace gittest { std::string codes = "-", folder = "-", tile = "-"; }
+void InjectGitTest(bdg_engine* e, int frame, float) {
+  using namespace gittest;
+  if (!e->model || !e->assetsOpen) return;
+  if (frame == 3) e->model->RefreshGit();
+  if (frame == 5) {
+    const bdg::GitStatus& g = e->model->git;
+    codes = g.Available() && g.CodeFor("Mod.lua") == 'M' && g.CodeFor("New.lua") == '+' && g.CodeFor("Same.lua") == 0
+                ? "1" : std::format("0(avail {} Mod {} New {} Same {})", g.Available(), g.CodeFor("Mod.lua"), g.CodeFor("New.lua"), g.CodeFor("Same.lua"));
+    folder = g.CodeFor("Tex") == '+' ? "1" : std::format("0({})", g.CodeFor("Tex"));
+    tile = drawertest::FirstTile(*e->editor).empty() ? "0(no tiles)" : "1";
+  }
+}
+void ReportGitTest(bdg_engine*) { bdg::LogInfo("git test: codes={} folder={} tile={}", gittest::codes, gittest::folder, gittest::tile); }
+BDG_EDITOR_TEST("BDG_GIT_TEST", InjectGitTest, ReportGitTest)
