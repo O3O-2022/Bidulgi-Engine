@@ -1396,14 +1396,14 @@ void AnimEditor::DrawViewport(Widget& view, UIContext& ui, EditorModel& model, S
       float x, y, px, py;
       if (!JointScreen((int)j, x, y)) continue;
       const int p = sk.joints[j].parent;
-      if (p >= 0 && JointScreen(p, px, py)) b.Line(px, py, x, y, (int)j == bone ? 2.5f : 1.5f, Alpha((int)j == bone ? t.C("accent") : t.C("fg"), 0.8f));
+      if (p >= 0 && JointScreen(p, px, py)) b.Line(px, py, x, y, (int)j == bone ? 2.5f : 1.5f, Alpha((int)j == bone ? t.C("focus") : t.C("fg"), 0.8f));
     }
     for (size_t j = 0; j < poseModel_.size(); ++j) {
       float x, y;
       if (!JointScreen((int)j, x, y)) continue;
       const bool s = (int)j == bone;
       const float r = s ? 5.f : 3.5f;
-      b.Rect(x - r, y - r, r * 2, r * 2, s ? t.C("accent") : t.C("win"), r, 1.2f, t.C("fg"));
+      b.Rect(x - r, y - r, r * 2, r * 2, s ? t.C("focus") : t.C("win"), r, 1.2f, t.C("fg"));
     }
     GizmoFrame f;
     if (bone >= 0 && MakeFrame(f)) DrawGizmo(b, t, mode, f, view_, drag_ == Drag::Gizmo ? gizmo_.Handle() : hot_);
@@ -1446,7 +1446,7 @@ void AnimEditor::DrawViewport(Widget& view, UIContext& ui, EditorModel& model, S
     const bool enabled = data_ && ((it.name != "key" && it.name != "unkey") || bone >= 0);
     const Color fg = !enabled ? t.C("fg-faint") : on ? t.C("on-accent") : t.C("fg");
     if (it.kind != 2) {
-      b.Rect(x, y, it.w, h, on ? t.C("accent") : hot ? t.C("raise-hover") : t.C("raise"), 4);
+      b.Rect(x, y, it.w, h, on ? t.C("focus") : hot ? t.C("raise-hover") : t.C("raise"), 4);
       controls_.push_back({it.name, it.tip, x, y, it.w, h});
     }
     const float cx = x + it.w * 0.5f, cy = y + h * 0.5f;
@@ -1470,7 +1470,7 @@ void AnimEditor::DrawViewport(Widget& view, UIContext& ui, EditorModel& model, S
       Diamond(b, cx, cy, 6.5f, enabled ? t.C("warn") : fg);
     } else if (it.name == "unkey") {
       Diamond(b, cx, cy, 6.5f, fg);
-      Diamond(b, cx, cy, 4.5f, on ? t.C("accent") : hot ? t.C("raise-hover") : t.C("raise"));
+      Diamond(b, cx, cy, 4.5f, on ? t.C("focus") : hot ? t.C("raise-hover") : t.C("raise"));
       b.Line(cx - 6, cy + 6, cx + 6, cy - 6, 1.5f, fg);
     } else if (!ui.Icon(it.name == "mode.rotate" ? "tool-rotate" : "tool-move", cx - 8, cy - 8, 16, fg))
       ui.Text(cx - 4, cy - fs * 0.5f - 1, fs, fg, it.name == "mode.rotate" ? "E" : "W");
@@ -1587,8 +1587,8 @@ void AnimEditor::DrawTimeline(Widget& w, UIContext& ui) {
       const bool selected = sel == Sel::Section && section == (int)i;
       if (sx > trX_ + trW_ + 2 || ex < trX_ - 2) continue;
       b.Rect(std::max(sx, trX_), y + 3, std::max(std::min(ex, trX_ + trW_) - std::max(sx, trX_) - 1, 1.f), kStripH - 6,
-             Alpha(selected ? t.C("accent") : t.C("raise"), selected ? 0.45f : 0.9f), 3);
-      b.Rect(sx, y + 2, 2, kStripH - 4, t.C("accent"));
+             Alpha(selected ? t.C("focus") : t.C("raise"), selected ? 0.45f : 0.9f), 3);
+      b.Rect(sx, y + 2, 2, kStripH - 4, t.C("focus"));
       std::string lbl = s.name;
       if (s.next == s.name) lbl += " (반복)";
       else if (!s.next.empty() && (i + 1 >= md->sections.size() || md->sections[i + 1].name != s.next)) lbl += " > " + s.next;
@@ -1671,7 +1671,7 @@ void AnimEditor::DrawTimeline(Widget& w, UIContext& ui) {
     const float ry = row.y + 3 + subRow_[i] * kSubH;
     const bool selected = (i == notify && sel == Sel::Notify) || std::find(live.begin(), live.end(), i) != live.end();
     const Color col = n.kind == AnimNotify::Kind::Sound ? t.C("axis-y") : n.kind == AnimNotify::Kind::Effect ? t.C("axis-z")
-                      : n.kind == AnimNotify::Kind::Window ? t.C("axis-x") : t.C("accent");
+                      : n.kind == AnimNotify::Kind::Window ? t.C("axis-x") : t.C("focus");
     const float x0 = XAt(n.time);
     if (n.IsState()) {
       const float x1 = XAt(n.End());

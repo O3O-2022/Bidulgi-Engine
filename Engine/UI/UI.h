@@ -47,6 +47,8 @@ struct Widget {
   bool disabled = false;              // greyed: no click, no keyboard, not in the Tab order (hover still shows its tooltip: why)
   bool collapsed = false;             // Card: body hidden, header still shown
   bool hidden = false;                // not laid out, drawn or hit (e.g. unselected dock tab)
+  bool floating = false;              // not part of the parent's flow: placed floatR / floatB from its bottom-right corner (notification cards)
+  float floatR = 0, floatB = 0;
   float scrollY = 0;                  // dock panel content: scrolled distance (wheel, ScrollIntoView)
   std::shared_ptr<DockState> dock;    // Dock: split tree of tabbed panels (children = panel contents)
 

@@ -845,6 +845,7 @@ void EditorModel::Rebuild() {
   });
   hs.tooltip = "이름으로 찾기, t:Light 처럼 컴포넌트로 찾기 (여러 낱말은 모두 맞아야 함)";
   auto& sceneRow = hierarchy_->Add(MakeListRow("h.scene", "Main", "Scene"));
+  sceneRow.tooltip = "Scene"; // the type is the icon (design A: no type column), spelled out in the tooltip
   sceneRow.onDrop = [this](Widget& w) { // drop on the scene row: back to the top level
     if (w.id.rfind("h.", 0) == 0) { moveSource_ = w.id.substr(2); moveTarget_.clear(); pendingMove_ = true; }
     else if (w.id.starts_with("p.item.") && w.id.ends_with(".prefab")) pendingPrefab_ = {w.id.substr(7), {}}; // a prefab from the Project panel
@@ -860,6 +861,7 @@ void EditorModel::Rebuild() {
         else if (c.type->name == "MeshRenderer" && kind.empty()) kind = "Mesh";
       }
     auto& row = hierarchy_->Add(MakeListRow("h." + id, o->name, kind, depth));
+    if (!kind.empty()) row.tooltip = kind;
     row.selected = std::find(selection_.begin(), selection_.end(), id) != selection_.end();
     row.tree = lines;
     row.tree.push_back(last ? 3 : 2);
