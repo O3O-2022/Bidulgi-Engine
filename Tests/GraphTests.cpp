@@ -416,7 +416,7 @@ TEST_CASE("graph load safety: fuzzed files never crash and keep every line on a 
       const size_t at = t.empty() ? 0 : rnd((uint32_t)t.size());
       switch (rnd(4)) {
       case 0: if (!t.empty()) t.erase(at, 1 + rnd(8)); break;
-      case 1: t.insert(at, junk[rnd(16)], rnd(16) == 0 ? 1 : std::strlen(junk[rnd(16)])); break;
+      case 1: { const char* j = junk[rnd(16)]; t.insert(at, j, *j ? std::strlen(j) : 1); break; } // "\0" is one zero byte
       case 2: if (!t.empty()) t[at] = (char)rnd(256); break;
       default: if (!t.empty()) t.insert(at, t.substr(rnd((uint32_t)t.size()), rnd(60))); break;
       }
