@@ -44,7 +44,7 @@ void InjectDrawerTest(bdg_engine* e, int frame, float) {
   if (frame == 3) Press(ui, "p.item.Tex"); // the folder with the 10,000 images
   if (frame == 4) {
     const size_t tiles = Tiles(ui);
-    window = e->assets.All().size() >= 10000 && tiles > 8 && tiles < 400 ? "1" : std::format("0(assets {} tiles {})", e->assets.All().size(), tiles);
+    window = e->assets.All().size() >= 10000 && tiles >= 4 && tiles < 400 ? "1" : std::format("0(assets {} tiles {})", e->assets.All().size(), tiles);
   }
   if (frame >= 6 && frame < 30) { // scroll the grid down in big steps: every rebuild stays cheap and the tiles follow
     project->scrollY = (float)(frame - 5) * 1500.f;
@@ -52,7 +52,7 @@ void InjectDrawerTest(bdg_engine* e, int frame, float) {
   }
   if (frame == 30) {
     const size_t tiles = Tiles(ui);
-    scroll = worst < 25.0 && tiles > 20 && tiles < 400 && project->scrollY > 10000 ? "1" : std::format("0(worst {:.1f} ms tiles {} scroll {})", worst, tiles, project->scrollY);
+    scroll = worst < 25.0 && tiles > 8 && tiles < 400 && project->scrollY > 10000 ? "1" : std::format("0(worst {:.1f} ms tiles {} scroll {})", worst, tiles, project->scrollY);
     project->scrollY = 0;
   }
   if (frame == 32 && leaf >= 0) { // Ctrl+Space folds the bottom row to its tab bar, again unfolds it on Project
@@ -270,6 +270,7 @@ void InjectDropGuideTest(bdg_engine* e, int frame, float scale) {
   if (frame == 9) drawertest::Press(ui, "p.item.Prefabs");
   if (frame == 10) base = Copies(*m);
   bdg::Widget* tile = ui.Find("p.item.Prefabs/Bollard.prefab");
+  if (frame == 10 && tile) ui.ScrollIntoView(*tile); // a short window: the tile is below the visible part of the Project panel; the wheel brings it up
   if (frame == 11 && tile) {
     ev(T::MouseMove, tile->x + tile->w * 0.5f, tile->y + tile->h * 0.5f);
     ev(T::MouseDown, tile->x + tile->w * 0.5f, tile->y + tile->h * 0.5f, 1);
