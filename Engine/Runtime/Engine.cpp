@@ -46,6 +46,7 @@
 #include "Render3D/Quality.h"
 #include "Assets/TextureCooker.h"
 #include "Core/Utf8Path.h"
+#include <map>
 #include "Assets/MaterialFile.h"
 #include "Build/Build.h"
 #include "Project/ProjectSettings.h"
@@ -197,6 +198,7 @@ struct bdg_engine {
   int a11yStage = 0;        // BDG_A11Y_TEST: 0 focus, 1 start probe, 2 wait, 3 after Ctrl+F6, 4 done
   std::string a11yResult, a11yNextPanel;
   bdg::Shortcuts shortcuts;  // named actions <-> keys (queue 1-5)
+  std::string helpPage;      // the docs page the last "?" opened (Docs/features/<name>.md)
   bool captureNext = false;  // convenience tools: the next finished frame is saved as Captures/Capture-<time>.png
   std::string lastCapture;   // the file the last capture wrote ("" = none yet / failed)
   std::string shortcutsPath; // ProjectSettings/Shortcuts.jsonl
@@ -1130,6 +1132,16 @@ void SetupShortcuts(bdg_engine* e) {
   s.Register("view.drawer", "Asset Drawer", [e] { // UX-3: fold / unfold the bottom row on Project
     if (bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr)
       if (dw->dock) dw->dock->ToggleDrawer("project", 34.f);
+  });
+  e->editor->SetPanelHelp([e](const std::string& panel) { // the "?" of a panel: its page in the docs
+    static const std::map<std::string, std::string> pages = {
+        {"problems", "problems"}, {"guide", "guide"}, {"sequencer", "sequencer"}, {"buildlog", "build-and-packaging"}, {"packages", "packages"},
+        {"graphhistory", "graph-debug"}, {"anim.graph", "animation"}, {"anim.timeline", "animation"}, {"anim.skeleton", "animation"},
+        {"anim.details", "animation"}, {"project", "materials-and-textures"}};
+    const auto it = pages.find(panel);
+    const std::string page = it != pages.end() ? it->second : "editor-ui";
+    e->helpPage = page;
+    if (!std::getenv("BDG_HELP_TEST")) e->window.OpenURL("https://github.com/O3O-2022/Bidulgi-Engine/blob/main/Docs/features/" + page + ".md");
   });
   m->shortcuts = &s; // keys shown in the Hierarchy / Add Component menus
   s.Register("edit.rename", "Rename", [e] {

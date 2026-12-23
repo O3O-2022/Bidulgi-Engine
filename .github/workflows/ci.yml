@@ -525,6 +525,14 @@ jobs:
           New-Item -ItemType Directory -Force "$cp/Assets" | Out-Null
           $log = Invoke-Editor 'Release' @{ BDG_CAPTURE_TEST = '1'; BDG_ASSETS = "$cp/Assets"; BDG_UI_SCALE = '1' } 14
           if ($log -notmatch 'capture test: saved=1') { $errors += 'screen capture test failed' }
+          # convenience tools: "?" at the end of a wide panel's tab bar opens that panel's docs page (not started in the test), both scales
+          foreach ($scale in @($wideScale, $narrowScale)) {
+            $hp = Join-Path $env:RUNNER_TEMP 'bdg-help'
+            Remove-Item -Recurse -Force $hp -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force "$hp/Assets" | Out-Null
+            $log = Invoke-Editor 'Release' @{ BDG_HELP_TEST = '1'; BDG_ASSETS = "$hp/Assets"; BDG_UI_SCALE = $scale } 12
+            if ($log -notmatch 'help test: shown=1 opened=1') { $errors += "panel help button test failed at scale $scale" }
+          }
           # UX-3: a prefab tile dragged over the Scene view shows the ring, "<name> 놓기" and the distance to the nearest copy;
           # R turns it, Shift at the drop keeps placing (one copy per click), Esc ends, each copy is one undo step; both scales
           foreach ($scale in @($wideScale, $narrowScale)) {
