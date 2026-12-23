@@ -185,7 +185,13 @@ void InjectDetailsTest(bdg_engine* e, int frame, float) {
   }
   if (frame == 23) press("insp.view.changed");
   if (frame == 25) {
-    const bool listed = ChangedCount(ui) == 1 && ui.Find("insp.chg.0");
+    bool shows = false; // the row names the prefab's real value (50 → 9), not the word "프리팹"
+    std::function<void(bdg::Widget&)> walk = [&](bdg::Widget& w) {
+      if (w.text.find("50  →  9") != std::string::npos) shows = true;
+      for (auto& c : w.children) walk(*c);
+    };
+    if (bdg::Widget* row = ui.Find("insp.chg.0")) walk(*row);
+    const bool listed = ChangedCount(ui) == 1 && ui.Find("insp.chg.0") && shows;
     prefab = listed ? "pending" : std::format("0(count {})", ChangedCount(ui));
     press("insp.chg.revert.0");
   }
