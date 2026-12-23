@@ -674,6 +674,17 @@ void UIContext::DrawWidget(Widget& w) {
       float fs = t.FontSize("label", 12), ix, iy, iw, ih;
       FieldInputBox(w, ix, iy, iw, ih);
       bool focus = focused_ == &w;
+      if (w.track && w.sliderMax > w.sliderMin) { // a slider: thin track, filled part, round handle
+        const double sv = std::strtod(w.text2.c_str(), nullptr);
+        const float k = (float)std::clamp((sv - w.sliderMin) / (w.sliderMax - w.sliderMin), 0.0, 1.0);
+        const float cy = iy + ih * 0.5f, hx = ix + 2 + (iw - 4) * k, r = 6.f;
+        const bool active = sliderDrag_ == &w || focus;
+        b.Rect(ix + 2, cy - 1.5f, iw - 4, 3, t.C("sunk"), 1.5f);
+        b.Rect(ix + 2, cy - 1.5f, hx - ix - 2, 3, active ? t.C("focus") : t.C("fg-faint"), 1.5f);
+        if (w.hovered || active) b.Rect(hx - r - 2, cy - r - 2, 2 * r + 4, 2 * r + 4, Alpha(t.C("focus"), 0.22f), r + 2);
+        b.Rect(hx - r, cy - r, 2 * r, 2 * r, t.C("fg"), r, 1, active ? t.C("focus") : t.C("line-strong"));
+        break;
+      }
       if (w.overridden) b.Rect(w.x, w.y + 2, 2, w.h - 4, t.C("prefab"), 1); // prefab override (6-1): the prefab colour
       if (w.marked) b.Rect(w.x + s6 - 8, w.y + w.h * 0.5f - 3, 6, 6, t.C("focus"), 3);
       const float ly = FieldStacked(w) ? w.y + 4 : w.y + (w.h - fs) * 0.5f - 1; // stacked: the label on the first line
@@ -777,6 +788,7 @@ void UIContext::DrawWidget(Widget& w) {
       }
       const char* rowIcon = w.text2 == "Camera" ? "comp-camera" : w.text2 == "Light" ? "comp-light" : w.text2 == "Prefab" ? "obj-prefab"
                           : w.text2 == "Scene" ? "obj-scene" : w.text2 == "Mesh" ? "comp-mesh" : "obj-object";
+      if (!w.icon.empty()) rowIcon = w.icon.c_str();
       if (Icon(rowIcon, kx - 2, w.y + (w.h - 15) * 0.5f, 15)) {
       } else if (w.text2 == "Camera") {
         b.Rect(kx, ky + 2, 8, 7, {0, 0, 0, 0}, 1.5f, 1.5f, dim);
@@ -1883,6 +1895,23 @@ void UIContext::FieldInsert(Widget& f, const std::string& s) {
 
 bool UIContext::FieldKey(Widget& f, const InputEvent& e) {
   if (!f.composing.empty()) return true; // the IME owns keys while composing
+  if (f.track && f.slider) { // arrow keys step the slider (Shift: ten at a time)
+    const double step = (f.sliderInteger ? 1.0 : (f.sliderMax - f.sliderMin) / 100.0) * (e.shift ? 10 : 1);
+    double v = std::strtod(f.text2.c_str(), nullptr);
+    if (e.key == Key::Left || e.key == Key::Down) v -= step;
+    else if (e.key == Key::Right || e.key == Key::Up) v += step;
+    else if (e.key == Key::Home) v = f.sliderMin;
+    else if (e.key == Key::End) v = f.sliderMax;
+    else return false;
+    v = std::clamp(v, f.sliderMin, f.sliderMax);
+    const std::string text = f.sliderInteger ? std::to_string((long long)std::llround(v)) : std::format("{:g}", v);
+    if (text != f.text2) {
+      f.text2 = text;
+      f.cursor = f.anchor = text.size();
+      if (f.onChange) f.onChange(f);
+    }
+    return true;
+  }
   std::string& v = f.text2;
   size_t a = std::min(f.cursor, f.anchor), z = std::max(f.cursor, f.anchor);
   auto move = [&](size_t to) { f.cursor = to; if (!e.shift) f.anchor = to; };

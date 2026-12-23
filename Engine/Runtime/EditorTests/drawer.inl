@@ -500,8 +500,8 @@ BDG_EDITOR_TEST("BDG_CAPTURE_GAME_TEST", InjectCaptureGameTest, ReportCaptureGam
 // too, both written to .cache/ProjectPanel.json and read back; the size slider at the far left is the list (virtual: few rows
 // built, each rebuild cheap while scrolling 10,000 rows, the rows follow); the footer is pinned to the panel's bottom edge and
 // names the selected file's path; the slider value is saved.
-namespace pptest { std::string crumbs = "-", favs = "-", saved = "-", list = "-", scroll = "-", footer = "-", size = "-"; double worst = 0; }
-void InjectProjectPanelTest(bdg_engine* e, int frame, float) {
+namespace pptest { int sliderClick = -1; std::string crumbs = "-", favs = "-", saved = "-", list = "-", scroll = "-", footer = "-", size = "-", slider = "-"; double worst = 0; }
+void InjectProjectPanelTest(bdg_engine* e, int frame, float scale) {
   using namespace pptest;
   if (!e->editor || !e->model || !e->assetsOpen) return;
   bdg::UIContext& ui = *e->editor;
@@ -556,13 +556,30 @@ void InjectProjectPanelTest(bdg_engine* e, int frame, float) {
     const auto body = dw->dock->bodyRects["project"];
     const bool pinned = f && std::abs(f->y + f->h - (body.y + body.h)) < 2.f && f->w > 100;
     footer = pinned && m.ProjectSelected() == "Tex/Img00000.png" ? "1" : std::format("0(footer {} sel {})", f ? f->y + f->h - (body.y + body.h) : 999.f, m.ProjectSelected());
-    m.SetProjectThumb(60);
+  }
+  if (frame == 49) { // the slider: a click on the middle of the track, then the Right key
+    if (const bdg::Widget* sl = ui.Find("p.size")) {
+      const float x = sl->x + sl->w * 0.5f, y = sl->y + sl->h * 0.5f;
+      using T = bdg::InputEvent::Type;
+      e->window.InjectEvent(bdg::InputEvent{T::MouseMove, x * scale, y * scale, 0});
+      e->window.InjectEvent(bdg::InputEvent{T::MouseDown, x * scale, y * scale, 1});
+      e->window.InjectEvent(bdg::InputEvent{T::MouseUp, x * scale, y * scale, 1});
+    }
   }
   if (frame == 51) {
+    pptest::sliderClick = m.projectThumb;
+    bdg::InputEvent k{bdg::InputEvent::Type::KeyDown, 0, 0};
+    k.key = bdg::Key::Right;
+    e->window.InjectEvent(k);
+  }
+  if (frame == 53) {
+    slider = pptest::sliderClick >= 45 && pptest::sliderClick <= 60 && m.projectThumb == pptest::sliderClick + 1 && m.projectTiles ? "1" : std::format("0(click {} then {})", pptest::sliderClick, m.projectThumb);
+  }
+  if (frame == 55) {
     m.projectFavFolders.clear();
     m.projectThumb = 0;
     m.LoadProjectPrefs();
-    size = m.projectThumb == 60 && m.projectTiles ? "1" : std::format("0(thumb {})", m.projectThumb);
+    size = m.projectThumb == pptest::sliderClick + 1 && m.projectTiles ? "1" : std::format("0(thumb {})", m.projectThumb);
     m.projectFavFolders = {};
     m.projectFavSearches = {};
     m.SetProjectThumb(25);
@@ -571,6 +588,6 @@ void InjectProjectPanelTest(bdg_engine* e, int frame, float) {
 }
 void ReportProjectPanelTest(bdg_engine*) {
   using namespace pptest;
-  bdg::LogInfo("project panel test: crumbs={} favs={} saved={} list={} scroll={} footer={} size={}", crumbs, favs, saved, list, scroll, footer, size);
+  bdg::LogInfo("project panel test: crumbs={} favs={} saved={} list={} scroll={} footer={} size={} slider={}", crumbs, favs, saved, list, scroll, footer, size, slider);
 }
 BDG_EDITOR_TEST("BDG_PROJECTPANEL_TEST", InjectProjectPanelTest, ReportProjectPanelTest)

@@ -31,6 +31,7 @@ struct Length {
 
 struct Widget {
   WidgetKind kind = WidgetKind::Box;
+  std::string icon;                   // ListRow: an icon name (Assets/Icons) used in place of the type-based one
   std::string full;                   // Field: the exact value when text2 shows it rounded; typing starts from this one
   std::string id, text, text2;        // text2: secondary text (type column, node subtitle, cover subtitle)
   std::vector<std::string> items;     // Tabs / Panel header tabs; Node: pins "in|exec|Exec" / "out|float|Value"
@@ -81,6 +82,7 @@ struct Widget {
   std::string placeholder;                    // Field: shown dimmed while empty ("검색…"); a Field without a label uses its whole width
   // Field as a slider (BPROPERTY Range): drag inside the box sets the value; typing still works.
   bool slider = false, sliderInteger = false;
+  bool track = false; // with slider: drawn as a thin track and a round handle, no number (Project size); arrow keys / Home / End step it
   bool marked = false; // Field: changed while playing (3-6b): accent label and a dot
   bool overridden = false; // Field: differs from its prefab (6-1): a blue bar at the left edge (Unity's)
   double sliderMin = 0, sliderMax = 1;

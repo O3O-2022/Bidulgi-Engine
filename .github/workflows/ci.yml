@@ -503,8 +503,8 @@ jobs:
             $log = Invoke-Editor 'Release' @{ BDG_DRAWER_TEST = '1'; BDG_ASSETS = "$dr/Assets"; BDG_UI_SCALE = $scale } 50
             if ($log -notmatch 'drawer test: window=1 scroll=1 fold=1 kind=1 recent=1 big=1') { $errors += "asset drawer test failed at scale $scale" }
             # Unity-like Project panel: breadcrumb, favourites (saved and read back), the size slider (0 = a virtual list), the pinned footer
-            $log = Invoke-Editor 'Release' @{ BDG_PROJECTPANEL_TEST = '1'; BDG_ASSETS = "$dr/Assets"; BDG_UI_SCALE = $scale } 60
-            if ($log -notmatch 'project panel test: crumbs=1 favs=1 saved=1 list=1 scroll=1 footer=1 size=1') { $errors += "project panel test failed at scale $scale" }
+            $log = Invoke-Editor 'Release' @{ BDG_PROJECTPANEL_TEST = '1'; BDG_ASSETS = "$dr/Assets"; BDG_UI_SCALE = $scale } 70
+            if ($log -notmatch 'project panel test: crumbs=1 favs=1 saved=1 list=1 scroll=1 footer=1 size=1 slider=1') { $errors += "project panel test failed at scale $scale" }
             $dt = Join-Path $env:RUNNER_TEMP 'bdg-details'
             Remove-Item -Recurse -Force $dt -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Force "$dt/Assets" | Out-Null
