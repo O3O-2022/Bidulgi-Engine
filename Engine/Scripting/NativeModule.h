@@ -24,6 +24,10 @@ public:
   // Loads module `name` from dll, or swaps it for the running one (its state carried over). false = the
   // running module (if any) is unchanged and *error says why.
   bool Load(const std::string& name, const std::string& dll, std::string* error = nullptr);
+  // A built game (no watching, no reload): loads <dir>/<name>.dll for every name in <dir>/modules.txt (written
+  // by `bdg build`), or every .dll in dir when there is no list. Each module that is missing or does not load
+  // (another engine version, a damaged file) adds a sentence for players to *problems. Returns modules loaded.
+  int LoadShipped(const std::string& dir, std::vector<std::string>* problems = nullptr);
   void Unload(const std::string& name);
   void UnloadAll();
   void Play(bool playing); // play mode started / stopped (modules loaded later during play are told too)

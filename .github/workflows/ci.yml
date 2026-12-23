@@ -1045,6 +1045,61 @@ jobs:
           Write-Host "----- built player (exit $($p.ExitCode))"; Write-Host $plog
           if ($p.ExitCode -ne 0 -or $plog -notmatch 'player: 90 frames, 1.50 s of game time, 2 C# behaviours, camera yes' -or $plog -notmatch 'probe: box .*update=90') { $errors += 'built game player failed' }
 
+          # 4-6 C++ modules in a built game: a new project with Native/Lifter (moves Box) -> bdg build compiles it (Release,
+          # MSVC) into Native/ + modules.txt -> the built game, started from another folder, runs it (log line from the
+          # module). A mismatched DLL and a missing one are explained; a compile error fails bdg build with its line.
+          $ng = Join-Path $env:RUNNER_TEMP 'bdg-native-game'
+          Remove-Item -Recurse -Force $ng -ErrorAction SilentlyContinue
+          & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" new $ng | Out-Null
+          Add-Content -Encoding ascii "$ng/Scenes/Main.scene" '{"id":"box","name":"Box","pos":[0,0.5,0],"MeshRenderer":{"mesh":"Cube"}}'
+          New-Item -ItemType Directory -Force "$ng/Native/Lifter" | Out-Null
+          $lifter = @(
+            '#include <bdg/game.h>', '#include <string>',
+            'struct LifterState { int frames = 0; };',
+            'struct Lifter : bdg::Module<LifterState> {',
+            '  void OnPlay() override { state = {}; bdg::Log("lifter: playing"); }',
+            '  void Update(double) override {',
+            '    const std::string box = bdg::Find("Box");',
+            '    if (box.empty()) return;',
+            '    bdg::Set(box, "Transform.position.y", 0.5 + ++state.frames * 0.01);',
+            '    if (state.frames == 60) bdg::Log("lifter: box y=" + std::to_string(bdg::GetNumber(box, "Transform.position.y")).substr(0, 4) + " at frame 60");',
+            '  }',
+            '};', 'BDG_MODULE(Lifter)')
+          [IO.File]::WriteAllLines("$ng/Native/Lifter/Lifter.cpp", $lifter)
+          Push-Location $ng
+          $out = & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" build | Out-String
+          $code = $LASTEXITCODE
+          Pop-Location
+          Write-Host $out
+          $nbuilt = "$ng/Builds/Windows-Development"
+          if ($code -ne 0 -or -not (Test-Path "$nbuilt/Native/Lifter.dll") -or -not (Test-Path "$nbuilt/Native/modules.txt")) { $errors += 'bdg build of a C++ module failed' }
+          if (Test-Path "$env:GITHUB_WORKSPACE/mesa/x64") { Copy-Item "$env:GITHUB_WORKSPACE/mesa/x64/*.dll" "$nbuilt/" -Force }
+          $env:BDG_PLAYER_CACHE = Join-Path $env:RUNNER_TEMP 'bdg-native-cache'; $env:BDG_PLAYER_QUIET = '1'
+          function Invoke-NativeGame {
+            Remove-Item "$nbuilt/Bidulgi.log" -ErrorAction SilentlyContinue
+            $p = Start-Process "$nbuilt/My Game.exe" -ArgumentList '--frames', 90 -WorkingDirectory $env:RUNNER_TEMP -PassThru -Wait # not the game folder
+            $l = Get-Content "$nbuilt/Bidulgi.log" -Raw -Encoding utf8
+            Write-Host "----- built game with a C++ module (exit $($p.ExitCode))"; Write-Host $l
+            if ($p.ExitCode -ne 0 -or $l -notmatch 'player: 90 frames') { $script:errors += 'built game with a C++ module did not run' }
+            return $l
+          }
+          $plog = Invoke-NativeGame
+          if ($plog -notmatch 'player: 1 C\+\+ module\(s\) loaded' -or $plog -notmatch 'C\+\+: lifter: box y=1\.10 at frame 60') { $errors += 'built game: the C++ module did not run' }
+          Copy-Item "$env:GITHUB_WORKSPACE/build/TestModules/Release/BdgTestModule5.dll" "$nbuilt/Native/Lifter.dll" -Force # exports only the ABI
+          $plog = Invoke-NativeGame
+          if ($plog -notmatch 'C\+\+ 모듈 Lifter을\(를\) 불러올 수 없습니다') { $errors += 'built game: no message for a mismatched C++ module' }
+          Remove-Item "$nbuilt/Native/Lifter.dll"
+          $plog = Invoke-NativeGame
+          if ($plog -notmatch 'C\+\+ 모듈 Lifter이\(가\) 없습니다') { $errors += 'built game: no message for a missing C++ module' }
+          Remove-Item Env:BDG_PLAYER_CACHE, Env:BDG_PLAYER_QUIET
+          Add-Content -Encoding ascii "$ng/Native/Lifter/Lifter.cpp" 'this is not C++'
+          Push-Location $ng
+          $out = & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" build | Out-String
+          $code = $LASTEXITCODE
+          Pop-Location
+          Write-Host $out
+          if ($code -eq 0 -or $out -notmatch 'Native\\Lifter\\Lifter\.cpp\(\d+\): .*error C\d{4}') { $errors += 'bdg build: a C++ compile error did not fail the build with its line' }
+
           # FPS template: bdg new --template fps (C# built by dotnet) -> the editor plays it in that folder with injected
           # input (walk, jump, shoot the first target: hit, pushed, score 1, look; the HUD score text and pixels change;
           # sparks fly, the best score 1 is saved to the default save folder %APPDATA%/My Studio/Range Test/Saves)

@@ -4,6 +4,7 @@
 #include "Build/Pak.h"
 #include "Core/Image.h"
 #include "Project/ProjectSettings.h"
+#include "Scripting/NativeBuild.h"
 #include "bdg_test.h"
 #include <algorithm>
 #include <filesystem>
@@ -127,6 +128,47 @@ TEST_CASE("build: a small project becomes a player folder with a pack, report an
   o.output = S(d / "Foreign");
   const BuildResult foreign = BuildGame(o);
   CHECK(!foreign.ok && Has(foreign, "출력", "비어 있지 않은") && fs::exists(d / "Foreign" / "keep.txt"));
+  std::error_code ec;
+  fs::remove_all(d, ec);
+}
+
+TEST_CASE("build: game C++ modules are compiled into Native/ with a list; a compile error fails the build (4-6)") {
+  const fs::path d = Fresh("bdg_build_native");
+  const fs::path proj = d / "Game";
+  Write(proj / "Scenes" / "Main.scene", kScene);
+  Write(proj / "Native" / "Hello" / "Hello.cpp",
+        "#include <bdg/game.h>\nstruct H {};\nstruct Hello : bdg::Module<H> { void OnPlay() override { bdg::Log(\"hello\"); } };\nBDG_MODULE(Hello)\n");
+  Write(proj / "Native" / "Notes" / "readme.txt", "no .cpp here: not a module");
+  std::vector<std::string> env;
+  std::string why;
+  if (!NativeToolchain(S(proj / ".cache" / "Native"), env, &why)) {
+    std::printf("       build native: skipped (%s)\n", why.c_str());
+    return;
+  }
+  BuildOptions o;
+  o.project = S(proj);
+  o.output = S(d / "Out");
+  const BuildResult r = BuildGame(o);
+  for (const BuildProblem& p : r.problems) if (p.error) std::printf("  %s\n", p.Line().c_str());
+  CHECK(r.ok);
+  CHECK(fs::exists(d / "Out" / "Native" / "Hello.dll"));
+  CHECK(!fs::exists(d / "Out" / "Native" / "Notes.dll"));
+  std::string list, report;
+  {
+    std::ifstream in(d / "Out" / "Native" / "modules.txt", std::ios::binary);
+    list.assign(std::istreambuf_iterator<char>(in), {});
+    std::ifstream rin(d / "Out" / "build-report.txt", std::ios::binary);
+    report.assign(std::istreambuf_iterator<char>(rin), {});
+  }
+  CHECK(list.find("\nHello\n") != std::string::npos);
+  CHECK(report.find("C++ 모듈 1개: Hello") != std::string::npos);
+  // a compile error: the build fails with the compiler's line and the previous build is left as it was
+  Write(proj / "Native" / "Hello" / "Hello.cpp", "#include <bdg/game.h>\nint broken( {\n");
+  const BuildResult bad = BuildGame(o);
+  CHECK(!bad.ok);
+  CHECK(Has(bad, "C++", "Native\\Hello\\Hello.cpp("));
+  CHECK(Has(bad, "C++", "error C"));
+  CHECK(fs::exists(d / "Out" / "Native" / "Hello.dll"));
   std::error_code ec;
   fs::remove_all(d, ec);
 }
