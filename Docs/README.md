@@ -83,6 +83,7 @@ AI 에이전트와 사람이 같은 방식으로 다루는 범용 게임 엔진�
 - [프로젝트 생성·열기·엔진 버전·템플릿](features/projects-and-templates.md)
 - [멀티플레이](features/multiplayer.md)
 - [패키지 시스템](features/packages.md)
+- [게임 C++ 모듈 (빠른 C++ 반복)](features/native-modules.md)
 - [시퀀서](features/sequencer.md) · [스플라인](features/spline.md) · [지형](features/terrain.md) · [파티클](features/particles.md) · [오디오](features/audio.md)
 - [빌드와 패키징](features/build-and-packaging.md) · [데이터 테이블](features/data-tables.md) · [C# 디버깅](features/csharp-debugging.md)
 - [MCP 서버 (`bdg mcp`)](features/mcp.md)

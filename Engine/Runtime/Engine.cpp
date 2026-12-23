@@ -33,6 +33,8 @@
 #include "Runtime/AssetPreviews.h"
 #include "Scene/GraphLibrary.h"
 #include "Scripting/DotNetHost.h"
+#include "Scripting/NativeBuild.h"
+#include "Scripting/NativeModule.h"
 #include "Runtime/MaterialLibrary.h"
 #include "GameUI/GameUI.h"
 #include "Input/InputActions.h"
@@ -229,6 +231,7 @@ struct bdg_engine {
   bdg::GraphEditor graphEditor; // the "Graph" workspace shows it in the Scene panel (5-2)
   bdg::RuntimeStatePanel runtimeState; // "실행 중 상태": live values, behaviour variables, break condition (7-3b)
   bdg::PackagesPanel packages;          // "Package Manager" (packages, Docs/features/packages.md)
+  bdg::NativeWatcher native;            // 4-6: <project>/Native/* C++ modules, rebuilt and swapped in on save
   bdg::UIDesigner uiDesigner;  // the "UI Designer" workspace shows it in the Scene panel (7-3)
   bdg::AnimEditor animEditor;  // the "Animation" workspace shows it over the Scene panel (lane C)
   std::shared_ptr<bdg::DockState> animDock; // lane C: the Animation workspace's dock layout while another is shown
@@ -1166,6 +1169,14 @@ void NewAssetFile(bdg_engine* e, const std::string& stem, const std::string& ext
   e->model->SelectProjectItem(rel);
 }
 
+// 4-6: <project>/Native/NewModule/NewModule.cpp; the watcher builds it and swaps it in.
+void NewNativeModule(bdg_engine* e) {
+  if (!e->assetsOpen) return;
+  const std::string p = bdg::CreateNativeModule(bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()), "NewModule");
+  if (p.empty()) bdg::LogError("C++ 모듈을 만들지 못했습니다");
+  else bdg::LogInfo("C++ 모듈을 만들었습니다: {} (저장하면 다시 빌드되어 실행 중에 바뀝니다)", p);
+}
+
 void RunBuild(bdg_engine* e, bool checkOnly) {
   bdg::LogChannel channel("build"); // every line written while building shows in the Build Log (UI review B3)
   if (bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr; dw && dw->dock) dw->dock->SelectPanel("buildlog");
@@ -1230,6 +1241,8 @@ bool OpenProject(bdg_engine* e, const std::string& assetsDir) {
     if (!std::getenv("BDG_PRESETS")) e->model->presetDir = bdg::PathToU8(bdg::PathU8(e->assets.Root()) / "Presets");
   }
   bdg::LogInfo("project: opened {}", e->assets.Root());
+  e->native.wake = [e] { e->window.Wake(); }; // 4-6: game C++ modules of this project
+  e->native.Open(bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()));
   TouchRecent(e);
   if (!AutomatedRun(e) || std::getenv("BDG_RECENTS") || std::getenv("BDG_PROJECT_THUMB")) e->thumbCountdown = 30;
   return true;
@@ -1679,6 +1692,7 @@ void SetupMenuBar(bdg_engine* e) {
             {"새 폴더", [e] { NewAssetFile(e, "New Folder", "", ""); }, open},
             {"새 Lua 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".lua", "return Behaviour {\n  Update = function(self, dt)\n  end,\n}\n"); }, open},
             {"새 C# 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".cs", "using Bidulgi;\n\npublic class NewBehaviour : Behaviour {\n  void Update() {\n  }\n}\n"); }, open},
+            {"새 C++ 모듈", [e] { NewNativeModule(e); }, open},
             {"새 머티리얼", [e] { NewAssetFile(e, "NewMaterial", ".material", bdg::SaveMaterial(bdg::MaterialDef{})); }, open}};
     } else if (name == "gameobject") { // the kinds of the Hierarchy's "+" menu (EditorModel), a submenu per group
       std::vector<Item> groups;
@@ -1794,6 +1808,7 @@ void OpenPalette(bdg_engine* e, bool assetsFirst) {
     commands.push_back({"에셋 › 새 폴더", [e] { NewAssetFile(e, "New Folder", "", ""); }});
     commands.push_back({"에셋 › 새 Lua 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".lua", "return Behaviour {\n  Update = function(self, dt)\n  end,\n}\n"); }});
     commands.push_back({"에셋 › 새 C# 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".cs", "using Bidulgi;\n\npublic class NewBehaviour : Behaviour {\n  void Update() {\n  }\n}\n"); }});
+    commands.push_back({"에셋 › 새 C++ 모듈", [e] { NewNativeModule(e); }}); // 4-6
     commands.push_back({"에셋 › 새 머티리얼", [e] { NewAssetFile(e, "NewMaterial", ".material", bdg::SaveMaterial(bdg::MaterialDef{})); }});
   }
   commands.push_back({"빌드 › 빌드", [e] { RunBuild(e, false); }});
@@ -2047,6 +2062,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/tasks.inl"    // 4-6b / 4-6c: waiting (C++, Lua, graphs), jobs, thread check
 #include "Runtime/EditorTests/packages.inl" // packages: Package Manager panel, read-only package assets, embed
 #include "Runtime/EditorTests/physanim.inl" // 7-1b: foot placement on a slope, ragdoll from Lua, spring bones
+#include "Runtime/EditorTests/cppreload.inl" // 4-6: a game C++ module edited, broken and fixed while playing
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
@@ -2654,6 +2670,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       pending = std::max(pending, 2);
       if (idleShown) { idleShown = false; statStart = now; statFrames = 0; statWorkMs = 0; } // waking up
     }
+    if (e->model) bdg::NativeModules::Instance().Attach(&e->model->scene, &e->model->bus); // 4-6
+    if (e->native.Poll()) pending = std::max(pending, 2); // a C++ module built and swapped in (4-6)
     if (now >= nextThemePoll) {
       nextThemePoll = now + std::chrono::milliseconds(500);
       if (e->theme.ReloadIfChanged()) pending = std::max(pending, 2); // live token edits
@@ -3378,6 +3396,9 @@ bdg_result bdg_engine_run(bdg_engine* e) {
 void bdg_engine_destroy(bdg_engine* e) {
   if (!e) return; // destroying null is allowed (like free)
   e->assetWatcher.Stop();
+  e->native.Close(); // 4-6: C++ modules go while the scene they talk to still exists
+  bdg::NativeModules::Instance().UnloadAll();
+  bdg::NativeModules::Instance().Attach(nullptr, nullptr);
   bdg::a11y::Detach(); // before the widgets and the window go away
   e->editor.reset();
   e->gallery.reset();

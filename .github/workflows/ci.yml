@@ -1000,6 +1000,29 @@ jobs:
           $log = Invoke-Editor 'Release' @{ BDG_HOTRELOAD_TEST = '1' } 18
           if ($log -notmatch 'hot reload test: reloaded=1 kept=1 newcode=1 state=1 stopped=1') { $errors += 'C# hot reload test failed' }
 
+          # 4-6 fast C++ iteration: a game C++ module (Native/Probe, SDK headers only, no engine library) built by the
+          # editor (MSVC) and played; Probe.cpp edited (swapped while playing: its State and the scene kept), broken (the
+          # compiler's error line, the last good module keeps running), fixed through its header. Edit -> running must
+          # stay under 5 s (queue 4-6 target); also at the narrow scale. Then bdg sdk + a clean `bdg native build`.
+          $cpp = Join-Path $env:RUNNER_TEMP 'bdg-cpp'
+          Remove-Item -Recurse -Force $cpp -ErrorAction SilentlyContinue
+          & "$PWD/build/Release/bdg.exe" new $cpp | Out-Null
+          foreach ($cs in @('1', $narrowScale)) {
+            $log = Invoke-Editor 'Release' @{ BDG_CPPRELOAD_TEST = '1'; BDG_ASSETS = "$cpp/Assets"; BDG_UI_SCALE = $cs } 1000000 # ends itself
+            if ($log -notmatch 'cppreload test: build=1 load=1 reload=1 state=1 scene=1 error=1 rollback=1 header=1') { $errors += "C++ module reload test failed (scale $cs)" }
+            if ($log -match 'cppreload test: edit->running cpp ([\d.]+)s header ([\d.]+)s[^\r\n]*') {
+              Write-Host "::notice::C++ edit->running (scale $cs): $($Matches[0])"
+              if ([double]$Matches[1] -gt 5 -or [double]$Matches[2] -gt 5) { $errors += "C++ edit->running over 5 s: $($Matches[0])" }
+            }
+          }
+          $sdk = Join-Path $env:RUNNER_TEMP 'bdg-sdk'
+          Remove-Item -Recurse -Force $sdk -ErrorAction SilentlyContinue
+          $out = (& "$PWD/build/Release/bdg.exe" sdk $sdk 2>&1) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$sdk/include/bdg/game.h")) { $errors += "bdg sdk failed: $out" }
+          $out = (& "$PWD/build/Release/bdg.exe" native build --project "$sdk/Example" --clean 2>&1) -join "`n"
+          if ($LASTEXITCODE -ne 0) { $errors += "bdg native build of the SDK example failed: $out" }
+          elseif ($out -match '(C\+\+ [^\r\n]*클린 빌드[^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+
           # 7-4 build: a new project with C# behaviours -> bdg build (pack, scripts, report, zip) -> the built player
           # runs the start scene for 90 frames and the behaviours with it (7-4b's broken-project check is a unit test)
           $game = Join-Path $env:RUNNER_TEMP 'bdg-game'
