@@ -176,3 +176,55 @@ TEST_CASE("GX-1 trace: no cost when nobody is watching (measured)") {
   std::printf("  graph trace cost: %.3f us/node no trace, %.3f idle, %.3f watching\n", none, idle, watching);
   CHECK(idle <= none * 1.5); // the same path (one pointer check per run); the margin is timer noise
 }
+
+TEST_CASE("GX-1b note: a box with a title, never run, kept through a save") {
+  const std::string text = std::string(kGraph) + R"({"id":"note","op":"Note","in":{"text":"체력이 낮으면","w":400,"h":260},"pos":[0,-40]})" "\n";
+  const auto g = Graph::Parse(text);
+  CHECK(g->problems.empty());
+  const GraphNode* n = g->Find("note");
+  CHECK(n && n->error.empty() && n->Input("text") && n->Input("text")->text == "체력이 낮으면");
+  CHECK(GraphExecPins("Note").empty());
+  CHECK(Graph::Parse(g->Write())->Write() == g->Write());
+  const auto bad = Graph::Parse(std::string(kGraph) + R"({"id":"note","op":"Note","in":{"text":"x"}})" "\n" R"({"id":"after","op":"Set","after":"note","in":{"var":"n","value":"1"}})" "\n");
+  const GraphNode* a = bad->Find("after");
+  CHECK(a && a->error.find("note") != std::string::npos);
+  const auto bad2 = Graph::Parse(std::string(kGraph) + R"({"id":"note","op":"Note","after":"up","in":{"text":"x"}})" "\n");
+  CHECK(bad2->Find("note") && !bad2->Find("note")->error.empty());
+  // a running graph with a note in it runs as before
+  TraceFixture f;
+  f.files["t.graph"] = text;
+  f.trace.object = "hero";
+  f.runner.Begin(f.scene, f.bus, nullptr);
+  f.Frames(3);
+  CHECK_EQ(f.Hp(), 95);
+  CHECK(!f.trace.Last()->Ran("note"));
+}
+
+TEST_CASE("GX-1b value chips: short, readable values on the wires") {
+  CHECK_EQ(GraphValueChip("true"), std::string("True"));
+  CHECK_EQ(GraphValueChip("false"), std::string("False"));
+  CHECK_EQ(GraphValueChip("null"), std::string("없음"));
+  CHECK_EQ(GraphValueChip("19"), std::string("19"));
+  CHECK_EQ(GraphValueChip("2.5000"), std::string("2.5"));
+  CHECK_EQ(GraphValueChip("0.333333"), std::string("0.33"));
+  CHECK_EQ(GraphValueChip("[1,0,2.5]"), std::string("(1, 0, 2.5)"));
+  CHECK_EQ(GraphValueChip("\"hi\""), std::string("\"hi\""));
+  CHECK_EQ(GraphValueChip("{\"a\":1}"), std::string("{…}"));
+  const std::string longText = GraphValueChip("\"가나다라마바사아자차카타파하\"", 8); // cut on a whole character
+  CHECK(longText.size() > 3 && longText.substr(longText.size() - 3) == "…");
+  for (size_t i = 0; i + 3 < longText.size(); ++i) CHECK((unsigned char)longText[i] != 0xFF);
+  CHECK(GraphValueChip("1e30").find('e') != std::string::npos);
+}
+
+TEST_CASE("GX-1b why: the branch a node was reached through") {
+  TraceFixture f;
+  f.trace.object = "hero";
+  f.runner.Begin(f.scene, f.bus, nullptr);
+  f.Frames(1); // n = 1: false → tw
+  const GraphTraceEdge* e = f.trace.LastBranch("tw");
+  CHECK(e && e->from == "br" && e->pin == "false");
+  CHECK(f.trace.LastBranch("up") == nullptr);
+  f.Frames(2); // n = 3: true → hurt
+  e = f.trace.LastBranch("hurt");
+  CHECK(e && e->from == "br" && e->pin == "true");
+}

@@ -244,6 +244,7 @@ struct bdg_engine {
   std::shared_ptr<bdg::DockState> animDock; // lane C: the Animation workspace's dock layout while another is shown
   bdg::GraphTrace graphTrace;          // GX-1: what the watched object's graph did (editor only)
   bdg::GraphHistoryPanel graphHistory; // GX-1: the 실행 기록 tab
+  bool graphHeldShown = false;          // GX-1b: the graph was brought to the front for this stop
   bdg::ProblemsPanel problems;    // UX-2: the Problems tab (beside Project / Console)
   bdg::SequencerEditor sequencer; // 7-2: the Sequencer panel (Level layout, beside Project / Console)
   bdg::AnimGraphEditor animGraph;  // 7-1: the Anim Graph tab of the Animation workspace
@@ -2193,6 +2194,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/problems.inl"   // UX-2: the Problems tab
 #include "Runtime/EditorTests/guide.inl"      // UX-2: the guide tab
 #include "Runtime/EditorTests/graphhistory.inl" // GX-1: the 실행 기록 tab
+#include "Runtime/EditorTests/graphdraw.inl"    // GX-1b: the graph editor while playing, notes
 #include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
@@ -2436,6 +2438,9 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
         e->graphHistory.step = [e] { GraphStepNode(e); };
         e->graphHistory.resume = [e] { GraphContinue(e); };
         e->play.Graphs().trace = &e->graphTrace; // only the editor records (a built game has no trace)
+        e->graphEditor.trace = &e->graphTrace; // GX-1b: the graph editor draws the run and sets breakpoints
+        e->graphEditor.runner = &e->play.Graphs();
+        e->graphEditor.history = &e->graphHistory;
         e->guide.Install(*dw);    // UX-2
         e->tutorial.build = [e] { RunBuild(e, false); };
         e->runtimeState.Install(*dw);
@@ -3091,8 +3096,14 @@ bdg_result bdg_engine_run(bdg_engine* e) {
                              std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
         if (e->model && e->editor && &ui == e->editor.get()) // GX-1: the 실행 기록 tab
           if (bdg::Widget* dw = e->editor->Find("dock"))
+          {
             e->graphHistory.Tick(*e->model, e->play.Graphs(), e->graphTrace, *dw,
                                  std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+            // GX-1b: stopped at a breakpoint in the Graph workspace: the graph comes to the front, where and why it stopped
+            const bool held = e->play.Graphs().Held() > 0;
+            if (held && !e->graphHeldShown && Workspace(e) == 1 && e->graphEditor.Doc() && dw->dock) dw->dock->SelectPanel("scene");
+            e->graphHeldShown = held;
+          }
         if (e->model && e->editor && &ui == e->editor.get()) // UX-2: the guide tab
           if (bdg::Widget* dw = e->editor->Find("dock"))
             e->guide.Tick(e->tutorial, *e->model, *dw, ui, e->assetsOpen ? e->assets.Root() : std::string());

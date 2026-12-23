@@ -11,9 +11,18 @@
 //   - Edit an input: click its value, type, Enter (Esc cancels). Expressions: see Graph/Graph.h.
 //   - A node that does not check out is red and says why; the rest still opens and runs (load safety, 5-1b).
 //   - Every change is a "graph" command on the command bus: Ctrl+Z / Ctrl+Y, the History panel, the log. Save writes the file.
+//   - Colours (design A, the user's pick): node bodies stay grey; pins and wires carry the colour of what flows (exec white,
+//     number teal, bool coral, vector gold, text violet, object blue, unknown grey).
+//   - GX-1b, while playing (Docs/features/graph-debug.md): the exec lines the watched object ran in the shown frame are
+//     thick, the ones it did not take grey; data wires carry their value in a chip; a red dot is a breakpoint (F9, or a
+//     click on a node's top-left corner); where the game stopped gets a "여기서 멈춤" note with why; "보는 중" picks which
+//     object (of those using this graph) is watched; 한 노드 (F10) / 계속 (F5) in the toolbar when stopped.
+//   - Notes (op "Note"): C (or the add menu) puts one around the selected nodes; dragging its title moves what is inside,
+//     its corner resizes it, a click on the title of a selected note renames it.
 #include "Graph/GraphDoc.h"
 #include "Graph/GraphRoute.h"
 #include "Platform/Window.h"
+#include "Core/Math.h"
 #include "Scene/GraphLibrary.h"
 #include <map>
 #include <set>
@@ -22,7 +31,13 @@
 
 namespace bdg {
 class EditorModel;
+class Batch2D;
+class GraphHistoryPanel;
+class GraphRunner;
+class GraphTrace;
+class Theme;
 class UIContext;
+struct GraphTraceFrame;
 struct Widget;
 
 class GraphEditor {
@@ -58,12 +73,27 @@ public:
   void OpenAddMenu(UIContext& ui, EditorModel& model, float x, float y, bool boolOnly = false, const std::string& linkNode = {}, const std::string& linkPin = {});
   void OpenFileMenu(UIContext& ui, EditorModel& model, float x, float y);
 
+  // GX-1b: what the game does, drawn over the graph. The editor sets these once (null = never live).
+  GraphTrace* trace = nullptr;
+  const GraphRunner* runner = nullptr;
+  GraphHistoryPanel* history = nullptr;
+  void ToggleBreakpoint(const std::string& id);
+  // A note around the selected nodes (none selected: at gx, gy in graph units); one undo step. Returns its id.
+  std::string AddNote(EditorModel& model, const std::string& title = "메모", float gx = 0, float gy = 0);
+  std::vector<std::pair<std::string, std::string>> WatchTargets(EditorModel& model) const; // id, name: objects that use this graph
+
   // Test hooks (UI units, the last Draw)
   bool NodeRect(const std::string& id, float& x, float& y, float& w, float& h) const;
   // kind: "in" (value in), "out" (value out), "exec-in", "exec-out" (pin = "then" / "true" / ...)
   bool PinPos(const std::string& id, const std::string& pin, const std::string& kind, float& x, float& y) const;
   bool FieldPos(const std::string& id, const std::string& pin, float& x, float& y) const; // the input's value box
-  bool ControlCenter(const std::string& name, float& x, float& y) const;                   // "file", "save", "arrange", "fit"
+  bool ControlCenter(const std::string& name, float& x, float& y) const; // "file", "save", "arrange", "fit", "watch", "step", "continue"
+  bool Live() const { return live_ != nullptr; }                          // the last Draw showed a played frame
+  int TakenWires() const { return taken_; }                               // exec wires drawn as run
+  int ValueChips() const { return chips_; }                               // values drawn on wires and fields
+  const std::string& WhyNote() const { return whyNote_; }                 // the "여기서 멈춤" note ("" = none)
+  std::string WireType(const std::string& dst, const std::string& dstPin) const; // "exec", "number", "bool", "vector", "text", "object", "any"
+  bool NoteRect(const std::string& id, float& x, float& y, float& w, float& h) const; // screen units
   const std::set<std::string>& Selected() const { return selected_; }
   bool Editing() const { return edit_.active; }
   int VisibleNodes() const { return (int)vis_.size(); }
@@ -83,6 +113,7 @@ private:
     bool execIn = false, plus = false, compact = false; // compact: an operator node (small, the symbol in the middle)
     std::string symbol;
     std::vector<std::string> execOut, in, out;
+    std::vector<std::string> inType, outType; // per pin: "number", "bool", ... (colours)
   };
   struct NL { // one visible node, in UI units
     const GraphNode* node;
@@ -93,10 +124,12 @@ private:
   struct Control { std::string name; float x, y, w, h; };
   struct Route {
     std::string src, srcPin, dst, dstPin; // dstPin "" = exec
+    std::string type;                     // "exec" or what flows (colour)
     WirePath path;                        // graph units
   };
-  enum class Drag { None, Pan, Nodes, Box, Wire };
-  enum class PartKind { None, Body, Header, InDot, InField, OutDot, ExecIn, ExecOut, Plus };
+  struct NoteL { const GraphNode* node; float x, y, w, h; }; // a note, in screen units
+  enum class Drag { None, Pan, Nodes, Box, Wire, NoteSize };
+  enum class PartKind { None, Body, Header, InDot, InField, OutDot, ExecIn, ExecOut, Plus, Break, NoteHead, NoteCorner };
   struct Hit { PartKind kind = PartKind::None; std::string node, pin; };
   struct Edit { bool active = false; std::string node, pin, text; };
 
@@ -112,6 +145,16 @@ private:
   bool PinGraph(const GraphNode& n, const Spec& s, PartKind kind, const std::string& pin, float& x, float& y) const; // graph units
   float NodeHeight(const Spec& s, const GraphNode& n) const;                                                         // graph units
   bool PinIsBool(const std::string& node, const std::string& pin);
+  bool Moving(const std::string& id) const { return drag_ == Drag::Nodes && (selected_.count(id) || carried_.count(id)); }
+  std::string PinType(const GraphNode& n, const std::string& pin, bool input) const;
+  static Color TypeColor(const std::string& type);
+  void NoteSize(const GraphNode& n, float& w, float& h) const; // graph units
+  void CarryInside();                                          // the nodes inside the selected notes move with them
+  bool SameGraph(const std::string& ref) const;                // a GraphBehaviour's graph names this document
+  void UpdateLive(EditorModel& model);                         // live_, held, the targets (once a Draw)
+  void DrawNotes(Batch2D& b, UIContext& ui, const Theme& t, float nfs);
+  void DrawLive(Batch2D& b, UIContext& ui, const Theme& t, float nfs);
+  void OpenWatchMenu(UIContext& ui, EditorModel& model, float x, float y);
 
   std::string doc_;
   uint64_t seenRev_ = ~0ull;
@@ -137,6 +180,21 @@ private:
   int hoverRoute_ = -1;
   std::set<std::string> hoverNodes_, hotRoutes_; // hotRoutes_: "src|srcPin|dst|dstPin" keys drawn bright
   std::string hoverWire_;
+  // notes
+  std::vector<NoteL> notes_;
+  std::set<std::string> carried_; // nodes inside the notes being dragged
+  std::string sizing_, noteClick_;
+  float sizeW_ = 0, sizeH_ = 0, sizeW0_ = 0, sizeH0_ = 0;
+  // GX-1b
+  const GraphTraceFrame* live_ = nullptr;
+  bool held_ = false;      // the watched line waits at a node of this graph
+  std::string stopped_;    // that node
+  int taken_ = 0, chips_ = 0;
+  std::string whyNote_;
+  struct Chip { float x, y; std::string text; };
+  std::vector<Chip> wireChips_;
+  mutable std::vector<std::pair<std::string, std::string>> targets_;
+  int targetsAge_ = 1000;
 };
 
 } // namespace bdg
