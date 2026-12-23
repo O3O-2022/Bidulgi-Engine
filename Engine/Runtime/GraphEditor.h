@@ -50,6 +50,7 @@ public:
   void DeleteSelected(EditorModel& model);
   void Arrange(EditorModel& model);                      // layers by exec depth; value nodes left of their reader
   void Fit(const Widget& view);
+  bool fitPending_ = false; // 보기 > 화면에 맞추기 from the context menu, done on the next event pass
   bool SetInput(EditorModel& model, const std::string& id, const std::string& pin, const std::string& text);
   bool Connect(EditorModel& model, const std::string& from, const std::string& fromPin, const std::string& to, const std::string& toPin);
   bool ConnectExec(EditorModel& model, const std::string& from, const std::string& fromPin, const std::string& to);

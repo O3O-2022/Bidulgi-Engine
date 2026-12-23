@@ -728,3 +728,43 @@ void ReportPixelsTest(bdg_engine* e) {
   bdg::LogInfo("pixels test: same={}", pixelstest::result);
 }
 BDG_EDITOR_TEST("BDG_PIXELS_TEST", InjectPixelsTest, ReportPixelsTest)
+
+// BDG_MENUS_TEST=1 (design A): one right-click menu order everywhere - 만들기, 편집, 보기 - and the search popup. The
+// Hierarchy's menu (a real editor menu) and the shared builder with an empty group.
+namespace menustest {
+std::string hier = "-", build = "-", dock = "-";
+int Pos(const std::vector<bdg::UIContext::MenuItem>& m, const std::string& label) {
+  for (size_t i = 0; i < m.size(); ++i)
+    if (m[i].label == label) return (int)i;
+  return -1;
+}
+}
+void InjectMenusTest(bdg_engine* e, int frame, float) {
+  using namespace menustest;
+  if (!e->editor || !e->model || frame < 2) return;
+  bdg::UIContext& ui = *e->editor;
+  if (frame == 2) e->model->OpenHierarchyMenu("g6", 300, 200);
+  if (frame == 3) {
+    // the bottom dock opens on Project, not on the (empty) Problems tab
+    bdg::Widget* dw = ui.Find("dock");
+    const int leaf = dw && dw->dock ? dw->dock->FindLeaf("problems") : -1;
+    dock = leaf >= 0 && dw->dock->FindLeaf("project") == leaf && dw->dock->nodes[(size_t)leaf].tabs[(size_t)dw->dock->nodes[(size_t)leaf].sel] == "project" ? "1" : "0";
+    const auto& m = ui.Menu();
+    const int c = Pos(m, "만들기"), ed = Pos(m, "편집"), mk = Pos(m, "자식 만들기…"), dup = Pos(m, "복제"), del = Pos(m, "삭제");
+    hier = ui.MenuSearch() && c == 0 && ed > c && Pos(m, "보기") < 0 && mk > c && mk < ed && dup > ed && del > dup
+               ? "1" : std::format("0(search {} create {} edit {} child {} dup {} del {})", ui.MenuSearch(), c, ed, mk, dup, del);
+    ui.CloseMenu();
+    bdg::UIContext::MenuGroups g;
+    g.view.push_back({"맞추기", {}});
+    g.create.push_back({"추가", {}});
+    ui.OpenGroupedMenu(100, 100, std::move(g));
+  }
+  if (frame == 4) {
+    const auto& m = ui.Menu();
+    build = ui.MenuSearch() && m.size() == 4 && m[0].label == "만들기" && m[1].label == "추가" && m[2].label == "보기" && m[3].label == "맞추기" && Pos(m, "편집") < 0
+                ? "1" : std::format("0(size {})", m.size());
+    ui.CloseMenu();
+  }
+}
+void ReportMenusTest(bdg_engine*) { bdg::LogInfo("menus test: hierarchy={} builder={} dock={}", menustest::hier, menustest::build, menustest::dock); }
+BDG_EDITOR_TEST("BDG_MENUS_TEST", InjectMenusTest, ReportMenusTest)

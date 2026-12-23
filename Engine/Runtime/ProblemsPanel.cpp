@@ -105,7 +105,10 @@ void ProblemsPanel::Tick(EditorModel& model, Widget& dock, const std::string& pr
   if (d.FindLeaf("anim.timeline") >= 0) return; // the Animation layout has its own bottom row
   if (d.FindLeaf("problems") < 0) {
     const int leaf = d.FindLeaf("project");
-    if (leaf >= 0) d.nodes[leaf].tabs.insert(d.nodes[leaf].tabs.begin(), "problems"); // first, as in the picture
+    if (leaf >= 0) {
+      d.nodes[leaf].tabs.insert(d.nodes[leaf].tabs.begin(), "problems"); // first in the row, but Project stays in front (the user brings it forward)
+      if (d.nodes[leaf].sel == 0) d.nodes[leaf].sel = 1; // a fresh layout keeps Project in front; a saved choice (sel > 0) is left as loaded
+    }
   }
   if (!model.playing && watcher.Update(model.scene, model.bus.Revision(), model.assets, projectRoot, now)) dirty_ = true;
   if (watcher.runs != shownRuns_) dirty_ = true;

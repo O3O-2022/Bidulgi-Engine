@@ -467,7 +467,7 @@ void UIDesigner::OpenElementMenu(EditorModel& model, const std::string& id, floa
     items[0].keys = model.shortcuts->KeysOf("edit.duplicate");
     items[1].keys = model.shortcuts->KeysOf("edit.delete");
   }
-  ui_->OpenMenu(x, y, std::move(items));
+  ui_->OpenGroupedMenu(x, y, std::move(items), {"삭제", "맨 앞으로", "맨 뒤로", "앵커 ▸"});
 }
 
 bool UIDesigner::Animating() const { return !tipName_.empty() && Now() - tipSince_ < 0.6; }
@@ -576,10 +576,11 @@ void UIDesigner::HandleEvents(std::vector<InputEvent>& events, const Widget& vie
             }
             OpenElementMenu(model, top->object, e.x, e.y);
           } else if (Inside(screen_, e.x, e.y)) { // empty screen: the same search popup as the Graph's (type to narrow, Enter adds)
-            std::vector<UIContext::MenuItem> items{{"요소 추가", {}, true, false, {}, true}};
+            std::vector<UIContext::MenuItem> items;
             const float px = e.x, py = e.y;
             for (const std::string& k : PaletteKinds()) items.push_back({Spaced(k), [this, &model, k, px, py] { AddElement(model, k, px, py); }});
-            ui.OpenMenu(e.x, e.y, std::move(items), true);
+            items.push_back({"화면에 맞추기", [this] { zoom = 1; panX = panY = 0; }, true, false, "F"});
+            ui.OpenGroupedMenu(e.x, e.y, std::move(items), {}, {"화면에 맞추기"});
           }
           break;
         }
@@ -845,8 +846,9 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     const float cw = chipW(label, menu);
     const bool over = hover(x, y, cw, kChipH);
     // on: the selection colour with an accent edge and normal text (D3: no white on accent)
-    b.Rect(x, y, cw, kChipH, on ? t.C("selection") : over ? t.C("raise-hover") : WithAlpha(t.C("win"), 0.9f), t.N("radius-pill", 12), 1,
-           on ? t.C("focus") : t.C("line"));
+    // one flat group (design A): a shared soft bar, the lit chip a selection surface, no pills
+    b.Rect(x - 3, y - 2, cw + 6, kChipH + 4, WithAlpha(t.C("win"), 0.9f), 0);
+    if (on || over) b.Rect(x, y, cw, kChipH, on ? t.C("selection") : t.C("raise"), t.N("radius-md", 3));
     ui.Text(x + 10, y + (kChipH - fsChip) * 0.5f - 1, fsChip, t.C("fg"), label);
     if (menu) {
       const float cx = x + cw - 12, cy = y + kChipH * 0.5f;

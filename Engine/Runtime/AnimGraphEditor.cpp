@@ -484,7 +484,8 @@ void AnimGraphEditor::OpenCanvasMenu(EditorModel& model, UIContext& ui, float x,
         const std::string nm = mm.name;
         items.push_back({"상태 머신 상태: " + nm, [this, m, gx, gy, nm] { AddState(*m, nm, gx, gy, false, nm); }});
       }
-    ui.OpenMenu(x, y, std::move(items));
+    items.push_back({"화면에 맞추기", [this] { FitView(); }, true, false, "F"});
+    ui.OpenGroupedMenu(x, y, std::move(items), {}, {"화면에 맞추기"});
     return;
   }
   for (Op op : {Op::BlendBool, Op::BlendInt, Op::Layered, Op::Slot, Op::TwoBoneIK, Op::LookAt, Op::Fabrik, Op::FootPlacement})
@@ -494,7 +495,8 @@ void AnimGraphEditor::OpenCanvasMenu(EditorModel& model, UIContext& ui, float x,
     items.push_back({"상태 머신: " + nm, [this, m, gx, gy, nm] { AddNode(*m, Op::Machine, gx, gy, nm); }});
   }
   items.push_back({"새 상태 머신", [this, m, gx, gy] { AddNode(*m, Op::Machine, gx, gy, "Machine"); }});
-  ui.OpenMenu(x, y, std::move(items), true); // with a search box (Unreal's node search)
+  items.push_back({"화면에 맞추기", [this] { FitView(); }, true, false, "F"});
+  ui.OpenGroupedMenu(x, y, std::move(items), {}, {"화면에 맞추기"}); // with a search box (Unreal's node search)
 }
 
 void AnimGraphEditor::FitView() {
@@ -566,13 +568,13 @@ bool AnimGraphEditor::HandleMouse(const InputEvent& ev, EditorModel& model, UICo
         EditorModel* m = &model;
         if (arrow >= 0 && Shown(*d)) {
           sel = Sel::Transition, index = arrow;
-          ui.OpenMenu(ev.x, ev.y, {{"전환 삭제", [this, m] { RemoveSelected(*m); }}});
+          ui.OpenGroupedMenu(ev.x, ev.y, {{"전환 삭제", [this, m] { RemoveSelected(*m); }}}, {"전환 삭제"});
         } else if (box >= 0) {
           sel = Shown(*d) ? Sel::State : Sel::Node, index = box;
           std::vector<UIContext::MenuItem> items;
           if (Shown(*d)) items.push_back({"진입 상태로", [this, m, box] { SetEntry(*m, box); }});
           items.push_back({"삭제", [this, m] { RemoveSelected(*m); }, true, false, "Delete"});
-          ui.OpenMenu(ev.x, ev.y, std::move(items));
+          ui.OpenGroupedMenu(ev.x, ev.y, std::move(items), {"진입 상태로", "삭제"});
         } else OpenCanvasMenu(model, ui, ev.x, ev.y);
       }
       return true;
@@ -718,7 +720,7 @@ void AnimGraphEditor::Draw(Widget& w, UIContext& ui) {
       const char* label = "새 애님 그래프 만들기";
       const float bw = ui.Measure(fs, label) + 28, bh = 26, bx = w.x + 14, by = w.y + barH_ + 40;
       const bool hot = hover_ == "graph.new";
-      b.Rect(bx, by, bw, bh, t.C("accent"), 4, hot ? 1.5f : 1.f, hot ? t.C("fg") : t.C("accent"));
+      b.Rect(bx, by, bw, bh, t.C("focus"), 4, hot ? 1.5f : 1.f, hot ? t.C("fg") : t.C("focus"));
       ui.Text(bx + 14, by + (bh - fs) * 0.5f - 1, fs, t.C("on-accent"), label);
       controls_.push_back({"graph.new", "", bx, by, bw, bh});
     }
@@ -748,7 +750,7 @@ void AnimGraphEditor::Draw(Widget& w, UIContext& ui) {
       continue;
     }
     const bool on = (it.name == "crumb.root" && machine < 0) || it.name == "crumb.machine";
-    b.Rect(x, y, it.w, h, on ? Alpha(t.C("accent"), 0.25f) : hover_ == it.name ? t.C("raise-hover") : t.C("raise"), 4);
+    b.Rect(x, y, it.w, h, on ? Alpha(t.C("focus"), 0.25f) : hover_ == it.name ? t.C("raise-hover") : t.C("raise"), 4);
     ui.Text(x + 8, y + (h - fs) * 0.5f - 1, fs, t.C("fg"), ui.FitText(fs, it.label, it.w - (it.kind == 1 ? 30 : 14)));
     if (it.kind == 1) TriDown(b, x + it.w - 16, y + h * 0.5f - 2, 8, 5, t.C("fg"));
     controls_.push_back({it.name, it.tip, x, y, it.w, h});
@@ -768,7 +770,7 @@ void AnimGraphEditor::Draw(Widget& w, UIContext& ui) {
   if (live_) {
     const std::string lbl = "플레이 중 · 실시간";
     const float lw = ui.Measure(fs, lbl) + 16;
-    b.Rect(w.x + w.w - lw - 8, w.y + barH_ + 8, lw, 22, t.C("accent"), 4);
+    b.Rect(w.x + w.w - lw - 8, w.y + barH_ + 8, lw, 22, t.C("focus"), 4);
     ui.Text(w.x + w.w - lw, w.y + barH_ + 8 + (22 - fs) * 0.5f - 1, fs, t.C("on-accent"), lbl);
   }
   if (!hover_.empty())
@@ -836,29 +838,29 @@ void AnimGraphEditor::DrawMachine(UIContext& ui, const AnimGraphDef& d) {
     Clip(cx1, cy1, to->w * 0.5f, to->h * 0.5f, cx0, cy0, x1, y1);
     const bool taking = rt && rt->Fading() && rt->LastTransition() == (int)i;
     const bool selected = sel == Sel::Transition && index == (int)i;
-    const Color col = taking ? t.C("accent") : selected ? t.C("fg") : t.C("fg-dim");
+    const Color col = taking ? t.C("focus") : selected ? t.C("fg") : t.C("fg-dim");
     b.Line(x0, y0, x1, y1, taking ? 3.f : 1.8f, col);
     const float dx = x1 - x0, dy = y1 - y0, l = std::max(std::hypot(dx, dy), 1.f), ux = dx / l, uy = dy / l;
     const float head[4][2] = {{x1, y1}, {x1 - ux * 11 - uy * 6, y1 - uy * 11 + ux * 6}, {x1 - ux * 11 + uy * 6, y1 - uy * 11 - ux * 6}, {x1, y1}};
     b.Quad(head, col);
     const float mx = (x0 + x1) * 0.5f, my = (y0 + y1) * 0.5f;
-    b.Rect(mx - 7, my - 7, 14, 14, selected || taking ? t.C("accent") : t.C("raise"), 7, 1.2f, col);
+    b.Rect(mx - 7, my - 7, 14, 14, selected || taking ? t.C("focus") : t.C("raise"), 7, 1.2f, col);
     if (tr.automatic) ui.Text(mx - 3, my - fs * 0.5f - 1, fs - 2, t.C("fg"), "A");
     if (taking) { // the blend's progress along the arrow
       const float f = rt->FadeWeight();
       b.Rect(mx - 18, my + 10, 36, 4, t.C("line"), 2);
-      b.Rect(mx - 18, my + 10, 36 * f, 4, t.C("accent"), 2);
+      b.Rect(mx - 18, my + 10, 36 * f, 4, t.C("focus"), 2);
     }
     arrows_.push_back({(int)i, x0, y0, x1, y1, mx, my});
   }
   if (drag_ == Drag::Link)
-    if (const Box* fr = boxOf(dragIndex_)) b.Line(fr->x + fr->w * 0.5f, fr->y + fr->h * 0.5f, mouseX_, mouseY_, 2, t.C("accent"));
+    if (const Box* fr = boxOf(dragIndex_)) b.Line(fr->x + fr->w * 0.5f, fr->y + fr->h * 0.5f, mouseX_, mouseY_, 2, t.C("focus"));
   // states
   for (const Box& bx : boxes_) {
     const AnimGraphDef::State& s = m.states[bx.index];
     const bool selected = sel == Sel::State && index == bx.index;
     const bool on = bx.index == active, entering = bx.index == next;
-    const Color fill = on ? Alpha(t.C("accent"), 0.85f) : entering ? Alpha(t.C("accent"), 0.4f) : s.conduit ? t.C("raise") : t.C("win");
+    const Color fill = on ? Alpha(t.C("focus"), 0.85f) : entering ? Alpha(t.C("focus"), 0.2f) : s.conduit ? t.C("raise") : t.C("win");
     b.Shadow(bx.x, bx.y + 2, bx.w, bx.h, Alpha(t.C("ground"), 0.5f), 8, 6);
     b.Rect(bx.x, bx.y, bx.w, bx.h, fill, s.conduit ? bx.h * 0.5f : 8, selected ? 2.f : 1.2f, selected ? t.C("fg") : t.C("line-strong"));
     const Color fg = on ? t.C("on-accent") : t.C("fg");
@@ -911,11 +913,11 @@ void AnimGraphEditor::DrawPose(UIContext& ui, const AnimGraphDef& d) {
   for (size_t w = 0; w < paths.size(); ++w) {
     const bool hot = (sel == Sel::Node && (index == who[w].first || index == who[w].second));
     for (size_t p = 1; p < paths[w].size(); ++p)
-      b.Line(paths[w][p - 1].first, paths[w][p - 1].second, paths[w][p].first, paths[w][p].second, hot ? 2.6f : 1.8f, hot ? t.C("accent") : t.C("fg-dim"));
+      b.Line(paths[w][p - 1].first, paths[w][p - 1].second, paths[w][p].first, paths[w][p].second, hot ? 2.6f : 1.8f, hot ? t.C("focus") : t.C("fg-dim"));
   }
   if (drag_ == Drag::Wire) {
     float x0, y0;
-    if (PinPoint(dragIndex_, -1, x0, y0)) b.Line(x0, y0, mouseX_, mouseY_, 2, t.C("accent"));
+    if (PinPoint(dragIndex_, -1, x0, y0)) b.Line(x0, y0, mouseX_, mouseY_, 2, t.C("focus"));
   }
   for (const Box& bx : boxes_) {
     if (d.pose.empty()) {
@@ -925,7 +927,7 @@ void AnimGraphEditor::DrawPose(UIContext& ui, const AnimGraphDef& d) {
     }
     const AnimGraphDef::PoseNode& n = d.pose[bx.index];
     const bool selected = sel == Sel::Node && index == bx.index;
-    const Color head = n.op == Op::Machine ? t.C("prefab") : n.op == Op::Output ? t.C("ok") : n.op == Op::Slot ? t.C("axis-y") : n.op == Op::TwoBoneIK || n.op == Op::LookAt || n.op == Op::Fabrik || n.op == Op::FootPlacement ? t.C("axis-z") : t.C("accent");
+    const Color head = n.op == Op::Machine ? t.C("prefab") : n.op == Op::Output ? t.C("ok") : n.op == Op::Slot ? t.C("axis-y") : n.op == Op::TwoBoneIK || n.op == Op::LookAt || n.op == Op::Fabrik || n.op == Op::FootPlacement ? t.C("axis-z") : t.C("focus");
     b.Shadow(bx.x, bx.y + 2, bx.w, bx.h, Alpha(t.C("ground"), 0.5f), 6, 6);
     b.Rect(bx.x, bx.y, bx.w, bx.h, t.C("win"), 6, selected ? 2.f : 1.2f, selected ? t.C("fg") : t.C("line-strong"));
     b.Rect(bx.x + 1, bx.y + 1, bx.w - 2, kHead * zoom - 2, Alpha(head, 0.55f), 5);

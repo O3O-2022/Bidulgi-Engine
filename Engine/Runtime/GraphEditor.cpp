@@ -668,6 +668,7 @@ void GraphEditor::OpenAddMenu(UIContext& ui, EditorModel& model, float x, float 
     items.push_back({label, [this, &model, op, gx, gy, linkNode, linkPin] { AddNode(model, op, gx, gy, linkNode, linkPin); }});
   };
   auto head = [&](const char* title) { items.push_back({title, {}, true, false, "", true}); };
+  const bool plain = linkNode.empty() && !boolOnly; // a link drag only offers nodes; a right click also edits and views
   if (!boolOnly) {
     head("이벤트");
     for (const char* op : {"Event.Start", "Event.Update", "Event.FixedUpdate", "Event.OnCollisionEnter", "Event.OnCollisionExit", "Event.OnTriggerEnter", "Event.OnTriggerExit"}) add(op, op);
@@ -694,7 +695,16 @@ void GraphEditor::OpenAddMenu(UIContext& ui, EditorModel& model, float x, float 
     if (!header) { head("컴포넌트 함수와 필드"); header = true; }
     add(n.id, n.id);
   }
-  ui.OpenMenu(x, y, std::move(items), true);
+  if (!plain) {
+    ui.OpenMenu(x, y, std::move(items), true);
+    return;
+  }
+  UIContext::MenuGroups g;
+  g.create = std::move(items);
+  EditorModel* m = &model;
+  g.edit.push_back({"노드 정렬", [this, m] { Arrange(*m); }, true, false, {}});
+  g.view.push_back({"화면에 맞추기", [this] { fitPending_ = true; }, true, false, "F"});
+  ui.OpenGroupedMenu(x, y, std::move(g));
 }
 
 void GraphEditor::OpenFileMenu(UIContext& ui, EditorModel& model, float x, float y) {
@@ -726,6 +736,7 @@ void GraphEditor::Commit(EditorModel& model) {
 }
 
 void GraphEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& view, EditorModel& model, UIContext& ui) {
+  if (fitPending_) { fitPending_ = false; Fit(view); } // asked by the right-click menu
   using T = InputEvent::Type;
   Layout(view);
   const bool open = Doc() != nullptr;

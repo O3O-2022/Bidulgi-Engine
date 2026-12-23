@@ -150,6 +150,12 @@ public:
   // minWidth / maxRows: a palette is wide and shows a fixed number of rows (the rest scroll); 0 rows = as many as fit
   // search: a filter box on top (type to narrow the list; Up/Down/Enter pick). Long combo lists use it.
   void OpenMenu(float x, float y, std::vector<MenuItem> items, bool search = false, float minWidth = 160, int maxRows = 0);
+  // The one right-click menu of every editor (design A): the same search popup and group order - 만들기 (create), 편집 (edit),
+  // 보기 (view). An empty group is left out; headers inside `create` (sub-groups) are kept.
+  struct MenuGroups { std::vector<MenuItem> create, edit, view; };
+  void OpenGroupedMenu(float x, float y, MenuGroups g, float minWidth = 160);
+  // Sorts a flat list into the groups by label: the ones named in `edit` / `view`, everything else is 만들기.
+  void OpenGroupedMenu(float x, float y, std::vector<MenuItem> items, std::initializer_list<const char*> edit, std::initializer_list<const char*> view = {});
   void CloseMenu() { menu_.clear(); menuAll_.clear(); menuFilter_.clear(); }
   bool MenuOpen() const { return !menu_.empty(); }
   size_t MenuCount() const { return menu_.size(); }                                   // test hooks: the shown (filtered) list
@@ -194,6 +200,7 @@ public:
   bool SwatchBox(const Widget& f, float& x, float& y, float& w, float& h) const;
   bool Scrubbing() const { return scrub_ != nullptr; }
   const std::vector<MenuItem>& Menu() const { return menu_; }
+  bool MenuSearch() const { return menuSearch_; } // test hook: the open list has its search box
   void SetClipboard(const std::string& text);
   std::string Clipboard() const;
   void SetScale(float scale) { scale_ = scale; }       // UI units -> drawable pixels (display scale)
