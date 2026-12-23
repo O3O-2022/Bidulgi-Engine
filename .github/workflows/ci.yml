@@ -526,6 +526,19 @@ jobs:
             Write-Host "----- guide ($($ui.n), exit $($p.ExitCode))"; Write-Host $glog
             if ($p.ExitCode -ne 0 -or $glog -notmatch 'guide test: opened=1 point=1 doit=1 undo=1 closed=1 reopen=1 fit=1') { $errors += "guide tab test (UX-2) failed ($($ui.n))" }
           }
+          # GX-1: the 실행 기록 tab: a Bot graph plays with a breakpoint, the tab watches it, the game pauses there with
+          # where and why, a click on an older frame shows its values, 한 노드 (F10) runs one node, 계속 (F5) goes on
+          foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScale" })) {
+            $gh = Join-Path $env:RUNNER_TEMP "bdg-graphhistory-$($ui.v)"
+            Remove-Item -Recurse -Force $gh -ErrorAction SilentlyContinue
+            & build/Release/bdg.exe new $gh --name 'GH' | Out-Null
+            $env:BDG_GRAPH_HISTORY_TEST = '1'; $env:BDG_UI_SCALE = $ui.v
+            $p = Start-Process "build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 240 -WorkingDirectory $gh -PassThru -Wait
+            Remove-Item Env:BDG_GRAPH_HISTORY_TEST, Env:BDG_UI_SCALE
+            $hlog = Get-Content "$gh/Bidulgi.log" -Raw -Encoding utf8
+            Write-Host "----- graph history ($($ui.n), exit $($p.ExitCode))"; Write-Host $hlog
+            if ($p.ExitCode -ne 0 -or $hlog -notmatch 'graph history test: watch=1 hit=1 why=1 replay=1 step=1 cont=1 fit=1') { $errors += "graph history tab test (GX-1) failed ($($ui.n))" }
+          }
           # UI polish: the command palette (Ctrl+K: commands, menu items, GameObject kinds, scene objects, assets; words narrow it, Enter runs),
           # the shortcut list (?), undo / redo say what they did in the status bar, an empty Inspector offers buttons
           $pal = Join-Path $env:RUNNER_TEMP 'bdg-palette'

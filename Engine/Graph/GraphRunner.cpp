@@ -359,6 +359,7 @@ void GraphRunner::Run(Scene& scene, CommandBus& bus, Inst& in, const std::string
     ex.steps = 0;
     ex.stop = false;
     ex.results.clear();
+    if (ex.tr) ex.tr->Node(n.id); // GX-1: the event starts the path
     ex.Chain(n, "then");
   }
 }

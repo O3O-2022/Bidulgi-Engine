@@ -67,7 +67,7 @@ TEST_CASE("GX-1 trace: the watched object's exec lines, values and why") {
   if (!fr) return;
   CHECK_EQ(fr->frame, 2);
   CHECK(fr->Took("up", "then") && fr->Took("inc", "then") && fr->Took("br", "false") && !fr->Took("br", "true"));
-  CHECK(fr->Ran("tw") && !fr->Ran("hurt"));
+  CHECK(fr->Ran("up") && fr->Ran("tw") && !fr->Ran("hurt"));
   const std::string* cond = fr->Value("br.cond");
   const std::string* tw = fr->Value("tw.value");
   CHECK(cond && std::stod(*cond) == 0);
