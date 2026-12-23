@@ -1,4 +1,5 @@
 #include "Tools/Cli.h"
+#include "Project/Projects.h"
 #include "Tools/Mcp.h"
 #include <sstream>
 #include <bdg/bdg_api.h>
@@ -515,7 +516,9 @@ int CmdValidate(Ctx& c) {
       }
     }
   }
+  const std::set<std::string> scripts = ProjectScriptNames(Utf8(pr.root)); // the project's own behaviours load at Play: not unknown
   for (const std::string& w : pr.warnings) {
+    if (const std::string type = UnknownComponentName(w); !type.empty() && scripts.count(type)) continue;
     c.out += std::format("경고 {}: {}\n", scene, w);
     ++warnings;
   }
