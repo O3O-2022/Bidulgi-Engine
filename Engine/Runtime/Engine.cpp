@@ -29,6 +29,8 @@
 #include "Runtime/SequencerEditor.h"
 #include "Runtime/ConsoleView.h"
 #include "Runtime/ProblemsPanel.h"
+#include "Runtime/GraphHistoryPanel.h"
+#include "Graph/GraphTrace.h"
 #include "Runtime/GuidePanel.h"
 #include "UI/Dock.h"
 #include "Net/PlaySession.h"
@@ -238,6 +240,8 @@ struct bdg_engine {
   bdg::UIDesigner uiDesigner;  // the "UI Designer" workspace shows it in the Scene panel (7-3)
   bdg::AnimEditor animEditor;  // the "Animation" workspace shows it over the Scene panel (lane C)
   std::shared_ptr<bdg::DockState> animDock; // lane C: the Animation workspace's dock layout while another is shown
+  bdg::GraphTrace graphTrace;          // GX-1: what the watched object's graph did (editor only)
+  bdg::GraphHistoryPanel graphHistory; // GX-1: the 실행 기록 tab
   bdg::ProblemsPanel problems;    // UX-2: the Problems tab (beside Project / Console)
   bdg::SequencerEditor sequencer; // 7-2: the Sequencer panel (Level layout, beside Project / Console)
   bdg::AnimGraphEditor animGraph;  // 7-1: the Anim Graph tab of the Animation workspace
@@ -1031,6 +1035,8 @@ void ShowStatusMessage(bdg_engine* e, const std::string& text) {
 void TogglePlay(bdg_engine* e); // play mode (3-6), below
 void SetPlayPaused(bdg_engine* e, bool paused);
 void StepPlay(bdg_engine* e);
+void GraphStepNode(bdg_engine* e);
+void GraphContinue(bdg_engine* e);
 void SetToolbarTips(bdg_engine* e); // tooltips with the preset's keys, below
 void ShowStatusMessage(bdg_engine* e, const std::string& text); // status bar, gone after a few seconds
 void OpenPalette(bdg_engine* e, bool assetsFirst);   // command palette, below (UI polish)
@@ -1130,6 +1136,8 @@ void SetupShortcuts(bdg_engine* e) {
   s.Register("play.toggle", "Play / Stop", [e, m] { TogglePlay(e); });
   s.Register("play.pause", "Pause", [e] { SetPlayPaused(e, !e->play.Paused()); });
   s.Register("play.step", "Step One Frame", [e] { StepPlay(e); });
+  s.Register("graph.stepNode", "Graph: Step One Node", [e] { GraphStepNode(e); });
+  s.Register("graph.continue", "Graph: Continue", [e] { GraphContinue(e); });
   for (const char* t : {"view", "select", "move", "rotate", "scale", "measure", "blockout", "terrain", "spline"})
     s.Register(std::string("tool.") + t, std::string("Tool: ") + t, [m, t] { m->tool = t; bdg::LogInfo("tool: {}", t); });
   s.Register("view.focus", "Focus Selected", [e, m] { if (e->sceneView) e->sceneView->FrameSmooth(*m); });
@@ -1768,7 +1776,7 @@ const ActionLabel kActionLabels[] = {
     {"file.hub", "파일", "프로젝트 허브"}, {"file.quit", "파일", "종료"},
     {"view.zoomIn", "보기", "UI 확대"}, {"view.zoomOut", "보기", "UI 축소"}, {"view.zoomReset", "보기", "UI 100%"},
     {"view.focus", "보기", "선택한 오브젝트로 이동"}, {"view.nextPanel", "보기", "다음 패널로 이동"}, {"view.gallery", "도움말", "컴포넌트 갤러리"},
-    {"play.toggle", "플레이", "플레이 / 정지"}, {"play.pause", "플레이", "일시정지"}, {"play.step", "플레이", "한 프레임 진행"},
+    {"play.toggle", "플레이", "플레이 / 정지"}, {"play.pause", "플레이", "일시정지"}, {"play.step", "플레이", "한 프레임 진행"}, {"graph.stepNode", "플레이", "그래프: 한 노드"}, {"graph.continue", "플레이", "그래프: 계속"},
     {"tool.view", "도구", "View 도구"}, {"tool.select", "도구", "Select 도구"}, {"tool.move", "도구", "Move 도구"},
     {"tool.rotate", "도구", "Rotate 도구"}, {"tool.scale", "도구", "Scale 도구"}, {"tool.measure", "도구", "Measure 도구"},
     {"tool.blockout", "도구", "Blockout 도구"}, {"tool.terrain", "도구", "Terrain 도구"}, {"tool.spline", "도구", "Spline 도구"},
@@ -2017,6 +2025,23 @@ void SetToolbarTips(bdg_engine* e) {
   tip("tool.step", "한 프레임 진행", "play.step");
 }
 
+void GraphStepNode(bdg_engine* e) { // GX-1 F10: one node of the line held at a breakpoint
+  if (!e->model || !e->play.Playing()) return;
+  if (e->play.Graphs().StepNode(e->model->scene, e->model->bus)) {
+    e->graphTrace.Hit();
+    bdg::LogInfo("graph: stepped, now at {}", e->play.Graphs().Held() ? e->graphTrace.StoppedAt() : std::string("(the line ended)"));
+  }
+}
+
+void GraphContinue(bdg_engine* e) { // GX-1 F5: the held lines go on; the game goes on unless one stops again
+  if (!e->model || !e->play.Playing()) return;
+  const bool held = e->play.Graphs().Held() > 0;
+  e->play.Graphs().Continue(e->model->scene, e->model->bus);
+  e->graphTrace.Hit();
+  if (e->play.Graphs().Held() > 0) bdg::LogWarn("break: graph node {} on {}", e->graphTrace.StoppedAt(), e->graphTrace.object);
+  else if (held || e->play.Paused()) SetPlayPaused(e, false);
+}
+
 void StepPlay(bdg_engine* e) {
   if (!e->play.Playing()) return;
   e->play.Step();
@@ -2077,6 +2102,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/netproject.inl" // N-5: a "멀티플레이 기본" project plays with two players
 #include "Runtime/EditorTests/problems.inl"   // UX-2: the Problems tab
 #include "Runtime/EditorTests/guide.inl"      // UX-2: the guide tab
+#include "Runtime/EditorTests/graphhistory.inl" // GX-1: the 실행 기록 tab
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
@@ -2314,6 +2340,10 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
       if (bdg::Widget* dw = e->editor->Find("dock")) { // 7-2: the Sequencer panel; 7-3b: the runtime state panel
         e->sequencer.InstallPanel(*dw, [e] { return e->model.get(); });
         e->problems.Install(*dw); // UX-2
+        e->graphHistory.Install(*dw); // GX-1
+        e->graphHistory.step = [e] { GraphStepNode(e); };
+        e->graphHistory.resume = [e] { GraphContinue(e); };
+        e->play.Graphs().trace = &e->graphTrace; // only the editor records (a built game has no trace)
         e->guide.Install(*dw);    // UX-2
         e->tutorial.build = [e] { RunBuild(e, false); };
         e->runtimeState.Install(*dw);
@@ -2967,6 +2997,10 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           if (bdg::Widget* dw = e->editor->Find("dock"))
             e->problems.Tick(*e->model, *dw, e->assetsOpen ? bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()) : std::string(),
                              std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+        if (e->model && e->editor && &ui == e->editor.get()) // GX-1: the 실행 기록 tab
+          if (bdg::Widget* dw = e->editor->Find("dock"))
+            e->graphHistory.Tick(*e->model, e->play.Graphs(), e->graphTrace, *dw,
+                                 std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
         if (e->model && e->editor && &ui == e->editor.get()) // UX-2: the guide tab
           if (bdg::Widget* dw = e->editor->Find("dock"))
             e->guide.Tick(e->tutorial, *e->model, *dw, ui, e->assetsOpen ? e->assets.Root() : std::string());

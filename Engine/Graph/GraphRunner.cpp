@@ -4,6 +4,7 @@
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
 #include "Graph/GraphComponents.h"
+#include "Graph/GraphTrace.h"
 #include "Scene/GraphLibrary.h"
 #include "Scene/Scene.h"
 #include "Scripting/ScriptApi.h"
@@ -27,9 +28,14 @@ struct GraphExec : GraphEnv {
   std::string error;
   int steps = 0, depth = 0;
   bool stop = false;
+  GraphTrace* tr = nullptr;        // GX-1: set only for the watched object
+  const GraphNode* skip = nullptr; // a held line goes on from here (its breakpoint is not hit again)
+  bool step = false;               // F10: stop at every node after the first
 
   GraphExec(GraphRunner& rr, Scene& s, CommandBus& b, GraphRunner::Inst& i, const std::map<std::string, GValue>& v)
-      : r(rr), scene(s), bus(b), in(i), values(v), lib(BuildGraphNodeLibrary()) {}
+      : r(rr), scene(s), bus(b), in(i), values(v), lib(BuildGraphNodeLibrary()) {
+    if (GraphTrace* t = r.Watching(); t && t->object == in.object) tr = t;
+  }
 
   std::string Resolve(const std::string& nameOrId) {
     if (scene.Find(nameOrId)) return nameOrId;
@@ -49,6 +55,7 @@ struct GraphExec : GraphEnv {
     if (!i) { error = "missing input \"" + pin + "\""; return false; }
     std::string err;
     if (!i->expr.Eval(*this, out, &err)) { error = std::format("input {}: {}", pin, err); return false; }
+    if (tr) tr->Value(n.id + "." + pin, out.ToJson());
     return true;
   }
 
@@ -162,6 +169,9 @@ struct GraphExec : GraphEnv {
       pure[id] = v;
       pure[id + ".result"] = v;
     } else return false;
+    if (tr)
+      for (const auto& [k, v] : pure)
+        if (k == id || k.rfind(id + ".", 0) == 0) tr->Value(k, v.ToJson());
     auto it = pure.find(name);
     if (it == pure.end()) return false;
     out = it->second;
@@ -177,8 +187,10 @@ struct GraphExec : GraphEnv {
 
   // ---- execution ----
   bool Chain(const GraphNode& from, const std::string& pin) {
-    for (const GraphNode* n : in.graph->Next(from, pin))
+    for (const GraphNode* n : in.graph->Next(from, pin)) {
+      if (tr) tr->Edge(from.id, pin, n->id);
       if (!Exec(*n)) return false;
+    }
     return true;
   }
   void Fail(const GraphNode& n) {
@@ -191,6 +203,15 @@ struct GraphExec : GraphEnv {
   bool Exec(const GraphNode& n) {
     if (stop) return false;
     if (!n.error.empty()) return true; // shown red in the editor, skipped here
+    if (tr) { // GX-1: a breakpoint (or the next node after an F10 step) holds this line; the run's other lines go on
+      if (&n == skip) skip = nullptr;
+      else if (step || tr->breakpoints.count(n.id)) {
+        r.held_.push_back({in.object, n.id, values, results});
+        tr->Stop(n.id);
+        return true;
+      }
+      tr->Node(n.id);
+    }
     if (++steps > r.maxSteps) {
       error = std::format("more than {} nodes in one run (a loop that does not end?)", r.maxSteps);
       Fail(n);
@@ -209,6 +230,7 @@ struct GraphExec : GraphEnv {
       const long long from = (long long)a.n, to = (long long)b.n;
       for (long long i = from; i < to; ++i) {
         results[n.id] = results[n.id + ".index"] = GValue::Num((double)i);
+        if (tr) tr->Value(n.id + ".index", results[n.id].ToJson());
         if (!Chain(n, "body")) return false;
       }
       return Chain(n, "then");
@@ -247,6 +269,7 @@ struct GraphExec : GraphEnv {
       GValue res;
       if (!RunApi(n, *api, res)) { Fail(n); return false; }
       results[n.id] = results[n.id + ".out"] = res;
+      if (tr) tr->Value(n.id, res.ToJson());
       return Chain(n, "then");
     } // a value node on the exec line: nothing to run
     const GraphNodeDesc* d = FindGraphNode(lib, n.op);
@@ -255,6 +278,7 @@ struct GraphExec : GraphEnv {
     if (!RunLibrary(n, *d, &res)) { Fail(n); return false; }
     results[n.id] = res;
     results[n.id + ".result"] = res;
+    if (tr) tr->Value(n.id, res.ToJson());
     return Chain(n, "then");
   }
 };
@@ -291,6 +315,7 @@ void GraphRunner::Begin(Scene& scene, CommandBus&, const AssetDatabase* assets) 
   active_ = true;
   time_ = 0;
   frame_ = 0;
+  if (trace) trace->Clear();
   Sync(scene);
 }
 
@@ -334,6 +359,7 @@ void GraphRunner::Run(Scene& scene, CommandBus& bus, Inst& in, const std::string
     ex.steps = 0;
     ex.stop = false;
     ex.results.clear();
+    if (ex.tr) ex.tr->Node(n.id); // GX-1: the event starts the path
     ex.Chain(n, "then");
   }
 }
@@ -343,6 +369,8 @@ void GraphRunner::Frame(Scene& scene, CommandBus& bus, double dt) {
   Sync(scene);
   ++frame_;
   time_ += dt;
+  GraphTrace* watch = Watching();
+  if (watch) watch->BeginFrame(frame_, time_);
   const std::map<std::string, GValue> vals = {{"dt", GValue::Num(dt)}, {"time", GValue::Num(time_)}, {"frame", GValue::Num(frame_)}};
   for (size_t i = 0; i < insts_.size(); ++i) { // an event may destroy objects: index, not iterator
     Inst& in = insts_[i];
@@ -354,6 +382,36 @@ void GraphRunner::Frame(Scene& scene, CommandBus& bus, double dt) {
     if (i < insts_.size()) Run(scene, bus, insts_[i], "Event.Update", vals);
   }
   for (size_t i = 0; i < insts_.size(); ++i) Resume(scene, bus, i); // 4-6b: after Update, like C# and Lua
+  if (watch) watch->EndFrame(VarsJson(watch->object));
+}
+
+GraphTrace* GraphRunner::Watching() const { return trace && !trace->object.empty() ? trace : nullptr; }
+
+void GraphRunner::RunHeld(Scene& scene, CommandBus& bus, const HeldLine& line, bool step) {
+  auto it = std::find_if(insts_.begin(), insts_.end(), [&](const Inst& i) { return i.object == line.object; });
+  if (it == insts_.end() || !it->graph || !it->enabled) return; // the object went, or its graph was switched off
+  const GraphNode* n = it->graph->Find(line.node);
+  if (!n) return;
+  ++runs_;
+  GraphExec ex(*this, scene, bus, *it, line.values);
+  ex.results = line.results;
+  ex.skip = n;
+  ex.step = step;
+  ex.Exec(*n);
+}
+
+bool GraphRunner::StepNode(Scene& scene, CommandBus& bus) {
+  if (held_.empty()) return false;
+  const HeldLine line = held_.front();
+  held_.erase(held_.begin());
+  RunHeld(scene, bus, line, true);
+  return true;
+}
+
+void GraphRunner::Continue(Scene& scene, CommandBus& bus) {
+  std::vector<HeldLine> lines;
+  lines.swap(held_);
+  for (const HeldLine& l : lines) RunHeld(scene, bus, l, false);
 }
 
 void GraphRunner::Resume(Scene& scene, CommandBus& bus, size_t index) {
@@ -432,6 +490,7 @@ void GraphRunner::SendEvent(Scene& scene, CommandBus& bus, const std::string& ob
 
 void GraphRunner::End() {
   insts_.clear();
+  held_.clear();
   cache_.clear();
   active_ = false;
 }
