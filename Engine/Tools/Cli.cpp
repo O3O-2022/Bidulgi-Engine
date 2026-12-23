@@ -800,8 +800,10 @@ int CmdPkg(Ctx& c) {
 }
 
 int CmdNew(Ctx& c) {
-  if (c.pos.empty()) { c.err += "사용법: bdg new <dir> [--template basic3d|basic2d|empty|fps|platformer2d|thirdperson|arena] [--name 게임 이름]\n"; return 2; }
+  if (c.pos.empty()) { c.err += "사용법: bdg new <dir> [--template basic3d|basic2d|empty|fps|platformer2d|thirdperson|arena] [--name 게임 이름] [--multiplayer]\n"; return 2; }
+  const bool multiplayer = c.Has("multiplayer"); // N-5 "멀티플레이 기본"
   if (const std::string game = c.Opt("template"); IsGameTemplate(game)) { // a playable game (templates, §4)
+    if (multiplayer) { c.err += "오류: --multiplayer는 basic3d, basic2d, empty 템플릿에서 씁니다 (멀티플레이 게임은 --template arena)\n"; return 2; }
     TemplateResult r;
     std::string error;
     const fs::path at = U8(c.pos[0]).is_absolute() ? U8(c.pos[0]) : c.cwd / U8(c.pos[0]);
@@ -826,6 +828,13 @@ int CmdNew(Ctx& c) {
   if (!WriteDefaultScene(Utf8(dir / "Scenes" / "Main.scene"), t, "Main", &error)) { c.err += "오류: " + error + "\n"; return 1; }
   if (!fs::exists(dir / ".gitignore")) std::ofstream(dir / ".gitignore", std::ios::binary) << ".cache/\n";
   c.out += std::format("새 프로젝트 ({}): {}\n", SceneTemplateName(t), Utf8(dir));
+  if (multiplayer) {
+    TemplateResult r;
+    if (!AddMultiplayerBasics(Utf8(dir), c.Opt("name"), r, &error)) { c.err += "오류: " + error + "\n"; return 1; }
+    c.out += "멀티플레이 기본: Play가 리슨 서버 + 클라이언트 창 1개로 시작 (프로젝트 설정 → 멀티플레이)\n";
+    if (r.scriptsBuilt) c.out += "C# 스크립트 빌드됨 (.cache/Scripts).\n";
+    else c.out += "C# 스크립트를 빌드하지 못함 — 이 폴더에서 dotnet build Game.csproj\n" + r.scriptLog + "\n";
+  }
   return 0;
 }
 
@@ -971,7 +980,7 @@ int CmdCheck(Ctx& c) {
 
 const char* kHelp =
     "bdg — 비둘기 엔진 명령줄 (에디터와 같은 명령 버스)\n"
-    "  new <dir> [--template basic3d|empty|fps|platformer2d|thirdperson|arena] [--name 게임 이름]   (fps, platformer2d, thirdperson, arena = 바로 할 수 있는 게임 템플릿; arena = 멀티플레이)\n"
+    "  new <dir> [--template basic3d|empty|fps|platformer2d|thirdperson|arena] [--name 게임 이름] [--multiplayer]   (fps, platformer2d, thirdperson, arena = 바로 할 수 있는 게임 템플릿; arena = 멀티플레이; --multiplayer = 기본 장면에 멀티플레이 기본)\n"
     "  view [scene] | outline [scene] | query <pattern> [-f pos,Health.hp] | schema [Type]\n"
     "  set <target> path=value ... [--dry-run] | add <id> [--name N] [--parent P] [--pos x,y,z] [--comp Type]\n"
     "  del <id>... | addcomp <id> <Type> | rmcomp <id> <Type>\n"
@@ -1000,7 +1009,8 @@ int RunCli(const std::vector<std::string>& args, std::string& out, std::string& 
   }
   for (size_t i = 1; i < args.size(); ++i) {
     const std::string& a = args[i];
-    if (a == "--dry-run" || a == "--check" || a == "--zip" || a == "--bookmarks" || a == "--json" || a == "--offline" || a == "--clean") c.flags.insert(a.substr(2));
+    if (a == "--dry-run" || a == "--check" || a == "--zip" || a == "--bookmarks" || a == "--json" || a == "--offline" || a == "--clean" ||
+        a == "--multiplayer") c.flags.insert(a.substr(2));
     else if ((a.rfind("--", 0) == 0 || a == "-f") && i + 1 < args.size()) c.opt[a.substr(a[1] == '-' ? 2 : 1)].push_back(args[++i]);
     else c.pos.push_back(a);
   }

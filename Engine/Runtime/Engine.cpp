@@ -653,6 +653,20 @@ void LoadProjectSettingsInto(bdg_engine* e) {
   std::string err;
   if (!bdg::LoadProjectSettings(e->projectPath, e->project, &err)) bdg::LogWarn("project settings: {}", err);
   e->projectSaved = bdg::ProjectSettingsDiffJson(e->project);
+  { // N-5: a multiplayer project plays as a listen server with client windows; another project opened after it does not
+    static bool fromProject = false;
+    bdg::PlayOptions& o = bdg::PlaySession::Instance().options;
+    if (e->project.multiplayer.enabled) {
+      o.mode = bdg::NetMode::ListenServer;
+      o.players = std::clamp(e->project.multiplayer.players, 1, 4);
+      fromProject = true;
+      bdg::LogInfo("project: multiplayer - Play hosts a listen server with {} player(s)", o.players);
+    } else if (fromProject) {
+      o.mode = bdg::NetMode::Standalone;
+      o.players = 1;
+      fromProject = false;
+    }
+  }
   if (bdg::Widget* panel = e->editor->Find("ps.root"))
     bdg::ProjectSettingsPanel::Build(*panel, *e->editor, e->project, [e] { ProjectChanged(e); }, [e] { SaveProjectSettings(e); });
   ProjectChanged(e);
@@ -1558,7 +1572,8 @@ void HubCreateNow(bdg_engine* e) {
   namespace fs = std::filesystem;
   const fs::path dir = bdg::PathU8(e->hubCreateLoc) / bdg::PathU8(e->hubCreateName);
   std::string err, note;
-  if (!bdg::CreateProject(e->hubCreateTempl, bdg::PathToU8(dir), e->hubCreateName, !std::getenv("BDG_HUB_NOBUILD"), &err, &note)) {
+  if (!bdg::CreateProject(e->hubCreateTempl, bdg::PathToU8(dir), e->hubCreateName, !std::getenv("BDG_HUB_NOBUILD"), &err, &note,
+                          e->hubScreen.multiplayer)) {
     e->hubScreen.status = "만들 수 없습니다: " + err;
     bdg::LogWarn("hub: cannot create {}: {}", bdg::PathToU8(dir), err);
     return;
@@ -2063,6 +2078,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/packages.inl" // packages: Package Manager panel, read-only package assets, embed
 #include "Runtime/EditorTests/physanim.inl" // 7-1b: foot placement on a slope, ragdoll from Lua, spring bones
 #include "Runtime/EditorTests/cppreload.inl" // 4-6: a game C++ module edited, broken and fixed while playing
+#include "Runtime/EditorTests/netproject.inl" // N-5: a "멀티플레이 기본" project plays with two players
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)

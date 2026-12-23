@@ -9,6 +9,8 @@
 //   Rpc(nameof(Fire), aim);                  // routes by the attribute; standalone: just calls it
 //
 //   if (IsServer) ...   if (IsOwner) ...   if (HasAuthority) ...
+//   [ServerOnly] class Rules : Behaviour { }  // runs only where the server is (standalone and the listen host too)
+//   [ClientOnly] class Hud : Behaviour { }    // runs only where there is a screen (not on a dedicated server)
 //   void OnPlayerJoined(int player) { }     // server: a player joined (its GameMode player already spawned)
 //   void OnPlayerLeft(int player) { }
 //   Net.Host(7777);  Net.Join("192.168.0.5", 7777);  Net.Leave();  Net.Players;  Net.Stats
@@ -27,6 +29,23 @@ namespace Bidulgi;
 [AttributeUsage(AttributeTargets.Method)] public sealed class ServerAttribute : Attribute { public bool Reliable { get; set; } = true; }
 [AttributeUsage(AttributeTargets.Method)] public sealed class ClientAttribute : Attribute { public bool Reliable { get; set; } = true; }
 [AttributeUsage(AttributeTargets.Method)] public sealed class MulticastAttribute : Attribute { public bool Reliable { get; set; } = true; }
+// Where a behaviour runs at all (N-5): none of its events (Awake ... OnDestroy, RPCs, physics events) are called elsewhere.
+[AttributeUsage(AttributeTargets.Class)] public sealed class ServerOnlyAttribute : Attribute {}
+[AttributeUsage(AttributeTargets.Class)] public sealed class ClientOnlyAttribute : Attribute {}
+
+// [ServerOnly] / [ClientOnly] against this process's net mode, asked at every call of a marked behaviour (the mode
+// changes when a client connects or Net.Host / Join / Leave run; unmarked behaviours never ask).
+internal static class NetPlace {
+  public const int Everywhere = 0, Server = 1, Client = 2;
+  public static int Of(Type t) =>
+    t.GetCustomAttribute<ServerOnlyAttribute>(true) != null ? Server : t.GetCustomAttribute<ClientOnlyAttribute>(true) != null ? Client : Everywhere;
+  public static bool Here(int place) {
+    if (place == Everywhere) return true;
+    var o = Engine.Request(new JsonObject { ["op"] = "net.state" }) as JsonObject;
+    if (place == Server) return o?["server"]?.GetValue<bool>() ?? true;
+    return (o?["mode"]?.GetValue<string>() ?? "Standalone") != "Dedicated Server";
+  }
+}
 
 public sealed record NetPlayerInfo(int Id, string Name);
 public sealed record NetStats(float Ping, float Loss, float SendKbps, float ReceiveKbps);

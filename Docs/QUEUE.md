@@ -487,7 +487,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **N-2. 복제·RPC** — `[Replicated]` 필드(리플렉션 변경 추적 사용), `[Server]`/`[Client]`/`[Multicast]` RPC, 관심 영역.
 - [x] **N-3. 캐릭터 이동 예측 + 서버 보정**, 슈팅용 지연 보상.
 - [x] **N-4. 멀티 클라이언트 Play** — 에디터에서 클라이언트 2~4개 동시 실행, `bdg net simulate --lag --loss`, `bdg net stats`.
-- [ ] **N-5. "멀티플레이 기본" 프로젝트 옵션** — 스크립트 실행 위치 `[ServerOnly]`/`[ClientOnly]`.
+- [x] **N-5. "멀티플레이 기본" 프로젝트 옵션** — 스크립트 실행 위치 `[ServerOnly]`/`[ClientOnly]`. `bdg new --multiplayer`·허브 켜기 → 네트워크 장면 + C# 셋 + Play가 리슨 서버·2명으로 시작 (`BDG_MPPROJECT_TEST`, Docs/features/multiplayer.md).
 - [ ] **C-1. 공동 편집 세션 서버** — `bdg collab host`. 명령 버스의 명령을 세션 서버로 중계해 모든 에디터에 같은 순서로 적용.
 - [ ] **C-2. 충돌 처리** — 오브젝트·속성 단위 잠금 또는 나중 값 우선, 스크립트 파일은 편집 중 잠금.
 - [ ] **C-3. 다른 사람 커서·선택·이름표 표시**, AI 에이전트도 참여자로 접속.

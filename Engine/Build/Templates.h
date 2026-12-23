@@ -25,6 +25,11 @@ struct TemplateResult {
 // dir must not hold a project yet. gameName "" = the folder name.
 bool CreateFromTemplate(const std::string& name, const std::string& dir, const std::string& gameName, TemplateResult& out,
                         std::string* error = nullptr, bool buildScripts = true);
+// N-5 "멀티플레이 기본": turns a project just made from a scene template into a multiplayer one - Templates/_multiplayer
+// (C# player / [ServerOnly] rules / [ClientOnly] view, input), GameMode + PlayerStarts + PlayerProto added to
+// Scenes/Main.scene, and multiplayer.enabled in ProjectSettings/Project.json (Play hosts with a client window).
+bool AddMultiplayerBasics(const std::string& dir, const std::string& gameName, TemplateResult& out, std::string* error = nullptr,
+                          bool buildScripts = true);
 
 // A short generated sound (mono 16-bit, 44.1 kHz): "shoot", "hit", "jump", "coin", "goal". Deterministic.
 bool WriteGeneratedSound(const std::string& kind, const std::string& path, std::string* error = nullptr);

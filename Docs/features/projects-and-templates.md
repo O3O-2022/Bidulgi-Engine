@@ -90,6 +90,8 @@ bdg new MyShooter --template fps --lang csharp --tier medium..high --platforms w
 | 플랫폼 | Windows, Android, Web |
 | 시작 콘텐츠 | 켜면 예제 에셋(무기, 소품, 머티리얼)을 함께 넣음 |
 
+**멀티플레이 기본** (N-5, 지금 있음): `bdg new <dir> --multiplayer` 또는 허브 새 프로젝트 화면의 켜기. 기본 3D·2D·빈 장면에 GameMode·PlayerStart·네트워크 플레이어와 C# 스크립트(`[ServerOnly]` 규칙, `[ClientOnly]` 화면)를 더하고, Play가 리슨 서버 + 클라이언트 창으로 시작합니다 — [multiplayer.md](multiplayer.md#멀티플레이-기본-프로젝트-n-5).
+
 자동으로 생기는 것: `.bdgproject`, git 초기화와 `.gitignore`, `AGENTS.md`, `Packages/manifest.json`, 입력 액션 파일, 기본 씬.
 
 ## 4. 템플릿 (언리얼식)

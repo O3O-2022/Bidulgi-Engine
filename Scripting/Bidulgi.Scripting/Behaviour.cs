@@ -54,6 +54,7 @@ public static class Time {
 internal static class Behaviours {
   sealed class Events {
     public Action<Behaviour>? Awake, OnEnable, Start, Update, FixedUpdate, LateUpdate, OnDisable, OnDestroy;
+    public int Place; // NetPlace: [ServerOnly] / [ClientOnly] (N-5)
   }
   sealed class Instance {
     public required Behaviour B;
@@ -169,6 +170,7 @@ internal static class Behaviours {
     }
     e.Awake = Find("Awake"); e.OnEnable = Find("OnEnable"); e.Start = Find("Start"); e.Update = Find("Update");
     e.FixedUpdate = Find("FixedUpdate"); e.LateUpdate = Find("LateUpdate"); e.OnDisable = Find("OnDisable"); e.OnDestroy = Find("OnDestroy");
+    e.Place = NetPlace.Of(t);
     s_events[t] = e;
     return e;
   }
@@ -272,7 +274,7 @@ internal static class Behaviours {
   }
 
   static void Run(Instance i, Action<Behaviour>? f, string what) {
-    if (f == null) return;
+    if (f == null || !NetPlace.Here(i.E.Place)) return; // [ServerOnly] / [ClientOnly] elsewhere: nothing runs
     ScriptSyncContext.EnsureInstalled();
     Scheduler.Call(i.B, () => {
       try { f(i.B); }
