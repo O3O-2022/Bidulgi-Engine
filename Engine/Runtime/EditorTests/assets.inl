@@ -3036,7 +3036,7 @@ void InjectPaletteTest(bdg_engine* e, int frame, float) {
   if (frame == 6 && ui.MenuOpen()) {
     bdg::Widget* dw = ui.Find("dock");
     const int leaf = dw && dw->dock ? dw->dock->FindLeaf("console") : -1;
-    tabsOk = leaf >= 0 && ui.MenuCount() == dw->dock->nodes[(size_t)leaf].tabs.size() ? tabsOk : 0;
+    tabsOk = leaf >= 0 && ui.MenuCount() == dw->dock->nodes[(size_t)leaf].tabs.size() + 1 ? tabsOk : 0; // + "? 이 패널의 도움말"
     key(bdg::Key::Escape);
   }
   if (frame == 8) key(bdg::Key::K, true);
