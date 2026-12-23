@@ -918,7 +918,9 @@ void UIContext::ForgetRemovedWidgets() {
 }
 
 Widget* UIContext::DropTargetAt(float x, float y) {
+  hitDrop_ = true; // a widget that only takes drops (the Scene view) counts as a hit here
   Widget* hit = root_ ? HitTest(*root_, x, y) : nullptr;
+  hitDrop_ = false;
   return hit && hit->onDrop ? hit : nullptr;
 }
 
@@ -1405,7 +1407,7 @@ Widget* UIContext::HitTest(Widget& w, float x, float y) {
     for (auto it = w.children.rbegin(); it != w.children.rend(); ++it)
       if (Widget* hit = HitTest(**it, x, y)) return hit;
   bool headerTabs = w.kind == WidgetKind::Panel && !w.items.empty() && y < w.y + theme_.N("size-panel-header", 30);
-  return (w.focusable || w.onClick || headerTabs) ? &w : nullptr;
+  return (w.focusable || w.onClick || headerTabs || (hitDrop_ && w.onDrop)) ? &w : nullptr;
 }
 
 // Right-click: the innermost widget under the point that has a menu (a row's, else its panel's: empty space).
@@ -1575,6 +1577,7 @@ void UIContext::HandleEvents(const std::vector<InputEvent>& events) {
         if (sliderDrag_) { sliderDrag_ = nullptr; if (pressed_) pressed_->pressed = false; pressed_ = nullptr; break; }
         Widget* hit = HitTest(*root_, e.x, e.y);
         if (dragging_) { // a drop, not a click
+          dropShift_ = e.shift;
           if (dropTarget_ && dropTarget_ != dragSource_ && dropTarget_->onDrop) dropTarget_->onDrop(*dragSource_);
           if (pressed_) pressed_->pressed = false;
         } else if (pressed_) {

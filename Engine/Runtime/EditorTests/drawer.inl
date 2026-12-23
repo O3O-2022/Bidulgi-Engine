@@ -211,3 +211,111 @@ void ReportDetailsTest(bdg_engine*) {
   bdg::LogInfo("details test: count={} revert={} undo={} all={} undoall={} views={} prefab={} prefabundo={} rounded={}", count, revert, undo, all, undoAll, views, prefab, prefabUndo, rounded);
 }
 BDG_EDITOR_TEST("BDG_DETAILS_TEST", InjectDetailsTest, ReportDetailsTest)
+
+// BDG_DROPGUIDE_TEST=1, BDG_ASSETS = an empty project: a prefab tile dragged over the Scene view shows "<name> 놓기" and the
+// distance to the nearest copy, R turns it, Shift at the drop keeps placing (one copy per click), Esc ends, each copy is one undo step.
+namespace dropguidetest {
+std::string title = "-", hint = "-", turn = "-", multi = "-", ends = "-", undo = "-";
+int base = 0;
+int Copies(bdg::EditorModel& m) {
+  int n = 0;
+  std::function<void(const std::string&)> walk = [&](const std::string& id) {
+    const bdg::SceneObject* o = m.scene.Find(id);
+    if (!o) return;
+    if (!o->prefabRef.empty() && o->prefabRoot == o->id) ++n;
+    for (const std::string& c : o->children) walk(c);
+  };
+  for (const std::string& r : m.scene.Roots()) walk(r);
+  return n;
+}
+}
+void InjectDropGuideTest(bdg_engine* e, int frame, float scale) {
+  using namespace dropguidetest;
+  using T = bdg::InputEvent::Type;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->assetsOpen || !e->editor) return;
+  bdg::UIContext& ui = *e->editor;
+  bdg::Widget* sceneW = ui.Find("scene");
+  if (!sceneW) return;
+  auto ev = [&](T type, float x, float y, int button = 0, bool shift = false) {
+    bdg::InputEvent i{type, x * scale, y * scale, button};
+    i.shift = shift;
+    e->window.InjectEvent(i);
+  };
+  const float sx = sceneW->x + sceneW->w * 0.5f, sy = sceneW->y + sceneW->h * 0.6f;
+  auto run = [&](const char* name, const std::string& target, const std::string& args) {
+    bdg::Command c;
+    c.name = name;
+    c.target = target;
+    c.args = args;
+    std::string err;
+    if (!m->bus.Execute(c, &err)) bdg::LogError("dropguide test: {} {}: {}", name, target, err);
+  };
+  if (frame == 2) {
+    run("add", "", R"({"id":"d1","name":"Bollard"})");
+    run("addcomp", "d1", R"({"type":"MeshRenderer","value":{"mesh":"Cube"}})");
+    m->Select("d1");
+  }
+  if (frame == 5) drawertest::Press(ui, "insp.prefab.create");
+  if (frame == 8) {
+    const bdg::Vec3 p{3, 0, 0};
+    m->AddPrefabInstance("Prefabs/Bollard.prefab", "", &p); // one copy to measure from
+  }
+  if (frame == 9) drawertest::Press(ui, "p.item.Prefabs");
+  if (frame == 10) base = Copies(*m);
+  bdg::Widget* tile = ui.Find("p.item.Prefabs/Bollard.prefab");
+  if (frame == 11 && tile) {
+    ev(T::MouseMove, tile->x + tile->w * 0.5f, tile->y + tile->h * 0.5f);
+    ev(T::MouseDown, tile->x + tile->w * 0.5f, tile->y + tile->h * 0.5f, 1);
+  }
+  if (frame == 12) ev(T::MouseMove, sx, sy);
+  if (frame == 13) ev(T::MouseMove, sx + 4, sy);
+  if (frame == 15) {
+    std::string deepest;
+    std::function<void(bdg::Widget&)> walk = [&](bdg::Widget& w) {
+      if (sx < w.x || sy < w.y || sx >= w.x + w.w || sy >= w.y + w.h || w.hidden) return;
+      deepest = w.id + (w.onDrop ? "+drop" : "");
+      for (auto& c : w.children) walk(*c);
+    };
+    walk(*sceneW);
+    title = e->dropGuide.lastTitle == "Bollard 놓기" ? "1"
+            : std::format("0({} drag={} shift={} hit {} hover {},{} scene {},{} {}x{})", e->dropGuide.lastTitle, ui.DraggedWidget() ? ui.DraggedWidget()->id : "none",
+                          e->editor->DropShift(), deepest, e->sceneView->HoverX(), e->sceneView->HoverY(), sceneW->x, sceneW->y, sceneW->w, sceneW->h);
+    hint = e->dropGuide.lastHint.find("옆과") != std::string::npos && e->dropGuide.lastHint.find(" m") != std::string::npos ? "1" : "0(" + e->dropGuide.lastHint + ")";
+    bdg::InputEvent k{T::KeyDown, 0, 0};
+    k.key = bdg::Key::R;
+    e->window.InjectEvent(k);
+  }
+  if (frame == 17) {
+    turn = e->dropGuide.yaw == 45.f ? "1" : std::format("0(yaw {})", e->dropGuide.yaw);
+    ev(T::MouseUp, sx + 4, sy, 1, true); // Shift at the drop
+  }
+  if (frame == 19) {
+    bdg::SceneObject* o = m->scene.Roots().empty() ? nullptr : m->scene.Find(m->scene.Roots().back()); // the newest copy
+    bdg::Component* t = o ? o->Find("Transform") : nullptr;
+    const float yaw = t ? static_cast<bdg::Transform*>(t->data)->rotation.y : -1.f;
+    multi = Copies(*m) == base + 1 && e->dropGuide.Active() && std::abs(yaw - 45.f) < 0.5f ? "pending" : std::format("0(copies {} placing {} yaw {})", Copies(*m), e->dropGuide.Active(), yaw);
+    ev(T::MouseMove, sx - 40, sy + 10);
+  }
+  if (frame == 20) {
+    ev(T::MouseDown, sx - 40, sy + 10, 1);
+    ev(T::MouseUp, sx - 40, sy + 10, 1);
+  }
+  if (frame == 22) {
+    if (multi == "pending") multi = Copies(*m) == base + 2 ? "1" : std::format("0(copies after click {})", Copies(*m));
+    bdg::InputEvent k{T::KeyDown, 0, 0};
+    k.key = bdg::Key::Escape;
+    e->window.InjectEvent(k);
+  }
+  if (frame == 24) {
+    ends = !e->dropGuide.Active() ? "1" : "0(still placing)";
+    std::string err;
+    m->bus.Undo(&err); // the last click's copy (rotation included) is one step
+    undo = Copies(*m) == base + 1 ? "1" : std::format("0(copies {} {})", Copies(*m), err);
+  }
+}
+void ReportDropGuideTest(bdg_engine*) {
+  using namespace dropguidetest;
+  bdg::LogInfo("dropguide test: title={} hint={} turn={} multi={} ends={} undo={}", title, hint, turn, multi, ends, undo);
+}
+BDG_EDITOR_TEST("BDG_DROPGUIDE_TEST", InjectDropGuideTest, ReportDropGuideTest)

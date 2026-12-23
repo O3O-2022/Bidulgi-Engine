@@ -1008,13 +1008,20 @@ int SceneView::Reimport(const std::vector<std::string>& changed) {
 
 std::string SceneView::PlacePrefab(EditorModel& model, const std::string& prefabPath) { return PlacePrefabAt(model, prefabPath, hoverX_, hoverY_); }
 
-std::string SceneView::PlacePrefabAt(EditorModel& model, const std::string& prefabPath, float x, float y) {
-  glm::vec3 at{0}, n;
+bool SceneView::DropPoint(const EditorModel& model, float x, float y, glm::vec3& at) const {
+  glm::vec3 n;
+  at = {0, 0, 0};
   if (!RaycastUI(model, x, y, {}, at, n) && !MeasurePoint(model, x, y, at)) at = glm::vec3(camera.pivot.x, 0, camera.pivot.z);
   if (snap.always) {
     at.x = SnapValue(at.x, snap.move);
     at.z = SnapValue(at.z, snap.move);
   }
+  return true;
+}
+
+std::string SceneView::PlacePrefabAt(EditorModel& model, const std::string& prefabPath, float x, float y) {
+  glm::vec3 at;
+  DropPoint(model, x, y, at);
   const Vec3 p{at.x, at.y, at.z};
   return model.AddPrefabInstance(prefabPath, "", &p);
 }
