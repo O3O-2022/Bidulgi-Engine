@@ -12,7 +12,10 @@ namespace fs = std::filesystem;
 void PackagesPanel::Install(Widget& dock, std::function<std::string()> projectRoot, std::function<void()> changed) {
   root_ = std::move(projectRoot);
   changed_ = std::move(changed);
-  if (dock.dock) dock.dock->titles["packages"] = "Package Manager"; // a layout saved with the tab open
+  if (dock.dock) { // known, so a layout saved with the tab open keeps it; menu-only, so other layouts do not gain it
+    dock.dock->titles["packages"] = "Package Manager";
+    dock.dock->menuOnly.insert("packages");
+  }
   auto& p = dock.Add(MakeBox(Axis::Column, 4));
   p.id = "packages";
   p.padT = 6;

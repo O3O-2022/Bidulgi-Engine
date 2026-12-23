@@ -2,6 +2,7 @@
 #include "UI/UI.h"
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace bdg {
@@ -30,6 +31,9 @@ struct DockState {
   std::vector<DockNode> nodes;
   int root = -1;
   std::unordered_map<std::string, std::string> titles; // panel id -> tab label
+  // Panels opened only from a menu (Package Manager): Load keeps them when the saved layout has them, but never adds
+  // them to a layout saved without them (other known panels missing from a saved layout are added to its first leaf).
+  std::unordered_set<std::string> menuOnly;
   std::unordered_map<std::string, DockRect> tabRects;  // computed each layout (only the tabs that fit)
   std::unordered_map<int, DockRect> overflowRects;     // leaf -> its "»" button when some tabs do not fit (computed each layout)
   std::unordered_map<std::string, DockRect> bodyRects; // visible content area of each shown panel
