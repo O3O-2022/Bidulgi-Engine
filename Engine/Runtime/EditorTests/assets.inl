@@ -3155,3 +3155,74 @@ void InjectToastTest(bdg_engine* e, int frame, float scale) {
 }
 }
 BDG_EDITOR_TEST("BDG_TOAST_TEST", InjectToastTest, nullptr)
+
+// Scripted check of opening broken graphs (queue 5-1b; BDG_GRAPHSAFE_TEST=1 with BDG_ASSETS=<a project's Assets>, --frames 30): a truncated
+// graph with a circle, an unknown op and a garbage line opens with those nodes red, an edit + save keeps the bad lines (and a .bak),
+// a binary file named .graph opens as red lines, and a graph whose last open crashed (its .opening marker) opens read-only.
+#include "Graph/GraphDoc.h"
+namespace gsafe {
+std::string opened = "-", saved = "-", binary = "-", safe = "-";
+}
+void InjectGraphSafeTest(bdg_engine* e, int frame, float) {
+  using namespace gsafe;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor || !m->assets) return;
+  const std::string root = m->assets->Root();
+  auto put = [&](const std::string& name, const std::string& text) {
+    if (std::FILE* f = bdg::OpenU8(root + "/" + name, "wb")) { std::fwrite(text.data(), 1, text.size(), f); std::fclose(f); }
+  };
+  auto read = [&](const std::string& name) {
+    std::string t;
+    bdg::ReadTextU8(root + "/" + name, t);
+    return t;
+  };
+  static const std::string broken =
+      "{\"v\":1,\"class\":\"Test\",\"future\":1}\n"
+      "{\"id\":\"up\",\"op\":\"Event.Update\",\"pos\":[0,0]}\n"
+      "{\"id\":\"a\",\"op\":\"Log\",\"after\":\"b\",\"in\":{\"text\":\"'a'\"},\"pos\":[200,0]}\n"
+      "{\"id\":\"b\",\"op\":\"Log\",\"after\":\"a\",\"in\":{\"text\":\"'b'\"},\"pos\":[400,0]}\n"
+      "{\"id\":\"c\",\"op\":\"No.Such.Node\",\"after\":\"up\",\"pos\":[200,100]}\n"
+      "{\"id\":\"d\",\"op\":\"Log\",\"after\":\"up\",\"in\":{\"text\":\"'ok'\"},\"pos\":[200,200]}\n"
+      "{\"id\":\"e\",\"op\":\"Log\",\"after\":\"d\",\"in\":{\"text\":\"'cut off\n";
+  if (frame == 3) {
+    put("broken.graph", broken);
+    put("binary.graph", std::string("\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10", 20));
+    put("crashed.graph", "{\"v\":1}\n{\"id\":\"up\",\"op\":\"Event.Update\"}\n");
+    put("crashed.graph.opening", "x");
+    m->assets->Refresh();
+    if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 1;
+  }
+  if (frame == 5) e->graphEditor.Open(*m, "broken.graph");
+  if (frame == 8) {
+    const bdg::GraphDoc* d = bdg::GraphDocs::Instance().Get("broken.graph");
+    opened = d && e->graphEditor.ErrorNodes() == 4 && d->graph->nodes.size() == 6 && !d->safeMode ? "1" : std::format("0(red {} nodes {})", e->graphEditor.ErrorNodes(), d ? d->graph->nodes.size() : 0);
+    // edit a good node (move d) through the bus and save
+    if (d)
+      if (const bdg::GraphNode* n = d->graph->Find("d")) {
+        bdg::GraphNode moved = *n;
+        moved.x += 40;
+        std::string err;
+        m->bus.Execute(bdg::GraphDocs::Edit("broken.graph", "d", bdg::Graph::NodeLine(moved)), &err);
+      }
+    std::string err;
+    bdg::GraphDocs::Instance().Save("broken.graph", &err);
+  }
+  if (frame == 10) {
+    const std::string now = read("broken.graph"), bak = read("broken.graph.bak");
+    saved = bak == broken && now.find("\"future\":1") != std::string::npos && now.find("'cut off") != std::string::npos && now.find("[240,200]") != std::string::npos ? "1" : "0";
+    e->graphEditor.Open(*m, "binary.graph");
+  }
+  if (frame == 13) {
+    binary = e->graphEditor.DocKey() == "binary.graph" && e->graphEditor.ErrorNodes() > 0 ? "1" : "0";
+    e->graphEditor.Open(*m, "crashed.graph");
+  }
+  if (frame == 16) {
+    const bdg::GraphDoc* d = bdg::GraphDocs::Instance().Get("crashed.graph");
+    std::string err;
+    const bool refused = !m->bus.Execute(bdg::GraphDocs::Edit("crashed.graph", "up", ""), &err);
+    safe = d && d->safeMode && refused && !std::filesystem::exists(bdg::PathU8(root + "/crashed.graph.opening")) ? "1" : "0";
+    bdg::LogInfo("graphsafe test: opened={} saved={} binary={} safe={}", opened, saved, binary, safe);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_GRAPHSAFE_TEST", InjectGraphSafeTest, nullptr)

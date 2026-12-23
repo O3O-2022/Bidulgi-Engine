@@ -73,13 +73,17 @@ struct Graph {
   std::string cls, parent;
   std::vector<GraphVarDecl> vars;
   std::vector<GraphNode> nodes;
-  std::string headerRaw; // unknown header keys survive a save
+  std::string headerRaw, headerGen; // the header line as read, and what HeaderLine() made of it then: unchanged = written back as read
+  std::string HeaderLine() const;
   std::vector<std::string> problems; // everything Parse / Validate reported ("line 4: ...")
 
   static std::shared_ptr<Graph> Parse(const std::string& text);
   std::string Write() const;
   static std::string NodeLine(const GraphNode& n);       // one node as its file line (an unreadable one: as it was)
   static GraphNode ParseNode(const std::string& line);   // one node line (a bad one comes back with error + raw)
+  // 5-1b: what `bdg validate --fix` does to a graph whose nodes are readable: dropped links to nothing, duplicate ids renamed,
+  // "after" circles broken. Returns one message per change; unreadable lines and bad expressions are only reported.
+  std::vector<std::string> Repair();
   void Validate(); // unknown ops, duplicate ids, links to nothing, bad expressions: sets node.error, fills problems
   GraphNode* Find(const std::string& id);
   const GraphNode* Find(const std::string& id) const;

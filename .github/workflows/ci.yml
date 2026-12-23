@@ -484,6 +484,12 @@ jobs:
           $log = Invoke-Editor 'Release' @{ BDG_CONSOLEJUMP_TEST = '1'; BDG_ASSETS = "$cj/Assets"; BDG_UI_SCALE = $narrowScale } 40
           if ($log -notmatch 'consolejump test: collapse=1 toggle=1 lua=1 graph=1') { $errors += 'console collapse / jump test (4-4b) failed' }
           Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
+          # 5-1b: a broken graph (cut off, circle, unknown op, binary, last open crashed) opens with red nodes, keeps every line on save
+          $gs = Join-Path $env:RUNNER_TEMP 'bdg-graphsafe'
+          Remove-Item -Recurse -Force $gs -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$gs/Assets" | Out-Null
+          $log = Invoke-Editor 'Release' @{ BDG_GRAPHSAFE_TEST = '1'; BDG_ASSETS = "$gs/Assets" } 30
+          if ($log -notmatch 'graphsafe test: opened=1 saved=1 binary=1 safe=1') { $errors += 'broken graph test (5-1b) failed' }
           # 7-3b: the runtime state panel in Play (component values and the Lua behaviour's variables live, a pinned value, a typed break
           # condition that pauses the game, the Lua counter stops) and the Profiler tab (memory per category, allocations per frame,
           # the biggest asset, 캡처 저장 writes a file, 마지막 캡처와 비교 shows the differences)
@@ -761,6 +767,15 @@ jobs:
           $val = (& $bdg validate) -join "`n"
           if ($LASTEXITCODE -ne 0 -or $val -notmatch '통과') { $errors += 'bdg validate failed on a valid scene' }
           if (Test-Path 'Bidulgi.log') { $errors += 'bdg wrote Bidulgi.log into the project' }
+          # 5-1b `bdg validate <file>.graph [--fix]`: a graph with a link to nothing and a repeated id is reported (exit 1), fixed with a .bak, then clean
+          $gf = Join-Path $cli 'broken.graph'
+          [IO.File]::WriteAllText($gf, "{`"v`":1}`n{`"id`":`"up`",`"op`":`"Event.Update`"}`n{`"id`":`"a`",`"op`":`"Log`",`"after`":`"ghost`",`"in`":{`"text`":`"'x'`"}}`n{`"id`":`"a`",`"op`":`"Log`",`"after`":`"up`"}`n")
+          & $bdg validate $gf | Out-Null
+          if ($LASTEXITCODE -ne 1) { $errors += 'bdg validate did not report a broken graph (5-1b)' }
+          & $bdg validate $gf --fix | Out-Null
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$gf.bak")) { $errors += 'bdg validate --fix did not repair the graph and keep a .bak (5-1b)' }
+          & $bdg validate $gf | Out-Null
+          if ($LASTEXITCODE -ne 0) { $errors += 'a repaired graph still has problems (5-1b)' }
           # AI-1 `bdg shot`: the editor renders the scene, the picture path is printed; a camera; a missing scene fails
           $shot = (& $bdg shot --camera '30,-20,8' --frames 12 2>&1) -join "`n"
           if ($LASTEXITCODE -ne 0 -or $shot -notmatch 'Main\.png' -or -not (Test-Path (Join-Path $cli '게임/.cache/shots/Main.png'))) {
