@@ -11,6 +11,7 @@
 // Parameters are the existing {"param":...} lines (float / color / texture): they read from a per-material block, so an instance
 // changes values without a new shader.
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -59,4 +60,39 @@ struct MatCompiled {
 };
 MatCompiled CompileMatGraph(const MatGraph& g);
 uint64_t HashText(std::string_view text);
+
+// Another host of the same nodes (particle custom modules, 6-VFX P-5): its own output names and built-in values, the
+// same checks, errors on their nodes. CompileMatGraph is not affected.
+struct MatTarget {
+  struct Input { std::string glsl; int width = 1; };
+  std::map<std::string, int> outs;      // output name -> width
+  std::map<std::string, Input> inputs;  // built-in names usable as an input ("age"); "uv" and "time" only if listed
+  std::set<std::string> nodes;          // node kinds allowed
+};
+// One input of a step (or an output), resolved: an earlier step, a built-in value or a constant; then an optional
+// swizzle; `width` components, converted to `as` (the same rules as the GLSL: a scalar repeats, extra ones are cut,
+// missing ones are 0, a fourth from three is 1).
+struct MatArg {
+  int step = -1;
+  std::string input;
+  float value[4] = {0, 0, 0, 0};
+  std::string swizzle;
+  int width = 1, as = 1;
+};
+struct MatStep { // one node, in evaluation order: what a CPU evaluator runs
+  std::string id, node;
+  int width = 1;
+  std::vector<MatArg> args; // in the node library's pin order
+};
+struct MatBody {
+  bool ok = false;
+  std::string code;                        // GLSL statements, one per step ("  vec3 n_a = ...;")
+  std::map<std::string, std::string> outs; // output name -> GLSL expression of the target's width
+  std::map<std::string, MatArg> outArgs;
+  std::vector<MatStep> steps;
+  std::vector<MatCompileError> errors;
+};
+MatBody CompileMatBody(const MatGraph& g, const MatTarget& target);
+// GLSL of the helper functions the generated code may call (MatHash, MatNoise, MatRotate).
+std::string MatMathPrelude();
 } // namespace bdg
