@@ -2490,6 +2490,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         if (giLightKey_.w != 0.f || giLightSky_ != 0.f)
           if (change > 0.25f && dynGI_->SeededProbes() == dynGI_->Probes()) {
             giBoost_ = 30;
+            giSettle_ = 400;
             // start from the new light level: the old light times the ratio of new to old (sky and direct light together)
             const float oldTotal = 0.35f * giLightKey_.w + giLightSky_, newTotal = 0.35f * strength + skyNow; // 0.35: a typical albedo, the direct light reaches the probes only once bounced
             if (oldTotal > 1e-3f && newTotal > 1e-3f) dynGI_->Scale(std::clamp(newTotal / oldTotal, 0.05f, 20.f));
@@ -2504,7 +2505,9 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       if (dynGI_->SeededProbes() == 0) { // a new grid starts settled: every probe traced a few times now (light bouncing in), as
         DynamicGI::Settings all = gs; // a bake would, instead of fading in over many frames
         all.probesPerUpdate = (int)dynGI_->Probes();
-        for (int i = 0; i < 4; ++i) dynGI_->Update(light, all);
+        all.raysPerProbe = std::max(all.raysPerProbe, 64);
+        for (int i = 0; i < 3; ++i) dynGI_->Update(light, all);
+        giSettle_ = 400; // then refined for a few seconds: more rays and a longer history
       } else if (!dynGI_->Seeded()) { // a grid that moved: the new cells now, then a quicker round robin for a few frames
         DynamicGI::Settings fresh = gs;
         fresh.unseededOnly = true;
@@ -2515,8 +2518,15 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
           --giBoost_;
           gs.probesPerUpdate = std::max(gs.probesPerUpdate, (int)(dynGI_->Probes() / 3)); // a sweep every 3 frames
           gs.hysteresis = std::min(gs.hysteresis, 0.4f);
+        } else if (giSettle_ > 0) { // after the quick sweeps: more rays and a long history until the light has been still for a while,
+          --giSettle_;               // so neighbouring probes stop disagreeing (blotches about one cell wide)
+          gs.raysPerProbe = std::max(gs.raysPerProbe, 256);
+          gs.probesPerUpdate = std::max(gs.probesPerUpdate, (int)(dynGI_->Probes() / 8));
+          gs.hysteresis = std::max(gs.hysteresis, 0.9f);
         }
-        dynGI_->Update(light, gs);
+        const auto t0 = std::chrono::steady_clock::now();
+        const int traced = dynGI_->Update(light, gs);
+        if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: traced {} probes, {} rays each, in {:.2f} ms", traced, gs.raysPerProbe, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
       }
       const std::vector<float>& sh = dynGI_->SH();
       const size_t n = dynGI_->Probes();

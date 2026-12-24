@@ -992,9 +992,10 @@ BDG_EDITOR_TEST("BDG_GITIER_TEST", InjectGITierTest, ReportGITierTest)
 // taken away and baked again changes the baked light beside it. GPU and frame times per tier are logged;
 // BDG_GIROOM_DUMP=<prefix> writes the pictures.
 namespace giroomtest {
-std::string ran = "-", lightmap = "-", tiers = "-", baked = "-", traced = "-", moving = "-", rebake = "-";
+std::string ran = "-", blotch = "-", lightmap = "-", tiers = "-", baked = "-", traced = "-", moving = "-", rebake = "-";
 double lum[3] = {0, 0, 0}, corner[3] = {0, 0, 0}, ms[3] = {0, 0, 0};
 int msN[3] = {0, 0, 0};
+double steadyMs = 0, burstMs = 0;
 double wall[3] = {0, 0, 0}; // wall clock per frame (the whole loop, the CPU tracing included)
 std::chrono::steady_clock::time_point lastFrame;
 float wallBefore = 0;
@@ -1157,7 +1158,7 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
         wall[t] += dtMs;
         ++msN[t];
       }
-    if (frame == tierAt[t] + 10) {
+    if (frame == tierAt[t] + (t == 2 ? 30 : 10)) { // the traced tier refines for a while: its picture is taken 30 frames in
       const gfxtest::Shot shot = gfxtest::Grab(e);
       lum[t] = region(shot, 0.40, 0.25, 0.60, 0.45);    // the north wall in front of the camera, above the patch
       corner[t] = region(shot, 0.04, 0.45, 0.16, 0.60); // the red wall, far from the sun's patch
@@ -1216,7 +1217,7 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
     traced = err < 0.2 ? "1" : std::format("0(mean {:.0f} % worst {:.0f} %)", 100 * err, 100 * worst);
     bdg::LogInfo("giroom: traced probes vs path trace: mean error {:.1f} %, worst {:.1f} %", 100 * err, 100 * worst);
     // the cube moved from a corner into the doorway's light: it gets different light, and what the reference says
-    refAt[0] = {0.7f, 0.55f, -1.4f};
+    refAt[0] = {0.7f, 0.95f, -1.4f}; // above the cube
     refAt[1] = {2.0f, 0.3f, 1.0f};
     const glm::vec3 a = gi ? gi->Irradiance(refAt[0], refN) : glm::vec3(0), b = gi ? gi->Irradiance(refAt[1], refN) : glm::vec3(0);
     refMeshes.clear();
@@ -1234,20 +1235,62 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
     moving = differ && right ? "1" : std::format("0(corner {:.3f} ref {:.3f}, doorway {:.3f} ref {:.3f})", sum3(a), sum3(ra), sum3(b), sum3(rb));
     Run(m, "set", "gcube", R"({"path":"Transform.position","value":[2.0,0.3,1.0]})");
   }
-  if (frame == 88) { // baked tier: the east wall away and baked again: the baked light beside it changes
+  if (frame >= 46 && frame < 52) burstMs = std::max(burstMs, dtMs); // the frame that seeds the grid
+  if (frame >= 62 && frame < 76) steadyMs = std::max(steadyMs, dtMs); // the slowest frame of the settled traced tier
+  if (frame == 126) { // blotches (the traced tier has run 80 frames)
+    const bdg::DynamicGI* gi = e->r3d->TracedGI();
+    { // blotches: the back wall on a grid of points; what the traced light does from point to point against the reference
+      refMeshes.clear();
+      refItems.clear();
+      ReferenceItems(refMeshes, refItems, true);
+      bdg::PathReference ref;
+      const bdg::Light3D& light = sv->LastLight();
+      ref.light = light;
+      ref.L = glm::normalize(light.toLight);
+      ref.sky = [&](const glm::vec3& d) { return gi->Sky(light, d); };
+      ref.Build(refItems);
+      const int NX = 9, NY = 6;
+      std::vector<double> rv(NX * NY), tv(NX * NY);
+      for (int j = 0; j < NY; ++j)
+        for (int i = 0; i < NX; ++i) {
+          const glm::vec3 at(0.5f + 3.0f * i / (NX - 1), 0.5f + 2.0f * j / (NY - 1), -1.85f), n(0, 0, 1);
+          const glm::vec3 r = ref.Ambient(at, n, 6000), g = gi ? gi->Irradiance(at, n) : glm::vec3(0);
+          rv[j * NX + i] = (r.x + r.y + r.z) / 3.0;
+          tv[j * NX + i] = (g.x + g.y + g.z) / 3.0;
+        }
+      if (std::getenv("BDG_GIROOM_VERBOSE"))
+        for (int j = NY - 1; j >= 0; --j) {
+          std::string line;
+          for (int i = 0; i < NX; ++i) line += std::format(" {:.2f}/{:.2f}", rv[j * NX + i], tv[j * NX + i]);
+          bdg::LogInfo("giroom wall y={:.1f}:{}", 0.5f + 2.0f * j / (NY - 1), line);
+        }
+      bdg::LogInfo("giroom: slowest frame seeding the traced grid {:.1f} ms, slowest after (frames 62-76, settling) {:.1f} ms", burstMs, steadyMs);
+    double mean = 0, worstPoint = 0, worstStep = 0;
+      for (double v : rv) mean += v / (NX * NY);
+      for (int j = 2; j < NY; ++j) // y 0.9 and up: the row at 0.5 lies in the sunlit floor's glow, a gradient a 0.5 m probe cell cannot follow (a smooth bias, not a blotch)
+        for (int i = 0; i < NX; ++i) {
+          worstPoint = std::max(worstPoint, std::fabs(tv[j * NX + i] - rv[j * NX + i]) / mean);
+          if (i + 1 < NX) worstStep = std::max(worstStep, std::fabs((tv[j * NX + i + 1] - tv[j * NX + i]) - (rv[j * NX + i + 1] - rv[j * NX + i])) / mean);
+          if (j + 1 < NY) worstStep = std::max(worstStep, std::fabs((tv[(j + 1) * NX + i] - tv[j * NX + i]) - (rv[(j + 1) * NX + i] - rv[j * NX + i])) / mean);
+        }
+      blotch = worstStep < 0.15 && worstPoint < 0.15 ? "1" : std::format("0(step {:.1f} %, point {:.1f} %)", 100 * worstStep, 100 * worstPoint);
+      bdg::LogInfo("giroom: back wall, traced vs path trace: worst neighbour step error {:.1f} %, worst point {:.1f} % of the mean", 100 * worstStep, 100 * worstPoint);
+    }
+  }
+  if (frame == 130) { // baked tier: the east wall away and baked again: the baked light beside it changes
     sv->quality.dynamicGI = false;
     wallBefore = e->r3d->VolumeIrradiance({3.7f, 1.2f, 0.0f}, {-1, 0, 0}).g;
     Run(m, "del", "geast", "{}");
     sv->RequestGIBake();
   }
-  if (frame == 100) {
+  if (frame == 142) {
     const float after = e->r3d->VolumeIrradiance({3.7f, 1.2f, 0.0f}, {-1, 0, 0}).g;
     rebake = std::fabs(after - wallBefore) > 0.1f * std::max(wallBefore, 0.05f) ? "1" : std::format("0(before {:.3f} after {:.3f})", wallBefore, after);
   }
 }
 void ReportGIRoomTest(bdg_engine*) {
   using namespace giroomtest;
-  bdg::LogInfo("giroom test: ran={} tiers={} baked={} lightmap={} traced={} moving={} rebake={}", ran, tiers, baked, lightmap, traced, moving, rebake);
+  bdg::LogInfo("giroom test: ran={} tiers={} baked={} lightmap={} traced={} blotch={} moving={} rebake={}", ran, tiers, baked, lightmap, traced, blotch, moving, rebake);
 }
 BDG_EDITOR_TEST("BDG_GIROOM_TEST", InjectGIRoomTest, ReportGIRoomTest)
 

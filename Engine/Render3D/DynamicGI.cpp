@@ -213,7 +213,7 @@ int DynamicGI::Update(const Light3D& light, const Settings& s) {
   std::iota(ks.begin(), ks.end(), 0);
   // in up to 32 rounds: probes traced later in an update see the grid the earlier rounds wrote (light bounces through the
   // whole grid within one sweep, as when the probes were traced one after the other)
-  const int chunk = std::max(1, todo / 32);
+  const int chunk = std::max(todo / 32, std::min(todo, 8)); // at most 32 rounds, each at least 8 probes wide (a thin round does not fill the cores)
   for (int c0 = 0; c0 < todo; c0 += chunk) {
   const int c1 = std::min(todo, c0 + chunk);
   std::for_each(std::execution::par, ks.begin() + c0, ks.begin() + c1, [&](int k) {
