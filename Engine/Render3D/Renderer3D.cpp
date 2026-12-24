@@ -1889,6 +1889,7 @@ Mesh3D Renderer3D::CreateSkinTarget(const MeshData& bind) {
 
 bool Renderer3D::Skin(const SkinSource& s, BufferHandle joints, Mesh3D& target) {
   if (!rhi_ || !s.vertices.Valid() || !joints.Valid() || !target.vertices.Valid()) return false;
+  ++skinSerial_;
   if (!skin_.Valid()) {
     skin_ = rhi_->CreateComputePipeline(kSkinCS, "skinning");
     if (!skin_.Valid()) return false;
@@ -2506,7 +2507,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         DynamicGI::Settings all = gs; // a bake would, instead of fading in over many frames
         all.probesPerUpdate = (int)dynGI_->Probes();
         all.raysPerProbe = std::max(all.raysPerProbe, 64);
-        for (int i = 0; i < 3; ++i) dynGI_->Update(light, all);
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 3; ++i) { // up to three sweeps, but a big scene (slow rays) stops after about 150 ms
+          dynGI_->Update(light, all);
+          if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > 150.0) break;
+        }
         giSettle_ = 400; // then refined for a few seconds: more rays and a longer history
       } else if (!dynGI_->Seeded()) { // a grid that moved: the new cells now, then a quicker round robin for a few frames
         DynamicGI::Settings fresh = gs;
@@ -2524,8 +2529,20 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
           gs.probesPerUpdate = std::max(gs.probesPerUpdate, (int)(dynGI_->Probes() / 8));
           gs.hysteresis = std::max(gs.hysteresis, 0.9f);
         }
+        if (giBoost_ > 0 || giSettle_ > 0) { // the quick and refining sweeps get a time budget, not a probe count: a big scene's rays cost more
+          const float budgetUs = (giBoost_ > 0 ? 4000.f : 3000.f);
+          const int fits = (int)(budgetUs / std::max(giRayUs_ * (float)gs.raysPerProbe, 1.f));
+          if (fits < q.giProbesPerFrame) { // a slow scene: the tier's probe count stays, the rays per probe shrink to the budget
+            gs.probesPerUpdate = q.giProbesPerFrame;
+            gs.raysPerProbe = std::clamp((int)(budgetUs / std::max(giRayUs_ * (float)q.giProbesPerFrame, 1.f)), std::min(q.giRays, 64), gs.raysPerProbe);
+          } else gs.probesPerUpdate = std::min(gs.probesPerUpdate, fits);
+        }
         const auto t0 = std::chrono::steady_clock::now();
         const int traced = dynGI_->Update(light, gs);
+        if (traced > 0) { // what one ray cost this time (microseconds, smoothed): the shading at the hit, the shadow ray and the grid lookup included
+          const float us = (float)(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / ((double)traced * gs.raysPerProbe));
+          giRayUs_ = giRayUs_ <= 0.f ? us : giRayUs_ * 0.8f + us * 0.2f;
+        }
         if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: traced {} probes, {} rays each, in {:.2f} ms", traced, gs.raysPerProbe, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
       }
       const std::vector<float>& sh = dynGI_->SH();
@@ -2653,14 +2670,59 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   // shadow pass: opaque and masked objects inside the light's frustum
   std::vector<Run> shadowRuns[4];
   size_t shadowCulled = 0;
+  glm::vec3 sliceLo[4], sliceHi[4]; // the camera frustum slice each cascade receives shadows on (world box)
+  std::vector<glm::vec3> sweptLo, sweptHi;
+  std::vector<uint8_t> shadowReaches; // GFX-7: can the caster's shadow fall on anything the camera sees? (swept down to the lowest ground)
+  if (f.shadow[0] > 0.5f && q.shadowSweepCull && q.culling) {
+    const glm::vec3 L = glm::normalize(light.toLight);
+    if (L.y > 0.05f) {
+      float minY = 1e30f;
+      for (size_t i = 0; i < items.size(); ++i)
+        if (drawable[i] && items[i].mesh->boundsMin != items[i].mesh->boundsMax) minY = std::min(minY, worldLo[i].y);
+      shadowReaches.assign(items.size(), 1);
+      sweptLo.assign(items.size(), glm::vec3(0.f));
+      sweptHi.assign(items.size(), glm::vec3(0.f));
+      const glm::mat4 invVP = glm::inverse(vp);
+      const glm::vec3 fwd = glm::normalize(cam.target - cam.position);
+      for (int c = 0; c < cascades; ++c) { // slice c: view depth from the last split (0 for the first) to this one
+        const float d0 = c == 0 ? 0.f : f.cascadeSplit[c - 1], d1 = f.cascadeSplit[c];
+        bool any = false;
+        for (int k = 0; k < 4; ++k) {
+          const float nx = (k & 1) ? 1.f : -1.f, ny = (k & 2) ? 1.f : -1.f;
+          glm::vec4 a = invVP * glm::vec4(nx, ny, -1.f, 1.f), b = invVP * glm::vec4(nx, ny, 1.f, 1.f);
+          const glm::vec3 pa = glm::vec3(a) / a.w, pb = glm::vec3(b) / b.w;
+          const float za = glm::dot(pa - cam.position, fwd), zb = glm::dot(pb - cam.position, fwd);
+          for (float d : {d0, d1}) {
+            const glm::vec3 p = pa + (pb - pa) * std::clamp((d - za) / std::max(zb - za, 1e-4f), 0.f, 1.f);
+            sliceLo[c] = any ? glm::min(sliceLo[c], p) : p;
+            sliceHi[c] = any ? glm::max(sliceHi[c], p) : p;
+            any = true;
+          }
+        }
+        sliceLo[c] -= glm::vec3(1.f);
+        sliceHi[c] += glm::vec3(1.f);
+      }
+      for (size_t i = 0; i < items.size(); ++i) {
+        if (!drawable[i] || items[i].mesh->boundsMin == items[i].mesh->boundsMax) continue;
+        const float len = std::clamp((worldHi[i].y - minY) / L.y, 0.f, 150.f);
+        const glm::vec3 off = -L * len;
+        sweptLo[i] = glm::min(worldLo[i], worldLo[i] + off) - glm::vec3(1.f);
+        sweptHi[i] = glm::max(worldHi[i], worldHi[i] + off) + glm::vec3(1.f);
+        shadowReaches[i] = camFrustum.Intersects(sweptLo[i], sweptHi[i]) ? 1 : 0;
+      }
+    }
+  }
   if (f.shadow[0] > 0.5f) {
     for (int c = 0; c < cascades; ++c) {
       const Frustum lightFrustum = Frustum::FromMatrix(cascadeVP_[c]);
       std::vector<size_t> casters;
       for (size_t i = 0; i < items.size(); ++i) {
         if (!drawable[i] || items[i].material.alpha == Material3D::Alpha::Blend) continue;
-        if (inside(lightFrustum, i)) casters.push_back(i);
-        else ++shadowCulled;
+        if (!inside(lightFrustum, i)) { ++shadowCulled; continue; }
+        if (!shadowReaches.empty() && items[i].mesh->boundsMin != items[i].mesh->boundsMax &&
+            (!shadowReaches[i] || glm::any(glm::greaterThan(sweptLo[i], sliceHi[c])) || glm::any(glm::lessThan(sweptHi[i], sliceLo[c])))) { ++shadowCulled; continue; }
+        if (q.shadowSmallCull && glm::length(worldHi[i] - worldLo[i]) * f.cascadeInfo[c][2] < 1.5f && items[i].mesh->boundsMin != items[i].mesh->boundsMax) { ++shadowCulled; continue; }
+        casters.push_back(i);
       }
       std::stable_sort(casters.begin(), casters.end(), [&](size_t x, size_t y) { return shadowKey(x) < shadowKey(y); });
       shadowRuns[c] = buildRuns(casters, shadowKey, true);
@@ -2801,7 +2863,27 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   rhi_->BindStorageBuffer(2, lightBuffer_);
   rhi_->BindStorageBuffer(3, clusterBuffer_);
   rhi_->BindTexture(7, lightmapTex_.Valid() ? lightmapTex_ : white_);
-  if (f.shadow[0] > 0.5f) { // shadow map: every opaque and masked item, depth only
+  bool shadowSame = false;
+  if (f.shadow[0] > 0.5f && q.shadowCache) { // the same cascades and casters as the last picture: the shadow map still holds them
+    uint64_t key = 1469598103934665603ull;
+    auto fold = [&](const void* p, size_t n) { for (size_t b = 0; b < n; ++b) key = (key ^ ((const uint8_t*)p)[b]) * 1099511628211ull; };
+    fold(cascadeVP_, sizeof(glm::mat4) * cascades);
+    fold(&q.shadowMapSize, sizeof(q.shadowMapSize));
+    fold(&skinSerial_, sizeof(skinSerial_));
+    for (int c = 0; c < cascades; ++c)
+      for (const Run& r : shadowRuns[c]) {
+        const DrawItem3D& it = items[r.item];
+        fold(&it.mesh, sizeof(it.mesh));
+        fold(&it.mesh->contentHash, sizeof(it.mesh->contentHash));
+        fold(&it.model, sizeof(it.model));
+        fold(&r.count, sizeof(r.count));
+        fold(&it.material.alpha, sizeof(it.material.alpha));
+        fold(&it.material.baseMap.id, sizeof(it.material.baseMap.id));
+      }
+    shadowSame = shadowRT_.Valid() && key == shadowKey_;
+    shadowKey_ = key;
+  } else shadowKey_ = 0;
+  if (f.shadow[0] > 0.5f && !shadowSame) { // shadow map: every opaque and masked item, depth only
     if (!shadowRT_.Valid() || shadowSize_ != q.shadowMapSize || shadowTiles_ != cascades) { // one tile per cascade
       rhi_->DestroyRenderTarget(shadowRT_);
       shadowRT_ = rhi_->CreateDepthTarget(q.shadowMapSize * cascades, q.shadowMapSize);
