@@ -9,6 +9,7 @@
 // ultra 500000); spawns over the cap are dropped (counted). Play mode owns the world: Begin at Play, End at Stop.
 #include "Render3D/Quality.h"
 #include "VFX/VfxAsset.h"
+#include "VFX/VfxGpu.h"
 #include <glm/gtc/quaternion.hpp>
 #include <map>
 #include <memory>
@@ -33,6 +34,9 @@ public:
     float spawnAcc = 0; // fractional SpawnRate particles carried to the next step
     int cycle = -1;     // the loop cycle whose bursts have fired
     float cycleTime = 0;
+    std::shared_ptr<vfx::GpuEmitter> gpu; // set on the first step of a "sim":"gpu" emitter that runs on the GPU
+    bool simDecided = false;
+    size_t Count() const { return gpu ? gpu->alive : particles.size(); }
   };
   struct Effect {
     uint32_t id = 0;
@@ -76,6 +80,12 @@ public:
   void SetTier(QualityTier t) { limit_ = TierLimit(t); }
   void SetLimit(size_t n) { limit_ = n; }
   size_t Limit() const { return limit_; }
+  // The renderer says whether compute can be used; "sim":"gpu" emitters started after that run on the GPU at the
+  // Medium tier and up (the lower tiers, or no compute, keep them on the CPU: the same look, fewer particles).
+  void SetGpu(bool available) { gpu_ = available; }
+  bool GpuAllowed() const { return gpu_ && limit_ >= TierLimit(QualityTier::Medium); }
+  size_t AliveOnGpu() const;
+  bool NeedsDepth() const; // a soft sprite or a depth collision is playing
   static size_t TierLimit(QualityTier t);
   size_t Alive() const { return alive_; }
   size_t Instances() const { return instances_.size(); }
@@ -104,6 +114,7 @@ private:
   float acc_ = 0;
   double simTime_ = 0;
   bool active_ = false;
+  bool gpu_ = true; // OpenGL 4.5 has compute; the renderer turns it off if the shaders do not build
   Stats stats_;
 };
 

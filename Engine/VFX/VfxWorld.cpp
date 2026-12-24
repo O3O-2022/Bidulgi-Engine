@@ -159,8 +159,15 @@ void VfxWorld::Stop(uint32_t id, bool clear) {
   in->emitting = false;
   if (clear)
     for (EmitterState& e : in->emitters) {
-      alive_ -= e.particles.size();
+      alive_ -= e.Count();
       e.particles.clear();
+      if (e.gpu) { // the buffer keeps its old particles, but no slot is walked until it is handed out again
+        e.gpu->alive = 0;
+        e.gpu->used = 0;
+        e.gpu->freeSlots.clear();
+        e.gpu->deaths = {};
+        e.gpu->pending.clear();
+      }
     }
 }
 
@@ -170,7 +177,7 @@ size_t VfxWorld::Alive(uint32_t id) const {
   const Effect* in = Get(id);
   size_t n = 0;
   if (in)
-    for (const EmitterState& e : in->emitters) n += e.particles.size();
+    for (const EmitterState& e : in->emitters) n += e.Count();
   return n;
 }
 
@@ -179,6 +186,26 @@ bool VfxWorld::Retune(uint32_t id, std::shared_ptr<const vfx::EffectDef> def) {
   if (!in || !def || def->emitters.size() != in->emitters.size()) return false;
   in->def = std::move(def);
   return true;
+}
+
+size_t VfxWorld::AliveOnGpu() const {
+  size_t n = 0;
+  for (const Effect& in : instances_)
+    for (const EmitterState& e : in.emitters)
+      if (e.gpu) n += e.gpu->alive;
+  return n;
+}
+
+bool VfxWorld::NeedsDepth() const {
+  for (const Effect& in : instances_)
+    for (size_t i = 0; i < in.def->emitters.size(); ++i) {
+      const vfx::EmitterDef& e = in.def->emitters[i];
+      if (e.soft > 0) return true;
+      if (in.emitters[i].gpu)
+        for (const vfx::Module& m : e.modules)
+          if (m.enabled && m.kind == vfx::Kind::Collision && m.depth) return true;
+    }
+  return false;
 }
 
 void VfxWorld::Move(uint32_t id, const glm::vec3& position, const glm::quat& rotation) {
@@ -245,7 +272,7 @@ void VfxWorld::Step(float dt) {
   instances_.erase(std::remove_if(instances_.begin(), instances_.end(), [](const Effect& in) {
                      if (in.emitting) return false;
                      for (const EmitterState& e : in.emitters)
-                       if (!e.particles.empty()) return false;
+                       if (e.Count()) return false;
                      return true;
                    }),
                    instances_.end());
@@ -254,7 +281,7 @@ void VfxWorld::Step(float dt) {
 
 void VfxWorld::Spawn(Effect& in, const vfx::EmitterDef& e, EmitterState& st, int count) {
   for (int n = 0; n < count; ++n) {
-    if ((int)st.particles.size() >= e.max || alive_ >= limit_) {
+    if ((int)st.Count() >= (st.gpu ? (int)st.gpu->capacity : e.max) || alive_ >= limit_) {
       stats_.dropped += (uint64_t)(count - n);
       return;
     }
@@ -279,7 +306,26 @@ void VfxWorld::Spawn(Effect& in, const vfx::EmitterDef& e, EmitterState& st, int
       p.pos = in.position + in.rotation * p.pos;
       p.vel = in.rotation * p.vel;
     }
-    st.particles.push_back(p);
+    if (st.gpu) {
+      vfx::GpuEmitter& g = *st.gpu;
+      vfx::GpuParticle q;
+      q.posAge = glm::vec4(p.pos, 0);
+      q.velLife = glm::vec4(p.vel, p.life);
+      q.color = p.color;
+      q.size = p.size;
+      if (!g.freeSlots.empty()) q.slot = g.freeSlots.back(), g.freeSlots.pop_back();
+      else q.slot = g.used++;
+      // the step its age reaches its life: the same float sum the shader makes
+      float age = 0;
+      uint64_t steps = 0;
+      do age += kStep, ++steps;
+      while (age < p.life && steps < 1000000);
+      g.deaths.push({g.step + steps - 1, q.slot});
+      g.pending.back().push_back(q);
+      ++g.alive;
+    } else {
+      st.particles.push_back(p);
+    }
     ++alive_;
     ++stats_.spawned;
   }
@@ -290,6 +336,20 @@ void VfxWorld::StepInstance(Effect& in, float dt) {
     const vfx::EmitterDef& e = in.def->emitters[ei];
     EmitterState& st = in.emitters[ei];
     st.time += dt;
+    if (!st.simDecided) {
+      st.simDecided = true;
+      if (e.gpu && GpuAllowed()) {
+        st.gpu = std::make_shared<vfx::GpuEmitter>();
+        st.gpu->capacity = (uint32_t)std::max<size_t>(1, std::min<size_t>((size_t)e.max, limit_));
+      }
+    }
+    if (st.gpu) {
+      vfx::GpuEmitter& g = *st.gpu;
+      ++g.step;
+      // not drawn for a while (a hidden view, a server): the oldest steps are dropped instead of piling up
+      if (g.pending.size() >= 8) g.pending.erase(g.pending.begin());
+      g.pending.emplace_back();
+    }
     // emitter update: spawn rate and bursts within the emitter's cycle
     const float t = st.time - e.delay;
     const bool loop = in.loop == 1 || (in.loop == 0 && e.loop);
@@ -346,6 +406,16 @@ void VfxWorld::StepInstance(Effect& in, float dt) {
         ++stats_.died;
       } else {
         ++i;
+      }
+    }
+    if (st.gpu) { // particles whose life ended this step give their slots back
+      vfx::GpuEmitter& g = *st.gpu;
+      while (!g.deaths.empty() && g.deaths.top().first <= g.step) {
+        g.freeSlots.push_back(g.deaths.top().second);
+        g.deaths.pop();
+        --g.alive;
+        --alive_;
+        ++stats_.died;
       }
     }
     if (!loop && t > e.duration) st.spawnAcc = 0;

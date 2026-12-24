@@ -129,8 +129,7 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
       e.delay = std::max(Num(yyjson_obj_get(o, "delay"), 0), 0.f);
       if (yyjson_val* l = yyjson_obj_get(o, "loop"); yyjson_is_bool(l)) e.loop = yyjson_get_bool(l);
       if (const char* sp = yyjson_get_str(yyjson_obj_get(o, "space"))) e.local = std::string_view(sp) == "local";
-      if (const char* sim = yyjson_get_str(yyjson_obj_get(o, "sim")); sim && std::string_view(sim) == "gpu")
-        problem(lineNo, std::format("emitter {}: the GPU path comes later (P-3); simulated on the CPU", ename));
+      if (const char* sim = yyjson_get_str(yyjson_obj_get(o, "sim"))) e.gpu = std::string_view(sim) == "gpu";
       out.emitters.push_back(std::move(e));
     } else if (const char* mod = yyjson_get_str(yyjson_obj_get(o, "module"))) {
       if (out.emitters.empty()) { problem(lineNo, std::format("module {} before any emitter", mod)); goto next; }
@@ -222,11 +221,13 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
             m.bounce = std::clamp(Num(yyjson_obj_get(o, "bounce"), 0.3f), 0.f, 1.f);
             m.friction = std::clamp(Num(yyjson_obj_get(o, "friction"), 0.2f), 0.f, 1.f);
             m.kill = yyjson_get_bool(yyjson_obj_get(o, "kill"));
+            m.depth = yyjson_get_bool(yyjson_obj_get(o, "depth"));
             break;
           case Kind::Sprite: {
             const char* b = yyjson_get_str(yyjson_obj_get(o, "blend"));
             m.blend = b && std::string_view(b) == "additive" ? Blend::Additive : Blend::Alpha;
             m.intensity = std::max(Num(yyjson_obj_get(o, "intensity"), 1), 0.f);
+            m.soft = std::clamp(Num(yyjson_obj_get(o, "soft"), 0), 0.f, 100.f);
             if (yyjson_obj_get(o, "material") || yyjson_obj_get(o, "flipbook"))
               problem(lineNo, "Sprite: materials and flipbooks come later; drawn as a soft round sprite");
             break;
@@ -268,8 +269,9 @@ void ApplyDerived(EffectDef& d) {
   for (EmitterDef& e : d.emitters) {
     e.blend = Blend::Alpha;
     e.intensity = 1;
+    e.soft = 0;
     for (const Module& m : e.modules)
-      if (m.kind == Kind::Sprite && m.enabled) e.blend = m.blend, e.intensity = m.intensity;
+      if (m.kind == Kind::Sprite && m.enabled) e.blend = m.blend, e.intensity = m.intensity, e.soft = m.soft;
   }
 }
 
@@ -358,10 +360,12 @@ std::string ModuleLine(const Module& m) {
     case Kind::Collision:
       add("plane", F(m.plane)); add("bounce", F(m.bounce)); add("friction", F(m.friction));
       if (m.kill) add("kill", "true");
+      if (m.depth) add("depth", "true");
       break;
     case Kind::Sprite:
       add("blend", m.blend == Blend::Additive ? "\"additive\"" : "\"alpha\"");
       add("intensity", F(m.intensity));
+      if (m.soft > 0) add("soft", F(m.soft));
       break;
   }
   if (!m.enabled) add("enabled", "false");
@@ -378,6 +382,7 @@ std::string SaveEffect(const EffectDef& d) {
       out += std::format("{{\"emitter\":{},\"max\":{},\"duration\":{},\"loop\":{}", Quote(e.name), e.max, F(e.duration), e.loop ? "true" : "false");
       if (e.delay > 0) out += ",\"delay\":" + F(e.delay);
       if (e.local) out += ",\"space\":\"local\"";
+      if (e.gpu) out += ",\"sim\":\"gpu\"";
       out += "}\n";
     }
     for (const Module& m : e.modules) out += m.notes + (m.raw.empty() ? ModuleLine(m) : m.raw) + "\n";

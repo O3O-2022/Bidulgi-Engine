@@ -33,6 +33,7 @@
 #include "Runtime/ConsoleView.h"
 #include "Core/FreezeWatchdog.h"
 #include "Runtime/AiPanel.h"
+#include "VFX/VfxRender.h"
 #include "Runtime/VfxEditor.h"
 #include "Runtime/ProblemsPanel.h"
 #include "Scene/SceneFile.h"
@@ -2336,6 +2337,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/freeze.inl"        // the freeze watchdog
 #include "Runtime/EditorTests/enginever.inl"     // engine versions side by side (hub)
 #include "Runtime/EditorTests/vfxeditor.inl"   // 6-VFX P-2: the VFX editor
+#include "Runtime/EditorTests/vfxgpu.inl"      // 6-VFX P-3: GPU particles
 #include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)

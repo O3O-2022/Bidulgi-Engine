@@ -1,44 +1,167 @@
 #include "VFX/VfxRender.h"
 #include "RHI/RHI.h"
 #include "VFX/VfxWorld.h"
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <algorithm>
+#include <cstdlib>
+#include <map>
+#include <memory>
+#include <string>
 #include <vector>
 
 namespace bdg {
 namespace {
 struct Vertex {
   float pos[3];
-  float uv[2];
+  float uv[3]; // u, v, soft distance (m)
   float color[4]; // linear light (intensity applied); alpha = coverage
 };
 
-const char* kVs = R"(#version 450
-layout(location = 0) in vec3 aPos;
-layout(location = 1) in vec2 aUv;
-layout(location = 2) in vec4 aColor;
-layout(std140, binding = 10) uniform VfxFrame { mat4 uViewProj; vec4 uMode; };
-layout(location = 0) out vec2 vUv;
+// Shared by every particle shader: the frame block and the soft round sprite (soft particles fade where the surface
+// behind them is closer than `soft` metres; the depth is the renderer's prepass).
+#define VFX_FRAME "layout(std140, binding = 10) uniform VfxFrame { mat4 uViewProj; vec4 uMode; vec4 uCamPos; vec4 uCamFwd; vec4 uCamRight; vec4 uCamUp; };\n"
+
+const char* kVs = "#version 450\n"
+    "layout(location = 0) in vec3 aPos;\n"
+    "layout(location = 1) in vec3 aUv;\n"
+    "layout(location = 2) in vec4 aColor;\n" VFX_FRAME R"(
+layout(location = 0) out vec3 vUv;
 layout(location = 1) out vec4 vColor;
+layout(location = 2) out float vDepth;
 void main() {
   vUv = aUv;
   vColor = aColor;
+  vDepth = dot(aPos - uCamPos.xyz, uCamFwd.xyz);
   gl_Position = uViewProj * vec4(aPos, 1.0);
 }
 )";
 // A soft round sprite. Additive: premultiplied (ONE, ONE); alpha: straight (SRC_ALPHA, ONE_MINUS_SRC_ALPHA).
-const char* kFs = R"(#version 450
-layout(location = 0) in vec2 vUv;
+const char* kFs = "#version 450\n" VFX_FRAME R"(
+layout(location = 0) in vec3 vUv;
 layout(location = 1) in vec4 vColor;
-layout(std140, binding = 10) uniform VfxFrame { mat4 uViewProj; vec4 uMode; };
+layout(location = 2) in float vDepth;
+layout(binding = 0) uniform sampler2D uGeo; // a = view depth of the opaque scene
 layout(location = 0) out vec4 oColor;
 void main() {
-  vec2 d = vUv * 2.0 - 1.0;
+  vec2 d = vUv.xy * 2.0 - 1.0;
   float r2 = dot(d, d);
   if (r2 >= 1.0) discard;
   float a = vColor.a * (1.0 - r2) * (1.0 - r2);
+  if (vUv.z > 0.0 && uMode.y > 0.5) a *= clamp((texelFetch(uGeo, ivec2(gl_FragCoord.xy), 0).a - vDepth) / vUv.z, 0.0, 1.0);
   oColor = uMode.x > 0.5 ? vec4(vColor.rgb * a, a) : vec4(vColor.rgb, a);
 }
 )";
+
+// ---- GPU emitters ----
+#define VFX_PARTICLE "struct P { vec4 posAge; vec4 velLife; vec4 color; float size; uint slot; float pad0; float pad1; };\n"
+#define VFX_SIM                                                                                                          \
+  "layout(std140, binding = 11) uniform VfxSim { mat4 uModel; mat4 uViewProjS; vec4 uCamPosS; vec4 uCamFwdS;\n"         \
+  "  vec4 uStep; vec4 uPlane; ivec4 uCounts; vec4 uOps[8]; vec4 uColor[64]; vec4 uSize[16]; };\n"
+
+// New particles go to the slots the CPU chose.
+const char* kSpawnCs = "#version 450\nlayout(local_size_x = 64) in;\n" VFX_PARTICLE VFX_SIM R"(
+layout(std430, binding = 6) buffer Particles { P p[]; };
+layout(std430, binding = 7) readonly buffer Spawns { P s[]; };
+void main() {
+  uint i = gl_GlobalInvocationID.x;
+  if (i < uint(uCounts.y)) p[s[i].slot] = s[i];
+}
+)";
+// The update modules, in the CPU path's order: age and death, forces in stack order, motion, then collision.
+// uStep = (dt, local space, depth collision, has depth); uPlane = (height, bounce, friction, flags: 1 plane, 2 kill);
+// uOps[i] = (vector, kind: 0 gravity, 1 drag); uCounts = (slots to walk, spawns, ops, -).
+const char* kUpdateCs = "#version 450\nlayout(local_size_x = 64) in;\n" VFX_PARTICLE VFX_SIM R"(
+layout(std430, binding = 6) buffer Particles { P p[]; };
+layout(binding = 0) uniform sampler2D uGeo; // rgb world normal, a view depth
+void main() {
+  uint i = gl_GlobalInvocationID.x;
+  if (i >= uint(uCounts.x)) return;
+  float life = p[i].velLife.w;
+  if (life <= 0.0) return;
+  float dt = uStep.x;
+  float age = p[i].posAge.w + dt;
+  p[i].posAge.w = age;
+  if (age >= life) { p[i].velLife.w = 0.0; return; }
+  vec3 pos = p[i].posAge.xyz, vel = p[i].velLife.xyz;
+  for (int k = 0; k < uCounts.z; ++k) {
+    if (uOps[k].w < 0.5) vel += uOps[k].xyz * dt;
+    else vel *= max(0.0, 1.0 - uOps[k].x * dt);
+  }
+  pos += vel * dt;
+  int flags = int(uPlane.w);
+  if ((flags & 1) != 0) {
+    float y = uStep.y > 0.5 ? (uModel * vec4(pos, 1.0)).y : pos.y;
+    if (y < uPlane.x && vel.y < 0.0) {
+      if ((flags & 2) != 0) { p[i].velLife.w = 0.0; return; }
+      if (uStep.y < 0.5) pos.y = uPlane.x;
+      vel.y = -vel.y * uPlane.y;
+      vel.xz *= 1.0 - uPlane.z;
+    }
+  }
+  if (uStep.z > 0.5 && uStep.w > 0.5) { // bounce off what the camera sees (world space particles)
+    vec3 world = uStep.y > 0.5 ? (uModel * vec4(pos, 1.0)).xyz : pos;
+    vec4 clip = uViewProjS * vec4(world, 1.0);
+    if (clip.w > 0.0 && all(lessThan(abs(clip.xy), vec2(clip.w)))) {
+      vec4 g = texture(uGeo, clip.xy / clip.w * 0.5 + 0.5);
+      float depth = dot(world - uCamPosS.xyz, uCamFwdS.xyz);
+      if (g.a < 60000.0 && depth > g.a && depth < g.a + 0.5 && uStep.y < 0.5) {
+        vec3 n = normalize(g.xyz);
+        float into = dot(vel, n);
+        if (into < 0.0) {
+          if ((flags & 2) != 0) { p[i].velLife.w = 0.0; return; }
+          vec3 along = vel - n * into;
+          vel = along * (1.0 - uPlane.z) - n * into * uPlane.y;
+          pos += n * (depth - g.a);
+        }
+      }
+    }
+  }
+  p[i].posAge.xyz = pos;
+  p[i].velLife.xyz = vel;
+}
+)";
+// Six vertices per slot, pulled from the buffer; a dead slot collapses to nothing.
+// uStep = (-, local space, soft distance, intensity)
+const char* kGpuVs = "#version 450\n" VFX_PARTICLE VFX_FRAME VFX_SIM R"(
+layout(std430, binding = 6) readonly buffer Particles { P p[]; };
+layout(location = 0) out vec3 vUv;
+layout(location = 1) out vec4 vColor;
+layout(location = 2) out float vDepth;
+void main() {
+  P q = p[gl_VertexID / 6];
+  const vec2 corner[6] = vec2[6](vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 0), vec2(1, 1), vec2(0, 1));
+  vec2 c = corner[gl_VertexID % 6];
+  float t = q.velLife.w > 0.0 ? clamp(q.posAge.w / q.velLife.w, 0.0, 1.0) : 0.0;
+  float at = t * 63.0;
+  int i0 = int(at), i1 = min(i0 + 1, 63);
+  vec4 color = q.color * mix(uColor[i0], uColor[i1], fract(at));
+  float size = q.size * mix(uSize[i0 / 4][i0 % 4], uSize[i1 / 4][i1 % 4], fract(at));
+  vec3 center = uStep.y > 0.5 ? (uModel * vec4(q.posAge.xyz, 1.0)).xyz : q.posAge.xyz;
+  vUv = vec3(c, uStep.z);
+  vColor = vec4(color.rgb * uStep.w, min(color.a, 1.0));
+  vDepth = dot(center - uCamPos.xyz, uCamFwd.xyz);
+  if (q.velLife.w <= 0.0 || size <= 0.0 || color.a <= 0.0) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+  vec3 right = uCamRight.xyz * (size * 0.5), up = uCamUp.xyz * (size * 0.5);
+  gl_Position = uViewProj * vec4(center + right * (c.x * 2.0 - 1.0) + up * (c.y * 2.0 - 1.0), 1.0);
+}
+)";
+
+struct Frame { glm::mat4 vp; glm::vec4 mode, camPos, camFwd, camRight, camUp; };
+struct Sim {
+  glm::mat4 model{1}, viewProj{1};
+  glm::vec4 camPos{0}, camFwd{0}, step{0}, plane{0};
+  glm::ivec4 counts{0};
+  glm::vec4 ops[8]{};
+  glm::vec4 color[64]{};
+  glm::vec4 size[16]{};
+};
+
+struct GpuBuffer {
+  BufferHandle particles;
+  uint32_t capacity = 0;
+  std::weak_ptr<vfx::GpuEmitter> owner; // gone: the buffer is freed
+};
 
 struct State {
   PipelineHandle alpha, additive;
@@ -46,6 +169,11 @@ struct State {
   size_t capacity = 0; // vertices
   std::vector<Vertex> alphaVerts, addVerts;
   bool tried = false;
+  PipelineHandle gpuAlpha, gpuAdditive, spawnCs, updateCs;
+  BufferHandle sim, spawns, none;
+  size_t spawnCapacity = 0;
+  bool gpuTried = false, gpuOk = false;
+  std::map<const vfx::GpuEmitter*, GpuBuffer> buffers;
 };
 State& S() {
   static State s;
@@ -60,7 +188,7 @@ bool Init(RHI& rhi) {
   d.vertexSource = kVs;
   d.fragmentSource = kFs;
   d.attrs[0] = {0, 3, offsetof(Vertex, pos)};
-  d.attrs[1] = {1, 2, offsetof(Vertex, uv)};
+  d.attrs[1] = {1, 3, offsetof(Vertex, uv)};
   d.attrs[2] = {2, 4, offsetof(Vertex, color)};
   d.attrCount = 3;
   d.stride = sizeof(Vertex);
@@ -73,20 +201,135 @@ bool Init(RHI& rhi) {
   d.additive = true;
   d.debugName = "particles (additive)";
   s.additive = rhi.CreatePipeline(d);
-  s.frame = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(float) * 20, true);
+  s.frame = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(Frame), true);
   return s.alpha.Valid() && s.additive.Valid();
 }
 
 struct Sorted { float depth; size_t first; };
+
+bool InitGpu(RHI& rhi) {
+  State& s = S();
+  if (s.gpuTried) return s.gpuOk;
+  s.gpuTried = true;
+  if (const char* env = std::getenv("BDG_VFX_GPU"); env && std::string(env) == "0") return false; // forces the CPU path
+  s.spawnCs = rhi.CreateComputePipeline(kSpawnCs, "particles (spawn)");
+  s.updateCs = rhi.CreateComputePipeline(kUpdateCs, "particles (update)");
+  PipelineDesc d;
+  d.vertexSource = kGpuVs;
+  d.fragmentSource = kFs;
+  d.attrCount = 0;
+  d.stride = 4;
+  d.depthTest = true;
+  d.depthWrite = false;
+  d.alphaBlend = true;
+  d.debugName = "particles (gpu, alpha)";
+  s.gpuAlpha = rhi.CreatePipeline(d);
+  d.alphaBlend = false;
+  d.additive = true;
+  d.debugName = "particles (gpu, additive)";
+  s.gpuAdditive = rhi.CreatePipeline(d);
+  s.sim = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(Sim), true);
+  const uint32_t zero = 0;
+  s.none = rhi.CreateBuffer(BufferUsage::Vertex, &zero, sizeof zero, false);
+  s.gpuOk = s.spawnCs.Valid() && s.updateCs.Valid() && s.gpuAlpha.Valid() && s.gpuAdditive.Valid();
+  return s.gpuOk;
+}
+
+// The pending steps of every GPU emitter (spawn, then update), then its quads. Returns the particles alive.
+size_t DrawGpu(RHI& rhi, VfxWorld& world, const glm::mat4& view, const glm::mat4& proj, TextureHandle geo, Frame frame) {
+  State& s = S();
+  size_t drawn = 0;
+  for (auto it = s.buffers.begin(); it != s.buffers.end();)
+    if (it->second.owner.expired()) rhi.DestroyBuffer(it->second.particles), it = s.buffers.erase(it);
+    else ++it;
+  for (const VfxWorld::Effect& in : world.All())
+    for (size_t ei = 0; ei < in.def->emitters.size(); ++ei) {
+      if (!in.emitters[ei].gpu) continue;
+      const vfx::EmitterDef& e = in.def->emitters[ei];
+      vfx::GpuEmitter& g = *in.emitters[ei].gpu;
+      GpuBuffer& b = s.buffers[&g];
+      if (b.owner.expired()) b.capacity = 0; // a new emitter at a freed one's address: a fresh buffer
+      b.owner = in.emitters[ei].gpu;
+      if (b.capacity != g.capacity) {
+        if (b.particles.Valid()) rhi.DestroyBuffer(b.particles);
+        const std::vector<vfx::GpuParticle> empty(g.capacity);
+        b.particles = rhi.CreateBuffer(BufferUsage::Storage, empty.data(), empty.size() * sizeof(vfx::GpuParticle), true);
+        b.capacity = g.capacity;
+      }
+      Sim sim;
+      sim.model = glm::translate(glm::mat4(1), in.position) * glm::mat4_cast(in.rotation);
+      sim.viewProj = proj * view;
+      sim.camPos = frame.camPos;
+      sim.camFwd = frame.camFwd;
+      const std::vector<std::pair<float, glm::vec4>>* gradient = nullptr;
+      const std::vector<std::pair<float, float>>* curve = nullptr;
+      int ops = 0;
+      bool depth = false;
+      for (const vfx::Module& m : e.modules) {
+        if (!m.enabled) continue;
+        if (m.kind == vfx::Kind::ColorOverLife) gradient = &m.gradient;
+        if (m.kind == vfx::Kind::SizeOverLife) curve = &m.curve;
+        if (m.kind == vfx::Kind::Gravity && ops < 8) sim.ops[ops++] = glm::vec4(m.vec, 0);
+        if (m.kind == vfx::Kind::Drag && ops < 8) sim.ops[ops++] = glm::vec4(m.value.lo, 0, 0, 1);
+        if (m.kind == vfx::Kind::Collision) {
+          sim.plane = {m.plane, m.bounce, m.friction, m.kill ? 3.f : 1.f};
+          depth = depth || m.depth;
+        }
+      }
+      for (int i = 0; i < 64; ++i) {
+        sim.color[i] = gradient ? vfx::SampleGradient(*gradient, i / 63.f) : glm::vec4(1);
+        sim.size[i / 4][i % 4] = curve ? vfx::SampleCurve(*curve, i / 63.f) : 1.f;
+      }
+      sim.step = {VfxWorld::kStep, e.local ? 1.f : 0.f, depth ? 1.f : 0.f, geo.Valid() ? 1.f : 0.f};
+      rhi.BindStorageBuffer(6, b.particles);
+      if (geo.Valid()) rhi.BindTexture(0, geo);
+      // slots walked by a step: only those handed out so far (spawned by this step or before)
+      uint32_t walk = g.used;
+      for (const std::vector<vfx::GpuParticle>& spawns : g.pending) {
+        sim.counts = {(int)walk, (int)spawns.size(), ops, 0};
+        rhi.UpdateBuffer(s.sim, &sim, sizeof sim);
+        rhi.BindUniformBuffer(11, s.sim);
+        if (!spawns.empty()) {
+          if (spawns.size() > s.spawnCapacity) {
+            if (s.spawns.Valid()) rhi.DestroyBuffer(s.spawns);
+            s.spawnCapacity = spawns.size() * 2;
+            s.spawns = rhi.CreateBuffer(BufferUsage::Storage, nullptr, s.spawnCapacity * sizeof(vfx::GpuParticle), true);
+          }
+          rhi.UpdateBuffer(s.spawns, spawns.data(), spawns.size() * sizeof(vfx::GpuParticle));
+          rhi.BindStorageBuffer(7, s.spawns);
+          rhi.Dispatch(s.spawnCs, (uint32_t)(spawns.size() + 63) / 64);
+          rhi.ComputeBarrier();
+        }
+        if (walk) rhi.Dispatch(s.updateCs, (walk + 63) / 64);
+        rhi.ComputeBarrier();
+      }
+      g.pending.clear();
+      if (!g.alive || !g.used) continue;
+      sim.step = {VfxWorld::kStep, e.local ? 1.f : 0.f, geo.Valid() ? e.soft : 0.f, e.intensity};
+      rhi.UpdateBuffer(s.sim, &sim, sizeof sim);
+      rhi.BindUniformBuffer(11, s.sim);
+      const bool additive = e.blend == vfx::Blend::Additive;
+      frame.mode.x = additive ? 1.f : 0.f;
+      rhi.UpdateBuffer(s.frame, &frame, sizeof frame);
+      rhi.BindUniformBuffer(10, s.frame);
+      rhi.Draw(additive ? s.gpuAdditive : s.gpuAlpha, s.none, g.used * 6);
+      drawn += g.alive;
+    }
+  return drawn;
+}
 } // namespace
 
-size_t DrawParticles(RHI& rhi, const VfxWorld& world, const glm::mat4& view, const glm::mat4& proj) {
+bool ParticleComputeAvailable(RHI& rhi) { return InitGpu(rhi); }
+
+size_t DrawParticles(RHI& rhi, VfxWorld& world, const glm::mat4& view, const glm::mat4& proj, TextureHandle geo) {
+  world.SetGpu(InitGpu(rhi));
   if (!world.Active() || world.Alive() == 0 || !Init(rhi)) return 0;
   State& s = S();
   s.alphaVerts.clear();
   s.addVerts.clear();
   const glm::mat4 inv = glm::inverse(view);
   const glm::vec3 right(inv[0]), up(inv[1]);
+  Frame f{proj * view, {0, geo.Valid() ? 1.f : 0.f, 0, 0}, inv[3], -inv[2], inv[0], inv[1]};
   std::vector<Sorted> order; // alpha quads by distance (farthest first)
   size_t drawn = 0;
   for (const VfxWorld::Effect& in : world.All())
@@ -112,7 +355,7 @@ size_t DrawParticles(RHI& rhi, const VfxWorld& world, const glm::mat4& view, con
         const glm::vec3 corner[4] = {center - rx - ry, center + rx - ry, center + rx + ry, center - rx + ry};
         const float uv[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
         if (&out == &s.alphaVerts) order.push_back({(view * glm::vec4(center, 1)).z, out.size()});
-        for (int k : {0, 1, 2, 0, 2, 3}) out.push_back({{corner[k].x, corner[k].y, corner[k].z}, {uv[k][0], uv[k][1]}, {c.r, c.g, c.b, c.a}});
+        for (int k : {0, 1, 2, 0, 2, 3}) out.push_back({{corner[k].x, corner[k].y, corner[k].z}, {uv[k][0], uv[k][1], e.soft}, {c.r, c.g, c.b, c.a}});
         ++drawn;
       }
     }
@@ -124,23 +367,28 @@ size_t DrawParticles(RHI& rhi, const VfxWorld& world, const glm::mat4& view, con
     s.alphaVerts.swap(sorted);
   }
   const size_t total = s.alphaVerts.size() + s.addVerts.size();
-  if (total == 0) return 0;
-  if (total > s.capacity) {
-    rhi.DestroyBuffer(s.vertices);
-    s.capacity = std::max<size_t>(total + total / 2, 6 * 256);
-    s.vertices = rhi.CreateBuffer(BufferUsage::Vertex, nullptr, s.capacity * sizeof(Vertex), true);
-  }
-  if (!s.alphaVerts.empty()) rhi.UpdateBuffer(s.vertices, s.alphaVerts.data(), s.alphaVerts.size() * sizeof(Vertex));
-  if (!s.addVerts.empty()) rhi.UpdateBuffer(s.vertices, s.addVerts.data(), s.addVerts.size() * sizeof(Vertex), s.alphaVerts.size() * sizeof(Vertex));
-  struct Frame { glm::mat4 vp; glm::vec4 mode; } f{proj * view, {0, 0, 0, 0}};
-  rhi.UpdateBuffer(s.frame, &f, sizeof f);
-  rhi.BindUniformBuffer(10, s.frame);
-  if (!s.alphaVerts.empty()) rhi.Draw(s.alpha, s.vertices, (uint32_t)s.alphaVerts.size());
-  if (!s.addVerts.empty()) {
-    // the mode switch needs its own uniform data: a second small update after the alpha draw
-    f.mode.x = 1;
+  if (geo.Valid()) rhi.BindTexture(0, geo);
+  if (total > 0) {
+    if (total > s.capacity) {
+      rhi.DestroyBuffer(s.vertices);
+      s.capacity = std::max<size_t>(total + total / 2, 6 * 256);
+      s.vertices = rhi.CreateBuffer(BufferUsage::Vertex, nullptr, s.capacity * sizeof(Vertex), true);
+    }
+    if (!s.alphaVerts.empty()) rhi.UpdateBuffer(s.vertices, s.alphaVerts.data(), s.alphaVerts.size() * sizeof(Vertex));
+    if (!s.addVerts.empty()) rhi.UpdateBuffer(s.vertices, s.addVerts.data(), s.addVerts.size() * sizeof(Vertex), s.alphaVerts.size() * sizeof(Vertex));
     rhi.UpdateBuffer(s.frame, &f, sizeof f);
-    rhi.Draw(s.additive, s.vertices, (uint32_t)s.addVerts.size(), (uint32_t)s.alphaVerts.size());
+    rhi.BindUniformBuffer(10, s.frame);
+    if (!s.alphaVerts.empty()) rhi.Draw(s.alpha, s.vertices, (uint32_t)s.alphaVerts.size());
+    if (!s.addVerts.empty()) {
+      // the mode switch needs its own uniform data: a second small update after the alpha draw
+      Frame add = f;
+      add.mode.x = 1;
+      rhi.UpdateBuffer(s.frame, &add, sizeof add);
+      rhi.Draw(s.additive, s.vertices, (uint32_t)s.addVerts.size(), (uint32_t)s.alphaVerts.size());
+    }
+  }
+  if (s.gpuOk) {
+    drawn += DrawGpu(rhi, world, view, proj, geo, f);
   }
   return drawn;
 }
@@ -151,6 +399,16 @@ void ShutdownParticleRenderer(RHI& rhi) {
   rhi.DestroyPipeline(s.additive);
   rhi.DestroyBuffer(s.vertices);
   rhi.DestroyBuffer(s.frame);
+  if (s.gpuTried) {
+    for (auto& [key, b] : s.buffers) rhi.DestroyBuffer(b.particles);
+    rhi.DestroyPipeline(s.gpuAlpha);
+    rhi.DestroyPipeline(s.gpuAdditive);
+    rhi.DestroyPipeline(s.spawnCs);
+    rhi.DestroyPipeline(s.updateCs);
+    rhi.DestroyBuffer(s.sim);
+    rhi.DestroyBuffer(s.spawns);
+    rhi.DestroyBuffer(s.none);
+  }
   s = State{};
 }
 } // namespace bdg

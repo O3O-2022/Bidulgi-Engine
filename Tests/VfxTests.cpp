@@ -240,3 +240,25 @@ TEST_CASE("vfx: saving keeps unedited lines, unknown modules and switched-off on
   for (size_t i = 0; i < again.emitters[0].modules.size(); ++i)
     CHECK(vfx::ModuleLine(again.emitters[0].modules[i]) == vfx::ModuleLine(all.emitters[0].modules[i]));
 }
+
+TEST_CASE("vfx: a GPU emitter counts like the CPU one, falls back below Medium or without compute (6-VFX P-3)") {
+  std::string gpuText = kSmoke;
+  gpuText.replace(gpuText.find("\"loop\":true}"), 11, "\"loop\":true,\"sim\":\"gpu\"");
+  auto cpu = Parse(kSmoke), gpu = Parse(gpuText.c_str());
+  CHECK(gpu->emitters[0].gpu && !cpu->emitters[0].gpu);
+  CHECK(vfx::SaveEffect(*gpu).find("\"sim\":\"gpu\"") != std::string::npos);
+  VfxWorld a, b, low, none;
+  for (VfxWorld* w : {&a, &b, &low, &none}) w->Reset();
+  low.SetTier(QualityTier::Low);
+  none.SetGpu(false);
+  a.Play(cpu, {0, 1, 0}, {1, 0, 0, 0}, 7);
+  for (VfxWorld* w : {&b, &low, &none}) w->Play(gpu, {0, 1, 0}, {1, 0, 0, 0}, 7);
+  for (int i = 0; i < 180; ++i)
+    for (VfxWorld* w : {&a, &b, &low, &none}) w->Step(VfxWorld::kStep);
+  CHECK(a.Alive() > 20 && b.Alive() == a.Alive() && b.AliveOnGpu() == b.Alive());
+  CHECK(b.Totals().spawned == a.Totals().spawned && b.Totals().died == a.Totals().died);
+  CHECK(low.AliveOnGpu() == 0 && low.Alive() == a.Alive() && none.AliveOnGpu() == 0 && none.Alive() == a.Alive());
+  CHECK(b.All()[0].emitters[0].gpu->pending.size() <= 8); // never drawn: does not grow
+  b.Stop(b.All()[0].id, true);
+  CHECK(b.Alive() == 0);
+}
