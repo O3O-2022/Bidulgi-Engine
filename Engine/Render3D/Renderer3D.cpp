@@ -3850,6 +3850,7 @@ glm::vec3 Renderer3D::GITextureMean(TextureHandle t) { // a texture's mean linea
   glm::vec3 c(0.5f);
   if (rhi_->ReadTextureMean(t, m, &srgb)) {
     c = glm::clamp(glm::vec3(m[0], m[1], m[2]), glm::vec3(0.f), glm::vec3(1.f));
+    if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: texture {} mean read {:.3f} {:.3f} {:.3f} srgb={}", t.id, m[0], m[1], m[2], srgb);
     if (srgb) c = glm::pow(c, glm::vec3(2.2f));
   }
   return textureMean_[t.id] = c;

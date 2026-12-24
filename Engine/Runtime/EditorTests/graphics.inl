@@ -1372,3 +1372,52 @@ void ReportGIReactTest(bdg_engine*) {
   bdg::LogInfo("gireact test: ran={} down={} up={}", ran, down, up);
 }
 BDG_EDITOR_TEST("BDG_GIREACT_TEST", InjectGIReactTest, ReportGIReactTest)
+
+// BDG_GISCENE_TEST=1 (with BDG_ASSETS / BDG_SCENE_FILE / BDG_BOOKMARK of a real scene): the traced light at ground points in the
+// shade near the camera against the path trace of the same triangles (diagnosis for scenes outdoors, not a CI check).
+void InjectGISceneTest(bdg_engine* e, int frame, float) {
+  bdg::SceneView* sv = e->sceneView.get();
+  if (!sv || !e->r3d || frame != 150) return;
+  const bdg::DynamicGI* gi = e->r3d->TracedGI();
+  if (!gi) { bdg::LogInfo("giscene: no traced GI"); return; }
+  bdg::PathReference ref;
+  const bdg::Light3D& light = sv->LastLight();
+  ref.light = light;
+  ref.L = glm::normalize(light.toLight);
+  ref.sky = [&](const glm::vec3& d) { return gi->Sky(light, d); };
+  ref.BuildFrom(*gi);
+  {
+    double mean = 0;
+    size_t dark = 0;
+    for (const glm::vec3& a : ref.albedo) { mean += (a.x + a.y + a.z) / 3.0; dark += (a.x + a.y + a.z) < 0.06f; }
+    bdg::LogInfo("giscene: tracer albedo mean {:.3f}, {:.1f} % of the triangles darker than 0.02", mean / std::max<size_t>(1, ref.albedo.size()), 100.0 * dark / std::max<size_t>(1, ref.albedo.size()));
+  }
+  const glm::vec3 cam = sv->camera.Position();
+  bdg::LogInfo("giscene: camera {:.1f} {:.1f} {:.1f}, sun intensity {:.2f}, sky {:.2f} {:.2f} {:.2f}, {} triangles", cam.x, cam.y, cam.z, light.intensity,
+               light.sky.r, light.sky.g, light.sky.b, ref.albedo.size());
+  { // which materials the big items have
+    int k = 0;
+    for (const bdg::DrawItem3D& it : sv->Items()) {
+      if (k++ % 400) continue;
+      bdg::LogInfo("giscene: item base {:.2f} {:.2f} {:.2f} map={} metallic {:.2f} emissive {:.2f}", it.material.baseColor.r, it.material.baseColor.g, it.material.baseColor.b, it.material.baseMap.Valid(), it.material.metallic, it.material.emissive.r);
+    }
+  }
+  int shown = 0;
+  for (int i = 0; i < 400 && shown < 14; ++i) {
+    const float a = i * 2.39996f, r = 0.8f + 0.12f * i;
+    const glm::vec3 from(cam.x + r * std::cos(a), cam.y + 6.f, cam.z + r * std::sin(a));
+    bdg::RayHit hit;
+    if (!ref.scene.Intersect(from, {0, -1, 0}, 30.f, hit) || hit.backface) continue;
+    const glm::vec3 p = from + glm::vec3(0, -1, 0) * hit.t, n = ref.normal[hit.tri];
+    if (n.y < 0.9f || ref.scene.Occluded(p + n * 0.02f, ref.L, 1e30f) == false) continue; // shaded ground only
+    const glm::vec3 g = gi->Irradiance(p, n), rr = ref.Ambient(p + n * 0.02f, n, 4000);
+    bdg::LogInfo("giscene: shade at {:.1f} {:.1f} {:.1f}: reference {:.3f} {:.3f} {:.3f} traced {:.3f} {:.3f} {:.3f} ({:+.0f} %)", p.x, p.y, p.z, rr.x, rr.y, rr.z, g.x, g.y,
+                 g.z, 100.0 * ((g.x + g.y + g.z) / std::max(rr.x + rr.y + rr.z, 1e-3f) - 1.0));
+    bdg::LogInfo("giscene:   ground albedo the tracer uses {:.3f} {:.3f} {:.3f}", ref.albedo[hit.tri].x, ref.albedo[hit.tri].y, ref.albedo[hit.tri].z);
+    const glm::vec3 nv = gi->Irradiance(p, n, false);
+    bdg::LogInfo("giscene:   without visibility {:.3f} {:.3f} {:.3f}; probes {} inside {} seeded {}", nv.x, nv.y, nv.z, gi->Probes(), gi->InsideProbes(), gi->SeededProbes());
+    ++shown;
+  }
+}
+void ReportGISceneTest(bdg_engine*) {}
+BDG_EDITOR_TEST("BDG_GISCENE_TEST", InjectGISceneTest, ReportGISceneTest)

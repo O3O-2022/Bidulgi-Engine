@@ -193,3 +193,19 @@ TEST_CASE("GI Tier 1: brightness within 20 % of a brute-force path trace of the 
   std::printf("       mean error %.1f %%\n", 100.0 * err / n);
   CHECK(err / n < 0.2);
 }
+
+TEST_CASE("GI Tier 1: a metallic factor of 1 with a metal map that is 0 leaves the surface's colour (imported materials, round 9)") {
+  World w;
+  w.Box({0, 0, 0}, {1, 1, 1}, {0.6f, 0.6f, 0.6f, 1});
+  w.items[0].material.metallic = 1.f; // the glTF factor
+  w.items[0].material.metalRoughMap.id = 77;
+  DynamicGI gi;
+  ProbeVolume3D v;
+  v.boxMin = {-2, -2, -2};
+  v.boxMax = {2, 2, 2};
+  v.count = {2, 2, 2};
+  gi.Configure(v);
+  gi.SetScene(w.items, [](TextureHandle) { return glm::vec3(0.f); }); // every map reads 0: the stone and wood of an imported scene
+  CHECK(gi.Albedos().size() == 12);
+  CHECK(std::fabs(gi.Albedos()[0].x - 0.6f) < 1e-4f);
+}

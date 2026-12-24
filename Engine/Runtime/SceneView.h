@@ -229,6 +229,7 @@ public:
   }
   int32_t PixelH() const { return ph_; }
   size_t ItemCount() const { return items_.size(); }
+  const std::vector<DrawItem3D>& Items() const { return items_; } // test hook: what the last build drew
   size_t OutlinedCount() const { return extras_.outlined.size(); }
   // 7-1 test hooks: objects drawn skinned (GPU) in the last BuildItems, and skinning passes run since Init.
   size_t SkinnedObjects() const { return skinnedLast_; }
