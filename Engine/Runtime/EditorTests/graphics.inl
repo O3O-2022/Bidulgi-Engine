@@ -1036,8 +1036,11 @@ std::vector<bdg::DrawItem3D> refItems;
 glm::vec3 refAt[2] = {}, refN{0, 1, 0};
 }
 void InjectGIRoomTest(bdg_engine* e, int frame, float) {
-  if (const char* hold = std::getenv("BDG_GIROOM_BUDGET")) // with the time budget: that many more frames of refining before the checks
-    if (frame > 125) frame = std::max(125, frame - std::atoi(hold)); // 125: after the wall was moved
+  // 40 more frames of refining before the blotch check, after the cube was moved (a slow PC starts with 30 frames of quick
+  // sweeps); BDG_GIROOM_BUDGET=<frames> measures the shipped time budget after that many frames instead
+  const char* budget = std::getenv("BDG_GIROOM_BUDGET");
+  const int hold = budget ? std::atoi(budget) : 40;
+  if (frame > 125) frame = std::max(125, frame - hold);
   using namespace giroomtest;
   bdg::EditorModel* m = e->model.get();
   bdg::SceneView* sv = e->sceneView.get();
@@ -1795,3 +1798,59 @@ void ReportUpscaleTest(bdg_engine*) {
   bdg::LogInfo("upscale test: ran={} size={} quality={} steady={} off={}", st.ran, st.size, st.quality, st.steady, st.off);
 }
 BDG_EDITOR_TEST("BDG_UPSCALE_TEST", InjectUpscaleTest, ReportUpscaleTest)
+
+// BDG_SKYLAND_TEST=1 (--frames 100; BDG_SKYLAND_PNG=<dir>): pictures of the sky over a landscape (hills, trees, a lake) at five hours, for a look.
+void InjectSkyLandTest(bdg_engine* e, int frame, float) {
+  bdg::SceneView* sv = e->sceneView.get();
+  bdg::EditorModel* m = e->model.get();
+  if (!sv || !m) return;
+  using gfxtest::Run;
+  auto add = [&](const std::string& id, const char* mesh, const char* mat, glm::vec3 pos, glm::vec3 scale) {
+    Run(m, "add", "", std::format(R"({{"id":"{}","name":"{}"}})", id, id));
+    Run(m, "set", id, std::format(R"({{"path":"Transform.position","value":[{},{},{}]}})", pos.x, pos.y, pos.z));
+    Run(m, "set", id, std::format(R"({{"path":"Transform.scale","value":[{},{},{}]}})", scale.x, scale.y, scale.z));
+    Run(m, "addcomp", id, std::format(R"({{"type":"MeshRenderer","value":{{"mesh":"{}","material":"{}"}}}})", mesh, mat));
+  };
+  if (frame == 2) {
+    m->NewScene(bdg::SceneTemplate::Empty);
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) Run(m, "del", id, "{}");
+    Run(m, "add", "", R"({"id":"lsun","name":"Sun"})");
+    Run(m, "addcomp", "lsun", R"({"type":"Light","value":{"type":"Directional","intensity":3.5,"castShadows":true}})");
+    Run(m, "add", "", R"({"id":"lsky","name":"Sky"})");
+    Run(m, "addcomp", "lsky", R"({"type":"Sky","value":{"atmosphere":true,"timeOfDay":12,"cloudCoverage":0.5}})");
+    add("lground", "Cube", "M_Green", {0, -1.5f, 0}, {1200, 2, 1200});
+    for (int i = 0; i < 7; ++i) add(std::format("lhill{}", i), "Sphere", "M_Green", {-260.f + 90.f * i, -20.f, -300.f - 60.f * (i % 3)}, {260, 90.f + 25.f * (i % 4), 200});
+    for (int i = 0; i < 40; ++i) {
+      const float x = -60.f + std::fmod(i * 37.1f, 120.f), z = -20.f - std::fmod(i * 53.7f, 110.f);
+      add(std::format("ltrunk{}", i), "Cylinder", "M_Ground", {x, 1.5f, z}, {0.5f, 3.f, 0.5f});
+      add(std::format("lcrown{}", i), "Cone", "M_Green", {x, 5.5f, z}, {3.2f, 6.f, 3.2f});
+    }
+    Run(m, "add", "", R"({"id":"llake","name":"Lake"})");
+    Run(m, "set", "llake", R"({"path":"Transform.position","value":[40,0,-45]})");
+    Run(m, "addcomp", "llake", R"({"type":"Water","value":{"width":90,"length":70}})");
+    m->SetSelection({});
+    sv->showGrid = false;
+    sv->iconSize = 0;
+    sv->camera.pivot = {0, 2.f, 8.f};
+    sv->camera.yaw = 20;
+    sv->camera.pitch = 24;
+    sv->camera.distance = 0.5f;
+    sv->camera.fovY = 75;
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::High);
+    sv->quality.ssr = sv->quality.volumetricFog = sv->quality.dynamicGI = false;
+    sv->quality.giOff = true;
+  }
+  static const float hours[] = {7.f, 12.f, 17.5f, 18.7f, 22.f};
+  if (frame >= 6 && frame < 6 + 5 * 16) {
+    sv->waterTime = frame * 0.5;
+    const int i = (frame - 6) / 16, at = (frame - 6) % 16;
+    if (at == 0) Run(m, "set", "lsky", std::format(R"({{"path":"Sky.timeOfDay","value":{}}})", hours[i]));
+    if (at == 14)
+      if (const char* dump = std::getenv("BDG_SKYLAND_PNG")) {
+        const gfxtest::Shot s = gfxtest::Grab(e);
+        bdg::WritePNG((std::string(dump) + std::format("_{:02d}.png", i)).c_str(), s.w, s.h, s.px.data(), true);
+      }
+  }
+}
+void ReportSkyLandTest(bdg_engine*) {}
+BDG_EDITOR_TEST("BDG_SKYLAND_TEST", InjectSkyLandTest, ReportSkyLandTest)

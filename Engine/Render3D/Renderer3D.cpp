@@ -69,21 +69,26 @@ float CloudNoise(vec3 x) {
   return mix(mix(mix(CloudHash(i), CloudHash(i + vec3(1, 0, 0)), f.x), mix(CloudHash(i + vec3(0, 1, 0)), CloudHash(i + vec3(1, 1, 0)), f.x), f.y),
              mix(mix(CloudHash(i + vec3(0, 0, 1)), CloudHash(i + vec3(1, 0, 1)), f.x), mix(CloudHash(i + vec3(0, 1, 1)), CloudHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
-float CloudDensity(vec3 p, int octaves) {
+// Cumulus: a low frequency shape (where the clouds are and how tall), a flat base, a top that bulges, and a high frequency noise that
+// eats into the edges and the top (the eroded, billowing look). `detail` = 0: shape only (the light march and the ground shade).
+float CloudDensity(vec3 p, int detail) {
   float h = (p.y - uCloud2.x) / uCloud2.y;
   if (h <= 0.0 || h >= 1.0) return 0.0;
-  vec3 q = vec3(p.x + uCloud.x, p.y * 0.6, p.z + uCloud.y) / 2200.0;
-  float n = 0.0, a = 0.55, sum = 0.0;
-  for (int i = 0; i < 4; ++i) {
-    if (i >= octaves) break;
-    n += a * CloudNoise(q);
-    sum += a;
-    q = q * 2.07 + vec3(1.7, 9.2, 3.1);
-    a *= 0.5;
+  vec3 w = vec3(p.x + uCloud.x, p.y, p.z + uCloud.y);
+  vec3 q = vec3(w.x, w.y * 0.5, w.z) / 4200.0;
+  float n = 0.55 * CloudNoise(q) + 0.30 * CloudNoise(q * 2.3 + vec3(5.1, 1.7, 3.3)) + 0.15 * CloudNoise(q * 5.1 + vec3(2.2, 7.4, 9.1));
+  float cover = n - (1.0 - uCloud.z);
+  if (cover <= 0.0) return 0.0;
+  float topH = clamp(0.30 + cover * 3.2, 0.0, 1.0); // taller where the cloud is thicker
+  float profile = smoothstep(0.0, 0.07, h) * (1.0 - smoothstep(topH * 0.55, topH, h));
+  float d = clamp(cover * 4.0, 0.0, 1.0) * profile;
+  if (detail > 0 && d > 0.0) {
+    vec3 e = w / 240.0;
+    float dn = 0.65 * CloudNoise(e) + 0.35 * CloudNoise(e * 2.7 + vec3(3.7, 8.1, 2.9));
+    float k = 0.75 * (0.30 + 0.7 * h);
+    d = clamp((d - dn * k) / (1.0 - k), 0.0, 1.0);
   }
-  n /= sum;
-  float shape = smoothstep(0.0, 0.2, h) * (1.0 - smoothstep(0.55, 1.0, h)); // flat bottom, rounded top
-  return clamp((n - (1.0 - uCloud.z)) * 3.5, 0.0, 1.0) * shape * uCloud2.z;
+  return smoothstep(0.0, 0.35, d) * uCloud2.z;
 }
 // How much of the sun's light the clouds let through to a point on the ground (1 = all).
 float CloudShadow(vec3 w) {
@@ -92,7 +97,7 @@ float CloudShadow(vec3 w) {
   if (L.y < 0.08) return 1.0;
   float tm = (uCloud2.x + 0.4 * uCloud2.y - w.y) / L.y;
   if (tm <= 0.0) return 1.0;
-  return exp(-CloudDensity(w + L * tm, 3) * 2.2);
+  return exp(-CloudDensity(w + L * tm, 0) * 2.2);
 }
 )";
 // Object constants (queue 3-9): one std430 array for the whole frame, indexed per instance, so a run of alike
@@ -1225,26 +1230,42 @@ vec4 Clouds(vec3 d, float jitter) {
   float base = uCloud2.x, top = uCloud2.x + uCloud2.y, camY = uCamPos.y;
   if (camY >= top) return vec4(0.0, 0.0, 0.0, 1.0);
   float t0 = max((base - camY) / d.y, 0.0), t1 = (top - camY) / d.y;
+  t1 = min(t1, t0 + 9000.0); // a very low ray crosses kilometres of slab: only the near part is marched, the rest is haze
+  float fadeStart = 5000.0, fadeEnd = 15000.0;
+  if (t0 > fadeEnd) return vec4(uHorizon.rgb * 0.0, 1.0);
   vec3 L = normalize(uToLight.xyz);
   int steps = int(uCloud.w + 0.5);
   float dt = (t1 - t0) / float(steps), trans = 1.0;
   vec3 col = vec3(0.0);
   float cosT = dot(d, L);
-  float phase = 0.35 + 0.65 * (0.5 + 0.8 * pow(max(cosT, 0.0), 4.0));
-  vec3 sunC = uLight.rgb * 0.30 * phase, amb = mix(uHorizon.rgb, uZenith.rgb, 0.6) * 0.9;
+  // phase: a little backscatter and a strong forward lobe (the silver edge of a cloud in front of the sun)
+  float g1 = -0.15, g2 = 0.7;
+  float phase = mix((1.0 - g1 * g1) / pow(1.0 + g1 * g1 - 2.0 * g1 * cosT, 1.5), (1.0 - g2 * g2) / pow(1.0 + g2 * g2 - 2.0 * g2 * cosT, 1.5), 0.3) * 0.55;
+  vec3 sunC = uLight.rgb * (L.y > -0.05 ? 1.0 : 0.0), skyC = mix(uHorizon.rgb, uZenith.rgb, 0.65);
+  float sigma = 0.011; // extinction per metre at density 1
   for (int i = 0; i < 24; ++i) {
-    if (i >= steps || trans < 0.03) break;
-    vec3 p = uCamPos.xyz + d * (t0 + (float(i) + jitter) * dt);
-    float dens = CloudDensity(p, 4);
-    if (dens < 0.01) continue;
-    float lit = exp(-CloudDensity(p + L * (uCloud2.y * 0.3), 2) * 2.4) * (L.y > 0.0 ? 1.0 : 0.0); // its own shade towards the sun
-    vec3 scatter = sunC * lit + amb * (1.0 - 0.45 * dens);
-    float stepT = exp(-dens * dt * 0.0045);
+    if (i >= steps || trans < 0.02) break;
+    float t = t0 + (float(i) + jitter) * dt;
+    vec3 p = uCamPos.xyz + d * t;
+    float dens = CloudDensity(p, t < fadeStart ? 1 : 0);
+    if (dens < 0.005) continue;
+    // light towards the sun: three samples, Beer's law, plus a powder term (the thin edges facing the sun are dark in a real cloud)
+    float od = 0.0, ls = uCloud2.y * 0.11;
+    for (int k = 1; k <= 3; ++k) od += CloudDensity(p + L * (ls * float(k * k) * 0.6), k == 1 ? 1 : 0) * ls * float(k) * 0.9;
+    float beer = exp(-od * sigma) + 0.55 * exp(-od * sigma * 0.2); // the second term: light that scattered several times inside
+    float powder = 1.0 - exp(-dens * dt * sigma * 2.0);
+    float hgt = clamp((p.y - base) / uCloud2.y, 0.0, 1.0);
+    vec3 amb = skyC * (0.40 + 0.60 * hgt); // darker underneath, bright on top
+    vec3 scatter = sunC * 0.42 * beer * phase * mix(1.0, powder * 1.6, 0.5) + amb * 0.8;
+    float stepT = exp(-dens * dt * sigma);
     col += scatter * trans * (1.0 - stepT);
     trans *= stepT;
   }
-  float fade = smoothstep(0.02, 0.14, d.y); // far, low clouds melt into the haze
-  return vec4(mix(uHorizon.rgb * (1.0 - trans), col, fade), mix(1.0, trans, fade));
+  float far = smoothstep(fadeStart, fadeEnd, t0); // far clouds melt into the haze, and their detail is already gone
+  vec3 haze = uHorizon.rgb;
+  float horiz = 1.0 - smoothstep(0.02, 0.10, d.y);
+  float f = max(far, horiz);
+  return vec4(mix(col, haze * (1.0 - trans), f), mix(trans, 1.0, f));
 }
 void main() {
   vec4 p = uInvViewProj * vec4(vNdc, 1.0, 1.0);
@@ -3506,10 +3527,13 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         all.probesPerUpdate = (int)dynGI_->Probes();
         all.raysPerProbe = std::max(all.raysPerProbe, 64);
         const auto t0 = std::chrono::steady_clock::now();
+        int sweeps = 0;
         for (int i = 0; i < 3; ++i) { // up to three sweeps, but a big scene (slow rays) stops after about 150 ms
           dynGI_->Update(light, all);
+          ++sweeps;
           if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > 150.0) break;
         }
+        if (sweeps < 3) giBoost_ = 30; // cut short: the light has bounced once or twice only, so quick sweeps first (a long history would keep it too dark for seconds)
         giSettle_ = 400; // then refined for a few seconds: more rays and a longer history
       } else if (!dynGI_->Seeded()) { // a grid that moved: the new cells now, then a quicker round robin for a few frames
         DynamicGI::Settings fresh = gs;
