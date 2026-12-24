@@ -91,7 +91,7 @@ $log = Invoke-Editor 'Release' @{ BDG_GITIER_TEST = '1'; BDG_UI_SCALE = $narrowS
 if ($log -notmatch 'gitier test: start=1 chip=1 baked=1 traced=1 label=1 none=1 via=more') { $errors += 'GI tier chip test failed (narrow, »)' }
 # The indoor GI scene (round 8): a room with a hole in the roof, three tiers (none / baked / traced) on one picture, a cube moved
 # from the shade into the patch, a wall taken away and baked again; GPU and frame times are logged
-$log = Invoke-Editor 'Release' @{ BDG_GIROOM_TEST = '1' } 146
+$log = Invoke-Editor 'Release' @{ BDG_GIROOM_TEST = '1' } 186
 if ($log -notmatch 'giroom test: ran=1 tiers=1 baked=1 lightmap=1 traced=1 blotch=1 moving=1 rebake=1') { $errors += 'indoor GI test failed' }
 # The cached shadow map (GFX-7): moving, turning the sun and scaling a caster must each refresh the shadow in the same frame
 $log = Invoke-Editor 'Release' @{ BDG_SHADOWCACHE_TEST = '1' } 74
