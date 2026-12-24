@@ -11,6 +11,10 @@
 //   <out>/THIRD-PARTY-NOTICES.txt, <out>/build-report.txt
 //   <outputFolder>/<Game>-<version>-<config>.zip  (packaging.zipBuild)
 //
+// `--platform web` (Docs/architecture/web-export.md): <out>/index.html, bidulgi_player.js/.wasm/.data (the prebuilt web
+// player: no compiler needed to build a game), game.bpak, THIRD-PARTY-NOTICES.txt, build-report.txt. C# scripts and
+// C++ modules do not run in a browser: the check names them and builds nothing.
+//
 // Steps: check -> collect -> cook -> scripts -> pack -> copy -> report. The check (also `bdg build --check`) looks
 // at everything first and lists every problem, one line each: step, what, why, how to fix. A build with errors
 // stops before writing anything.
@@ -27,6 +31,8 @@ struct BuildOptions {
   std::vector<std::string> scriptDlls; // more script assemblies (besides <project>/.cache/Scripts/*.dll)
   std::string config;                  // "" = packaging.config; Debug | Development | Shipping
   int zip = -1;                        // -1 = packaging.zipBuild, 0 no, 1 yes
+  std::string platform;                // "" / "windows": a Windows game; "web": a folder for a browser (index.html + the prebuilt web player)
+  std::string webPlayer;               // web: folder of the prebuilt web player; "" = BDG_WEB_PLAYER, else <folder of the running program>/WebPlayer
 };
 
 struct BuildProblem {

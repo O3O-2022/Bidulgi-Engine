@@ -21,6 +21,7 @@
 #include "Scripting/NativeBuild.h"
 #include "VFX/VfxAsset.h"
 #include "Build/Build.h"
+#include "Tools/WebServe.h"
 #include "Build/Templates.h"
 #include "Packages/Packages.h"
 #include <yyjson.h>
@@ -729,13 +730,15 @@ int CmdTable(Ctx& c) {
   return 0;
 }
 
-// bdg build [--check] [--out <dir>] [--config Debug|Development|Shipping] [--zip] [--scripts a.dll;b.dll] (7-4, 7-4b)
+// bdg build [--check] [--out <dir>] [--config Debug|Development|Shipping] [--zip] [--scripts a.dll;b.dll] [--platform windows|web] (7-4, 7-4b)
 int CmdBuild(Ctx& c) {
   BuildOptions o;
   o.project = Utf8(ProjectRoot(c));
   o.output = c.Opt("out");
   o.config = c.Opt("config");
   o.playerExe = c.Opt("player");
+  o.platform = c.Opt("platform");
+  o.webPlayer = c.Opt("web-player");
   if (c.Has("zip")) o.zip = 1;
   const std::string scripts = c.Opt("scripts"); // kept alive: the view below reads it (a temporary dangled)
   for (std::string_view rest = scripts; !rest.empty();) {
@@ -755,6 +758,22 @@ int CmdBuild(Ctx& c) {
     c.out += std::format("빌드 완료: {} (파일 {}개, game.bpak {:.1f} MB, 경고 {}개)\n보고서: {}\n{}", r.exePath, r.files, r.pakBytes / (1024.0 * 1024.0),
                          r.Warnings(), r.reportPath, r.zipPath.empty() ? std::string() : "zip: " + r.zipPath + "\n");
   return 0;
+}
+
+// bdg serve <folder> [--port N]: a local web server for a web build (bdg build --platform web). Blocks until Ctrl+C.
+int CmdServe(Ctx& c) {
+  if (c.pos.empty()) {
+    c.err += "사용법: bdg serve <웹 빌드 폴더> [--port 8080]  (bdg build --platform web 의 출력 폴더를 이 PC에서만 열어 보는 서버)\n";
+    return 2;
+  }
+  const fs::path dir = U8(c.pos[0]).is_absolute() ? U8(c.pos[0]) : c.cwd / U8(c.pos[0]);
+  int port = 8080;
+  if (const std::string p = c.Opt("port"); !p.empty()) port = std::atoi(p.c_str());
+  if (port < 1 || port > 65535) { c.err += "오류: --port는 1~65535\n"; return 2; }
+  std::string log, error;
+  const int rc = bdg::ServeFolder(Utf8(dir), port, log, error);
+  if (rc != 0) c.err += "오류: " + error + "\n";
+  return rc;
 }
 
 // bdg sdk <folder> (4-6): the game C++ module SDK. Headers only: a module talks to the engine through the function
@@ -1211,7 +1230,8 @@ const char* kHelp =
     "  open [폴더 | 파일.bdgproject] [--dry-run] [--force]   (프로젝트가 기록한 엔진 버전으로 편집기를 엶)\n"
     "  sdk <폴더>                       게임 C++ 모듈 SDK (헤더, CMakeLists.txt, 예제)\n"
     "  native build [--clean]           Native/의 C++ 모듈을 에디터처럼 빌드 (걸린 시간)\n"
-    "  build [--check] [--out <dir>] [--config Debug|Development|Shipping] [--zip] [--scripts a.dll;b.dll]  (게임 빌드)\n"
+    "  serve <웹 빌드 폴더> [--port 8080]  (웹 빌드를 이 PC에서 열어 보는 서버, 127.0.0.1만)\n"
+    "  build [--check] [--out <dir>] [--config Debug|Development|Shipping] [--zip] [--scripts a.dll;b.dll] [--platform windows|web] [--web-player <dir>]  (게임 빌드; web: 브라우저용 폴더)\n"
     "  vfx view <이펙트 이름 | 파일.vfx>   (파티클 모듈 스택을 단계별로 보기)\n"
     "  nodes [filter] | call <target> <Component.Function | Component.Get x | Component.Set x> [인자...]\n"
     "  check <BDG_..._TEST> [--frames N] [--env 이름=값]...  (에디터 자동 검사 하나, 결과 줄 출력)\n"
@@ -1330,6 +1350,7 @@ static int Dispatch(Ctx& c, const std::string& cmd) {
   if (cmd == "pkg") return CmdPkg(c);
   if (cmd == "sdk") return CmdSdk(c);
   if (cmd == "native") return CmdNative(c);
+  if (cmd == "serve") return CmdServe(c);
   if (cmd == "shot") return CmdShot(c);
   if (cmd == "check") return CmdCheck(c);
   err += std::format("오류: 모르는 명령 '{}'\n", cmd);

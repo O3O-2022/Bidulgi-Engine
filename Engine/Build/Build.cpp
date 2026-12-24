@@ -75,6 +75,8 @@ struct Plan {
   std::string sdkInclude;
   std::vector<std::pair<std::string, fs::path>> nativeDlls; // (module, built dll)
   bool usesCSharp = false;
+  bool web = false;                          // --platform web
+  fs::path webPlayer;                        // the prebuilt web player folder
   bool haveAssets = false;
   AssetDatabase db;
   std::set<std::string> tokens;              // every name an asset can be referred to by
@@ -176,7 +178,7 @@ void CheckIcon(Plan& p) {
 void CheckOutput(Plan& p) {
   const std::string folder = p.settings.packaging.outputFolder;
   fs::path base = folder.empty() ? p.root / "Builds" : (P(folder).is_absolute() ? P(folder) : p.root / P(folder));
-  p.out = p.opt.output.empty() ? base / std::format("Windows-{}", ConfigName(p.config)) : (P(p.opt.output).is_absolute() ? P(p.opt.output) : fs::current_path() / P(p.opt.output));
+  p.out = p.opt.output.empty() ? base / std::format("{}-{}", p.web ? "Web" : "Windows", ConfigName(p.config)) : (P(p.opt.output).is_absolute() ? P(p.opt.output) : fs::current_path() / P(p.opt.output));
   std::error_code ec;
   if (fs::weakly_canonical(p.out, ec) == fs::weakly_canonical(p.root, ec)) {
     p.Error("출력", U(p.out), "출력 폴더가 프로젝트 폴더 자체임 (빌드가 프로젝트 파일을 지울 수 있음)", "packaging.outputFolder를 Builds 같은 하위 폴더로 정하세요");
@@ -189,6 +191,43 @@ void CheckOutput(Plan& p) {
     }
   if (fs::exists(p.out, ec) && !fs::is_empty(p.out, ec) && !fs::exists(p.out / "build-report.txt", ec))
     p.Error("출력", U(p.out), "비어 있지 않은 폴더이고 이전 빌드도 아님 (덮어쓰면 다른 파일을 잃을 수 있음)", "빈 폴더나 새 이름을 쓰거나(--out), 그 폴더를 직접 비우세요");
+}
+
+// --platform web: the prebuilt web player must be there, and nothing the browser cannot run may be in the game.
+void CheckWeb(Plan& p) {
+  std::error_code ec;
+  fs::path dir = p.opt.webPlayer.empty() ? fs::path() : P(p.opt.webPlayer);
+  if (dir.empty())
+    if (const char* e = std::getenv("BDG_WEB_PLAYER"); e && *e) dir = P(e);
+  if (dir.empty()) dir = P(ProgramDir()) / "WebPlayer";
+  p.webPlayer = dir;
+  for (const char* n : {"bidulgi_player.html", "bidulgi_player.js", "bidulgi_player.wasm", "bidulgi_player.data"})
+    if (!fs::exists(dir / n, ec)) {
+      p.Error("웹", U(dir / n), "웹 플레이어가 없음 (미리 빌드해 둔 bidulgi_player.* 파일)",
+              "엔진 폴더에서 tools/web/build.ps1 -Source . -Target bidulgi_player 로 빌드하고(Emscripten 7.0.5 필요: EMSDK 환경 변수에 emsdk 폴더, 받는 법은 Docs/architecture/web-export.md) "
+              "결과 폴더를 bdg.exe 옆 WebPlayer/ 로 두거나 --web-player <폴더> / BDG_WEB_PLAYER로 알려 주세요");
+      break;
+    }
+  { // C# scripts: the files, and the assemblies already built
+    std::vector<std::string> cs;
+    for (const auto& f : fs::recursive_directory_iterator(p.root / "Assets", fs::directory_options::skip_permission_denied, ec))
+      if (f.is_regular_file() && f.path().extension() == ".cs") cs.push_back(U(fs::relative(f.path(), p.root)));
+    if (!cs.empty()) {
+      std::string names;
+      for (size_t i = 0; i < cs.size() && i < 6; ++i) names += (i ? ", " : "") + cs[i];
+      if (cs.size() > 6) names += std::format(" 외 {}개", cs.size() - 6);
+      p.Error("웹", names, std::format("C# 스크립트 {}개: 브라우저에서는 C#이 돌지 않음", cs.size()),
+              "그 스크립트를 Lua나 Graph로 다시 쓰거나, Windows 빌드(--platform windows)를 쓰세요");
+    }
+  }
+  for (const auto& d : fs::directory_iterator(p.root / "Native", ec)) {
+    if (!d.is_directory(ec)) continue;
+    for (const auto& f : fs::recursive_directory_iterator(d.path(), ec))
+      if (f.path().extension() == ".cpp") {
+        p.Error("웹", "Native/" + U(d.path().filename()), "C++ 모듈: 브라우저에서는 게임 C++ 모듈이 돌지 않음", "그 로직을 Lua나 Graph로 옮기거나, Windows 빌드를 쓰세요");
+        break;
+      }
+  }
 }
 
 void CheckTools(Plan& p) {
@@ -388,7 +427,7 @@ void CheckScenes(Plan& p) {
     for (const std::string& s : more) if (std::find(p.scenes.begin(), p.scenes.end(), s) == p.scenes.end()) p.scenes.push_back(s);
   }
   for (size_t i = 0; i < p.scenes.size(); ++i) CheckScene(p, p.scenes[i], i == 0);
-  if (p.usesCSharp) {
+  if (p.usesCSharp && !p.web) {
     std::error_code ec;
     if (!fs::exists(p.managed / "Bidulgi.Scripting.dll", ec))
       p.Error("스크립트", U(p.managed), "C# 스크립트를 쓰는데 Bidulgi.Scripting.dll이 없음", "엔진을 .NET SDK와 함께 빌드하세요 (BidulgiScripting 타깃)");
@@ -421,12 +460,20 @@ void RunChecks(Plan& p) {
     return;
   }
   p.root = fs::weakly_canonical(p.root, ec);
+  p.web = p.opt.platform == "web";
+  if (!p.web && !p.opt.platform.empty() && p.opt.platform != "windows") {
+    p.Error("설정", "--platform " + p.opt.platform, "알 수 없는 플랫폼", "windows 또는 web");
+    return;
+  }
   CheckSettings(p);
   CheckIcon(p);
   CheckOutput(p);
-  CheckTools(p);
-  CheckScripts(p);
-  CheckNative(p);
+  if (p.web) CheckWeb(p);
+  else {
+    CheckTools(p);
+    CheckScripts(p);
+    CheckNative(p);
+  }
   CheckAssets(p);
   CheckScenes(p);
   CheckData(p);
@@ -581,7 +628,7 @@ void Build(Plan& p) {
   // scripts
   std::string err;
   const bool symbols = p.config != BuildConfig::Shipping || p.settings.packaging.debugSymbols;
-  if (p.usesCSharp || !p.scripts.empty()) {
+  if (!p.web && (p.usesCSharp || !p.scripts.empty())) {
     for (const char* n : {"Bidulgi.Scripting.dll", "Bidulgi.Scripting.runtimeconfig.json", "Bidulgi.Scripting.deps.json", "Bidulgi.Scripting.pdb"}) {
       if (std::string(n).ends_with(".pdb") && !symbols) continue;
       if (fs::exists(p.managed / n, ec) && !CopyFileTo(p.managed / n, p.out / "Managed" / n, &err)) fail("스크립트", n, err, "디스크 공간과 권한을 확인하세요");
@@ -604,7 +651,7 @@ void Build(Plan& p) {
 
   // pack
   PakWriter pak;
-  p.res.pakPath = U(p.out / "Content" / "game.bpak");
+  p.res.pakPath = U(p.web ? p.out / "game.bpak" : p.out / "Content" / "game.bpak");
   struct Row { std::string path; uint64_t size, stored; };
   std::vector<Row> rows;
   if (!pak.Open(p.res.pakPath, &err)) { fail("묶기", p.res.pakPath, err, "출력 폴더 권한을 확인하세요"); return; }
@@ -622,11 +669,30 @@ void Build(Plan& p) {
 
   // player
   p.res.exePath = U(p.out / P(p.exeName + ".exe"));
-  if (!CopyFileTo(p.player, P(p.res.exePath), &err)) fail("출력", p.res.exePath, err, "디스크 공간과 권한을 확인하세요");
+  if (p.web) { // the prebuilt web player: the page (title and save-slot name filled in), the script, the wasm and its data
+    p.res.exePath = U(p.out / "index.html");
+    for (const char* n : {"bidulgi_player.js", "bidulgi_player.wasm", "bidulgi_player.data"})
+      if (!CopyFileTo(p.webPlayer / n, p.out / n, &err)) fail("출력", n, err, "디스크 공간과 권한을 확인하세요");
+    std::string page = ReadText(p.webPlayer / "bidulgi_player.html");
+    auto replaceAll = [&](const std::string& from, const std::string& to) {
+      for (size_t at = page.find(from); at != std::string::npos; at = page.find(from, at + to.size())) page.replace(at, from.size(), to);
+    };
+    auto htmlText = [](std::string v) { // & < > " ' made safe for HTML text and attributes
+      std::string o;
+      for (char ch : v) o += ch == '&' ? "&amp;" : ch == '<' ? "&lt;" : ch == '>' ? "&gt;" : ch == '"' ? "&quot;" : ch == '\'' ? "&#39;" : std::string(1, ch);
+      return o;
+    };
+    std::string id; // the browser storage slot of this game: letters, digits and dashes
+    for (char ch : p.settings.description.company + "-" + p.settings.description.name) id += std::isalnum((unsigned char)ch) ? ch : '-';
+    replaceAll("__BDG_TITLE__", htmlText(p.settings.description.name));
+    replaceAll("__BDG_GAME_ID__", id);
+    if (FILE* f = OpenU8(p.res.exePath, "wb")) { std::fwrite(page.data(), 1, page.size(), f); std::fclose(f); }
+    else fail("출력", p.res.exePath, "index.html을 쓸 수 없음", "출력 폴더 권한을 확인하세요");
+  } else if (!CopyFileTo(p.player, P(p.res.exePath), &err)) fail("출력", p.res.exePath, err, "디스크 공간과 권한을 확인하세요");
   else if (!p.settings.description.icon.empty() && !SetExeIcon(p.res.exePath, U(p.root / P(p.settings.description.icon)), &err))
     p.Warn("아이콘", p.settings.description.icon, "실행 파일에 아이콘을 넣지 못함: " + err, "PNG 아이콘을 다시 저장해 보세요 (게임 창 아이콘은 그대로 쓰임)");
   if (FILE* f = OpenU8(U(p.out / "THIRD-PARTY-NOTICES.txt"), "wb")) { std::fputs(kNotices, f); std::fclose(f); }
-  { // the game UI's font (7-3): next to bdg.exe (the build copies it there), else the engine source tree's
+  if (!p.web) { // the game UI's font (7-3): next to bdg.exe (the build copies it there), else the engine source tree's
     std::vector<fs::path> dirs{P(ProgramDir()) / "Fonts"};
     for (fs::path d = P(ProgramDir()); !d.empty() && d != d.parent_path(); d = d.parent_path()) dirs.push_back(d / "Assets" / "Fonts");
     bool copied = false;
@@ -649,7 +715,7 @@ void Build(Plan& p) {
   char when[32];
   std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &tmv);
   r += std::format("빌드 보고서 — {} {} ({}), {}\n", p.settings.description.name, p.settings.description.version, ConfigName(p.config), when);
-  r += std::format("프로젝트: {}\n출력: {}\n실행 파일: {}.exe\n", U(p.root), U(p.out), p.exeName);
+  r += std::format("프로젝트: {}\n출력: {}\n실행 파일: {}\n", U(p.root), U(p.out), p.web ? std::string("index.html (웹)") : p.exeName + ".exe");
   r += std::format("장면 {}개: ", p.scenes.size());
   for (size_t i = 0; i < p.scenes.size(); ++i) r += (i ? ", " : "") + p.scenes[i] + (i == 0 ? " (시작)" : "");
   r += std::format("\nC# 스크립트: {}\n", p.scripts.empty() ? std::string("없음") : std::to_string(p.scripts.size()) + "개 어셈블리");
