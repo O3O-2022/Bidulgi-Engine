@@ -7,7 +7,8 @@
 
 namespace bdg {
 namespace {
-const char* const kOutputs[] = {"BaseColor", "Metallic", "Roughness", "Normal", "Emissive", "Opacity", "AO"};
+const std::vector<const char*> kOutputs = {"BaseColor", "Metallic", "Roughness", "Normal", "Emissive", "Opacity", "AO"};
+const std::vector<const char*> kParticleOutputs = {"Position", "Velocity", "Color", "Size"}; // "Mat.Particle" (VFX/VfxGraphDoc)
 std::string Quote(const std::string& s) {
   std::string o = "\"";
   for (unsigned char c : s) {
@@ -110,7 +111,7 @@ std::string GraphToMaterialText(const Graph& g, const std::string& preamble) {
   if (!o.empty() && o.back() != '\n') o += '\n';
   const GraphNode* out = nullptr;
   for (const GraphNode& n : g.nodes) {
-    if (n.op == "Mat.Output") { out = &n; continue; }
+    if (n.op == "Mat.Output" || n.op == "Mat.Particle") { out = &n; continue; }
     if (!IsMaterialOp(n.op) || !n.raw.empty()) continue;
     o += std::format("{{\"id\":{},\"node\":{}", Quote(n.id), Quote(n.op.substr(4)));
     if (!n.in.empty()) {
@@ -122,7 +123,7 @@ std::string GraphToMaterialText(const Graph& g, const std::string& preamble) {
     o += "}\n";
   }
   if (out) {
-    for (const char* name : kOutputs)
+    for (const char* name : out->op == "Mat.Particle" ? kParticleOutputs : kOutputs)
       if (const GraphNodeIn* in = out->Input(name); in && !in->text.empty()) o += std::format("{{\"out\":{},\"from\":{}}}\n", Quote(name), JsonValue(in->text));
     o += std::format("{{\"out\":\"\",\"pos\":[{},{}]}}\n", (int)std::lround(out->x), (int)std::lround(out->y));
   }

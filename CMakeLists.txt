@@ -254,7 +254,7 @@ add_library(BidulgiEngine STATIC
   Engine/Tasks/GameTasks.h Engine/Tasks/GameTasks.cpp Engine/Tasks/Jobs.h Engine/Tasks/Jobs.cpp Engine/Tasks/BTask.h
   Engine/Spline/SplineComponents.h Engine/Spline/SplineCurve.h Engine/Spline/SplineCurve.cpp Engine/Spline/SplineTool.h Engine/Spline/SplineTool.cpp
   Engine/Terrain/TerrainData.h Engine/Terrain/TerrainData.cpp Engine/Terrain/TerrainComponents.h Engine/Terrain/TerrainView.h Engine/Terrain/TerrainView.cpp Engine/Terrain/TerrainTool.h Engine/Terrain/TerrainTool.cpp Engine/Terrain/TerrainPhysics.cpp
-  Engine/VFX/VfxAsset.h Engine/VFX/VfxAsset.cpp Engine/VFX/VfxWorld.h Engine/VFX/VfxWorld.cpp Engine/VFX/VfxRender.h Engine/VFX/VfxRender.cpp Engine/VFX/VfxComponents.h Engine/VFX/VfxGpu.h Engine/VFX/VfxGraph.h Engine/VFX/VfxGraph.cpp
+  Engine/VFX/VfxAsset.h Engine/VFX/VfxAsset.cpp Engine/VFX/VfxWorld.h Engine/VFX/VfxWorld.cpp Engine/VFX/VfxRender.h Engine/VFX/VfxRender.cpp Engine/VFX/VfxComponents.h Engine/VFX/VfxGpu.h Engine/VFX/VfxGraph.h Engine/VFX/VfxGraph.cpp Engine/VFX/VfxGraphDoc.h Engine/VFX/VfxGraphDoc.cpp
   Engine/Build/Pak.h Engine/Build/Pak.cpp Engine/Build/Templates.h Engine/Build/Templates.cpp Engine/Project/EngineVersions.h Engine/Project/EngineVersions.cpp Engine/Project/Projects.h Engine/Project/Projects.cpp Engine/Build/Build.h Engine/Build/Build.cpp Engine/Build/Player.cpp
   Engine/Project/ProjectSettings.h Engine/Project/ProjectSettings.cpp Engine/Runtime/ProjectSettingsPanel.h Engine/Runtime/ProjectSettingsPanel.cpp
   Engine/Assets/AssetDatabase.h Engine/Assets/AssetDatabase.cpp

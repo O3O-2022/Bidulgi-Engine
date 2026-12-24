@@ -286,6 +286,7 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
             yyjson_arr_foreach(nodes, i, n, v) lines += Json(v) + "\n";
             yyjson_obj_foreach(outs, i, n, k, v) lines += std::format("{{\"out\":{},\"from\":{}}}\n", Quote(yyjson_get_str(k)), Json(v));
             m.graph = std::format("\"nodes\":{},\"out\":{}", nodes ? Json(nodes) : "[]", outs ? Json(outs) : "{}");
+            if (yyjson_val* at = yyjson_obj_get(o, "outPos")) m.graph += ",\"outPos\":" + Json(at); // the editor's output node
             Compile(m, lines);
             for (const auto& [node, message] : m.graphErrors)
               problem(lineNo, std::format("Custom{}{}: {} (the module is skipped)", node.empty() ? "" : " node ", node, message));

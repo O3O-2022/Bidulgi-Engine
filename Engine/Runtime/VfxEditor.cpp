@@ -1,5 +1,6 @@
 #include "Runtime/VfxEditor.h"
 #include "VFX/VfxGraph.h"
+#include "VFX/VfxGraphDoc.h"
 #include "Anim/AnimAssets.h"
 #include "Assets/AssetDatabase.h"
 #include "Core/Command.h"
@@ -325,47 +326,72 @@ void VfxEditor::Tick(EditorModel& model, Widget& dock, UIContext& ui, double dt)
     if (sel.ends_with(".vfx") && sel != path && Open(model, sel) && openTab) openTab();
   }
   if (!path.empty() && !store.Exists(path)) path.clear(), Restart(); // undone "new effect" or a deleted file
+  // before Shown(): in a narrow tab the details can leave the view no width at all, which would hide them never
+  if (details_ && panel_ && !panel_->hidden && panel_->w > 10) details_->hidden = (panel_->w < 620) != detailsToggle_;
   if (!Shown()) return;
   if (auto doc = Doc()) {
     emitter = std::clamp(emitter, 0, std::max(0, (int)doc->emitters.size() - 1));
     if (doc->emitters.empty() || module >= (int)doc->emitters[emitter].modules.size()) module = -1;
   }
   Sync();
-  if (playing && !model.playing) {
-    const float step = (float)std::clamp(dt, 0.0, 0.05) * speed;
-    const auto t0 = std::chrono::steady_clock::now();
-    preview_.Tick(step);
-    simMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    if (instance_ && !preview_.Playing(instance_)) instance_ = 0, restartIn_ = 0.6f; // a one-shot plays again after a pause
-    restartIn_ = std::max(0.f, restartIn_ - step);
-  }
-  if (details_ && panel_) details_->hidden = (panel_->w < 620) != detailsToggle_;
+  if (!model.playing) Step(dt);
   if (!hover_.empty()) hoverTime_ += (float)dt;
   BuildDetails(model, ui);
+}
+
+void VfxEditor::Step(double dt) {
+  if (!playing) return;
+  const float step = (float)std::clamp(dt, 0.0, 0.05) * speed;
+  const auto t0 = std::chrono::steady_clock::now();
+  preview_.Tick(step);
+  simMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  if (instance_ && !preview_.Playing(instance_)) instance_ = 0, restartIn_ = 0.6f; // a one-shot plays again after a pause
+  restartIn_ = std::max(0.f, restartIn_ - step);
+}
+
+TextureHandle VfxEditor::PreviewFor(EditorModel& model, RHI& rhi, const std::string& vfxPath, int32_t w, int32_t h, float yaw, float pitch, float zoom,
+                                    double dt) {
+  if (path != vfxPath && !Open(model, vfxPath)) return {};
+  if (!Shown()) { // else Tick has stepped it
+    Sync();
+    Step(dt);
+  }
+  if (!other_.Valid() || otherW_ != w || otherH_ != h) {
+    if (other_.Valid()) rhi.DestroyRenderTarget(other_);
+    other_ = rhi.CreateRenderTarget(w, h, 1);
+    otherW_ = w, otherH_ = h;
+  }
+  if (!RenderTo(rhi, other_, w, h, yaw, pitch, 5.f / std::max(zoom, 0.1f))) return {};
+  return rhi.RenderTargetColor(other_);
 }
 
 void VfxEditor::Render(RHI& rhi, float scale) {
   if (!Shown() || !view_) return;
   rhi_ = &rhi;
   const int32_t w = std::max(16, (int32_t)(view_->w * scale)), h = std::max(16, (int32_t)((view_->h - kBar) * scale));
-  if (!r3d_) {
-    r3d_ = std::make_unique<Renderer3D>();
-    if (!r3d_->Init(rhi)) {
-      r3d_.reset();
-      return;
-    }
-    ground_ = r3d_->CreateMesh(MakePlaneXZ(40, 40));
-  }
   if (!rt_.Valid() || rtW_ != w || rtH_ != h) {
     if (rt_.Valid()) rhi.DestroyRenderTarget(rt_);
     rt_ = rhi.CreateRenderTarget(w, h, 1);
     rtW_ = w, rtH_ = h;
   }
+  RenderTo(rhi, rt_, w, h, yaw_, pitch_, dist_);
+}
+
+bool VfxEditor::RenderTo(RHI& rhi, RenderTargetHandle target_, int32_t w, int32_t h, float yaw, float pitch, float dist) {
+  rhi_ = &rhi;
+  if (!r3d_) {
+    r3d_ = std::make_unique<Renderer3D>();
+    if (!r3d_->Init(rhi)) {
+      r3d_.reset();
+      return false;
+    }
+    ground_ = r3d_->CreateMesh(MakePlaneXZ(40, 40));
+  }
   Camera3D cam;
   const glm::vec3 target{0, 1, 0};
-  const float cp = std::cos(glm::radians(pitch_)), sp = std::sin(glm::radians(pitch_));
-  const float cy = std::cos(glm::radians(yaw_)), sy = std::sin(glm::radians(yaw_));
-  cam.position = target + glm::vec3(cp * sy, -sp, cp * cy) * dist_;
+  const float cp = std::cos(glm::radians(pitch)), sp = std::sin(glm::radians(pitch));
+  const float cy = std::cos(glm::radians(yaw)), sy = std::sin(glm::radians(yaw));
+  cam.position = target + glm::vec3(cp * sy, -sp, cp * cy) * dist;
   cam.target = target;
   Light3D light;
   light.intensity = 1.6f;
@@ -378,12 +404,15 @@ void VfxEditor::Render(RHI& rhi, float scale) {
   extras.needDepth = preview_.NeedsDepth();
   extras.transparent = [this, &rhi](const glm::mat4& v, const glm::mat4& p) { DrawParticles(rhi, preview_, v, p, r3d_->SceneGeometry()); };
   AppendParticleScene(preview_, *r3d_, meshes_, items, light.locals);
-  r3d_->Render(rt_, w, h, cam, light, items, {0.05f, 0.055f, 0.065f, 1}, &extras);
+  r3d_->Render(target_, w, h, cam, light, items, {0.05f, 0.055f, 0.065f, 1}, &extras);
+  return true;
 }
 
 void VfxEditor::Shutdown(RHI& rhi) {
   if (rt_.Valid()) rhi.DestroyRenderTarget(rt_);
   rt_ = {};
+  if (other_.Valid()) rhi.DestroyRenderTarget(other_);
+  other_ = {};
   if (r3d_) {
     r3d_->DestroyMesh(ground_);
     DestroyVfxMeshes(*r3d_, meshes_);
@@ -808,7 +837,9 @@ void VfxEditor::BuildDetails(EditorModel& model, UIContext& ui) {
       numberField("intensity", "Intensity", m->intensity, "밝기 (알파를 따라 꺼짐); 에미터당 8개까지", &vfx::Module::intensity, 0, 1000);
       break;
     case Kind::Custom: { // the graph is edited in the .vfx file until the graph screen hosts it
-      details_->Add(MakeLabel("노드 그래프 (.vfx 파일의 nodes · out에서 고침)"));
+      button("edit", "그래프 편집", [this, e, mi] {
+        if (editGraph) editGraph(VfxGraphKey(path, e, mi));
+      });
       for (const auto& [node, message] : m->graphErrors) details_->Add(MakeLabel((node.empty() ? "" : "노드 " + node + ": ") + message));
       break;
     }

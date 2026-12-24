@@ -10,6 +10,7 @@
 #include "Render3D/MaterialGraphDoc.h"
 #include "Render2D/Batch2D.h"
 #include "Runtime/EditorModel.h"
+#include "VFX/VfxGraph.h"
 #include "Runtime/GraphEditor.h"
 #include "UI/Theme.h"
 #include "UI/UI.h"
@@ -152,6 +153,7 @@ const std::vector<GraphEditor::Entry>& GraphEditor::Catalog() {
   if (lib_.empty()) lib_ = BuildGraphNodeLibrary();
   if (const GraphDoc* md = Doc(); md && md->material) { // a material graph: its own nodes (Render3D/MaterialGraph)
     for (const MatNodeSpec& ms : MaterialNodeLibrary()) {
+      if (md->vfx && !vfx::CustomNodes().count(ms.name)) continue; // only the nodes the CPU can run too
       Entry e;
       e.op = "Mat." + ms.name;
       e.label = ms.korean + "  " + ms.name;

@@ -59,6 +59,10 @@ V Fetch(const MatArg& a, const std::vector<V>& steps, const ParticleValues& p) {
 }
 } // namespace
 
+} // namespace bdg::vfx
+namespace bdg::vfx {
+const std::set<std::string>& CustomNodes() { return Target().nodes; }
+
 void CustomProgram::Run(ParticleValues& p) const {
   thread_local std::vector<V> regs;
   regs.assign(body.steps.size(), V{0, 0, 0, 0});

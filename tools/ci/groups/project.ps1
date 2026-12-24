@@ -361,6 +361,14 @@ if ($log -match '(vfx editor test: [^\r\n]*)') { Write-Host "::notice::$($Matche
 New-Item -ItemType Directory -Force "$ga/VfxShot/Assets" | Out-Null
 $log = Invoke-Editor 'Release' @{ BDG_VFX_SHOT = '1'; BDG_ASSETS = "$ga/VfxShot/Assets" } 60
 if ($log -notmatch 'vfx shot: open=1 fits=1') { $errors += 'VFX editor layout with a real effect failed' }
+# 6-VFX P-5: the graph screen of a Custom module: "그래프 편집" opens its nodes, only CPU-capable nodes are offered, edits
+# reach the .vfx and undo, errors sit on their node, the effect is previewed (scale 1 and narrow)
+foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScale" })) {
+  Remove-Item -Recurse -Force "$ga/VfxGraph" -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force "$ga/VfxGraph/Assets" | Out-Null
+  $log = Invoke-Editor 'Release' @{ BDG_VFXGRAPH_TEST = '1'; BDG_ASSETS = "$ga/VfxGraph/Assets"; BDG_UI_SCALE = $ui.v } 90
+  if ($log -notmatch 'vfxgraph test: opened=1 nodes=1 follow=1 undo=1 error=1 preview=1') { $errors += "Custom module graph screen test failed ($($ui.n))" }
+}
 # 5-4 Python editor tools with the installed Python (python=0: none installed, the check is skipped): the trust
 # question, menu, undo step, validator, error line, time limit, stop, and the behaviour without Python
 New-Item -ItemType Directory -Force "$ga/PyTools/Assets" | Out-Null
