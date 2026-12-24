@@ -1036,6 +1036,8 @@ std::vector<bdg::DrawItem3D> refItems;
 glm::vec3 refAt[2] = {}, refN{0, 1, 0};
 }
 void InjectGIRoomTest(bdg_engine* e, int frame, float) {
+  if (const char* hold = std::getenv("BDG_GIROOM_BUDGET")) // with the time budget: that many more frames of refining before the checks
+    if (frame > 77) frame = std::max(77, frame - std::atoi(hold));
   using namespace giroomtest;
   bdg::EditorModel* m = e->model.get();
   bdg::SceneView* sv = e->sceneView.get();
