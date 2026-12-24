@@ -24,6 +24,9 @@ struct GraphDoc {
   size_t loadProblems = 0;        // what the file had wrong when it was opened: the first save keeps a copy (<file>.bak)
   bool safeMode = false;          // the last open of this file never finished (a crash): shown read-only, nothing is checked or run
   bool Dirty() const { return rev != savedRev; }
+  // A document that is not a .graph file (the material graph): how it is written, and what runs after every edit's validation.
+  std::string preamble;                                           // lines of the file that are not nodes, written back first
+  bool material = false;                                          // a .material file shown as a graph (Render3D/MaterialGraphDoc)
 };
 
 class GraphDocs {
