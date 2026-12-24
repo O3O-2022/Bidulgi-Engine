@@ -226,6 +226,7 @@ struct RenderExtras {
 };
 
 // What the last Render() did (stats overlay, `bdg render stats`).
+std::string RenderCpuPhases(); // BDG_CPU_PROFILE: the last Render call's CPU time by phase (text)
 struct RenderStats {
   int32_t w = 0, h = 0, msaa = 1, shadowMap = 0, localLights = 0, shadowCasters = 0;
   uint32_t draws = 0;

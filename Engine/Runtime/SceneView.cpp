@@ -818,6 +818,7 @@ void SceneView::Render(EditorModel& model, const AssetDatabase* assets, const Wi
     const auto tEnd = std::chrono::steady_clock::now();
     LogInfo("cpu: scene view: items {:.1f} ms, before render {:.1f} ms, Render() {:.1f} ms", std::chrono::duration<double, std::milli>(tBuilt - t0).count(),
             std::chrono::duration<double, std::milli>(tRender - tBuilt).count(), std::chrono::duration<double, std::milli>(tEnd - tRender).count());
+    LogInfo("cpu: render phases:{}", RenderCpuPhases());
   }
   items_.resize(particleItems);
   light_.locals.resize(particleLights);
