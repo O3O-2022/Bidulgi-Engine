@@ -491,6 +491,12 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [ ] **GFX-10. 화면 밖 반사** — SSR이 놓친 곳을 광선으로 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
 - [ ] **GFX-11. 세밀한 간접광** — 픽셀 단위 간접광 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
 - [x] **Web** (WebGL2 백엔드, Emscripten) — `bdg build --platform web`, Lua·Graph 게임 [web-export](architecture/web-export.md)
+- [ ] **2D-1. 스프라이트** — 이미지를 끌어다 놓으면 보임, 앞뒤 순서·뒤집기·색·픽셀 아트 [2d-3d](features/2d-3d.md)
+- [ ] **2D-2. 2D 카메라와 2D 보기** — 원근 없는 카메라, 씬 뷰 2D 전환
+- [ ] **2D-3. 그림 애니메이션** — 스프라이트 시트를 칸으로 잘라 재생
+- [ ] **2D-4. 타일맵** — 붓으로 칠하기, 충돌 자동
+- [ ] **2D-5. 2D 게임 템플릿** — 그림으로 된 작은 게임(Lua), PC와 웹
+- [ ] **Lua UI 버튼** — 문서에 있는 `UI.Button(이름).clicked`와 누름 상태가 실제로 되게
 - [ ] **Android** (GLES 3.0 백엔드) — 보류: 구글 SDK·NDK 내려받기와 약관 동의가 필요
 - [x] **Halo GI Tier 0** — 라이트맵 + 프로브 + 반사 프로브 ([global-illumination](features/global-illumination.md))
 - [x] **애니메이션 보강** — 손 IK(손잡이·벽, 팔꿈치·무릎 한계), 리그 보기(IK 체인·목표·래그돌 몸체 겹쳐 그리기); 부분 래그돌·히트 리액션 블렌드는 7-1b가 이미 함 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)
