@@ -35,6 +35,9 @@ TEST_CASE("web build: C# scripts, C++ modules and a missing web player stop the 
   CHECK(HasProblem(r, "Mover.cs", "C#"));
   CHECK(HasProblem(r, "Native/Spinner", "C++"));
   CHECK(HasProblem(r, "bidulgi_player", "웹 플레이어"));
+  int webErrors = 0;
+  for (const BuildProblem& p : r.problems) webErrors += p.error ? 1 : 0;
+  CHECK(webErrors == 2); // the C#/C++ message (one line for both) and the missing player: no scene errors on top
   o.platform = "ps5";
   CHECK(!CheckBuild(o).ok);
   fs::remove_all(root);

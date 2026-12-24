@@ -208,25 +208,28 @@ void CheckWeb(Plan& p) {
               "결과 폴더를 bdg.exe 옆 WebPlayer/ 로 두거나 --web-player <폴더> / BDG_WEB_PLAYER로 알려 주세요");
       break;
     }
-  { // C# scripts: the files, and the assemblies already built
-    std::vector<std::string> cs;
-    for (const auto& f : fs::recursive_directory_iterator(p.root / "Assets", fs::directory_options::skip_permission_denied, ec))
-      if (f.is_regular_file() && f.path().extension() == ".cs") cs.push_back(U(fs::relative(f.path(), p.root)));
-    if (!cs.empty()) {
-      std::string names;
-      for (size_t i = 0; i < cs.size() && i < 6; ++i) names += (i ? ", " : "") + cs[i];
-      if (cs.size() > 6) names += std::format(" 외 {}개", cs.size() - 6);
-      p.Error("웹", names, std::format("C# 스크립트 {}개: 브라우저에서는 C#이 돌지 않음", cs.size()),
-              "그 스크립트를 Lua나 Graph로 다시 쓰거나, Windows 빌드(--platform windows)를 쓰세요");
-    }
-  }
+  std::vector<std::string> cs, cpp;
+  for (const auto& f : fs::recursive_directory_iterator(p.root / "Assets", fs::directory_options::skip_permission_denied, ec))
+    if (f.is_regular_file() && f.path().extension() == ".cs") cs.push_back(U(fs::relative(f.path(), p.root)));
   for (const auto& d : fs::directory_iterator(p.root / "Native", ec)) {
     if (!d.is_directory(ec)) continue;
     for (const auto& f : fs::recursive_directory_iterator(d.path(), ec))
-      if (f.path().extension() == ".cpp") {
-        p.Error("웹", "Native/" + U(d.path().filename()), "C++ 모듈: 브라우저에서는 게임 C++ 모듈이 돌지 않음", "그 로직을 Lua나 Graph로 옮기거나, Windows 빌드를 쓰세요");
-        break;
-      }
+      if (f.path().extension() == ".cpp") { cpp.push_back("Native/" + U(d.path().filename())); break; }
+  }
+  if (!cs.empty() || !cpp.empty()) {
+    std::sort(cs.begin(), cs.end());
+    std::string names;
+    size_t shown = 0;
+    for (const std::string& n : cs) if (shown++ < 6) names += (names.empty() ? "" : ", ") + n;
+    for (const std::string& n : cpp) if (shown++ < 8) names += (names.empty() ? "" : ", ") + n;
+    const size_t all = cs.size() + cpp.size();
+    if (all > shown) names += std::format(" 외 {}개", all - std::min(all, shown));
+    std::string cause = "이 게임은 ";
+    if (!cs.empty()) cause += std::format("C# 스크립트 {}개", cs.size());
+    if (!cs.empty() && !cpp.empty()) cause += "와 ";
+    if (!cpp.empty()) cause += std::format("C++ 모듈 {}개", cpp.size());
+    cause += "를 씁니다. 웹 빌드는 Lua와 Graph 스크립트만 지원합니다 (브라우저에서는 C#과 C++ 모듈이 돌지 않음)";
+    p.Error("웹", names, cause, "그 스크립트를 Lua나 Graph로 다시 쓰거나, Windows 빌드(--platform windows)를 쓰세요");
   }
 }
 
@@ -468,8 +471,10 @@ void RunChecks(Plan& p) {
   CheckSettings(p);
   CheckIcon(p);
   CheckOutput(p);
-  if (p.web) CheckWeb(p);
-  else {
+  if (p.web) {
+    CheckWeb(p);
+    if (p.res.Errors() > 0) return; // C#/C++ in the game or no web player: that is the reason; the scene checks below would only repeat it as noise
+  } else {
     CheckTools(p);
     CheckScripts(p);
     CheckNative(p);

@@ -1,0 +1,9 @@
+{"v":1,"defaults":"1.0","scene":"Main","mode":"3d"}
+{"id":"cam","name":"Main Camera","pos":[0,1.5,-6],"rot":[-14.036243,180,0],"Camera":{},"AudioListener":{}}
+{"id":"sun","name":"Sun","rot":[-45,-30,0],"Light":{"type":"Directional","intensity":3}}
+{"id":"sky","name":"Sky","Sky":{}}
+{"id":"world","name":"World Settings","WorldSettings":{}}
+{"id":"ground","name":"Ground","pos":[0,-0.5,0],"scale":[20,1,20],"MeshRenderer":{"mesh":"Plane","material":"bdg:Grid"}}
+{"id":"p","name":"Player","pos":[0,0.5,0],"LuaBehaviour":{"script":"Check.lua"},"MeshRenderer":{"mesh":"Cube","material":"bdg:Grid"}}
+{"id":"hud","name":"HUD","UICanvas":{}}
+{"id":"hud_text","name":"hud_text","parent":"hud","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,28],"size":[900,70],"text":"web check","fontSize":40,"align":"Left","color":[0,0,0,0.35],"cornerRadius":12}}

@@ -1,4 +1,5 @@
 # Builds the web player with Emscripten (docs: Docs/architecture/web-export.md).
+#   tools/web/build.ps1 -Source . -Target bidulgi_player -Build build-web-player    (the web player `bdg build --platform web` copies)
 #   tools/web/build.ps1 [-Target bidulgi_web] [-Build build-web] [-Generator Ninja] [-Jobs 8]
 # Needs the Emscripten SDK (EMSDK variable, or C:\GameProjects\emsdk) and, for the NMake generator, Visual Studio's build tools. A missing
 # SDK is reported with how to get it; nothing is downloaded here (CMake's FetchContent fetches SDL3 as the desktop build does).
@@ -39,4 +40,16 @@ if ((-not (Test-Path "$bd/CMakeCache.txt")) -or $Pak) {
 }
 $extra = @(); if ($KeepGoing) { $extra = @('--') + ($KeepGoing -split ' ') }
 & $cmake --build $bd --target $Target -j $Jobs @extra
-exit $LASTEXITCODE
+$code = $LASTEXITCODE
+# The finished player (no game inside) goes next to bdg.exe, where `bdg build --platform web` looks: Bin/WebPlayer and, when the
+# desktop build exists, build/Release/WebPlayer. One build folder, one copy step.
+$files = 'bidulgi_player.html', 'bidulgi_player.js', 'bidulgi_player.wasm', 'bidulgi_player.data'
+if ($code -eq 0 -and $Target -eq 'bidulgi_player' -and -not $Pak -and -not ($files | Where-Object { -not (Test-Path "$bd/$_") })) {
+  foreach ($dest in "$root/Bin/WebPlayer", "$root/build/Release/WebPlayer") {
+    if ($dest -like '*build/Release*' -and -not (Test-Path "$root/build/Release")) { continue }
+    New-Item -ItemType Directory -Force $dest | Out-Null
+    foreach ($f in $files) { Copy-Item "$bd/$f" "$dest/$f" -Force }
+    Write-Host "web player installed: $dest"
+  }
+}
+exit $code
