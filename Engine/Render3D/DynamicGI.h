@@ -60,6 +60,9 @@ public:
   bool Seeded() const;                                 // every probe traced at least once since Configure
   uint64_t RaysTraced() const { return rays_; }
   size_t Triangles() const { return scene_.Triangles(); }
+  const RayScene& Scene() const { return scene_; }                    // what the probes trace (diagnostics, the path-trace reference)
+  const std::vector<glm::vec3>& Albedos() const { return albedo_; }   // per triangle, as the tracer uses them
+  const std::vector<glm::vec3>& Normals() const { return normal_; }
   // CPU version of the shader's lookup (tests, diagnostics, bounces): ambient (irradiance / pi) at a surface point
   // for normal n; pushed a quarter cell off the surface like the shader's call.
   glm::vec3 Irradiance(const glm::vec3& surface, const glm::vec3& n, bool visibility = true) const;
