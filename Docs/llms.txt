@@ -54,8 +54,10 @@
 - [Python 에디터 도구 (QUEUE 5-4)](features/python-tools.md): 프로젝트의 `Tools/*.py`가 에디터 메뉴와 검사를 더합니다. **PC에 이미 설치된 Python 3**을 자식 프로세스로 실행합니다.
 - [빠른 실행 (UX-1)](features/quick-actions.md): Scene 뷰에서 오브젝트를 고르면 그 위에 자주 하는 일을 버튼 한 줄로 띄우고, 명령 팔레트(Ctrl+K)도 지금 고른 것에 할 수 있는 일을 맨 위에 보여 줍니다.
 - [시퀀서 (컷신·연출 타임라인)](features/sequencer.md): > **한눈에 보기** — 장면 오브젝트에 묶인 트랙으로 컷신과 연출을 만드는 타임라인입니다(언리얼 Level Sequencer 방식). 아래 패널의 **Sequencer** 탭에서 편집합니다.
+- [하늘과 구름 (GFX-1)](features/sky-and-clouds.md): `Sky` 컴포넌트의 **Atmosphere**를 켜면 하늘, 해, 달, 구름이 시간 값 하나(`timeOfDay`, 0~24시)로 정해집니다.
 - [스플라인 도구 (길·울타리·레일·카메라 경로)](features/spline.md): > **한눈에 보기** — 곡선을 그리고, 그 곡선을 따라 길을 깔고(SplineMesh), 물체를 뿌리고(SplineScatter), 움직입니다(SplineFollower). Scene 뷰의 **Spline 도구(N)** 로 그립니다.
 - [지형과 풀·나무 (6라운드, 2026-11-25)](features/terrain.md): 넓은 바깥 장면의 바닥과 그 위의 풀·나무. 유니티 Terrain(높이맵·레이어 칠하기·나무/디테일 칠하기)과 언리얼 Landscape(청크 LOD·레이어·스컬프트 도구)를 따라, 처음 쓰는 사람도 **컴포넌트 하나 + 브러시**로 만들 수 있게 했습니다. 코드는 `Engine/T…
 - [UI 위젯 시스템](features/ui-widgets.md): > **한눈에 보기** — 게임 UI는 `.ui` 위젯 에셋으로 만들고 **UI Designer** 작업 공간에서 배치합니다. 어디에 띄울지(화면·월드)는 컴포넌트에서 고릅니다.
+- [낮은 해상도로 그려 키우기 (GFX-8)](features/upscaling.md): 장면을 대상 크기의 일부(`scale`)로 TAA와 함께 그린 뒤 확대합니다(Catmull-Rom 한 번과 가벼운 선명화, 약 0.07 ms).
 - [비주얼 스크립팅 (그래프)](features/visual-scripting.md): > **한눈에 보기** — `.graph`(JSONL) 파일로 저장되는 비주얼 스크립팅입니다. 언리얼 블루프린트와 같은 구조에 식 노드·텍스트 저장·AI 편집을 더했습니다.
 - [물 (GFX-2)](features/water.md): `Water` 컴포넌트를 오브젝트에 붙이면 그 오브젝트 높이에 파도치는 사각형 물이 생깁니다 (Inspector › 컴포넌트 추가 › 월드 › Water, 또는 만들기 › 물).

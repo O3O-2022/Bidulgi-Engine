@@ -226,6 +226,8 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
     else if (key == "taa") q.taa = v != 0;
     else if (key == "ssr") q.ssr = v != 0;
     else if (key == "water") q.water = v != 0;
+    else if (key == "scale") q.renderScale = std::clamp(v, 0.4f, 1.f);
+    else if (key == "autores") q.autoResolutionMs = std::clamp(v, 0.f, 100.f);
     else if (key == "cloudsteps") q.cloudSteps = std::clamp((int)v, 0, 24);
     else if (key == "parallax") q.parallaxSteps = std::clamp((int)v, 0, 128);
     else if (key == "contact") q.contactSteps = std::clamp((int)v, 0, 64);

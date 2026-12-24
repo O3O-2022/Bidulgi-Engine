@@ -224,6 +224,8 @@ struct RenderStats {
   DebugView view = DebugView::Lit;
   struct Pass { const char* name; double ms; };
   std::vector<Pass> passes; // GPU time per pass of the newest finished frame (empty until one is ready)
+  float renderScale = 1.f;  // GFX-8: share of the target's size the scene was drawn at (w, h above are that size)
+  int32_t outW = 0, outH = 0;
   uint32_t sceneDraws = 0;  // draw calls of the scene pass (with instancing: one per run of alike objects)
   size_t objects = 0;       // objects drawn in the scene pass
   size_t graphMaterials = 0, graphPending = 0; // distinct material graphs drawn / still being built (drawn with the standard surface meanwhile)
@@ -386,7 +388,11 @@ private:
     std::unordered_map<uint64_t, glm::mat4> prevModels;
   };
   std::unordered_map<uint32_t, Temporal> temporal_;
-  PipelineHandle velocity_, taa_, sharpen_, copy_;
+  PipelineHandle velocity_, taa_, sharpen_, copy_, upscale_;
+  RenderTargetHandle upRT_;       // the scene drawn at a lower resolution (GFX-8)
+  int32_t upW_ = 0, upH_ = 0;
+  float autoScale_ = 1.f;         // automatic resolution: the scale now
+  int autoCount_ = 0;
   // GI Tier 1 (round 6): the traced probe grid and its visibility buffer
   std::shared_ptr<DynamicGI> dynGI_;
   std::shared_ptr<DynamicGI> bakedGI_; // the converged trace the baked volume came from (its visibility data, CPU lookups)

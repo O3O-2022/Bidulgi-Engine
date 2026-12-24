@@ -1800,6 +1800,26 @@ in vec2 vUV;
 out vec4 oColor;
 void main() { oColor = vec4(textureLod(uSrc, vUV, 0.0).rgb, 1.0); }
 )";
+// Upscaling (GFX-8): a low resolution picture (after tone mapping) enlarged to the target: Catmull-Rom through five bilinear
+// taps, then a light sharpening that keeps thin lines readable.
+const char* kUpscaleFS = R"(#version 450 core
+layout(binding = 0) uniform sampler2D uSrc;
+in vec2 vUV;
+out vec4 oColor;
+void main() {
+  vec2 size = vec2(textureSize(uSrc, 0)), pos = vUV * size, center = floor(pos - 0.5) + 0.5, f = pos - center;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = w1 + w2, t12 = (center + w2 / w12) / size, t0 = (center - 1.0) / size, t3 = (center + 2.0) / size;
+  vec3 c = textureLod(uSrc, vec2(t12.x, t0.y), 0.0).rgb * (w12.x * w0.y) + textureLod(uSrc, vec2(t0.x, t12.y), 0.0).rgb * (w0.x * w12.y) +
+           textureLod(uSrc, t12, 0.0).rgb * (w12.x * w12.y) + textureLod(uSrc, vec2(t3.x, t12.y), 0.0).rgb * (w3.x * w12.y) +
+           textureLod(uSrc, vec2(t12.x, t3.y), 0.0).rgb * (w12.x * w3.y);
+  c /= (w12.x * w0.y) + (w0.x * w12.y) + (w12.x * w12.y) + (w3.x * w12.y) + (w12.x * w3.y);
+  vec2 px = 1.0 / size;
+  vec3 blur = 0.25 * (textureLod(uSrc, vUV + vec2(px.x, 0.0), 0.0).rgb + textureLod(uSrc, vUV - vec2(px.x, 0.0), 0.0).rgb +
+                      textureLod(uSrc, vUV + vec2(0.0, px.y), 0.0).rgb + textureLod(uSrc, vUV - vec2(0.0, px.y), 0.0).rgb);
+  oColor = vec4(clamp(c + 0.25 * (c - blur), 0.0, 1.0), 1.0);
+}
+)";
 // Sharpen after the resolve (the blend softens a little): unsharp mask on the 4 neighbours, in the squashed space.
 const char* kSharpenFS = "#version 450 core\n" TEMPORAL_UBO R"(
 layout(binding = 0) uniform sampler2D uSrc;
@@ -2304,6 +2324,9 @@ bool Renderer3D::Init(RHI& rhi) {
     pp.fragmentSource = kCopyFS;
     pp.debugName = "post.copy";
     copy_ = rhi.CreatePipeline(pp);
+    pp.fragmentSource = kUpscaleFS;
+    pp.debugName = "post.upscale";
+    upscale_ = rhi.CreatePipeline(pp);
     pp.fragmentSource = kOverdrawHeatFS;
     pp.debugName = "view.overdraw_heat";
     overdrawHeat_ = rhi.CreatePipeline(pp);
@@ -2319,7 +2342,7 @@ bool Renderer3D::Init(RHI& rhi) {
     fogApply_ = rhi.CreatePipeline(pp);
     if (!fogLight_.Valid() || !fogIntegrate_.Valid() || !fogApply_.Valid()) return false;
     fogUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(FogData), true);
-    if (!velocity_.Valid() || !taa_.Valid() || !sharpen_.Valid() || !copy_.Valid()) return false;
+    if (!velocity_.Valid() || !taa_.Valid() || !sharpen_.Valid() || !copy_.Valid() || !upscale_.Valid()) return false;
     temporalUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(TemporalData), true);
   }
   pp.fragmentSource = kBloomUpFS;
@@ -2392,7 +2415,7 @@ void Renderer3D::Shutdown() {
     if (p.Valid()) rhi_->DestroyPipeline(p);
   for (PipelineHandle p : {fogLight_, fogIntegrate_, fogApply_})
     if (p.Valid()) rhi_->DestroyPipeline(p);
-  for (PipelineHandle p : {velocity_, taa_, sharpen_, copy_})
+  for (PipelineHandle p : {velocity_, taa_, sharpen_, copy_, upscale_})
     if (p.Valid()) rhi_->DestroyPipeline(p);
   rhi_->DestroyBuffer(frameUbo_);
   rhi_->DestroyBuffer(objectBuffer_);
@@ -2768,6 +2791,53 @@ void Renderer3D::DrawWater(const Light3D& light, const glm::vec3& eye, int w, in
 void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camera3D& camIn, const Light3D& light,
                         const std::vector<DrawItem3D>& itemsIn, Color clear, const RenderExtras* extras, const QualitySettings* quality) {
   if (!rhi_ || !rt.Valid() || w <= 0 || h <= 0) return;
+  if (quality && upscale_.Valid() && (quality->renderScale < 0.999f || quality->autoResolutionMs > 0.f) && w >= 64 && h >= 64 &&
+      !(extras && (extras->grid || extras->linearOutput || extras->wireframe || !extras->outlined.empty() || extras->view != DebugView::Lit))) {
+    // GFX-8: draw smaller, with TAA, and enlarge (editor overlays and debug views draw at the full size, without this)
+    float scale = std::clamp(quality->renderScale, 0.4f, 1.f);
+    if (quality->autoResolutionMs > 0.f) { // from the GPU time of the last finished frame, a step of 0.05 at most every 12 frames
+      if (++autoCount_ >= 12 && !stats_.passes.empty()) {
+        autoCount_ = 0;
+        double ms = 0;
+        for (const RenderStats::Pass& p : stats_.passes) ms += p.ms;
+        if (ms > quality->autoResolutionMs * 1.05) autoScale_ -= 0.05f;
+        else if (ms < quality->autoResolutionMs * 0.75) autoScale_ += 0.05f;
+      }
+      autoScale_ = std::clamp(autoScale_, 0.5f, scale);
+      scale = autoScale_;
+    }
+    const int32_t iw = std::max(32, (int32_t)std::lround(w * scale)), ih = std::max(32, (int32_t)std::lround(h * scale));
+    if (iw < w || ih < h) {
+      if (!upRT_.Valid() || upW_ != iw || upH_ != ih) {
+        rhi_->DestroyRenderTarget(upRT_);
+        upRT_ = rhi_->CreateRenderTarget(iw, ih, 1);
+        upW_ = iw;
+        upH_ = ih;
+      }
+      QualitySettings inner = *quality;
+      inner.renderScale = 1.f;
+      inner.autoResolutionMs = 0.f;
+      inner.taa = true; // the history is what makes the smaller picture sharp
+      RenderExtras innerExtras;
+      if (extras) {
+        innerExtras.transparent = extras->transparent;
+        innerExtras.needDepth = extras->needDepth;
+      }
+      Render(upRT_, iw, ih, camIn, light, itemsIn, clear, &innerExtras, &inner);
+      rhi_->BeginRenderTarget(rt, {0, 0, 0, 1});
+      rhi_->BindTexture(0, rhi_->RenderTargetColor(upRT_));
+      rhi_->Draw(upscale_, fullscreen_, 3);
+      ++draws_;
+      rhi_->EndRenderTarget();
+      TimerFrame& tf = timers_[(timerFrame_ + kTimerFrames - 1) % kTimerFrames];
+      if (tf.pending) Mark(tf, "upscale");
+      stats_.renderScale = (float)iw / (float)w;
+      stats_.outW = w;
+      stats_.outH = h;
+      stats_.draws = draws_;
+      return;
+    }
+  }
   // Lightmapped items draw their own mesh copy (atlas coordinates) while mesh and placement match the bake.
   std::vector<DrawItem3D> swapped;
   std::vector<uint8_t> usesLightmap;
@@ -3455,7 +3525,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       shadowReaches.assign(items.size(), 1);
       sweptLo.assign(items.size(), glm::vec3(0.f));
       sweptHi.assign(items.size(), glm::vec3(0.f));
-      const glm::mat4 invVP = glm::inverse(vp);
+      const glm::mat4 invVP = glm::inverse(vp0); // without the TAA jitter: the casters kept must not change from frame to frame (the shadow cache)
+      const Frustum camFrustum0 = Frustum::FromMatrix(vp0);
       const glm::vec3 fwd = glm::normalize(cam.target - cam.position);
       for (int c = 0; c < cascades; ++c) { // slice c: view depth from the last split (0 for the first) to this one
         const float d0 = c == 0 ? 0.f : f.cascadeSplit[c - 1], d1 = f.cascadeSplit[c];
@@ -3481,7 +3552,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         const glm::vec3 off = -L * len;
         sweptLo[i] = glm::min(worldLo[i], worldLo[i] + off) - glm::vec3(1.f);
         sweptHi[i] = glm::max(worldHi[i], worldHi[i] + off) + glm::vec3(1.f);
-        shadowReaches[i] = camFrustum.Intersects(sweptLo[i], sweptHi[i]) ? 1 : 0;
+        shadowReaches[i] = camFrustum0.Intersects(sweptLo[i], sweptHi[i]) ? 1 : 0;
       }
     }
   }
@@ -3655,6 +3726,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     uint64_t key = 1469598103934665603ull;
     auto fold = [&](const void* p, size_t n) { for (size_t b = 0; b < n; ++b) key = (key ^ ((const uint8_t*)p)[b]) * 1099511628211ull; };
     fold(cascadeVP_, sizeof(glm::mat4) * cascades);
+    const uint64_t keyCascades = key;
     fold(&q.shadowMapSize, sizeof(q.shadowMapSize));
     fold(&skinSerial_, sizeof(skinSerial_));
     for (int c = 0; c < cascades; ++c)
@@ -3669,6 +3741,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
           fold(&it.material.baseMap.id, sizeof(it.material.baseMap.id));
         }
       }
+    if (std::getenv("BDG_SHADOW_PROFILE")) {
+      static uint64_t lastCascades = 0;
+      LogInfo("shadow: key {} (cascades {}, same cascades {}), same {}", key, keyCascades, keyCascades == lastCascades, key == shadowKey_);
+      lastCascades = keyCascades;
+    }
     shadowSame = shadowRT_.Valid() && key == shadowKey_;
     shadowKey_ = key;
   } else shadowKey_ = 0;
