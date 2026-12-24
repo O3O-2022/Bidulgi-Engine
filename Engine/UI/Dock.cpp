@@ -453,6 +453,12 @@ bool UIContext::DockMouse(const InputEvent& e) {
     auto save = [&] {
       if (!d.layoutPath.empty() && d.Save(d.layoutPath)) LogInfo("dock: layout saved {}", d.layoutPath);
     };
+    // A button of a box floating over the dock takes the press, not the splitter or tab underneath it.
+    bool covered = false;
+    if (inside && root_ && d.dragSplit < 0 && d.pressTab.empty())
+      for (auto& c : root_->children)
+        if (c->floating && HitTest(*c, e.x, e.y)) covered = true;
+    if (covered) inside = false;
     switch (e.type) {
       case InputEvent::Type::MouseMove: {
         d.mouseX = e.x; d.mouseY = e.y;

@@ -1,5 +1,6 @@
 // QUEUE 5-4: Python editor tools with the Python installed on this PC (BDG_PYTOOLS_TEST=1, BDG_ASSETS =
 // <scratch project>/Assets, --frames 40). The test writes <project>/Tools/a.py and checks:
+//   (at a narrow size the box lies over the Scene view and the menu is behind menu.more: run both)
 //   ask      nothing of the script ran before the question was answered (with a real click)
 //   menu     @bdg.menu items are in the Tools menu; a real click runs one and the objects appear
 //   undo     what "with bdg.undo()" did is one undo step
@@ -11,6 +12,7 @@
 // Without an installed Python the report says python=0 and the rest is skipped.
 namespace edtest_pytools {
 int python = -1, ask = 0, menu = 0, undo = 0, validator = 0, error = 0, limit = 0, stop = 0, missing = 0, reload = 0, open = 0;
+bool narrow = false;
 std::filesystem::path root;
 uint64_t logMark = 0;
 size_t depth = 0;
@@ -103,13 +105,21 @@ def markers():
   }
   if (frame == 13) {
     depth = e->model->bus.UndoDepth();
-    clickWidget("menu.tools");
+    const bdg::Widget* tools = e->editor->Find("menu.tools");
+    narrow = !tools || tools->hidden; // a narrow window keeps the menus behind one button, Tools as a submenu
+    clickWidget(narrow ? "menu.more" : "menu.tools");
   }
-  if (frame == 16) {
+  auto clickItem = [&](const std::string& label) {
     const auto& items = e->editor->Menu();
     for (size_t i = 0; i < items.size(); ++i)
-      if (float x, y, w, h; items[i].label == "Make markers" && e->editor->MenuItemRect(i, x, y, w, h)) click(x + w * 0.5f, y + h * 0.5f);
-  }
+      if (float x, y, w, h; items[i].label.starts_with(label) && e->editor->MenuItemRect(i, x, y, w, h)) {
+        click(x + w * 0.5f, y + h * 0.5f);
+        return;
+      }
+    bdg::LogWarn("pytools test: no menu item {}", label);
+  };
+  if (frame == 15 && narrow) clickItem("Tools");
+  if (frame == 17) clickItem("Make markers");
   if (frame == 19) {
     Wait(e, [&] { return !py.Busy() || py.Running().empty(); });
     menu = Markers(e) == 2;
