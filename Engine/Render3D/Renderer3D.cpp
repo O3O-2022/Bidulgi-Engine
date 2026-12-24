@@ -2488,7 +2488,12 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         const float change = glm::length(glm::vec3(key) - glm::vec3(giLightKey_)) * 2.f + std::fabs(strength - giLightKey_.w) / std::max(std::max(strength, giLightKey_.w), 0.5f) +
                              std::fabs(skyNow - giLightSky_) / std::max(std::max(skyNow, giLightSky_), 0.5f);
         if (giLightKey_.w != 0.f || giLightSky_ != 0.f)
-          if (change > 0.25f && dynGI_->SeededProbes() == dynGI_->Probes()) giBoost_ = 30;
+          if (change > 0.25f && dynGI_->SeededProbes() == dynGI_->Probes()) {
+            giBoost_ = 30;
+            // start from the new light level: the old light times the ratio of new to old (sky and direct light together)
+            const float oldTotal = 0.35f * giLightKey_.w + giLightSky_, newTotal = 0.35f * strength + skyNow; // 0.35: a typical albedo, the direct light reaches the probes only once bounced
+            if (oldTotal > 1e-3f && newTotal > 1e-3f) dynGI_->Scale(std::clamp(newTotal / oldTotal, 0.05f, 20.f));
+          }
         giLightKey_ = key;
         giLightSky_ = skyNow;
       }
