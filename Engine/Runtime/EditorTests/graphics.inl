@@ -1459,6 +1459,13 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
   bdg::SceneView* sv = e->sceneView.get();
   if (!sv) return;
   if (frame == 3) { sv->showGrid = false; sv->iconSize = 0; } // no editor overlays: an upscaled picture needs none (BDG_QUALITY_SET="scale=0.67" works)
+  if (std::getenv("BDG_PERFMOVER") && e->model) { // a cube that moves every frame (GI scene rebuilds, GFX-7 follow-up)
+    if (frame == 4) {
+      gfxtest::Run(e->model.get(), "add", "", R"({"id":"pmover","name":"Mover"})");
+      gfxtest::Run(e->model.get(), "addcomp", "pmover", R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_Red"}})");
+    }
+    if (frame >= 5) gfxtest::Run(e->model.get(), "set", "pmover", std::format(R"({{"path":"Transform.position","value":[{},1.0,{}]}})", 0.02f * (float)(frame % 200), 2.f));
+  }
   const auto now = std::chrono::steady_clock::now();
   const double dt = std::chrono::duration<double, std::milli>(now - last).count();
   last = now;
@@ -2024,3 +2031,65 @@ void ReportLodTest(bdg_engine*) {
   bdg::LogInfo("lod test: ran={} used={} nopop={} steady={}", ran, savedMax > 0 ? 1 : 0, worst < 0.5 ? 1 : 0, switches <= 8 ? 1 : 0);
 }
 BDG_EDITOR_TEST("BDG_LOD_TEST", InjectLodTest, ReportLodTest)
+
+// BDG_GIMOVE_TEST=1 (--frames 150): a big scene (about 190 000 triangles) with a cube that moves every frame. The GI scene is rebuilt on a
+// worker while the old one keeps lighting: no frame may be many times longer than a usual one (a synchronous rebuild took a second).
+namespace gimove {
+std::vector<double> times;
+std::chrono::steady_clock::time_point last{};
+int ran = 0, ok = 0, rebuilds = 0;
+double worst = 0, median = 0;
+}
+void InjectGiMoveTest(bdg_engine* e, int frame, float) {
+  using namespace gimove;
+  bdg::SceneView* sv = e->sceneView.get();
+  bdg::EditorModel* m = e->model.get();
+  if (!sv || !m) return;
+  using gfxtest::Run;
+  if (frame == 2) {
+    m->NewScene(bdg::SceneTemplate::Empty);
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) Run(m, "del", id, "{}");
+    Run(m, "add", "", R"({"id":"gsun","name":"Sun"})");
+    Run(m, "addcomp", "gsun", R"({"type":"Light","value":{"type":"Directional","intensity":3,"castShadows":true}})");
+    for (int i = 0; i < 90; ++i) {
+      const std::string id = std::format("gball{}", i);
+      Run(m, "add", "", std::format(R"({{"id":"{}","name":"{}"}})", id, id));
+      Run(m, "set", id, std::format(R"({{"path":"Transform.position","value":[{},1,{}]}})", -20.f + 4.5f * (float)(i % 10), -4.f * (float)(i / 10)));
+      Run(m, "addcomp", id, R"({"type":"MeshRenderer","value":{"mesh":"Sphere","material":"M_White"}})");
+    }
+    Run(m, "add", "", R"({"id":"gfloor","name":"Floor"})");
+    Run(m, "set", "gfloor", R"({"path":"Transform.scale","value":[100,1,100]})");
+    Run(m, "set", "gfloor", R"({"path":"Transform.position","value":[0,-0.5,-20]})");
+    Run(m, "addcomp", "gfloor", R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_Ground"}})");
+    Run(m, "add", "", R"({"id":"gmover","name":"Mover"})");
+    Run(m, "addcomp", "gmover", R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_Red"}})");
+    m->SetSelection({});
+    sv->showGrid = false;
+    sv->iconSize = 0;
+    sv->camera.pivot = {0, 3, 6};
+    sv->camera.distance = 0.5f;
+    sv->camera.pitch = 15;
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::High);
+    sv->quality.dynamicGI = true;
+    sv->quality.giOff = false;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  const double dt = std::chrono::duration<double, std::milli>(now - last).count();
+  last = now;
+  if (frame >= 3) Run(m, "set", "gmover", std::format(R"({{"path":"Transform.position","value":[{},1.0,{}]}})", 0.05f * (float)frame, -2.f));
+  if (frame >= 50) times.push_back(dt);
+  if (frame == 149) {
+    std::vector<double> sorted = times;
+    std::sort(sorted.begin(), sorted.end());
+    median = sorted.empty() ? 0 : sorted[sorted.size() / 2];
+    worst = sorted.empty() ? 0 : sorted.back();
+    ran = 1;
+    ok = worst <= std::max(33.0, median * 5.0) ? 1 : 0;
+    bdg::LogInfo("gimove: median frame {:.1f} ms, worst {:.1f} ms", median, worst);
+  }
+}
+void ReportGiMoveTest(bdg_engine*) {
+  using namespace gimove;
+  bdg::LogInfo("gimove test: ran={} smooth={}", ran, ok);
+}
+BDG_EDITOR_TEST("BDG_GIMOVE_TEST", InjectGiMoveTest, ReportGiMoveTest)

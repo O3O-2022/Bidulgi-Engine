@@ -106,6 +106,9 @@ if ($log -notmatch 'lod test: ran=1 used=1 nopop=1 steady=1') { $errors += 'leve
 # Occlusion culling (GFX-7): a wall hides pillars while the camera slides past its end; the same path with culling on and off must look the same
 $log = Invoke-Editor 'Release' @{ BDG_OCCLUSION_TEST = '1' } 250
 if ($log -notmatch 'occlusion test: ran=1 culled=1 nopop=1') { $errors += 'occlusion culling test failed' }
+# GI scene rebuild off the game thread: a big scene with a cube that moves every frame must not stop for the rebuild
+$log = Invoke-Editor 'Release' @{ BDG_GIMOVE_TEST = '1' } 150
+if ($log -notmatch 'gimove test: ran=1 smooth=1') { $errors += 'GI rebuild stalls the frame (moving cube in a big scene)' }
 # The cached shadow map (GFX-7): moving, turning the sun and scaling a caster must each refresh the shadow in the same frame
 $log = Invoke-Editor 'Release' @{ BDG_SHADOWCACHE_TEST = '1' } 74
 if ($log -notmatch 'shadowcache test: ran=1 cube=1 sun=1 scale=1 changed=1') { $errors += 'shadow cache test failed' }
