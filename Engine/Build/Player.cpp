@@ -373,6 +373,8 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
   materials.Init(rhi);
   view->SetMaterials(&materials);
   view->quality = bdg::QualityPreset(TierOf(d.startQuality));
+  view->renderScalePercent = d.renderScale;
+  view->targetFps = d.targetFps;
 
   // the project is the working folder from here on (scenes, data tables and caches are found relative to it)
   fs::current_path(content, ec);
@@ -406,6 +408,13 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
 
   using clock = std::chrono::steady_clock;
   auto last = clock::now();
+#ifdef __EMSCRIPTEN__
+  double prof[5] = {};
+  auto lapAt = clock::now();
+#define PROF(slot) do { const auto t_ = clock::now(); prof[slot] += std::chrono::duration<double, std::milli>(t_ - lapAt).count(); lapAt = t_; } while (0)
+#else
+#define PROF(slot) do {} while (0)
+#endif
   // a frame limit; a hidden window (tests, extra Play players) has no vsync: 60 fps keeps it from spinning
   double period = d.frameLimit > 0 ? 1000.0 / d.frameLimit : hidden && maxFrames <= 0 ? 1000.0 / 60.0 : 0.0;
   { // the player's settings (1.0 game basics): loaded from the user's folder and applied at start; the menu changes them live
@@ -453,7 +462,9 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
       // Escape lets it go, a click takes it again
       if (!hidden && !d.showCursor) window.SetRelativeMouse(bdg::InputSystem::Instance().gameFocused);
     }
+    PROF(0);
     play.Tick(model, std::clamp(dt, 0.0, 0.1));
+    PROF(1);
     int32_t w = 0, h = 0;
     window.GetDrawableSize(w, h);
     w = std::max(w, 1);
@@ -464,6 +475,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     view->gameShake = play.Shake();
     view->waterTime = play.Time();
     view->RenderGame(model, haveAssets ? &assets : nullptr, area, 1.f);
+    PROF(2);
     rhi.BeginFrame(w, h, {0, 0, 0, 1});
     batch.Begin(w, h);
     const bdg::TextureHandle img = view->GameColor();
@@ -483,13 +495,21 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     }
     batch.End();
     rhi.EndFrame();
+    PROF(3);
     if (maxFrames > 0 && frames + 1 >= maxFrames && std::getenv("BDG_SCREENSHOT")) { // the last frame, UI included
       shotW = w;
       shotH = h;
       rhi.ReadPixels(w, h, shotPixels);
     }
     window.Present();
+    PROF(4);
     ++frames;
+#ifdef __EMSCRIPTEN__
+    if (frames % 300 == 0) { // where a browser frame goes (ms per frame, averaged over 300): input, game logic, 3D render, UI + submit, swap + wait for the next frame
+      bdg::LogInfo("web frame: input {:.1f} ms, play {:.1f}, render {:.1f}, ui {:.1f}, present {:.1f}", prof[0] / 300, prof[1] / 300, prof[2] / 300, prof[3] / 300, prof[4] / 300);
+      for (double& v : prof) v = 0;
+    }
+#endif
     if (maxFrames > 0 && frames >= maxFrames) break;
     if (quit.Due(play.Net().Active(), play.Net().Joined())) break;
     if (bdg::ConsumeGameQuit()) { bdg::LogInfo("player: the game asked to quit"); break; } // Game.Quit()

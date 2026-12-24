@@ -109,7 +109,7 @@ struct SkyBackground3D {
   bool atmosphere = false;
   float cloudCoverage = 0.f, cloudDensity = 1.f;
   float cloudOffsetX = 0.f, cloudOffsetZ = 0.f; // metres the wind has carried the clouds
-  float cloudBase = 1500.f, cloudThickness = 700.f;
+  float cloudBase = 1100.f, cloudThickness = 1500.f;
 };
 
 struct Light3D {
@@ -361,7 +361,7 @@ private:
   uint32_t draws_ = 0;
   uint64_t triangles_ = 0;
   // Editor passes: grid plane, selection mask (own target) and the outline drawn from it.
-  PipelineHandle grid_, mask_, outline_, sky_, shadowPipe_;
+  PipelineHandle grid_, mask_, outline_, sky_, clouds_, shadowPipe_;
   BufferHandle lightsUbo_;
   RenderTargetHandle shadowRT_, noShadowRT_; // shadow atlas (one tile per cascade, size by tier); 1x1 stand-in when off
   // Occlusion culling (GFX-7): the depth of the finished frame, shrunk to a small farthest-depth picture, comes back a frame or two
@@ -412,14 +412,16 @@ private:
     bool valid = false;
     uint32_t jitterIndex = 0;
     std::unordered_map<uint64_t, glm::mat4> prevModels;
+    int32_t ow = 0, oh = 0; // the output size the history has (GFX-8: w, h are the size the scene is drawn at)
+    float scale = 0, gpuMs = 0; // dynamic resolution: the share in use and the last measured frame
+    int since = 0;
     std::unordered_map<const Mesh3D*, uint64_t> poses; // the skin pose this view drew last
   };
   std::unordered_map<uint32_t, Temporal> temporal_;
-  PipelineHandle velocity_, taa_, sharpen_, copy_, upscale_;
-  RenderTargetHandle upRT_;       // the scene drawn at a lower resolution (GFX-8)
-  int32_t upW_ = 0, upH_ = 0;
-  float autoScale_ = 1.f;         // automatic resolution: the scale now
-  int autoCount_ = 0;
+  PipelineHandle velocity_, taa_, sharpen_, copy_;
+  PipelineHandle taaUp_;            // GFX-8
+  RenderTargetHandle opaqueRT_;    // the picture before anything without motion vectors (water, glass, particles)
+  int32_t opaqueW_ = 0, opaqueH_ = 0;
   PipelineHandle velocitySkin_, blurPrep_, blurTile_, blurNeighbor_, blurGather_; // GFX-5
   RenderTargetHandle blurRT_[4];                                                  // prepared velocity, tiles, neighbours, result
   int32_t blurW_ = 0, blurH_ = 0;
@@ -454,6 +456,8 @@ private:
   int waterW_ = 0, waterH_ = 0;
   void DrawWater(const Light3D& light, const glm::vec3& eye, int w, int h, bool full, bool ssr);
   uint64_t skinnedVertices_ = 0;
+  RenderTargetHandle cloudRT_; // the clouds, half size
+  int cloudW_ = 0, cloudH_ = 0;
   RenderTargetHandle geoRT_, aoRT_[2];
   bool geoDrawn_ = false; // this Render() made geoRT_
   int32_t geoW_ = 0, geoH_ = 0;
@@ -543,7 +547,7 @@ private:
   void UploadProbes();
   // GPU timings: a few frames of timestamp queries in flight, read back when the GPU has finished them.
   static constexpr int kTimerFrames = 4, kMarks = 20;
-  struct TimerFrame { uint32_t q[kMarks] = {}; const char* names[kMarks] = {}; int marks = 0; bool pending = false; };
+  struct TimerFrame { uint32_t q[kMarks] = {}; const char* names[kMarks] = {}; int marks = 0; bool pending = false; uint32_t target = 0; };
   TimerFrame timers_[kTimerFrames];
   int timerFrame_ = 0;
   void Mark(TimerFrame& t, const char* passEnded);

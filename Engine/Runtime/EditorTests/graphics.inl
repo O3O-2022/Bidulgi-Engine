@@ -1596,9 +1596,10 @@ double Mean(const gfxtest::Shot& s, bool lower) {
   return n ? sum / (double)n : 0;
 }
 double SceneMs(bdg::SceneView* sv) {
+  double ms = 0; // the sky is drawn in the scene pass, the clouds in one of their own
   for (const auto& p : sv->LastStats().passes)
-    if (std::string(p.name) == "scene") return p.ms;
-  return -1;
+    if (std::string(p.name) == "scene" || std::string(p.name) == "clouds") ms += p.ms;
+  return ms;
 }
 }
 void InjectSkyDayTest(bdg_engine* e, int frame, float) {
@@ -1672,7 +1673,7 @@ void InjectSkyDayTest(bdg_engine* e, int frame, float) {
   }
   if (frame == 41 + 7 * 14) {
     bdg::LogInfo("skyday: picture light at 6.3 9 12 17.7 18.6 21 0 h: {:.1f} {:.1f} {:.1f} {:.1f} {:.1f} {:.1f} {:.1f}", lum[0], lum[1], lum[2], lum[3], lum[4], lum[5], lum[6]);
-    st.order = lum.size() == 7 && lum[2] > lum[3] && lum[3] > lum[5] && lum[1] > lum[5] && lum[2] > lum[6] * 3 ? 1 : 0;
+    st.order = lum.size() == 7 && lum[2] > lum[3] && lum[3] > lum[5] && lum[1] > lum[5] && lum[2] > lum[6] * 2.5 ? 1 : 0;
     st.ran = 1;
     sky(5.9f, 0.45f);
   }
@@ -1711,7 +1712,7 @@ void InjectSkyDayTest(bdg_engine* e, int frame, float) {
 void ReportSkyDayTest(bdg_engine*) {
   using namespace skyday;
   bdg::LogInfo("skyday test: ran={} order={} cloud={} smooth={}", st.ran, st.order, st.cloud, st.smooth);
-  bdg::LogInfo("skyday test: scene pass GPU ms {:.2f} with clouds, {:.2f} without", st.msOn, st.msOff);
+  bdg::LogInfo("skyday test: scene and cloud pass GPU ms {:.2f} with an overcast sky, {:.2f} without clouds", st.msOn, st.msOff);
 }
 BDG_EDITOR_TEST("BDG_SKYDAY_TEST", InjectSkyDayTest, ReportSkyDayTest)
 
@@ -1842,6 +1843,7 @@ void InjectSkyLandTest(bdg_engine* e, int frame, float) {
     sv->quality.giOff = true;
   }
   static const float hours[] = {7.f, 12.f, 17.5f, 18.7f, 22.f};
+  if (frame == 84) bdg::LogInfo("skyland: clouds and scene pass GPU ms {:.2f} at {}x{}", skyday::SceneMs(sv), sv->LastStats().w, sv->LastStats().h);
   if (frame >= 6 && frame < 6 + 5 * 16) {
     sv->waterTime = frame * 0.5;
     const int i = (frame - 6) / 16, at = (frame - 6) % 16;

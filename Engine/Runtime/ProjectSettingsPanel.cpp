@@ -23,7 +23,7 @@ const std::map<std::string, std::string>& Labels() {
       {"debugSymbols", "디버그 심볼"}, {"consoleInShipping", "출시 빌드 콘솔"}, {"zipBuild", "zip으로 묶기"},
       {"explainFailures", "실패 이유 설명"}, {"windowMode", "창 모드"}, {"width", "너비"}, {"height", "높이"},
       {"resizable", "크기 조절"}, {"vsync", "수직 동기화"}, {"frameLimit", "프레임 제한"}, {"runInBackground", "백그라운드 실행"},
-      {"showCursor", "마우스 커서"}, {"startQuality", "시작 품질"}, {"gravity", "중력 (3D)"}, {"gravity2D", "중력 (2D)"},
+      {"showCursor", "마우스 커서"}, {"startQuality", "시작 품질"}, {"renderScale", "렌더 배율 (%)"}, {"targetFps", "목표 FPS (자동 해상도)"}, {"gravity", "중력 (3D)"}, {"gravity2D", "중력 (2D)"},
       {"fixedTimestep", "고정 스텝 (초)"}, {"maxFixedSteps", "최대 고정 스텝"}, {"defaultLanguage", "기본 언어"},
       {"languages", "지원 언어"}, {"useSystemLanguage", "시스템 언어 따르기"}, {"sampleRate", "샘플레이트"},
       {"masterVolume", "마스터 볼륨"}, {"playInBackground", "백그라운드 소리"}, {"hotReload", "핫 리로드"},
