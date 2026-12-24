@@ -202,7 +202,12 @@ int DynamicGI::Update(const Light3D& light, const Settings& s) {
   std::vector<Out> outs((size_t)todo);
   std::vector<int> ks((size_t)todo);
   std::iota(ks.begin(), ks.end(), 0);
-  std::for_each(std::execution::par, ks.begin(), ks.end(), [&](int k) {
+  // in up to 32 rounds: probes traced later in an update see the grid the earlier rounds wrote (light bounces through the
+  // whole grid within one sweep, as when the probes were traced one after the other)
+  const int chunk = std::max(1, todo / 32);
+  for (int c0 = 0; c0 < todo; c0 += chunk) {
+  const int c1 = std::min(todo, c0 + chunk);
+  std::for_each(std::execution::par, ks.begin() + c0, ks.begin() + c1, [&](int k) {
     const size_t pi = pick[(size_t)k];
     Out& out = outs[(size_t)k];
     const int x = (int)(pi % count_.x), y = (int)((pi / count_.x) % count_.y), z = (int)(pi / ((size_t)count_.x * count_.y));
@@ -291,7 +296,7 @@ int DynamicGI::Update(const Light3D& light, const Settings& s) {
       }
     }
   });
-  for (int k = 0; k < todo; ++k) {
+  for (int k = c0; k < c1; ++k) {
     const size_t pi = pick[(size_t)k];
     const Out& out = outs[(size_t)k];
     const float(&sh)[9][3] = out.sh;
@@ -335,6 +340,7 @@ int DynamicGI::Update(const Light3D& light, const Settings& s) {
       }
     }
     seeded_[pi] = 1;
+  }
   }
   if (!s.unseededOnly) next_ = (next_ + (size_t)todo) % total;
   inside_ = 0;
