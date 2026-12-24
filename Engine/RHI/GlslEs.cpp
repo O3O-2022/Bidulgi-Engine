@@ -91,6 +91,30 @@ void ReplaceSamplerCalls(std::string& src, const std::string& name) {
     at = best + 9;
   }
 }
+// samplerCubeArray -> samplerCube: "fn(name, vec4(dir, layer), ...)" becomes "fn(name, dir, ...)", the first cube (the sky probe) is all there is
+void CubeArrayToCube(std::string& src, const std::string& name) {
+  const std::string key = name + ",";
+  for (size_t at = 0;;) {
+    size_t p = src.find(key, at);
+    if (p == std::string::npos) return;
+    at = p + key.size();
+    if (p > 0 && (std::isalnum((unsigned char)src[p - 1]) || src[p - 1] == '_')) continue;
+    size_t q = at;
+    while (q < src.size() && std::isspace((unsigned char)src[q])) ++q;
+    if (src.compare(q, 5, "vec4(") != 0) continue;
+    const size_t open = q + 5;
+    int depth = 1;
+    size_t comma = std::string::npos, e = open;
+    for (; e < src.size() && depth > 0; ++e) {
+      if (src[e] == '(') ++depth;
+      else if (src[e] == ')') --depth;
+      else if (src[e] == ',' && depth == 1 && comma == std::string::npos) comma = e;
+    }
+    if (comma == std::string::npos) continue;
+    src.replace(q, e - q, src.substr(open, comma - open)); // e is one past the closing paren
+    at = q;
+  }
+}
 } // namespace
 
 EsShader TranslateGlslToEs(const std::string& in, int storageUnitBase) { return TranslateGlslToEs(in, storageUnitBase, {}); }
@@ -131,15 +155,14 @@ EsShader TranslateGlslToEs(const std::string& in, int storageUnitBase, const std
     src = std::regex_replace(src, std::regex(vertex ? "layout\\s*\\(\\s*location\\s*=\\s*\\d+\\s*\\)\\s*(flat\\s+)?out\\s" : "layout\\s*\\(\\s*location\\s*=\\s*\\d+\\s*\\)\\s*(flat\\s+)?in\\s"),
                              vertex ? "$1out " : "$1in ");
   }
-  // cubemap arrays are not in ES 3.0 (GI tier 0 probes): the sampler goes, its reads give black
+  // cubemap arrays are not in ES 3.0 (GI tier 0 probes): they become one cube, the sky probe
   {
     const std::regex re("uniform\\s+samplerCubeArray\\s+(\\w+)\\s*;");
     std::vector<std::string> names;
     for (auto it = std::sregex_iterator(src.begin(), src.end(), re); it != std::sregex_iterator(); ++it) names.push_back((*it)[1]);
     for (const std::string& n : names) {
-      src = std::regex_replace(src, std::regex("uniform\\s+samplerCubeArray\\s+" + n + "\\s*;"), "");
-      ReplaceSamplerCalls(src, n);
-      std::erase_if(r.samplers, [&](const auto& p) { return p.first == n; });
+      src = std::regex_replace(src, std::regex("uniform\\s+samplerCubeArray\\s+" + n + "\\s*;"), "uniform samplerCube " + n + ";");
+      CubeArrayToCube(src, n);
     }
   }
   // uniform blocks: layout(std140, binding = N) uniform Name {
