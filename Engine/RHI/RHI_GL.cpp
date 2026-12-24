@@ -73,6 +73,10 @@ bool RHI::Init(Window&) {
 }
 
 void RHI::Shutdown() {
+  for (void*& f : frameFences_) {
+    if (f) glDeleteSync(static_cast<GLsync>(f));
+    f = nullptr;
+  }
   for (uint32_t i = 1; i < pipelines_.size(); ++i) DestroyPipeline({i});
   for (uint32_t i = 1; i < targets_.size(); ++i) DestroyRenderTarget({i});
   if (texFbo_) glDeleteFramebuffers(1, &texFbo_);
@@ -113,7 +117,16 @@ void RHI::BeginFrame(int32_t w, int32_t h, Color c) {
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 }
 
-void RHI::EndFrame() {}
+// At most two frames wait in the driver. Without vsync (scripted runs, a hidden window) a slow GPU or software OpenGL
+// falls behind by thousands of frames, and the next texture upload (a new glyph) then waits for all of them.
+void RHI::EndFrame() {
+  void*& slot = frameFences_[frameIndex_++ % 2];
+  if (GLsync old = static_cast<GLsync>(slot)) {
+    glClientWaitSync(old, GL_SYNC_FLUSH_COMMANDS_BIT, 2'000'000'000); // 2 s: a lost context must not hang the editor
+    glDeleteSync(old);
+  }
+  slot = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+}
 
 // ---- Buffers (DSA) ----
 BufferHandle RHI::CreateBuffer(BufferUsage, const void* data, size_t size, bool dynamic) {

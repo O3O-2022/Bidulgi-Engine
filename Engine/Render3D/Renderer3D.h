@@ -217,6 +217,11 @@ class DynamicGI;
 struct DdsImage;
 class Renderer3D {
 public:
+  // The surface hook (material graph): the scene fragment shader with `surfaceFn` (GLSL defining `Surface EvalSurface()`, see the
+  // comment above kSurfaceStruct in Renderer3D.cpp) in place of the standard PBR surface; empty = the standard one.
+  static std::string FragmentSource(const std::string& surfaceFn = {});
+  static std::string DefaultSurfaceFn(); // the standard surface function (what a graph replaces)
+
   bool Init(RHI& rhi);
   void Shutdown();
   Mesh3D CreateMesh(const MeshData& data);
