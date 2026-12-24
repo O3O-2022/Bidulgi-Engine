@@ -51,7 +51,7 @@ const char* kSkyFn = R"(vec3 SkyColor(vec3 d, float blur) {
 )";
 // Object constants (queue 3-9): one std430 array for the whole frame, indexed per instance, so a run of alike
 // objects is one instanced draw. The old uniform names stay as macros.
-const char* kObjectsCommon = R"(struct Object3D { mat4 model; vec4 baseColor; vec4 params; vec4 emissive; vec4 maps; vec4 extra; vec4 lightmap; vec4 kindA; vec4 kindB; vec4 kindC; };
+const char* kObjectsCommon = R"(struct Object3D { mat4 model; vec4 baseColor; vec4 params; vec4 emissive; vec4 maps; vec4 extra; vec4 lightmap; vec4 kindA; vec4 kindB; vec4 kindC; vec4 height; };
 layout(std430, binding = 0) readonly buffer Objects3D { Object3D uObjects[]; };
 )";
 const char* kObjectsVS = R"(layout(location = 4) in float aObject; // this instance's index into uObjects
@@ -66,6 +66,7 @@ const char* kObjectsFS = R"(flat in int vObject;
 #define uMaps uObjects[vObject].maps
 #define uExtra uObjects[vObject].extra
 #define uKindA uObjects[vObject].kindA
+#define uHeight uObjects[vObject].height
 #define uKindB uObjects[vObject].kindB
 #define uKindC uObjects[vObject].kindC
 )";
@@ -419,11 +420,18 @@ const char* kSurfaceStruct = R"(struct Surface { vec4 base; float metallic; floa
 // Material kinds (GFX-3): set from the material's values before EvalSurface(), which may override them (graph outputs).
 struct Kinds { float coat; float coatRough; float skin; vec3 skinColor; float sheen; vec3 sheenColor; float sheenRough; float aniso; float anisoAngle; };
 Kinds gKind;
+bool gParallax = false; // (GFX-6) vUV was moved to where the view ray meets the height surface
+vec2 gDuvx, gDuvy;      // the mesh UV's derivatives, so mip choice does not break at the height's own edges
 )";
 const char* kSurfaceDefault = R"(Surface EvalSurface() { // the standard PBR material: parameters x maps
   float bias = uCounts.z; // lower tiers read smaller mips (texture resolution setting)
   vec4 baseTex = texture(uBaseMap, vUV, bias), mr = texture(uMetalRoughMap, vUV, bias), nTex = texture(uNormalMap, vUV, bias);
   vec4 occ = texture(uOcclusionMap, vUV, bias), emTex = texture(uEmissiveMap, vUV, bias);
+  if (gParallax) {
+    vec2 gx = gDuvx * exp2(bias), gy = gDuvy * exp2(bias);
+    baseTex = textureGrad(uBaseMap, vUV, gx, gy); mr = textureGrad(uMetalRoughMap, vUV, gx, gy); nTex = textureGrad(uNormalMap, vUV, gx, gy);
+    occ = textureGrad(uOcclusionMap, vUV, gx, gy); emTex = textureGrad(uEmissiveMap, vUV, gx, gy);
+  }
   Surface s;
   s.base = uBaseColor * (uMaps.x > 0.5 ? baseTex : vec4(1.0));
   s.emissive = uEmissive.rgb * (uExtra.x > 0.5 ? emTex.rgb : vec3(1.0));
@@ -532,8 +540,69 @@ void ClusterLights(vec3 world, out uint first, out uint count) { // this pixel's
   first = uCl[c * 2];
   count = uCl[c * 2 + 1];
 }
+// Parallax (GFX-6): the material reads its textures where the view ray meets the height surface, not at the mesh's own
+// UV, so from here on vUV is that point.
+layout(binding = 20) uniform sampler2D uHeightMap;
+vec2 gUV;
+vec2 MeshUV() { return vUV; }
+#define vUV gUV
 #SURFACE_FN
-// Material kinds (GFX-3): clear coat, skin, cloth sheen and anisotropy on top of Brdf. A surface with none of them
+// Walks the view ray down into the height field (linear steps, more at grazing angles, then halving), and from the point
+// it meets, walks toward the sun to see whether the surface's own relief is in the way. The depth shrinks to nothing as
+// it gets close to a pixel in size, leaving the normal map.
+vec3 gParN; // the height field's own normal (used when there is no normal map)
+float gParSun = 1.0;
+void Parallax(vec2 uv0, vec3 dpx, vec3 dpy, vec2 duvx, vec2 duvy) {
+  float det = duvx.x * duvy.y - duvy.x * duvx.y;
+  if (abs(det) < 1e-14) return;
+  vec3 Pu = (dpx * duvy.y - dpy * duvx.y) / det, Pv = (dpy * duvx.x - dpx * duvy.x) / det; // metres per unit of UV
+  float footprint = max(min(length(dpx), length(dpy)), 1e-6);
+  float depth = uHeight.x * smoothstep(1.0, 3.0, uHeight.x / footprint);
+  if (depth <= 0.0) return;
+  vec3 n = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+  Pu -= n * dot(n, Pu);
+  Pv -= n * dot(n, Pv);
+  float uu = dot(Pu, Pu), uv = dot(Pu, Pv), vv = dot(Pv, Pv), g = uu * vv - uv * uv;
+  if (g <= 1e-20) return;
+  // UV moved per metre gone down, along a direction that points out of the surface
+  #define UV_PER_DEPTH(D) (vec2(vv * dot(D, Pu) - uv * dot(D, Pv), uu * dot(D, Pv) - uv * dot(D, Pu)) / (g * max(dot(D, n), 0.06)))
+  #define DEPTH_AT(X) ((1.0 - textureGrad(uHeightMap, X, duvx, duvy).r) * depth)
+  vec3 V = normalize(uCamPos.xyz - vWorld);
+  vec2 rate = -UV_PER_DEPTH(V);
+  int steps = int(mix(uFog2.y, max(uFog2.y * 0.25, 8.0), clamp(dot(V, n), 0.0, 1.0)) + 0.5);
+  float dz = depth / float(steps), z = 0.0, d = DEPTH_AT(uv0);
+  for (int i = 0; i < steps && z < d; ++i) {
+    z += dz;
+    d = DEPTH_AT(uv0 + rate * z);
+  }
+  float lo = max(z - dz, 0.0), hi = z; // the ray is above the field at lo, in it at hi
+  for (int i = 0; i < 6 && hi > 0.0; ++i) {
+    float mid = 0.5 * (lo + hi);
+    if (mid < DEPTH_AT(uv0 + rate * mid)) lo = mid;
+    else hi = mid;
+  }
+  gUV = uv0 + rate * hi;
+  gParallax = true;
+  vec2 e = max(abs(duvx) + abs(duvy), 1.0 / vec2(textureSize(uHeightMap, 0)));
+  float hu = (DEPTH_AT(gUV - vec2(e.x, 0.0)) - DEPTH_AT(gUV + vec2(e.x, 0.0))) / (2.0 * e.x);
+  float hv = (DEPTH_AT(gUV - vec2(0.0, e.y)) - DEPTH_AT(gUV + vec2(0.0, e.y))) / (2.0 * e.y);
+  gParN = normalize(n - (Pu * (vv * hu - uv * hv) + Pv * (uu * hv - uv * hu)) / g);
+  vec3 L = normalize(uToLight.xyz);
+  if (dot(L, n) > 0.0 && hi > 0.0) {
+    vec2 sun = UV_PER_DEPTH(L);
+    float blocked = 0.0;
+    for (int i = 0; i < 16; ++i) {
+      float up = (float(i) + 0.5) / 16.0, zr = hi * (1.0 - up); // the ray's depth
+      float over = (zr - DEPTH_AT(gUV + sun * (hi - zr))) / depth; // the field stands this far above the ray
+      blocked = max(blocked, over * (1.0 - up));
+    }
+    gParSun = 1.0 - clamp(blocked * 8.0, 0.0, 1.0);
+  }
+  #undef UV_PER_DEPTH
+  #undef DEPTH_AT
+}
+// (another literal: MSVC limits one to 16380 bytes)
+)" R"(// Material kinds (GFX-3): clear coat, skin, cloth sheen and anisotropy on top of Brdf. A surface with none of them
 // takes Brdf itself, so its picture is unchanged.
 bool gKinds = false;
 vec3 gT = vec3(1.0, 0.0, 0.0), gB = vec3(0.0, 0.0, 1.0), gNg = vec3(0.0, 1.0, 0.0); // tangent frame (turned), surface normal
@@ -714,12 +783,17 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
   vec3 color = diffuse / PI * (1.0 - Fd) * irradiance + spec;
   return color * lc.rgb * window * shadow;
 }
-void main() {
+)" R"(void main() {
   gKind = Kinds(uKindA.x, uKindA.y, uKindA.z, uKindC.rgb, uKindA.w, uKindB.rgb, uKindB.w, uKindC.w, uObjects[vObject].lightmap.w);
   // The surface and every derivative are taken before any branch (implicit LOD needs uniform control flow).
-  Surface surf = EvalSurface();
+  vec2 uv0 = MeshUV();
   vec3 dpx = dFdx(vWorld), dpy = dFdy(vWorld);
-  vec2 duvx = dFdx(vUV), duvy = dFdy(vUV);
+  vec2 duvx = dFdx(uv0), duvy = dFdy(uv0);
+  gUV = uv0;
+  gDuvx = duvx;
+  gDuvy = duvy;
+  if (uHeight.x > 0.0 && uFog2.y > 0.5) Parallax(uv0, dpx, dpy, duvx, duvy);
+  Surface surf = EvalSurface();
 
   vec4 base = surf.base;
   if (uParams.w > 0.5 && uParams.w < 1.5 && base.a < uExtra.z) discard; // alpha mask
@@ -756,7 +830,8 @@ void main() {
   vec3 N = ng;
   if (surf.hasNormal && view != 12) { // lighting only: the bare surface
     N = normalize(mat3(t, b, ng) * surf.normalTS);
-  }
+  } else if (gParallax && view != 12)
+    N = gParN;
 
   vec3 V = normalize(uCamPos.xyz - vWorld), L = normalize(uToLight.xyz), H = normalize(V + L);
   float NoV = max(dot(N, V), 1e-4), NoL = max(dot(N, L), 0.0), NoH = max(dot(N, H), 0.0), VoH = max(dot(V, H), 0.0);
@@ -813,6 +888,7 @@ void main() {
   float sunlit = ShadowFactor(vWorld, ng);
   if (gKinds && gKind.skin > 0.0) // where skin turns away from the sun the shadow map would only cut off the wrapped light
     sunlit = mix(sunlit, 1.0, gKind.skin * (1.0 - smoothstep(-0.1, 0.35, dot(ng, L))));
+  sunlit *= gParSun; // the relief shadows itself (GFX-6)
   if (uFlags.y > 0.5 && sunlit > 0.0) sunlit *= ContactShadow(vWorld, ng, L, uFlags.z);
   vec3 color = Shade(N, V, L, diffuse, f0, a) * uLight.rgb * sunlit;
   if (uCluster2.z > 0.5)
@@ -936,10 +1012,15 @@ void main() {
   float sun = ShadowFactor(vWorld, vec3(0.0, 1.0, 0.0));
   vec3 skyLight = ProbeIrradiance(0, vec3(0.0, 1.0, 0.0));
   vec3 lit = skyLight + uLight.rgb * max(L.y, 0.0) * sun / PI;
-  // absorption: red goes first
-  vec3 keep = exp(-thick * vec3(1.6, 0.9, 0.75) / max(uWSize.z, 0.05));
+  // absorption: red goes first, on the way down to what is seen and on the way back to the eye
+  vec3 absorb = vec3(1.6, 0.9, 0.75) / max(uWSize.z, 0.05);
+  vec3 keep = exp(-thick * absorb);
+  float sunk = thick * abs(V.y); // metres the seen point lies under the surface
+  vec3 down = exp(-sunk * absorb);
   vec3 body = mix(uWShallow.rgb, uWDeep.rgb, 1.0 - keep.g) * lit * 2.0;
-  vec3 color = refracted * keep + body * (1.0 - keep);
+  // little water above scatters little: things just under the surface stay clear, deeper water keeps its full colour
+  float veil = mix(0.2, 1.0, smoothstep(0.0, uWSize.z * 0.75, sunk));
+  vec3 color = refracted * keep * down + body * (1.0 - keep) * veil;
   // light through the crests toward the sun
   float back = pow(max(dot(V, -vec3(L.x, 0.0, L.z)), 0.0), 3.0) * clamp(crest / max(height, 1e-3) * 0.5 + 0.5, 0.0, 1.0);
   color += uWShallow.rgb * uLight.rgb * back * 0.12 * sun * min(height * 4.0, 1.0);
@@ -1782,7 +1863,7 @@ glm::mat4 FitShadow(const Camera3D& cam, float aspect, const glm::vec3& toLight,
   glm::mat4 view = glm::lookAt(center + L * (radius + casterReach), center, up);
   return glm::ortho(-radius, radius, -radius, radius, 0.f, depthRange) * view;
 }
-struct ObjectData { float model[16]; float baseColor[4], params[4], emissive[4], maps[4], extra[4], lightmap[4], kindA[4], kindB[4], kindC[4]; };
+struct ObjectData { float model[16]; float baseColor[4], params[4], emissive[4], maps[4], extra[4], lightmap[4], kindA[4], kindB[4], kindC[4], height[4]; };
 struct TemporalData { float curVP[16], prevVP[16], jitVP[16], invCurVP[16], taa[4], taa2[4]; };
 struct FogData { float grid[4], a[4], b[4], c[4], invVP[16]; };
 float Halton(uint32_t i, uint32_t base) {
@@ -2914,6 +2995,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   f.screen[3] = 1.f / h;
   const bool ssaoOn = q.ssao && q.lighting == LightingMode::Pixel;
   f.flags[0] = ssaoOn ? 1.f : 0.f;
+  f.fog2[1] = q.lighting == LightingMode::Pixel && view != DebugView::LightingOnly ? (float)q.parallaxSteps : 0.f;
   f.flags[1] = contactOn && light.contactShadows ? 1.f : 0.f;
   f.flags[2] = std::max(light.contactLength, 0.01f);
   f.flags[3] = contactOn ? (float)q.contactSteps : 0.f;
@@ -3188,17 +3270,17 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   auto runKey = [&](size_t i) {
     const Material3D& m = items[i].material;
     if (graphOf(m))
-      return std::make_tuple(pipeOf(m).id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4));
+      return std::make_tuple(pipeOf(m).id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4), m.heightMap.id);
     return std::make_tuple(pipeOf(m).id, (uintptr_t)items[i].mesh, m.baseMap.id, m.metalRoughMap.id, m.normalMap.id, m.occlusionMap.id,
-                           m.emissiveMap.id);
+                           m.emissiveMap.id, m.heightMap.id);
   };
   auto shadowKey = [&](size_t i) { // depth only: the base map matters for alpha-masked holes alone (a graph's opacity: its own pipeline and textures)
     const Material3D& m = items[i].material;
     bool masked = m.alpha == Material3D::Alpha::Mask;
     if (masked && graphOf(m))
-      return std::make_tuple(graphOf(m)->shadow.id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4));
+      return std::make_tuple(graphOf(m)->shadow.id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4), (uint32_t)0);
     return std::make_tuple((uint32_t)0, (uintptr_t)items[i].mesh, masked ? m.baseMap.id : 0u, (uint32_t)0, (uint32_t)0, (uint32_t)0,
-                           (uint32_t)0); // same shape as runKey
+                           (uint32_t)0, (uint32_t)0); // same shape as runKey
   };
   std::vector<glm::vec3> worldLo(items.size()), worldHi(items.size());
   std::vector<bool> drawable(items.size(), false);
@@ -3351,6 +3433,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     o.lightmap[0] = usesLightmap.empty() ? 0.f : (float)usesLightmap[k];
     o.lightmap[1] = (float)items[k].lod;
     o.lightmap[3] = glm::radians(m.anisotropyAngle); // (z: the graph parameter block, above)
+    o.height[0] = m.heightMap.Valid() ? std::max(m.heightScale, 0.f) : 0.f;
     o.kindA[0] = m.clearCoat; o.kindA[1] = m.clearCoatRoughness; o.kindA[2] = m.subsurface; o.kindA[3] = m.sheen;
     o.kindB[0] = m.sheenColor.r; o.kindB[1] = m.sheenColor.g; o.kindB[2] = m.sheenColor.b; o.kindB[3] = m.sheenRoughness;
     o.kindC[0] = m.subsurfaceColor.r; o.kindC[1] = m.subsurfaceColor.g; o.kindC[2] = m.subsurfaceColor.b; o.kindC[3] = m.anisotropy;
@@ -3413,6 +3496,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     for (uint32_t i = 0; i < 8; ++i) rhi_->BindTexture(12 + i, m.graphTex[i].Valid() ? m.graphTex[i] : white_);
   };
   auto bindMaps = [&](const Material3D& m) {
+    if (m.heightMap.Valid()) rhi_->SetTextureAnisotropy(m.heightMap, aniso);
+    rhi_->BindTexture(20, m.heightMap.Valid() ? m.heightMap : white_); // GFX-6
     if (graphOf(m)) { bindGraphTex(m); return; }
     const TextureHandle maps[5] = {m.baseMap, m.metalRoughMap, m.normalMap, m.occlusionMap, m.emissiveMap};
     for (uint32_t slot = 0; slot < 5; ++slot) {
