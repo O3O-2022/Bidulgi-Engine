@@ -103,6 +103,9 @@ if ($log -notmatch 'occlusion test: ran=1 culled=1 nopop=1') { $errors += 'occlu
 $log = Invoke-Editor 'Release' @{ BDG_TAAU_TEST = '1' } 12
 if ($log -notmatch 'upscale test: close=1 half=1 steady=1 glass=1 dynamic=1 off=1 ran=1') { $errors += 'temporal upscale test failed' }
 if ($log -match '(upscale test: mean difference[^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# Levels of detail (GFX-7): spheres watched while the camera backs away and returns; coarser levels used, no visible pop, the level does not flicker
+$log = Invoke-Editor 'Release' @{ BDG_LOD_TEST = '1' } 330
+if ($log -notmatch 'lod test: ran=1 used=1 nopop=1 steady=1') { $errors += 'level of detail test failed' }
 # The cached shadow map (GFX-7): moving, turning the sun and scaling a caster must each refresh the shadow in the same frame
 $log = Invoke-Editor 'Release' @{ BDG_SHADOWCACHE_TEST = '1' } 74
 if ($log -notmatch 'shadowcache test: ran=1 cube=1 sun=1 scale=1 changed=1') { $errors += 'shadow cache test failed' }

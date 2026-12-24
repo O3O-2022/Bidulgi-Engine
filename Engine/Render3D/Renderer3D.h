@@ -28,6 +28,10 @@ struct Mesh3D {
   // Skinned targets (GFX-5): the pose before the last Skin call, for motion vectors, and which call posed it.
   BufferHandle prevVertices;
   uint64_t poseSerial = 0;
+  // Coarser levels of detail (GFX-7), made when the mesh is created: they share the vertex buffer and only thin out the indices
+  // (level k + 1 = lods[k]). `error` is how far, in the mesh's own units, the level's surface can lie from the full one.
+  struct Lod { BufferHandle indices; uint32_t indexCount = 0; float error = 0; };
+  std::vector<Lod> lods;
 };
 
 struct Material3D {
@@ -64,7 +68,7 @@ struct DrawItem3D {
   const Mesh3D* mesh = nullptr;
   glm::mat4 model{1.f};
   Material3D material;
-  uint8_t lod = 0;          // level of detail drawn (LOD coloration view); 0 = the full mesh
+  uint8_t lod = 0;          // level of detail drawn (LOD coloration view); 0 = the full mesh (set by Render from the mesh's lods)
   bool lightmapped = false; // static GI (Tier 0-C): baked into a lightmap; used while mesh and placement stay the same
   bool sharp = false;       // GFX-5: never motion blurred (a first-person weapon)
   uint64_t key = 0;         // the same thing from frame to frame (motion vectors); 0 = found by mesh and order
@@ -232,7 +236,9 @@ struct RenderStats {
   std::vector<Pass> passes; // GPU time per pass of the newest finished frame (empty until one is ready)
   float renderScale = 1.f;  // GFX-8: share of the target's size the scene was drawn at (w, h above are that size)
   int32_t outW = 0, outH = 0;
-  size_t occluded = 0;      // objects left out because the previous frames' depth hides them (GFX-7)
+  size_t occluded = 0;
+  uint64_t trianglesSaved = 0; // triangles the levels of detail left out (GFX-7)
+  uint32_t lodCounts[4] = {};  // objects drawn at the full mesh and at each of three coarser levels      // objects left out because the previous frames' depth hides them (GFX-7)
   uint32_t sceneDraws = 0;  // draw calls of the scene pass (with instancing: one per run of alike objects)
   size_t objects = 0;       // objects drawn in the scene pass
   size_t graphMaterials = 0, graphPending = 0; // distinct material graphs drawn / still being built (drawn with the standard surface meanwhile)
@@ -379,6 +385,7 @@ private:
     uint64_t depthFrame = 0;
   };
   std::unordered_map<uint32_t, OcclusionState> occlusion_;
+  std::unordered_map<uint64_t, uint8_t> lodState_; // the level each object drew last frame (hysteresis)
   PipelineHandle occReduce_;
   int32_t shadowSize_ = 0, shadowTiles_ = 0;
   glm::mat4 shadowTileVP_[4];     // the matrix each cascade tile was last drawn with (the far tiles are redrawn every 2nd and 3rd frame)
