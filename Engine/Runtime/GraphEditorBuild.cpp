@@ -98,6 +98,8 @@ const ApiKo kApiKo[] = {
     {"Game.Spawn", "프리팹 만들어 내기", "생성 소환 스폰 spawn instantiate"},
     {"Game.Destroy", "오브젝트 없애기", "삭제 파괴 destroy"},
     {"Audio.Play", "소리 재생", "사운드 음악 효과음 play sound"},
+    {"Vfx.Play", "이펙트 재생", "파티클 효과 vfx particle"},
+    {"Vfx.Set", "이펙트 값 바꾸기", "파티클 파라미터 색 rate color parameter"},
     {"Audio.StopAll", "소리 모두 끄기", "정지 멈춤 stop"},
     {"Audio.SetGroupVolume", "소리 크기 정하기", "음량 볼륨 volume"},
     {"Physics.Raycast", "광선 쏘기", "레이캐스트 충돌 검사 raycast"},

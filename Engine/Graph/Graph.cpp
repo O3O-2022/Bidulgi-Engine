@@ -721,6 +721,8 @@ const std::vector<GraphApiInfo>& GraphApiNodes() {
       {"Api.Game.Spawn", "Game.Spawn", "spawn", {{"name", "'Object'"}, {"position", "vec3(0, 0, 0)"}}, false, ""},
       {"Api.Game.Destroy", "Game.Destroy", "destroy", {{"target", "self"}}, false, ""},
       {"Api.Audio.Play", "Audio.Play", "audio.play", {{"clip", "''"}, {"volume", "1"}, {"pitch", "1"}, {"group", "'Effects'"}, {"loop", "false"}}, false, ""},
+      {"Api.Vfx.Play", "Vfx.Play", "vfx.play", {{"effect", "'Spark'"}, {"at", "vec3(0, 0, 0)"}}, false, ""},
+      {"Api.Vfx.Set", "Vfx.Set", "vfx.set", {{"effect", "self"}, {"name", "'rate'"}, {"value", "1"}}, false, ""},
       {"Api.Audio.StopAll", "Audio.StopAll", "audio.stopall", {}, false, ""},
       {"Api.Audio.SetGroupVolume", "Audio.SetGroupVolume", "audio.volume", {{"group", "'Music'"}, {"volume", "1"}}, false, ""},
       {"Api.Physics.Raycast", "Physics.Raycast", "raycast", {{"origin", "vec3(0, 0, 0)"}, {"dir", "vec3(0, -1, 0)"}, {"max", "100"}}, true, "distance"},

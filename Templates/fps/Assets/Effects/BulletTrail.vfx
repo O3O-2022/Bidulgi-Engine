@@ -1,11 +1,11 @@
-{"vfx":"BulletTrail"}
+{"vfx":"BulletTrail","params":{"flight":0.5,"launch":[14,1.5,0],"drop":[0,-4,0]}}
 {"emitter":"Round","max":8,"duration":0.2,"loop":false}
 {"stage":"emitter-update","module":"SpawnBurst","count":1}
-{"stage":"particle-spawn","module":"Lifetime","value":0.5}
-{"stage":"particle-spawn","module":"Velocity","value":[14,1.5,0]}
+{"stage":"particle-spawn","module":"Lifetime","value":"@flight"}
+{"stage":"particle-spawn","module":"Velocity","value":"@launch"}
 {"stage":"particle-spawn","module":"Size","value":0.09}
 {"stage":"particle-spawn","module":"Color","value":[1,0.75,0.35,1]}
-{"stage":"particle-update","module":"Gravity","value":[0,-4,0]}
+{"stage":"particle-update","module":"Gravity","value":"@drop"}
 {"stage":"render","module":"Ribbon","blend":"additive","intensity":5,"length":0.16}
 {"stage":"render","module":"Sprite","blend":"additive","intensity":6}
 {"stage":"render","module":"Light","radius":3,"intensity":4}

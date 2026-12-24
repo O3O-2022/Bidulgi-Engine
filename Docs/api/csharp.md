@@ -643,9 +643,15 @@ A playing effect. Stop() ends emitting (the live particles finish); Stop(clear: 
 - `public int Id`
 - `public bool Playing`
 - `public int Particles`
+- `public Effect Set(string name, float value)` — Sets a system parameter of this playing effect ("params" in the .vfx): a number, a vector, a colour (RGB or RGBA).
+- `public Effect Set(string name, Vector3 value)`
+- `public Effect Set(string name, Vector4 rgba)`
 - `public void Stop(bool clear = false)`
 
 ### `public static class Vfx`
 
 - `public static Effect Play(string effect, Vector3 position, Vector3? rotation = null, int seed = 0)` — rotation: degrees (the effect's up / cone axis turned by it); seed 0 = a new one each time.
+- `public static void Set(GameObject target, string name, float value)` — The same on an object's ParticleSystem; the value stays when the effect plays again.
+- `public static void Set(GameObject target, string name, Vector3 value)`
+- `public static void Set(GameObject target, string name, Vector4 rgba)`
 - `public static int Particles` — Particles alive in the whole game now.

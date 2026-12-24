@@ -15,6 +15,8 @@ Assets/Game/Target.cs             reacts to hits: impulse, sound, score, disappe
 Assets/Game/ScoreKeeper.cs        the rules (GameMode): score, best score (saved: Save.Get / Set), end of round (HUD + log)
 HUD (Scenes/Main.scene)           UICanvas "HUD" with elements score, best, ammo, weapon, crosshair, message (UI.Text("score") in C#)
 Assets/Effects/Spark.vfx          hit sparks (particles: one module per line) 피격 불꽃 (파티클, 한 줄 = 모듈 하나)
+Assets/Effects/BulletTrail.vfx    the visible shot (Weapon.cs sets "launch", "flight", "drop") 총알 꼬리
+Assets/Effects/Debris.vfx         chips of a hit target ("tint"), Explosion.vfx: a target with "explodes" 파편·폭발
 Assets/Audio/*.wav                generated sounds (CC0)                   생성한 소리
 Assets/Materials/*.material       Gold (targets), Steel, Concrete, Wood, Glow (bullets): colour, metal, roughness
 Data/Weapons.table.jsonl          weapon numbers (one row per weapon)      무기 수치 (한 줄에 무기 하나)

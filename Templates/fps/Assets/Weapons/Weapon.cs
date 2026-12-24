@@ -66,10 +66,25 @@ public class Weapon : Behaviour {
       Vector3 dir = Spread(aim, data.spreadDegrees);
       GameObject b = pool[next++ % pool.Count];
       b.GetComponent<Projectile>()?.Launch(eye + aim * 0.6f, dir * data.bulletSpeed, data.impulse);
+      Trail(eye, aim, dir);
     }
     player.Kick(data.recoilDegrees);
     Audio.Play("Audio/Shoot.wav", volume: 0.5f);
     ShowAmmo();
+  }
+
+  // The visible shot (Assets/Effects/BulletTrail.vfx): from the muzzle, low and to the right, to where the bullet goes.
+  // The effect's parameters give its speed, how long it flies and no drop. 총알 꼬리: 총구에서 맞는 곳까지.
+  void Trail(Vector3 eye, Vector3 aim, Vector3 dir) {
+    Vector3 right = Vector3.Normalize(Vector3.Cross(aim, MathF.Abs(aim.Y) > 0.99f ? Vector3.UnitX : Vector3.UnitY));
+    Vector3 muzzle = eye + aim * 0.8f + right * 0.25f + Vector3.Cross(right, aim) * -0.2f;
+    Vector3 end = Raycast(eye + aim * 0.6f, dir, out RaycastHit hit, 100) ? hit.point : eye + dir * 100;
+    float speed = Math.Max(data.bulletSpeed, 1), distance = Vector3.Distance(muzzle, end);
+    if (distance < 0.1f) return;
+    Vfx.Play("BulletTrail", muzzle)
+      .Set("launch", (end - muzzle) / distance * speed)
+      .Set("drop", Vector3.Zero)
+      .Set("flight", Math.Min(distance / speed, 1.5f));
   }
 
   async void Reload() {

@@ -15,7 +15,9 @@ std::string VfxGraphPath(const std::string& key); // the .vfx of a key
 bool ReadVfxGraph(const std::string& key, std::string& graph, std::string* error = nullptr);
 // Puts `next` where `previous` was (the module of the key, else the Custom module that still has `previous`).
 bool WriteVfxGraph(const std::string& key, const std::string& previous, const std::string& next, std::string* error = nullptr);
-std::shared_ptr<Graph> VfxGraphToNodes(const std::string& graph);
+std::shared_ptr<Graph> VfxGraphToNodes(const std::string& graph, const std::string& key = {});
 std::string NodesToVfxGraph(const Graph& g);
-int CheckVfxGraph(Graph& g); // errors on their nodes (the output node for problems of an output); their number
+// errors on their nodes (the output node for problems of an output); their number. `key`: the effect whose parameters
+// are inputs
+int CheckVfxGraph(Graph& g, const std::string& key = {});
 } // namespace bdg

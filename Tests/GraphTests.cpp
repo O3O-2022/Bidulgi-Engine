@@ -1,4 +1,5 @@
 // Graph text format and VM (queue 5-1).
+#include "VFX/VfxWorld.h"
 #include "Graph/Graph.h"
 #include "Core/Utf8Path.h"
 #include "Graph/GraphComponents.h"
@@ -300,6 +301,28 @@ TEST_CASE("graph easy-API nodes: the C# / Lua names as nodes, through the script
   bool coin = false;
   for (const std::string& id : f.scene.Roots()) coin |= f.scene.Find(id)->name == "Coin";
   CHECK(coin);
+}
+
+TEST_CASE("graph Vfx nodes: Vfx.Play, then Vfx.Set changes a parameter of that effect (6-VFX P-5)") {
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "bdg-graph-vfx";
+  std::filesystem::create_directories(dir);
+  std::ofstream(dir / "Glow.vfx", std::ios::binary) << "{\"vfx\":\"Glow\",\"params\":{\"rate\":5}}\n{\"emitter\":\"E\"}\n"
+                                           "{\"stage\":\"emitter-update\",\"module\":\"SpawnRate\",\"rate\":\"@rate\"}\n";
+  Fixture f;
+  f.files["v.graph"] =
+      "{\"v\":1}\n"
+      R"({"id":"start","op":"Event.Start"})" "\n"
+      R"J({"id":"play","op":"Api.Vfx.Play","after":"start","in":{"effect":"'Glow'","at":"vec3(0, 1, 0)"}})J" "\n"
+      R"({"id":"set","op":"Api.Vfx.Set","after":"play","in":{"effect":"play.out","name":"'rate'","value":90}})" "\n";
+  f.Attach("v.graph");
+  VfxWorld& vfx = VfxWorld::Instance();
+  vfx.Begin({dir.string()});
+  f.runner.Begin(f.scene, f.bus, nullptr);
+  f.runner.Frame(f.scene, f.bus, 0.016);
+  CHECK(vfx.All().size() == 1);
+  if (vfx.All().size() == 1) CHECK(VfxWorld::ParamValue(vfx.All()[0], 0).x == 90.f);
+  vfx.End();
+  std::filesystem::remove_all(dir);
 }
 
 // ---- 5-1b: a graph file that is broken opens anyway, says what is wrong, and loses nothing on save -------------------------------

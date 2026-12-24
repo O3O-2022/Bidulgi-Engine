@@ -337,6 +337,22 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
       const uint32_t id = vfx.Play(Str(r, "effect"), at, glm::quat(glm::radians(euler)), (uint32_t)number("seed", 0), &err);
       return id ? Ok(std::to_string(id)) : Fail(err);
     }
+    if (op == "vfx.set") { // a system parameter of one instance ("effect": the id from vfx.play) or of an object's ParticleSystem
+      const std::string name = Str(r, "name");
+      glm::vec4 value(0, 0, 0, 1);
+      yyjson_val* v = yyjson_obj_get(r, "value");
+      if (yyjson_is_num(v)) value = glm::vec4((float)yyjson_get_num(v));
+      else if (yyjson_is_arr(v) && yyjson_arr_size(v) >= 2 && yyjson_arr_size(v) <= 4)
+        for (size_t c = 0; c < yyjson_arr_size(v); ++c) value[(int)c] = (float)yyjson_get_num(yyjson_arr_get(v, c));
+      else return Fail("vfx.set: \"value\" is a number or 2 to 4 numbers");
+      yyjson_val* what = yyjson_obj_get(r, "effect");
+      if (yyjson_is_num(what))
+        return vfx.SetParam((uint32_t)yyjson_get_num(what), name, value) ? Ok() : Fail(std::format("no playing effect with a parameter \"{}\"", name));
+      const SceneObject* o = scene.Find(Str(r, "effect"));
+      if (!o) return Fail(std::format("no object \"{}\"", Str(r, "effect")));
+      if (!const_cast<SceneObject*>(o)->Find("ParticleSystem")) return Fail(std::format("\"{}\" has no ParticleSystem", o->name));
+      return vfx.SetObjectParam(o->id, name, value) ? Ok() : Fail(std::format("the effect of \"{}\" has no parameter \"{}\"", o->name, name));
+    }
     const uint32_t id = (uint32_t)number("id", 0);
     if (op == "vfx.stop") { vfx.Stop(id, yyjson_get_bool(yyjson_obj_get(r, "clear"))); return Ok(); }
     if (op == "vfx.playing") return Ok(vfx.Playing(id) ? "true" : "false");

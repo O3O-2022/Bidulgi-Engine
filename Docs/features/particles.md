@@ -1,6 +1,6 @@
 # 파티클(VFX) 구조 설계 (2026-11-25, E-10)
 
-> 상태: **P-1(2026-11-25)·P-2~P-4(2026-12-24) 구현(아래 "구현 현황")**, P-5는 커스텀 모듈만 구현(시스템 파라미터 연결·그래프 편집 화면은 남음). 아래 "결정이 필요한 것" 중 1(모듈 스택)·3(불꽃 먼저)은 P-1이 추천안대로 갔습니다.
+> 상태: **P-1(2026-11-25)·P-2~P-4(2026-12-24) 구현(아래 "구현 현황")**, P-5(2026-12-24) 구현(커스텀 모듈·그래프 편집 화면·시스템 파라미터). 아래 "결정이 필요한 것" 중 1(모듈 스택)·3(불꽃 먼저)은 P-1이 추천안대로 갔습니다.
 > 참고한 공식 문서: Unreal Niagara(시스템·에미터·모듈 스택, Spawn/Update 단계, 파라미터), Unity(Shuriken 모듈, VFX Graph), Godot(GPUParticles3D·ParticleProcessMaterial).
 
 ## 목표
@@ -103,7 +103,7 @@ VfxSystem (.vfx 에셋)          ← 장면에 놓는 단위 (ParticleSystem 컴
 
 코드: `Engine/VFX/` — `VfxAsset.*`(`.vfx` 읽기), `VfxWorld.*`(CPU 시뮬), `VfxRender.*`(빌보드 그리기), `VfxComponents.h`(`ParticleSystem`). 렌더러에는 훅 하나(`RenderExtras::transparent`: 장면 패스의 HDR 타깃 안, 깊이 검사·쓰기 없음, 블룸·톤 매핑 전). 플레이 모드가 시뮬을 돌리므로 에디터 Scene·Game 뷰와 빌드한 게임에서 똑같이 보입니다.
 
-- **`.vfx`** = 위 형식 그대로(한 줄 = 모듈, 순서 = 스택, `"enabled":false`로 끄기). 에미터 줄: `max`, `duration`, `delay`, `loop`, `space`(`world`/`local`). 숫자는 `[min, max]` 범위 가능(시드 생성기). 모르는 모듈·틀린 단계·`@파라미터`·`material`·`flipbook`·`"sim":"gpu"`는 경고로 알려 주고 나머지는 읽음.
+- **`.vfx`** = 위 형식 그대로(한 줄 = 모듈, 순서 = 스택, `"enabled":false`로 끄기). 에미터 줄: `max`, `duration`, `delay`, `loop`, `space`(`world`/`local`). 숫자는 `[min, max]` 범위 가능(시드 생성기). 모르는 모듈·틀린 단계·`material`·`flipbook`·`"sim":"gpu"`는 경고로 알려 주고 나머지는 읽음.
 - **모듈 16개**: emitter-update `SpawnRate`(`rate`/초)·`SpawnBurst`(`count`, `time`; 루프마다 다시); particle-spawn `Lifetime`·`PositionPoint`·`PositionSphere`(`radius`, `surface`)·`PositionCone`(`angle`, `length`, `axis`)·`Velocity`(`value`, `random` ±)·`VelocityCone`(`angle`, `speed`, `axis`)·`Size`·`Color`; particle-update `Gravity`·`Drag`·`ColorOverLife`(`gradient`, 곱)·`SizeOverLife`(`curve`, 곱)·`Collision`(땅 평면 `plane` 높이, `bounce`, `friction`, `kill`); render `Sprite`(`blend` alpha/additive, `intensity` — 1보다 크면 블룸으로 빛남).
 - **시뮬**: 고정 60 Hz 스텝(한 프레임 최대 4스텝, 더 느리면 시간을 버림), 시드가 같으면 같은 결과(단위 테스트가 상태 해시 비교). 효과마다 생성기 하나, `ParticleSystem.seed` 0이면 오브젝트 id에서.
 - **품질 단계 예산**: 장면 전체 살아 있는 파티클 상한 최소 500 · 낮음 2,000 · 보통 10,000 · 높음 100,000 · 최고 500,000(렌더러가 보는 단계). 넘는 생성은 버리고 센다(`dropped`). 에미터 `max`도 따로 지킴.
@@ -166,5 +166,6 @@ VfxSystem (.vfx 에셋)          ← 장면에 놓는 단위 (ParticleSystem 컴
 - **오류**: 해당 노드 id와 함께 보고하고 그 모듈만 건너뜁니다. 나머지 효과는 그대로 돕니다. VFX 편집기의 모듈 요약과 "상세"에도 표시됩니다.
 - **확인**: 단위 테스트, `BDG_VFX_GPU_TEST custom=1`(CPU·GPU 그림 비교).
 - **편집 화면**: VFX 탭에서 Custom 모듈을 고르고 **그래프 편집**. `.material`과 같은 그래프 화면에서 노드를 잇습니다(고를 수 있는 노드는 위 목록뿐). 컴파일되는 편집은 바로 `.vfx`에 저장되고 왼쪽 아래 **이펙트 미리보기**가 따라옵니다. 오류는 그 노드에 빨갛게 표시되며 파일은 마지막으로 되던 그래프를 유지합니다. 되돌리기 가능. 검사 `BDG_VFXGRAPH_TEST`.
-- **남은 것**: 시스템 파라미터 연결, 0 벡터의 `Normalize`는 GPU에서 정의되지 않음(CPU는 0).
+- **시스템 파라미터**: `"vfx"` 줄의 `"params":{"rate":60,"tint":[1,0,0,1]}`(이름은 영문·숫자·`_`, 값은 숫자 1~4개, 최대 8개). 모듈에서는 `"@rate"`로 씁니다(SpawnRate·SpawnBurst·Lifetime·Velocity·Color·Size·Gravity). Custom 모듈에서는 이름이 그대로 입력입니다(`"b":"lift"`). 실행 중 효과 하나의 값 바꾸기: C# `smoke.Set("rate", 80)`, `Vfx.Set(오브젝트, "tint", 색)`, Graph 노드 `Vfx.Play`(이펙트 재생) → `Vfx.Set`(이펙트 값 바꾸기). 색 3개 값은 알파 1. CPU·GPU 에미터 모두 반영됩니다. 편집기에서 파라미터를 추가하는 화면은 없습니다(`.vfx`에서 적음). Lua도 같은 이름입니다(`Vfx.Play`, `효과:Set`, `Vfx.Set(오브젝트, …)`). C++ 모듈에는 아직 `vfx.*` 함수가 없습니다.
+- **남은 것**: 0 벡터의 `Normalize`는 GPU에서 정의되지 않음(CPU는 0).
 
