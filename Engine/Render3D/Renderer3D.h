@@ -460,8 +460,8 @@ private:
   uint64_t shadowKey_ = 0;  // what the shadow map holds: cascades, casters (GFX-7)
   uint64_t skinSerial_ = 0; // counts skinning passes (a posed mesh changes its shadow without changing its address)
   float giRayUs_ = 1.f;     // microseconds one traced ray costs (smoothed), to size the quick and refining sweeps
-  int giSettle_ = 0;        // frames left of the refining sweeps after the quick ones
-  int giBoost_ = 0;          // frames left of the quick sweeps after a sudden light change
+  float giSettle_ = 0;      // work left of the refining sweeps after the quick ones, in full frames of them (a slow scene does a part per frame)
+  float giBoost_ = 0;        // work left of the quick sweeps after a sudden light change, counted the same way
   glm::vec4 giLightKey_{0}; // the light the probes were last traced with (direction, strength), to spot a sudden change
   float giLightSky_ = 0;
   size_t autoItems_ = 0;    // item count the auto volume was fitted for
