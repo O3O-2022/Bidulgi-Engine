@@ -117,3 +117,15 @@ TEST_CASE("GI Tier 1: traced probe grid, no light through thin walls, quick reac
   gi.Configure(other);
   CHECK(gi.Probes() == 32 && gi.SH()[3] == 0.f);
 }
+
+TEST_CASE("GI lookups stay in main(): a generated surface function gets the same probe, volume and lightmap light (round 8)") {
+  const std::string standard = Renderer3D::FragmentSource();
+  const std::string generated = Renderer3D::FragmentSource("Surface EvalSurface() { Surface s; s.baseColor = vec3(1.0); return s; }");
+  for (const std::string* fs : {&standard, &generated}) {
+    const size_t mainAt = fs->find("void main()");
+    CHECK(mainAt != std::string::npos);
+    CHECK(fs->find("VolumeIrradiance(vWorld", mainAt) != std::string::npos); // the probe volume, read in main(), after the surface
+    CHECK(fs->find("EvalSurface()", mainAt) != std::string::npos);
+  }
+  CHECK(generated.find("s.baseColor = vec3(1.0)") != std::string::npos);
+}

@@ -64,6 +64,7 @@ jobs:
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile mesa.7z
           7z x mesa.7z -omesa -y | Out-Null
           Copy-Item mesa/x64/*.dll "build/${{ matrix.config }}/" -Force
+          New-Item -ItemType Directory -Force build/mesa | Out-Null; Copy-Item mesa/x64/*.dll build/mesa/ -Force # the game group puts them next to exported games
 
       # Only what the programs need to run (no libraries, object files or dependency sources); every smoke job unpacks it into build/.
       - name: Upload build output
