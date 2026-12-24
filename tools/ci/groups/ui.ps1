@@ -98,7 +98,7 @@ $log = Invoke-Editor 'Release' @{ BDG_UPSCALE_TEST = '1' } 134
 if ($log -notmatch 'upscale test: ran=1 size=1 quality=1 steady=1 off=1') { $errors += 'upscale test failed' }
 # the rebuilt picture itself: nearer native than a stretched one at 67 % and 50 %, thin lines steady, glass leaves no trail
 $log = Invoke-Editor 'Release' @{ BDG_TAAU_TEST = '1' } 12
-if ($log -notmatch 'upscale test: close=1 half=1 steady=1 glass=1 dynamic=1 off=1 ran=1') { $errors += 'temporal upscale test failed' }
+if ($log -notmatch 'upscale test: close=1 half=1 steady=1 glass=1 dynamic=1 off=1 ghost=1 ran=1') { $errors += 'temporal upscale test failed' }
 if ($log -match '(upscale test: mean difference[^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 # Levels of detail (GFX-7): spheres watched while the camera backs away and returns; coarser levels used, no visible pop, the level does not flicker
 $log = Invoke-Editor 'Release' @{ BDG_LOD_TEST = '1' } 330

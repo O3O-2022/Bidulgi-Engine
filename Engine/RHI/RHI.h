@@ -108,7 +108,8 @@ public:
   // the colour texture at EndRenderTarget. The texture is bottom-up (OpenGL): draw it with v flipped.
   RenderTargetHandle CreateRenderTarget(int32_t w, int32_t h, int32_t samples = 1);
   // hdr: RGBA16F colour (linear light before tone mapping); depth: false for post-processing targets.
-  RenderTargetHandle CreateRenderTargetEx(int32_t w, int32_t h, int32_t samples, bool hdr, bool depth);
+  // sampledDepth (one sample only): the depth is a texture too, read with RenderTargetDepth.
+  RenderTargetHandle CreateRenderTargetEx(int32_t w, int32_t h, int32_t samples, bool hdr, bool depth, bool sampledDepth = false);
   // Copies the scene depth of `from` (resolving MSAA) into `to`, which must be the bound target; overlays drawn
   // after post-processing (editor grid) then still hide behind objects.
   void CopyDepth(RenderTargetHandle from, RenderTargetHandle to);
