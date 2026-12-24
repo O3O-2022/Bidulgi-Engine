@@ -893,3 +893,73 @@ void ReportToolbarTest(bdg_engine*) {
                persist, tips, rows);
 }
 BDG_EDITOR_TEST("BDG_TOOLBAR_TEST", InjectToolbarTest, ReportToolbarTest)
+
+// BDG_GITIER_TEST=1: the viewport's GI tier chip (Tier 0 baked values / Tier 1 traced probes), real clicks. On high the chip
+// reads "GI 추적"; picking "구운 값만" stops the tracing in the picture, picking "실행 중 추적" starts it again.
+namespace gitiertest {
+std::string chip = "-", baked = "-", traced = "-", label = "-";
+}
+void InjectGITierTest(bdg_engine* e, int frame, float scale) {
+  using namespace gitiertest;
+  using T = bdg::InputEvent::Type;
+  bdg::EditorModel* m = e->model.get();
+  bdg::SceneView* sv = e->sceneView.get();
+  if (!m || !sv || !e->r3d || !e->editor) return;
+  using gfxtest::Run;
+  auto click = [&](float x, float y) {
+    e->window.InjectEvent({T::MouseMove, x * scale, y * scale});
+    e->window.InjectEvent({T::MouseDown, x * scale, y * scale, 1});
+    e->window.InjectEvent({T::MouseUp, x * scale, y * scale, 1});
+  };
+  auto pick = [&](const char* text) { // click the menu row whose label contains text
+    const auto& items = e->editor->Menu();
+    for (size_t k = 0; k < items.size(); ++k) {
+      float x, y, w, h;
+      if (items[k].label.find(text) != std::string::npos && e->editor->MenuItemRect(k, x, y, w, h)) {
+        click(x + w * 0.5f, y + h * 0.5f);
+        return true;
+      }
+    }
+    return false;
+  };
+  auto openChip = [&] {
+    bdg::SceneView::LegendRect r{};
+    if (!sv->ChipArea("gimode", r)) return false;
+    click(r.x + r.w * 0.5f, r.y + r.h * 0.5f);
+    return true;
+  };
+  if (frame == 2) {
+    m->NewScene(bdg::SceneTemplate::Empty);
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) Run(m, "del", id, "{}");
+    Run(m, "add", "", R"({"id":"gsun","name":"Sun"})");
+    Run(m, "set", "gsun", R"({"path":"Transform.rotation","value":[-50,30,0]})");
+    Run(m, "addcomp", "gsun", R"({"type":"Light","value":{"type":"Directional","intensity":4}})");
+    Run(m, "add", "", R"({"id":"gground","name":"gground"})");
+    Run(m, "set", "gground", R"({"path":"Transform.scale","value":[10,1,10]})");
+    Run(m, "addcomp", "gground", R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_Ground"}})");
+    Run(m, "add", "", R"({"id":"gvol","name":"Probes"})");
+    Run(m, "set", "gvol", R"({"path":"Transform.position","value":[0,2,0]})");
+    Run(m, "addcomp", "gvol", R"({"type":"LightProbeVolume","value":{"size":[8,4,8],"countX":4,"countY":2,"countZ":4}})");
+    m->SetSelection({});
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::High);
+    sv->quality.ssr = false;
+    sv->quality.volumetricFog = false;
+  }
+  if (frame == 8) {
+    chip = sv->LastStats().dynamicGI && sv->ToolbarLabelFor("gimode") == "GI 추적" ? "1" : "0";
+    if (!openChip()) chip = "0";
+  }
+  if (frame == 10 && !pick("구운 값만")) baked = "0(no row)";
+  if (frame == 14) {
+    baked = !sv->quality.dynamicGI && !sv->LastStats().dynamicGI ? "1" : "0";
+    label = sv->ToolbarLabelFor("gimode") == "GI 구움" ? "1" : "0";
+    openChip();
+  }
+  if (frame == 16 && !pick("실행 중 추적")) traced = "0(no row)";
+  if (frame == 20) traced = sv->quality.dynamicGI && sv->LastStats().dynamicGI ? "1" : "0";
+}
+void ReportGITierTest(bdg_engine*) {
+  using namespace gitiertest;
+  bdg::LogInfo("gitier test: chip={} baked={} traced={} label={}", chip, baked, traced, label);
+}
+BDG_EDITOR_TEST("BDG_GITIER_TEST", InjectGITierTest, ReportGITierTest)
