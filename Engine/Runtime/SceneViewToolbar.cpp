@@ -183,8 +183,9 @@ void SceneView::OpenChipMenu(const Chip& chip, EditorModel& model) {
       items.push_back({TierLabel((QualityTier)k), [this, k] { quality = QualityPreset((QualityTier)k); }, true, (int)quality.tier == k});
   } else if (chip.name == "gimode") { // GI tier preview: what the baked data gives (Tier 0) or the traced probe grid (Tier 1)
     const bool pixel = quality.lighting == LightingMode::Pixel;
-    items.push_back({"구운 값만 (Tier 0)", [this] { quality.dynamicGI = false; }, true, !quality.dynamicGI});
-    items.push_back({"실행 중 추적 (Tier 1)", [this] { quality.dynamicGI = true; quality.giAutoVolume = true; }, pixel, quality.dynamicGI});
+    items.push_back({"GI 없음 (하늘빛만)", [this] { quality.giOff = true; }, pixel, quality.giOff});
+    items.push_back({"구운 값만 (Tier 0)", [this] { quality.giOff = false; quality.dynamicGI = false; }, true, !quality.giOff && !quality.dynamicGI});
+    items.push_back({"실행 중 추적 (Tier 1)", [this] { quality.giOff = false; quality.dynamicGI = true; quality.giAutoVolume = true; }, pixel, !quality.giOff && quality.dynamicGI});
     items.push_back({"간접광만 보기", [this] { debugView = debugView == DebugView::Indirect ? DebugView::Lit : DebugView::Indirect; }, true, debugView == DebugView::Indirect});
   } else if (chip.name == "snapv" || chip.name == "snap") {
     for (float step : kSnapSteps)
@@ -229,7 +230,7 @@ std::string SceneView::ToolbarLabel(const std::string& name, bool compact) const
   if (name == "tier") return std::string(TierLabel(quality.tier)) + (quality.lighting == LightingMode::Unlit && !compact ? " · Unlit" : "");
   if (name == "view") return compact ? std::string(DebugViewName(debugView)).substr(0, 6) : DebugViewName(debugView);
   if (name == "show") return "Show";
-  if (name == "gimode") return quality.lighting != LightingMode::Pixel ? "GI 없음" : quality.dynamicGI ? "GI 추적" : "GI 구움";
+  if (name == "gimode") return quality.lighting != LightingMode::Pixel || quality.giOff ? "GI 없음" : quality.dynamicGI ? "GI 추적" : "GI 구움";
   if (name == "gi") return compact ? "GI" : std::format("Bake GI ({})", probes_.size() + (hasVolume_ ? 1 : 0) + lightmapItems_);
   if (name == "align") return "Align";
   if (name == "tool") return compact ? "…" : "Tools";

@@ -429,6 +429,7 @@ private:
   glm::vec3 autoLo_{0}, autoHi_{0}; // the scene's opaque bounds for the auto volume
   int giBoost_ = 0;
   size_t autoItems_ = 0;    // item count the auto volume was fitted for
+  bool giOff_ = false;      // the quality leaves baked and traced indirect light out (UploadProbes follows)
   bool autoVolume_ = false; // hasVolume_ came from the scene's bounds (GI Tier 1, no LightProbeVolume), not SetVolume
   std::vector<float> volumeSH_; // 9 * 4 floats per probe
   BufferHandle volumeBuffer_;
