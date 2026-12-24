@@ -291,7 +291,7 @@ add_library(BidulgiEngine STATIC
   Engine/Platform/Window.h Engine/Platform/Window.cpp
   Engine/Platform/Accessibility.h Engine/Platform/Accessibility_Win.cpp
   Engine/RHI/RHI.h         Engine/RHI/RHI_GL.cpp Engine/RHI/RHI_GL_Interop.cpp Engine/RHI/GlslEs.cpp Engine/RHI/GlslEs.h
-  Engine/RT/VulkanRT.h     Engine/RT/VulkanRT.cpp
+  Engine/RT/VulkanRT.h     Engine/RT/VulkanRT.cpp Engine/RT/VulkanRTImpl.h Engine/RT/VulkanRTScene.cpp
   Engine/Render2D/Batch2D.h Engine/Render2D/Batch2D.cpp
   Engine/Render3D/MeshGen.h Engine/Render3D/MeshGen.cpp
   Engine/Render3D/MaterialGraph.h Engine/Render3D/MaterialGraph.cpp Engine/Render3D/MaterialGraphDoc.h Engine/Render3D/MaterialGraphDoc.cpp Engine/Render3D/Renderer3D.h Engine/Render3D/Renderer3D.cpp
@@ -328,7 +328,7 @@ if(EMSCRIPTEN)
   get_target_property(_srcs BidulgiEngine SOURCES)
   set(_web_skip Core/Guard.cpp Core/Crash.cpp Core/FreezeWatchdog.cpp Tools/Cli.cpp Tools/WebServe.cpp Tools/LiveLink.cpp Runtime/PackagesPanel.cpp
       Scripting/NativeModule.cpp Scripting/NativeBuild.cpp Platform/Accessibility_Win.cpp Runtime/ProjectPanel.cpp Runtime/Engine.cpp
-      Assets/Thumbnails.cpp Project/EngineVersions.cpp Build/Build.cpp RT/VulkanRT.cpp) # no Vulkan on the web
+      Assets/Thumbnails.cpp Project/EngineVersions.cpp Build/Build.cpp RT/VulkanRT.cpp RT/VulkanRTScene.cpp) # no Vulkan on the web
   list(TRANSFORM _web_skip PREPEND "Engine/")
   foreach(f ${_web_skip})
     list(REMOVE_ITEM _srcs ${f})

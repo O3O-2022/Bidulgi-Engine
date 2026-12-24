@@ -2,102 +2,14 @@
 #include "Core/Log.h"
 
 #ifdef _WIN32
-#define VK_NO_PROTOTYPES
-#define VK_USE_PLATFORM_WIN32_KHR
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
-#include <vulkan/vulkan.h>
+#include "RT/VulkanRTImpl.h"
 
 #include "RT/shaders/pattern.spv.h"
 
-#include <atomic>
 #include <cstdlib>
 #include <cstring>
-#include <unordered_map>
-#include <vector>
 
 namespace bdg::rt {
-namespace {
-// Every entry point comes from vkGetInstanceProcAddr: no link dependency on the loader.
-#define BDG_VK_INSTANCE(X)                                                                                             \
-  X(vkDestroyInstance) X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties2) X(vkGetPhysicalDeviceFeatures2) \
-  X(vkGetPhysicalDeviceMemoryProperties) X(vkGetPhysicalDeviceQueueFamilyProperties)                                   \
-  X(vkEnumerateDeviceExtensionProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr)
-#define BDG_VK_DEVICE(X)                                                                                               \
-  X(vkDestroyDevice) X(vkGetDeviceQueue) X(vkDeviceWaitIdle) X(vkQueueSubmit)                                          \
-  X(vkCreateCommandPool) X(vkDestroyCommandPool) X(vkAllocateCommandBuffers) X(vkBeginCommandBuffer)                    \
-  X(vkEndCommandBuffer) X(vkCreateFence) X(vkDestroyFence) X(vkWaitForFences) X(vkResetFences)                          \
-  X(vkCreateSemaphore) X(vkDestroySemaphore) X(vkGetSemaphoreWin32HandleKHR) X(vkCreateImage) X(vkDestroyImage)         \
-  X(vkGetImageMemoryRequirements) X(vkAllocateMemory) X(vkFreeMemory) X(vkBindImageMemory) X(vkGetMemoryWin32HandleKHR) \
-  X(vkCreateImageView) X(vkDestroyImageView) X(vkCreateShaderModule) X(vkDestroyShaderModule)                           \
-  X(vkCreateDescriptorSetLayout) X(vkDestroyDescriptorSetLayout) X(vkCreatePipelineLayout) X(vkDestroyPipelineLayout)   \
-  X(vkCreateComputePipelines) X(vkDestroyPipeline) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool)                 \
-  X(vkAllocateDescriptorSets) X(vkFreeDescriptorSets) X(vkUpdateDescriptorSets) X(vkCmdPipelineBarrier)                 \
-  X(vkCmdBindPipeline) X(vkCmdBindDescriptorSets) X(vkCmdPushConstants) X(vkCmdDispatch)
-#define BDG_VK_DECLARE(name) PFN_##name name = nullptr;
-
-constexpr uint32_t kFrames = 2; // command buffers in flight
-constexpr VkImageSubresourceRange kColor{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-} // namespace
-
-struct VulkanRT::Impl {
-  RHI* rhi = nullptr;
-  HMODULE dll = nullptr;
-  PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr = nullptr;
-  BDG_VK_INSTANCE(BDG_VK_DECLARE)
-  BDG_VK_DEVICE(BDG_VK_DECLARE)
-  PFN_vkDestroyDebugUtilsMessengerEXT vkDestroyDebugUtilsMessengerEXT = nullptr;
-  VkInstance instance = VK_NULL_HANDLE;
-  VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
-  VkPhysicalDevice physical = VK_NULL_HANDLE;
-  VkDevice device = VK_NULL_HANDLE;
-  VkQueue queue = VK_NULL_HANDLE;
-  uint32_t family = 0;
-  std::string name;
-  std::atomic<int> messages{0};
-  bool validating = false, lost = false;
-
-  VkCommandPool pool = VK_NULL_HANDLE;
-  VkCommandBuffer cmd[kFrames] = {};
-  VkFence fence[kFrames] = {};
-  uint32_t slot = 0;
-  VkSemaphore glDone = VK_NULL_HANDLE, vkDone = VK_NULL_HANDLE; // OpenGL signals the first, Vulkan the second
-  SemaphoreHandle glDoneGL, vkDoneGL;
-
-  VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
-  VkPipelineLayout layout = VK_NULL_HANDLE;
-  VkPipeline pattern = VK_NULL_HANDLE;
-  VkDescriptorPool descriptors = VK_NULL_HANDLE;
-
-  struct Image {
-    VkImage image = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
-    VkImageView view = VK_NULL_HANDLE;
-    VkDescriptorSet set = VK_NULL_HANDLE;
-    TextureHandle texture;
-  };
-  std::unordered_map<uint32_t, Image> images;
-  uint32_t nextImage = 1;
-
-  bool Ok(VkResult r, const char* what) {
-    if (r == VK_SUCCESS) return true;
-    LogError("vulkan: {} failed ({})", what, (int)r);
-    if (r == VK_ERROR_DEVICE_LOST) lost = true;
-    return false;
-  }
-  bool InitInstance(std::string& why);
-  bool InitDevice(std::string& why);
-  bool InitObjects(std::string& why);
-  bool Share(VkSemaphore& semaphore, SemaphoreHandle& gl);
-  uint32_t MemoryType(uint32_t bits) const;
-  VkCommandBuffer Begin();
-  bool Submit(VkCommandBuffer c, bool shared);
-  bool Create(Image& image, int32_t w, int32_t h);
-  void Destroy(Image& image);
-  ~Impl();
-};
-
 namespace {
 VKAPI_ATTR VkBool32 VKAPI_CALL OnMessage(VkDebugUtilsMessageSeverityFlagBitsEXT, VkDebugUtilsMessageTypeFlagsEXT,
                                          const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) {
@@ -218,6 +130,11 @@ bool VulkanRT::Impl::InitDevice(std::string& why) {
   BDG_VK_DEVICE(BDG_VK_LOAD)
 #undef BDG_VK_LOAD
   vkGetDeviceQueue(device, family, 0, &queue);
+  VkPhysicalDeviceAccelerationStructurePropertiesKHR limits{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+  VkPhysicalDeviceProperties2 more{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &limits};
+  vkGetPhysicalDeviceProperties2(physical, &more);
+  scratchAlign = std::max<VkDeviceSize>(limits.minAccelerationStructureScratchOffsetAlignment, 1);
+  nsPerTick = more.properties.limits.timestampPeriod;
   return true;
 }
 
@@ -404,6 +321,7 @@ VulkanRT::Impl::~Impl() {
   if (device) {
     vkDeviceWaitIdle(device);
     for (auto& [id, im] : images) Destroy(im);
+    DestroyScene();
     rhi->DestroySemaphore(glDoneGL);
     rhi->DestroySemaphore(vkDoneGL);
     if (glDone) vkDestroySemaphore(device, glDone, nullptr);
@@ -431,12 +349,16 @@ std::unique_ptr<VulkanRT> VulkanRT::Create(RHI& rhi, std::string& why) {
   auto p = std::make_unique<Impl>();
   p->rhi = &rhi;
   if (!p->InitInstance(why) || !p->InitDevice(why) || !p->InitObjects(why)) return nullptr;
+  if (!p->InitTrace()) return why = p->name + ": the ray query shader could not be set up", nullptr;
   LogInfo("vulkan: ray tracing on {}", p->name);
   return std::unique_ptr<VulkanRT>(new VulkanRT(std::move(p)));
 }
 
 const std::string& VulkanRT::DeviceName() const { return p_->name; }
 bool VulkanRT::Lost() const { return p_->lost; }
+bool VulkanRT::SetScene(const std::vector<RtInstance>& instances) { return p_->SetScene(instances); }
+bool VulkanRT::Trace(const std::vector<RtRay>& rays, std::vector<RtHit>& hits) { return p_->Trace(rays, hits); }
+const RtStats& VulkanRT::Stats() const { return p_->stats; }
 void VulkanRT::DebugLoseDevice() { p_->lost = true; }
 bool VulkanRT::Validating() const { return p_->validating; }
 int VulkanRT::ValidationMessages() const { return p_->messages.load(); }
@@ -509,6 +431,9 @@ void VulkanRT::DestroyImage(SharedImage&) {}
 bool VulkanRT::DispatchPattern(const SharedImage&, uint32_t) { return false; }
 bool VulkanRT::Lost() const { return true; }
 void VulkanRT::DebugLoseDevice() {}
+bool VulkanRT::SetScene(const std::vector<RtInstance>&) { return false; }
+bool VulkanRT::Trace(const std::vector<RtRay>&, std::vector<RtHit>&) { return false; }
+const RtStats& VulkanRT::Stats() const { static const RtStats none; return none; }
 bool VulkanRT::Validating() const { return false; }
 int VulkanRT::ValidationMessages() const { return 0; }
 } // namespace bdg::rt
