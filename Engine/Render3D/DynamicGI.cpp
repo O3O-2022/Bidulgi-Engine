@@ -1,6 +1,7 @@
 #include "Render3D/DynamicGI.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #ifndef __EMSCRIPTEN__
 #include <execution>
@@ -9,6 +10,7 @@
 #define BDG_PAR // the web build runs the probes in order (no threads)
 #endif
 #include <numeric>
+#include <memory>
 
 namespace bdg {
 namespace {
@@ -127,7 +129,50 @@ glm::vec3 DynamicGI::ProbePosition(int x, int y, int z) const {
   return volume_.boxMin + (glm::vec3(x, y, z) + 0.5f) * cell;
 }
 
+namespace {
+struct SceneItem { std::shared_ptr<const MeshData> src; glm::mat4 model; glm::vec3 albedo, glow; };
+}
+
+static std::unique_ptr<DynamicGI::Built> BuildScene(const std::vector<SceneItem>& items, uint64_t key) {
+  auto b = std::make_unique<DynamicGI::Built>();
+  b->key = key;
+  std::vector<glm::vec3> corners;
+  for (const SceneItem& it : items) {
+    const MeshData& src = *it.src;
+    for (size_t t = 0; t + 2 < src.indices.size(); t += 3) {
+      glm::vec3 p[3];
+      for (int c = 0; c < 3; ++c) {
+        const Vertex3D& v = src.vertices[src.indices[t + c]];
+        p[c] = glm::vec3(it.model * glm::vec4(v.px, v.py, v.pz, 1));
+        corners.push_back(p[c]);
+      }
+      const glm::vec3 n = glm::cross(p[1] - p[0], p[2] - p[0]);
+      b->normal.push_back(glm::length(n) > 1e-12f ? glm::normalize(n) : glm::vec3(0, 1, 0));
+      b->albedo.push_back(it.albedo);
+      b->emissive.push_back(it.glow);
+    }
+  }
+  b->scene.Build(std::move(corners));
+  return b;
+}
+
+void DynamicGI::Install(Built& b) {
+  scene_ = std::move(b.scene);
+  albedo_ = std::move(b.albedo);
+  emissive_ = std::move(b.emissive);
+  normal_ = std::move(b.normal);
+  sceneKey_ = b.key;
+  maskDirty_.assign(Probes(), 1);
+  lastInstall_ = std::chrono::steady_clock::now();
+}
+
 bool DynamicGI::SetScene(const std::vector<DrawItem3D>& items, const std::function<glm::vec3(TextureHandle)>& textureMean) {
+  bool installed = false;
+  if (building_.valid() && building_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) { // a rebuild finished on its worker
+    std::unique_ptr<Built> b = building_.get();
+    Install(*b);
+    installed = true;
+  }
   uint64_t key = 1469598103934665603ull;
   for (const DrawItem3D& it : items) {
     if (!it.mesh || !it.mesh->source || it.material.alpha == Material3D::Alpha::Blend) continue;
@@ -139,38 +184,40 @@ bool DynamicGI::SetScene(const std::vector<DrawItem3D>& items, const std::functi
     key = Fold(key, &it.material.baseMap.id, sizeof(it.material.baseMap.id));
     key = Fold(key, &it.material.emissiveMap.id, sizeof(it.material.emissiveMap.id));
   }
-  if (key == sceneKey_ && scene_.Triangles()) return false;
-  sceneKey_ = key;
-  std::vector<glm::vec3> corners;
-  albedo_.clear();
-  emissive_.clear();
-  normal_.clear();
-  for (const DrawItem3D& it : items) {
+  if (key == sceneKey_ && scene_.Triangles()) return installed;
+  if (building_.valid()) return installed; // one rebuild at a time; the next call (with the newest items) starts another when this one is in
+  std::vector<SceneItem> in;
+  size_t tris = 0;
+  for (const DrawItem3D& it : items) { // colours need the texture means (a GL read): on this thread, the triangles go to the worker
     if (!it.mesh || !it.mesh->source || it.material.alpha == Material3D::Alpha::Blend) continue;
-    const MeshData& src = *it.mesh->source;
     auto tint = [&](TextureHandle t) { return !t.Valid() ? glm::vec3(1.f) : textureMean ? textureMean(t) : glm::vec3(0.5f); };
     const glm::vec3 base = V(it.material.baseColor) * tint(it.material.baseMap);
     // glTF layout: the metallic factor times the map's blue channel (an imported material has factor 1 and a map that is 0 for
     // stone and wood; taking the factor alone made every such surface five times too dark for the tracer)
     float metal = it.material.metallic;
     if (it.material.metalRoughMap.Valid()) metal *= textureMean ? std::clamp(textureMean(it.material.metalRoughMap).z, 0.f, 1.f) : 0.f;
-    const glm::vec3 albedo = it.material.unlit ? glm::vec3(0.f) : base * (1.f - std::clamp(metal, 0.f, 1.f) * 0.8f);
-    const glm::vec3 glow = V(it.material.emissive) * tint(it.material.emissiveMap) + (it.material.unlit ? base : glm::vec3(0.f));
-    for (size_t t = 0; t + 2 < src.indices.size(); t += 3) {
-      glm::vec3 p[3];
-      for (int c = 0; c < 3; ++c) {
-        const Vertex3D& v = src.vertices[src.indices[t + c]];
-        p[c] = glm::vec3(it.model * glm::vec4(v.px, v.py, v.pz, 1));
-        corners.push_back(p[c]);
-      }
-      const glm::vec3 n = glm::cross(p[1] - p[0], p[2] - p[0]);
-      normal_.push_back(glm::length(n) > 1e-12f ? glm::normalize(n) : glm::vec3(0, 1, 0));
-      albedo_.push_back(albedo);
-      emissive_.push_back(glow);
-    }
+    SceneItem si;
+    si.src = it.mesh->source;
+    si.model = it.model;
+    si.albedo = it.material.unlit ? glm::vec3(0.f) : base * (1.f - std::clamp(metal, 0.f, 1.f) * 0.8f);
+    si.glow = V(it.material.emissive) * tint(it.material.emissiveMap) + (it.material.unlit ? base : glm::vec3(0.f));
+    tris += si.src->indices.size() / 3;
+    in.push_back(std::move(si));
   }
-  scene_.Build(std::move(corners));
-  maskDirty_.assign(Probes(), 1);
+#ifndef __EMSCRIPTEN__
+  // A big scene that already has a picture: build the new one on a worker and keep tracing the old one meanwhile (a moving crate must
+  // not stop the game for a second). Small scenes and the first build are quick or needed now: built here.
+  constexpr size_t kAsyncTriangles = 60000;
+  constexpr auto kMinGap = std::chrono::milliseconds(300); // between two installs: the worker should not run back to back
+  static const bool forceSync = std::getenv("BDG_GI_SYNC") != nullptr; // tests: the old stop-and-build behaviour
+  if (scene_.Triangles() > 0 && tris >= kAsyncTriangles && !forceSync) {
+    if (std::chrono::steady_clock::now() - lastInstall_ < kMinGap) return installed;
+    building_ = std::async(std::launch::async, [in = std::move(in), key]() { return BuildScene(in, key); });
+    return installed;
+  }
+#endif
+  std::unique_ptr<Built> b = BuildScene(in, key);
+  Install(*b);
   return true;
 }
 

@@ -19,7 +19,10 @@
 #include "Render3D/RayScene.h"
 #include "Render3D/Renderer3D.h"
 #include <cstdint>
+#include <chrono>
 #include <functional>
+#include <future>
+#include <memory>
 #include <vector>
 
 namespace bdg {
@@ -60,6 +63,12 @@ public:
   bool Seeded() const;                                 // every probe traced at least once since Configure
   uint64_t RaysTraced() const { return rays_; }
   size_t Triangles() const { return scene_.Triangles(); }
+  // World-space triangles of the items, their colours and face normals, and the BVH over them (built on a worker for big scenes).
+  struct Built {
+    RayScene scene;
+    std::vector<glm::vec3> albedo, emissive, normal;
+    uint64_t key = 0;
+  };
   const RayScene& Scene() const { return scene_; }                    // what the probes trace (diagnostics, the path-trace reference)
   const std::vector<glm::vec3>& Albedos() const { return albedo_; }   // per triangle, as the tracer uses them
   const std::vector<glm::vec3>& Normals() const { return normal_; }
@@ -76,6 +85,9 @@ private:
   std::vector<uint8_t> seeded_;   // probe has a value (first update takes the sample as is)
   std::vector<uint8_t> maskDirty_; // the probe's visibility mask is traced again at its next update
   RayScene scene_;
+  std::future<std::unique_ptr<Built>> building_; // a scene being built on a worker (big scenes), installed by the next SetScene that finds it ready
+  std::chrono::steady_clock::time_point lastInstall_{};
+  void Install(Built& b);
   std::vector<glm::vec3> albedo_, emissive_, normal_; // per triangle
   uint64_t sceneKey_ = 0, version_ = 0, rays_ = 0;
   size_t next_ = 0;
