@@ -468,7 +468,7 @@ foreach ($mode in 'standard', 'graph', 'perf-standard', 'perf-graph') {
 if ((Test-Path "$mr/standard/shot.png") -and (Test-Path "$mr/graph/shot.png")) {
   $a = [System.Drawing.Bitmap]::FromFile("$mr/standard/shot.png"); $b = [System.Drawing.Bitmap]::FromFile("$mr/graph/shot.png")
   $diff = 0; $rounding = 0; $most = 0 # another shader for the same surface may round the last bits differently (software OpenGL): up to 2 of 255 is the same picture
-  $x0 = [int]($a.Width * 0.21); $x1 = [int]($a.Width * 0.74); $y0 = [int]($a.Height * 0.14); $y1 = [int]($a.Height * 0.67) # the Scene view
+  $x0 = [int]($a.Width * 0.21); $x1 = [int]($a.Width * 0.74); $y0 = [int]($a.Height * 0.2); $y1 = [int]($a.Height * 0.67) # the Scene view below its statistics text
   for ($y = $y0; $y -lt $y1; $y += 2) { for ($x = $x0; $x -lt $x1; $x += 2) { $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y)
     $d = [math]::Max([math]::Abs($p.R - $q.R), [math]::Max([math]::Abs($p.G - $q.G), [math]::Abs($p.B - $q.B)))
     if ($d -gt $most) { $most = $d }; if ($d -gt 2) { $diff++ } elseif ($d) { $rounding++ } } }
