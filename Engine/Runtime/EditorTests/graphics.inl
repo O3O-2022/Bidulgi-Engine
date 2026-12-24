@@ -335,7 +335,7 @@ BDG_EDITOR_TEST("BDG_FOG_TEST", InjectFogTest, ReportFogTest)
 // volume (1 m cells) across inside and outside, the camera inside; high tier traces the volume while running. With
 // visibility (depth maps and masks) the room stays dark; with it off the sunlit probes outside light the inside
 // (leak). A lamp switched on in the room: the traced probes take most of its bounce light within a few sweeps.
-// Medium tier does not trace.
+// Low tier does not trace (medium and up do, see BDG_GI2_TEST).
 namespace gi1test {
 std::string ran = "-", leak = "-", react = "-", tiers = "-";
 double dark = 0;
@@ -421,7 +421,7 @@ void InjectGI1Test(bdg_engine* e, int frame, float) {
     while (reach < trace.size() && trace[reach] < 0.9f * final) ++reach;
     react = final > 0.05f && reach + 1 <= 24 ? "1" : std::format("0(90% after {} frames, final {:.3f})", reach + 1, final);
     bdg::LogInfo("gi1: lamp bounce light 90% after {} frames (a sweep every 4), final {:.3f}", reach + 1, final);
-    sv->quality = bdg::QualityPreset(bdg::QualityTier::Medium);
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::Low);
   }
   if (frame == 63) tiers = !sv->LastStats().dynamicGI ? "1" : "0";
 }
@@ -430,6 +430,100 @@ void ReportGI1Test(bdg_engine*) {
   bdg::LogInfo("gi1 test: ran={} leak={} react={} tiers={}", ran, leak, react, tiers);
 }
 BDG_EDITOR_TEST("BDG_GI1_TEST", InjectGI1Test, ReportGI1Test)
+
+// BDG_GI2_TEST=1: the rest of Tier 1 on the scene sets of the showcase (round 8). At ultra a scene without a light probe
+// volume gets one fitted to its geometry (2 m cells), the closed room of 10 cm walls stays dark inside (visibility) while
+// the sunlit ground outside is bright; a scene's own volume is traced twice as dense (ultra); a scene bigger than 32 m
+// gets a grid that follows the camera in whole cells and every probe of it has a value a few frames after a long move;
+// medium traces a volume the scene has with fewer rays, and no volume means no tracing there.
+namespace gi2test {
+std::string ran = "-", autov = "-", dark = "-", dense = "-", follow = "-", scroll = "-", medium = "-";
+float firstX = 0;
+}
+void InjectGI2Test(bdg_engine* e, int frame, float) {
+  using namespace gi2test;
+  bdg::EditorModel* m = e->model.get();
+  bdg::SceneView* sv = e->sceneView.get();
+  if (!m || !sv || !e->r3d) return;
+  using gfxtest::Run;
+  if (frame == 2) {
+    m->NewScene(bdg::SceneTemplate::Empty);
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) Run(m, "del", id, "{}");
+    Run(m, "add", "", R"({"id":"gsun","name":"Sun"})");
+    Run(m, "set", "gsun", R"({"path":"Transform.rotation","value":[-50,30,0]})");
+    Run(m, "addcomp", "gsun", R"({"type":"Light","value":{"type":"Directional","intensity":4}})");
+    auto box = [&](const char* id, const char* pos, const char* scale) {
+      Run(m, "add", "", std::format(R"({{"id":"{}","name":"{}"}})", id, id));
+      Run(m, "set", id, std::format(R"({{"path":"Transform.position","value":[{}]}})", pos));
+      Run(m, "set", id, std::format(R"({{"path":"Transform.scale","value":[{}]}})", scale));
+      Run(m, "addcomp", id, R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_Ground"}})");
+    };
+    box("gground", "0,-0.5,0", "20,1,20");
+    box("gwest", "-2,1.5,0", "0.1,3,4.1");
+    box("geast", "2,1.5,0", "0.1,3,4.1");
+    box("gnorth", "0,1.5,-2", "4.1,3,0.1");
+    box("gsouth", "0,1.5,2", "4.1,3,0.1");
+    box("groof", "0,3,0", "4.2,0.1,4.2");
+    m->SetSelection({});
+    sv->showGrid = false;
+    sv->iconSize = 0;
+    sv->camera.pivot = {0, 1.0f, 0};
+    sv->camera.yaw = 30;
+    sv->camera.pitch = -20;
+    sv->camera.distance = 1.5f;
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::Ultra);
+    sv->quality.ssr = false;
+    sv->quality.volumetricFog = false;
+    sv->quality.giProbesPerFrame = 2000; // every probe each frame: settled quickly
+  }
+  if (frame == 14) {
+    const bdg::DynamicGI* gi = e->r3d->TracedGI();
+    ran = sv->LastStats().dynamicGI && gi && gi->RaysTraced() > 0 ? "1" : "0";
+    // bounds (-10,-1,-10)..(10,3.05,10): box (-10,-1,-10)..(11,5,11), 2 m cells -> 11 x 3 x 11
+    autov = gi && gi->Probes() == 11 * 3 * 11 ? "1" : std::format("0({} probes)", gi ? gi->Probes() : 0);
+    if (gi) {
+      const float inside = gi->Irradiance({0, 0.3f, 0}, {0, 1, 0}).g, outside = gi->Irradiance({6, 0.3f, 6}, {0, 1, 0}).g;
+      dark = outside > 0.05f && inside < outside * 0.5f ? "1" : std::format("0(inside {:.3f} outside {:.3f})", inside, outside);
+    }
+    Run(m, "add", "", R"({"id":"gvol","name":"Probes"})");
+    Run(m, "set", "gvol", R"({"path":"Transform.position","value":[0,2,0]})");
+    Run(m, "addcomp", "gvol", R"({"type":"LightProbeVolume","value":{"size":[12,4,12],"countX":6,"countY":2,"countZ":6}})");
+  }
+  if (frame == 20) { // the scene's own volume: 6 x 2 x 6 probes, ultra traces 12 x 4 x 12
+    const bdg::DynamicGI* gi = e->r3d->TracedGI();
+    dense = gi && gi->Probes() == 12 * 4 * 12 ? "1" : std::format("0({} probes)", gi ? gi->Probes() : 0);
+    Run(m, "del", "gvol", "{}");
+    Run(m, "set", "gground", R"({"path":"Transform.scale","value":[300,1,300]})");
+  }
+  if (frame == 26) { // bigger than 32 m: a grid of 16 x 8 x 16 that follows the camera
+    const bdg::DynamicGI* gi = e->r3d->TracedGI();
+    follow = gi && gi->Probes() == 16 * 8 * 16 ? "1" : std::format("0({} probes)", gi ? gi->Probes() : 0);
+    if (gi) firstX = gi->ProbePosition(0, 0, 0).x;
+    sv->camera.pivot = {60, 1.0f, 0};
+  }
+  if (frame == 36) {
+    const bdg::DynamicGI* gi = e->r3d->TracedGI();
+    scroll = gi && gi->ProbePosition(0, 0, 0).x > firstX + 40 && gi->Seeded() ? "1"
+             : std::format("0(first {:.1f} now {:.1f} seeded {})", firstX, gi ? gi->ProbePosition(0, 0, 0).x : 0.f, gi && gi->Seeded());
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::Medium);
+  }
+  if (frame == 40) { // medium: no volume in the scene, nothing to trace
+    const bool none = !sv->LastStats().dynamicGI;
+    Run(m, "add", "", R"({"id":"gvol2","name":"Probes"})");
+    Run(m, "set", "gvol2", R"({"path":"Transform.position","value":[60,2,0]})");
+    Run(m, "addcomp", "gvol2", R"({"type":"LightProbeVolume","value":{"size":[12,4,12],"countX":6,"countY":2,"countZ":6}})");
+    medium = none ? "0" : "x"; // finished below
+  }
+  if (frame == 46) { // with a volume of its own medium traces it, 6 x 2 x 6 probes as they are, 32 rays
+    const bdg::DynamicGI* gi = e->r3d->TracedGI();
+    medium = medium == "0" && sv->LastStats().dynamicGI && gi && gi->Probes() == 6 * 2 * 6 && sv->quality.giRays == 32 ? "1" : "0";
+  }
+}
+void ReportGI2Test(bdg_engine*) {
+  using namespace gi2test;
+  bdg::LogInfo("gi2 test: ran={} auto={} dark={} dense={} follow={} scroll={} medium={}", ran, autov, dark, dense, follow, scroll, medium);
+}
+BDG_EDITOR_TEST("BDG_GI2_TEST", InjectGI2Test, ReportGI2Test)
 
 // BDG_DDS_TEST=1: DDS textures on the GPU (Core/DDS.h, Renderer3D::UploadDDS). BC1, BC3, BC5 and BC7 files made
 // here (8 x 8, 4 mips, one block repeated) are uploaded and their smallest mip read back: each must match the CPU
@@ -799,3 +893,73 @@ void ReportToolbarTest(bdg_engine*) {
                persist, tips, rows);
 }
 BDG_EDITOR_TEST("BDG_TOOLBAR_TEST", InjectToolbarTest, ReportToolbarTest)
+
+// BDG_GITIER_TEST=1: the viewport's GI tier chip (Tier 0 baked values / Tier 1 traced probes), real clicks. On high the chip
+// reads "GI 추적"; picking "구운 값만" stops the tracing in the picture, picking "실행 중 추적" starts it again.
+namespace gitiertest {
+std::string chip = "-", baked = "-", traced = "-", label = "-";
+}
+void InjectGITierTest(bdg_engine* e, int frame, float scale) {
+  using namespace gitiertest;
+  using T = bdg::InputEvent::Type;
+  bdg::EditorModel* m = e->model.get();
+  bdg::SceneView* sv = e->sceneView.get();
+  if (!m || !sv || !e->r3d || !e->editor) return;
+  using gfxtest::Run;
+  auto click = [&](float x, float y) {
+    e->window.InjectEvent({T::MouseMove, x * scale, y * scale});
+    e->window.InjectEvent({T::MouseDown, x * scale, y * scale, 1});
+    e->window.InjectEvent({T::MouseUp, x * scale, y * scale, 1});
+  };
+  auto pick = [&](const char* text) { // click the menu row whose label contains text
+    const auto& items = e->editor->Menu();
+    for (size_t k = 0; k < items.size(); ++k) {
+      float x, y, w, h;
+      if (items[k].label.find(text) != std::string::npos && e->editor->MenuItemRect(k, x, y, w, h)) {
+        click(x + w * 0.5f, y + h * 0.5f);
+        return true;
+      }
+    }
+    return false;
+  };
+  auto openChip = [&] {
+    bdg::SceneView::LegendRect r{};
+    if (!sv->ChipArea("gimode", r)) return false;
+    click(r.x + r.w * 0.5f, r.y + r.h * 0.5f);
+    return true;
+  };
+  if (frame == 2) {
+    m->NewScene(bdg::SceneTemplate::Empty);
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) Run(m, "del", id, "{}");
+    Run(m, "add", "", R"({"id":"gsun","name":"Sun"})");
+    Run(m, "set", "gsun", R"({"path":"Transform.rotation","value":[-50,30,0]})");
+    Run(m, "addcomp", "gsun", R"({"type":"Light","value":{"type":"Directional","intensity":4}})");
+    Run(m, "add", "", R"({"id":"gground","name":"gground"})");
+    Run(m, "set", "gground", R"({"path":"Transform.scale","value":[10,1,10]})");
+    Run(m, "addcomp", "gground", R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_Ground"}})");
+    Run(m, "add", "", R"({"id":"gvol","name":"Probes"})");
+    Run(m, "set", "gvol", R"({"path":"Transform.position","value":[0,2,0]})");
+    Run(m, "addcomp", "gvol", R"({"type":"LightProbeVolume","value":{"size":[8,4,8],"countX":4,"countY":2,"countZ":4}})");
+    m->SetSelection({});
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::High);
+    sv->quality.ssr = false;
+    sv->quality.volumetricFog = false;
+  }
+  if (frame == 8) {
+    chip = sv->LastStats().dynamicGI && sv->ToolbarLabelFor("gimode") == "GI 추적" ? "1" : "0";
+    if (!openChip()) chip = "0";
+  }
+  if (frame == 10 && !pick("구운 값만")) baked = "0(no row)";
+  if (frame == 14) {
+    baked = !sv->quality.dynamicGI && !sv->LastStats().dynamicGI ? "1" : "0";
+    label = sv->ToolbarLabelFor("gimode") == "GI 구움" ? "1" : "0";
+    openChip();
+  }
+  if (frame == 16 && !pick("실행 중 추적")) traced = "0(no row)";
+  if (frame == 20) traced = sv->quality.dynamicGI && sv->LastStats().dynamicGI ? "1" : "0";
+}
+void ReportGITierTest(bdg_engine*) {
+  using namespace gitiertest;
+  bdg::LogInfo("gitier test: chip={} baked={} traced={} label={}", chip, baked, traced, label);
+}
+BDG_EDITOR_TEST("BDG_GITIER_TEST", InjectGITierTest, ReportGITierTest)

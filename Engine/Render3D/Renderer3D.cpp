@@ -2300,6 +2300,66 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     f.shadow2[2] = band;
   }
   { // GI Tier 1 (round 6): the probe volume traced again, a share of probes per frame, with visibility
+    const bool giOk = q.dynamicGI && q.lighting == LightingMode::Pixel && !(extras && extras->linearOutput);
+    if (giOk && q.giAutoVolume && (!hasVolume_ || autoVolume_)) {
+      // no LightProbeVolume in the scene: a grid over its opaque geometry (2 m cells, at most 16 per axis); a scene
+      // bigger than that gets a 32 x 16 x 32 m grid that follows the camera in whole cells (probes that stay keep their value)
+      if (itemsIn.size() != autoItems_ || !autoVolume_) {
+        glm::vec3 lo(1e30f), hi(-1e30f);
+        for (const DrawItem3D& it : itemsIn) {
+          if (!it.mesh || !it.mesh->source || it.material.alpha == Material3D::Alpha::Blend || it.mesh->boundsMin == it.mesh->boundsMax) continue;
+          for (int c = 0; c < 8; ++c) {
+            const glm::vec3 corner((c & 1) ? it.mesh->boundsMax.x : it.mesh->boundsMin.x, (c & 2) ? it.mesh->boundsMax.y : it.mesh->boundsMin.y,
+                                   (c & 4) ? it.mesh->boundsMax.z : it.mesh->boundsMin.z);
+            const glm::vec3 wc = glm::vec3(it.model * glm::vec4(corner, 1.f));
+            lo = glm::min(lo, wc);
+            hi = glm::max(hi, wc);
+          }
+        }
+        autoItems_ = itemsIn.size();
+        autoLo_ = lo;
+        autoHi_ = hi;
+      }
+      if (autoLo_.x < autoHi_.x && autoLo_.y < autoHi_.y && autoLo_.z < autoHi_.z) {
+        ProbeVolume3D v;
+        const glm::vec3 size = autoHi_ - autoLo_;
+        if (size.x <= 32.f && size.y <= 16.f && size.z <= 32.f) {
+          v.boxMin = glm::floor(autoLo_);
+          v.boxMax = glm::ceil(autoHi_) + 1.f;
+          v.count = glm::clamp(glm::ivec3(glm::ceil((v.boxMax - v.boxMin) / 2.f)), glm::ivec3(2), glm::ivec3(16));
+        } else {
+          v.count = glm::ivec3(16, 8, 16);
+          v.boxMin = volume_.boxMin;
+          const glm::vec3 centre = (volume_.boxMin + volume_.boxMax) * 0.5f;
+          const bool moved = !autoVolume_ || std::fabs(cam.position.x - centre.x) > 6.f || std::fabs(cam.position.z - centre.z) > 6.f ||
+                             cam.position.y < volume_.boxMin.y + 2.f || cam.position.y > volume_.boxMax.y - 4.f;
+          if (moved) v.boxMin = glm::floor((cam.position - glm::vec3(16.f, 6.f, 16.f)) / 2.f) * 2.f;
+          v.boxMax = v.boxMin + glm::vec3(v.count) * 2.f;
+        }
+        if (!autoVolume_ || v.boxMin != volume_.boxMin || v.boxMax != volume_.boxMax || v.count != volume_.count) {
+          volume_ = v;
+          hasVolume_ = autoVolume_ = true;
+          volumeBaked_ = false;
+          UploadProbes();
+        }
+      }
+    } else if (autoVolume_ && !(giOk && q.giAutoVolume)) {
+      hasVolume_ = autoVolume_ = false;
+      volumeBaked_ = false;
+      UploadProbes();
+    }
+    if (giOk && hasVolume_ && !autoVolume_) { // the scene's own volume, denser where the quality asks (ultra: twice the probes per axis)
+      const glm::ivec3 dense = glm::clamp(volumeUser_.count * std::max(q.giDensity, 1), glm::ivec3(1), glm::ivec3(DynamicGI::kMaxCount));
+      if (dense != volume_.count) {
+        volume_.count = dense;
+        volumeBaked_ = false;
+        UploadProbes();
+      }
+    } else if (!autoVolume_ && hasVolume_ && volume_.count != volumeUser_.count) {
+      volume_.count = volumeUser_.count;
+      volumeBaked_ = false;
+      UploadProbes();
+    }
     const bool want = q.dynamicGI && hasVolume_ && q.lighting == LightingMode::Pixel && !(extras && extras->linearOutput);
     if (want) {
       if (!dynGI_) dynGI_ = std::make_shared<DynamicGI>();
@@ -2326,11 +2386,20 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       gs.raysPerProbe = q.giRays;
       gs.probesPerUpdate = q.giProbesPerFrame;
       gs.hysteresis = q.giHysteresis;
-      if (!dynGI_->Seeded()) { // a new grid starts settled: every probe traced a few times now (light bouncing in), as
+      if (dynGI_->SeededProbes() == 0) { // a new grid starts settled: every probe traced a few times now (light bouncing in), as
         DynamicGI::Settings all = gs; // a bake would, instead of fading in over many frames
         all.probesPerUpdate = (int)dynGI_->Probes();
         for (int i = 0; i < 4; ++i) dynGI_->Update(light, all);
+      } else if (!dynGI_->Seeded()) { // a grid that moved: the new cells now, then a quicker round robin for a few frames
+        DynamicGI::Settings fresh = gs;
+        fresh.unseededOnly = true;
+        dynGI_->Update(light, fresh);
+        giBoost_ = 8;
       } else {
+        if (giBoost_ > 0) {
+          --giBoost_;
+          gs.probesPerUpdate = std::max(gs.probesPerUpdate, (int)(dynGI_->Probes() / 4));
+        }
         dynGI_->Update(light, gs);
       }
       const std::vector<float>& sh = dynGI_->SH();
@@ -3128,11 +3197,13 @@ void Renderer3D::SetColorGrading(const ColorGrading3D* g) {
 
 void Renderer3D::SetVolume(const ProbeVolume3D* volume) {
   hasVolume_ = volume != nullptr;
+  autoVolume_ = false;
   volumeBaked_ = false;
   if (volume) {
     volume_ = *volume;
     volume_.count = glm::clamp(volume_.count, glm::ivec3(1), glm::ivec3(16));
     volume_.boxMax = glm::max(volume_.boxMax, volume_.boxMin + glm::vec3(0.01f));
+    volumeUser_ = volume_;
   }
   if (rhi_) UploadProbes();
 }

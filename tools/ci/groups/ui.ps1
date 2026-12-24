@@ -77,9 +77,16 @@ if ($log -notmatch 'taa test: .* better=1 history=1 sharpen=1 cut=1 move=1') { $
 $log = Invoke-Editor 'Release' @{ BDG_FOG_TEST = '1' } 20
 if ($log -notmatch 'fog test: ran=1 shafts=1 glow=1 height=1 tiers=1') { $errors += 'volumetric fog test failed' }
 # Round 6 realtime GI (Halo Tier 1): a closed room of thin walls in a traced probe volume; visibility keeps the
-# sunlit probes outside from lighting the inside, a lamp's bounce light arrives within a few sweeps, off on medium
+# sunlit probes outside from lighting the inside, a lamp's bounce light arrives within a few sweeps, off on low
 $log = Invoke-Editor 'Release' @{ BDG_GI1_TEST = '1' } 66
 if ($log -notmatch 'gi1 test: ran=1 leak=1 react=1 tiers=1') { $errors += 'realtime GI (Tier 1) test failed' }
+# Round 8 Tier 1, the rest: ultra fits a volume to a scene without one (2 m cells), traces a scene's own volume twice as dense,
+# follows the camera in a big scene (probes that stay keep their value), medium traces only a volume the scene has
+$log = Invoke-Editor 'Release' @{ BDG_GI2_TEST = '1' } 50
+if ($log -notmatch 'gi2 test: ran=1 auto=1 dark=1 dense=1 follow=1 scroll=1 medium=1') { $errors += 'realtime GI (Tier 1 rest) test failed' }
+# The viewport's GI tier chip (Tier 0 baked values / Tier 1 traced probes), real clicks
+$log = Invoke-Editor 'Release' @{ BDG_GITIER_TEST = '1' } 24
+if ($log -notmatch 'gitier test: chip=1 baked=1 traced=1 label=1') { $errors += 'GI tier chip test failed' }
 # DDS textures (Bistro): BC1 / BC3 / BC5 / BC7 files uploaded as blocks where the driver has them, and with
 # BDG_NO_BLOCK_TEXTURES=1 decoded on the CPU first; each keeps its colour on the GPU
 $log = Invoke-Editor 'Release' @{ BDG_DDS_TEST = '1' } 5
