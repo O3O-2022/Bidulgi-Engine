@@ -149,7 +149,7 @@ size_t Differ(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int 
 
 void Checks(bdg::RHI& rhi) {
   Stage s(rhi);
-  s.q.ssao = s.q.ssr = s.q.bloom = false;
+  s.q.ssao = s.q.ssr = s.q.bloom = s.q.dynamicGI = false;
   s.Box({0, -0.25f, 0}, {60, 0.5f, 60}, &s.cobbles, 2.f, 0.12f);
   s.light.toLight = glm::normalize(glm::vec3(0.8f, 0.45f, 0.3f));
   s.light.intensity = 3;

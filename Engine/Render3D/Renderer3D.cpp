@@ -711,7 +711,7 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
   float dc2 = max(dot(c, c), 1e-4), range = max(lp.w, 1e-3);
   if (dc2 >= range * range) return vec3(0.0);
   float win = clamp(1.0 - pow(dc2 / (range * range), 2.0), 0.0, 1.0);
-  float window = win * win * dc2 / (dc2 + 1.0); // a point light falls off as 1 / (d^2 + 1): the same here
+  float window = win * win; // the 1 / (d^2 + 1) falloff is applied per point of the emitter, never by its centre
   vec3 axis = ld.xyz, right = vec3(0.0), up = vec3(0.0);
   float hw = ld.w, hh = lk.x;
   if (rect) {
@@ -722,7 +722,7 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
     if (dot(-c, axis) <= 0.0) return vec3(0.0); // behind the panel
   }
   float shadow = lk.z > -0.5 ? LocalShadow(int(lk.z + 0.5), true, lp.xyz, world, ng, lk.w) : 1.0;
-  if (lk.y >= 8.0) shadow *= ContactShadow(world, ng, c * inversesqrt(dc2), min(uFlags.z, sqrt(dc2)));
+  if (lk.y >= 8.0 && shadow > 0.0) shadow *= ContactShadow(world, ng, c * inversesqrt(dc2), min(uFlags.z, sqrt(dc2)));
   if (kind >= 4) { // reference: the emitter as many small ones
     vec3 sum = vec3(0.0);
     int nx = rect ? 24 : 128, ny = rect ? 24 : 1;
@@ -733,7 +733,7 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
         float d2 = max(dot(p, p), 1e-4);
         vec3 Ls = p * inversesqrt(d2);
         float emit = rect ? max(dot(-Ls, axis), 0.0) : 1.0;
-        sum += Shade(N, V, Ls, diffuse, f0, a) * emit / d2;
+        sum += Shade(N, V, Ls, diffuse, f0, a) * emit / (d2 + 1.0); // each sample is a point light
       }
     return sum / float(nx * ny) * lc.rgb * window * shadow;
   }
@@ -745,40 +745,63 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
   if (rect) {
     vec3 corner[4] = vec3[](c - right * hw - up * hh, c + right * hw - up * hh, c + right * hw + up * hh, c - right * hw + up * hh);
     irradiance = abs(dot(RectIrradiance(N, corner), N)) / max(4.0 * hw * hh, 1e-4);
+    if (irradiance <= 0.0) return vec3(0.0); // wholly below the surface's horizon: no samples to take
     float facing = dot(R, axis);
     vec3 hit = abs(facing) > 1e-4 ? R * (dot(c, axis) / facing) : c;
     if (dot(hit, R) < 0.0) hit = R * sqrt(dc2); // the mirror direction leaves the plane behind: the nearest to where it looks
     vec3 d = hit - c;
     vec2 at = vec2(clamp(dot(d, right), -hw, hw), clamp(dot(d, up), -hh, hh));
-    float w = max(2.0 * lobe * length(c + right * at.x + up * at.y), 0.01);
-    for (int j = 0; j < 4; ++j) {
-      vec2 sy = LobeSample(j, 4, hh, at.y, w);
-      for (int i = 0; i < 4; ++i) {
-        vec2 sx = LobeSample(i, 4, hw, at.x, w);
+    float dr = length(c + right * at.x + up * at.y);
+    float w = max(2.0 * lobe * dr, 0.01);
+    // fewer samples where the lobe is wide, fewest where the panel looks smaller than the lobe
+    int n = max(hw, hh) < lobe * dr ? 2 : lobe > 0.12 ? 3 : 4;
+    for (int j = 0; j < n; ++j) {
+      vec2 sy = LobeSample(j, n, hh, at.y, w);
+      for (int i = 0; i < n; ++i) {
+        vec2 sx = LobeSample(i, n, hw, at.x, w);
         vec3 p = c + right * sx.x + up * sy.x;
         float d2 = max(dot(p, p), 1e-4);
         vec3 L = p * inversesqrt(d2);
-        spec += AreaSpec(N, V, L, f0, a) * (max(dot(-L, axis), 0.0) * sx.y * sy.y / d2);
+        spec += AreaSpec(N, V, L, f0, a) * (max(dot(-L, axis), 0.0) * sx.y * sy.y / (d2 + 1.0));
       }
     }
     spec /= max(4.0 * hw * hh, 1e-4);
   } else {
     vec3 p0 = c - axis * hw, p1 = c + axis * hw;
     irradiance = LineIrradiance(N, p0, p1);
+    if (irradiance <= 0.0) return vec3(0.0);
     float ra = dot(R, axis); // the point of the axis nearest the mirror ray
     float x0 = clamp((dot(R, c) * ra - dot(c, axis)) / max(1.0 - ra * ra, 1e-4), -hw, hw);
     float dn = max(length(c + axis * x0), 0.01);
     float wide = clamp(a + hh / (2.0 * dn), 0.0, 1.0); // the tube's thickness
     float w = max(2.0 * lobe * dn, 0.01);
-    for (int i = 0; i < 8; ++i) {
-      vec2 sx = LobeSample(i, 8, hw, x0, w);
+    int n = hw < lobe * dn ? 2 : lobe > 0.12 ? 4 : 7;
+    for (int i = 0; i < n; ++i) {
+      vec2 sx = LobeSample(i, n, hw, x0, w);
       vec3 p = c + axis * sx.x;
       float d2 = max(dot(p, p), 1e-4);
-      spec += AreaSpec(N, V, p * inversesqrt(d2), f0, wide) * (sx.y / d2);
+      spec += AreaSpec(N, V, p * inversesqrt(d2), f0, wide) * (sx.y / (d2 + 1.0));
     }
     spec /= max(2.0 * hw, 1e-4);
   }
-  if (irradiance <= 0.0) return vec3(0.0);
+  // The exact integrals above fall off as 1 / d^2. A point light falls off as 1 / (d^2 + 1): the ratio of the two over
+  // the emitter, sampled around its point nearest the pixel.
+  vec2 near = vec2(clamp(-dot(c, rect ? right : axis), -hw, hw), rect ? clamp(-dot(c, up), -hh, hh) : 0.0);
+  float dm = max(length(c + (rect ? right : axis) * near.x + up * near.y), 0.01);
+  float hard = 0.0, soft = 0.0;
+  int ny = rect ? 2 : 1, nx = rect ? 2 : 4;
+  for (int j = 0; j < ny; ++j) {
+    vec2 sy = rect ? LobeSample(j, ny, hh, near.y, dm) : vec2(0.0, 1.0);
+    for (int i = 0; i < nx; ++i) {
+      vec2 sx = LobeSample(i, nx, hw, near.x, dm);
+      vec3 p = c + (rect ? right : axis) * sx.x + up * sy.x;
+      float d2 = max(dot(p, p), 1e-4), q = max(dot(N, p), 0.0) * inversesqrt(d2) * sx.y * sy.y;
+      if (rect) q *= max(dot(-p, axis), 0.0) * inversesqrt(d2);
+      hard += q / d2;
+      soft += q / (d2 + 1.0);
+    }
+  }
+  irradiance *= hard > 0.0 ? soft / hard : dm * dm / (dm * dm + 1.0);
   vec3 Fd = F_Schlick(max(dot(N, V), 0.0), f0);
   vec3 color = diffuse / PI * (1.0 - Fd) * irradiance + spec;
   return color * lc.rgb * window * shadow;
