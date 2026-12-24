@@ -53,15 +53,15 @@ inline AtmosphereSky EvaluateAtmosphere(float hours) {
   }
 
   // The sky's colours: night, twilight (orange horizon), day.
-  const glm::vec3 nightZ(0.004f, 0.007f, 0.02f), nightH(0.012f, 0.016f, 0.035f);
+  const glm::vec3 nightZ(0.012f, 0.02f, 0.05f), nightH(0.03f, 0.04f, 0.08f); // enough to read a moonlit scene
   const glm::vec3 duskZ(0.07f, 0.11f, 0.28f), duskH(0.95f, 0.42f, 0.16f);
   const glm::vec3 dayZ(0.16f, 0.32f, 0.62f), dayH(0.62f, 0.70f, 0.80f);
   const float toDusk = SmoothStep(-0.25f, -0.02f, s), toDay = SmoothStep(0.0f, 0.35f, s);
   out.zenith = glm::mix(glm::mix(nightZ, duskZ, toDusk), dayZ, toDay);
   out.horizon = glm::mix(glm::mix(nightH, duskH, toDusk), dayH, toDay);
-  out.ground = glm::vec3(0.2f, 0.18f, 0.16f) * (0.05f + 0.95f * SmoothStep(-0.1f, 0.35f, s));
+  out.ground = glm::vec3(0.2f, 0.18f, 0.16f) * (0.12f + 0.88f * SmoothStep(-0.1f, 0.35f, s));
   return out;
 }
 
-constexpr float kMoonIntensity = 0.15f; // the moon's light on the ground, in the units of the sun's intensity
+constexpr float kMoonIntensity = 0.35f; // the moon's light on the ground, in the units of the sun's intensity
 }
