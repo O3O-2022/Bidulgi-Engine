@@ -3499,10 +3499,13 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         all.probesPerUpdate = (int)dynGI_->Probes();
         all.raysPerProbe = std::max(all.raysPerProbe, 64);
         const auto t0 = std::chrono::steady_clock::now();
+        int sweeps = 0;
         for (int i = 0; i < 3; ++i) { // up to three sweeps, but a big scene (slow rays) stops after about 150 ms
           dynGI_->Update(light, all);
+          ++sweeps;
           if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > 150.0) break;
         }
+        if (sweeps < 3) giBoost_ = 30; // cut short: the light has bounced once or twice only, so quick sweeps first (a long history would keep it too dark for seconds)
         giSettle_ = 400; // then refined for a few seconds: more rays and a longer history
       } else if (!dynGI_->Seeded()) { // a grid that moved: the new cells now, then a quicker round robin for a few frames
         DynamicGI::Settings fresh = gs;

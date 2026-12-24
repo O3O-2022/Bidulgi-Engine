@@ -1036,8 +1036,11 @@ std::vector<bdg::DrawItem3D> refItems;
 glm::vec3 refAt[2] = {}, refN{0, 1, 0};
 }
 void InjectGIRoomTest(bdg_engine* e, int frame, float) {
-  if (const char* hold = std::getenv("BDG_GIROOM_BUDGET")) // with the time budget: that many more frames of refining before the checks
-    if (frame > 125) frame = std::max(125, frame - std::atoi(hold)); // 125: after the wall was moved
+  // 40 more frames of refining before the blotch check, after the cube was moved (a slow PC starts with 30 frames of quick
+  // sweeps); BDG_GIROOM_BUDGET=<frames> measures the shipped time budget after that many frames instead
+  const char* budget = std::getenv("BDG_GIROOM_BUDGET");
+  const int hold = budget ? std::atoi(budget) : 40;
+  if (frame > 125) frame = std::max(125, frame - hold);
   using namespace giroomtest;
   bdg::EditorModel* m = e->model.get();
   bdg::SceneView* sv = e->sceneView.get();
