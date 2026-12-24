@@ -53,7 +53,8 @@ void VulkanRT::Impl::Destroy(Buffer& b) {
 }
 
 // Room for one bottom-level structure in a shared buffer.
-bool VulkanRT::Impl::Place(VkDeviceSize size, uint32_t& block, VkDeviceSize& offset) {
+bool VulkanRT::Impl::Place(Arena& arena, VkDeviceSize size, uint32_t& block, VkDeviceSize& offset) {
+  std::vector<Block>& blocks = arena.blocks;
   for (block = 0; block < blocks.size(); ++block) {
     Block& k = blocks[block];
     if (k.buffer.buffer && Up(k.used, 256) + size <= k.buffer.size) break;
@@ -61,7 +62,7 @@ bool VulkanRT::Impl::Place(VkDeviceSize size, uint32_t& block, VkDeviceSize& off
   if (block == blocks.size()) {
     for (block = 0; block < blocks.size() && blocks[block].buffer.buffer; ++block) {}
     if (block == blocks.size()) blocks.emplace_back();
-    if (!CreateBuffer(blocks[block].buffer, std::max(size, kBlockBytes), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, false)) return false;
+    if (!CreateBuffer(blocks[block].buffer, std::max(size, kBlockBytes), arena.usage, false)) return false;
   }
   Block& k = blocks[block];
   offset = Up(k.used, 256);
@@ -70,13 +71,53 @@ bool VulkanRT::Impl::Place(VkDeviceSize size, uint32_t& block, VkDeviceSize& off
   return true;
 }
 
+void VulkanRT::Impl::Free(Arena& arena, uint32_t block) {
+  if (block < arena.blocks.size() && --arena.blocks[block].live == 0) {
+    Destroy(arena.blocks[block].buffer);
+    arena.blocks[block].used = 0;
+  }
+}
+
 void VulkanRT::Impl::Release(Blas& b) {
-  if (b.as) vkDestroyAccelerationStructureKHR(device, b.as, nullptr);
-  if (b.as && b.block < blocks.size() && --blocks[b.block].live == 0) {
-    Destroy(blocks[b.block].buffer);
-    blocks[b.block].used = 0;
+  if (b.as) {
+    vkDestroyAccelerationStructureKHR(device, b.as, nullptr);
+    Free(structures, b.block);
+    Free(vertexData, b.data.block);
   }
   b = {};
+}
+
+glm::vec3 VulkanRT::Impl::Mean(TextureHandle t) {
+  if (auto it = means.find(t.id); it != means.end()) return it->second;
+  float m[4] = {};
+  bool srgb = false;
+  glm::vec3 c(0.5f);
+  if (rhi->ReadTextureMean(t, m, &srgb)) {
+    c = glm::clamp(glm::vec3(m[0], m[1], m[2]), glm::vec3(0.f), glm::vec3(1.f));
+    if (srgb) c = glm::pow(c, glm::vec3(2.2f));
+  }
+  return means[t.id] = c;
+}
+
+// The alpha of a base map, at most 128 x 128 texels (nearest of the full picture), one byte each.
+VulkanRT::Impl::Alpha VulkanRT::Impl::Coverage(TextureHandle t) {
+  if (auto it = alphaOf.find(t.id); it != alphaOf.end()) return it->second;
+  Alpha a; // size 0: solid
+  std::vector<float> px;
+  int32_t w = 0, h = 0;
+  if (rhi->TextureSize(t, w, h) && w > 0 && h > 0 && (int64_t)w * h <= 8192 * 8192 && rhi->ReadTexture(t, w, h, px)) {
+    const int32_t gw = std::min(w, 128), gh = std::min(h, 128);
+    a.offset = (uint32_t)alphaBytes.size();
+    a.size = (uint32_t)gw | ((uint32_t)gh << 16);
+    alphaBytes.resize(alphaBytes.size() + ((size_t)gw * gh + 3) / 4, 0u);
+    for (int32_t y = 0; y < gh; ++y)
+      for (int32_t x = 0; x < gw; ++x) {
+        const size_t from = ((size_t)((2 * y + 1) * h / (2 * gh)) * w + (size_t)((2 * x + 1) * w / (2 * gw))) * 4 + 3;
+        const size_t k = (size_t)y * gw + x;
+        alphaBytes[a.offset + k / 4] |= (uint32_t)std::lround(std::clamp(px[from], 0.f, 1.f) * 255.f) << (8 * (k % 4));
+      }
+  }
+  return alphaOf[t.id] = a;
 }
 
 // Builds in one command buffer, asks for the compacted sizes, then copies into structures of exactly that size.
@@ -86,7 +127,7 @@ bool VulkanRT::Impl::BuildBlas(const std::vector<std::shared_ptr<const MeshData>
       VkAccelerationStructureGeometryKHR geometry{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
       VkAccelerationStructureBuildGeometryInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
       VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
-      VkDeviceSize positions = 0, indices = 0, storage = 0, scratch = 0;
+      VkDeviceSize positions = 0, indices = 0, attrs = 0, storage = 0, scratch = 0;
       uint32_t triangles = 0;
     };
     std::vector<Job> jobs;
@@ -98,6 +139,8 @@ bool VulkanRT::Impl::BuildBlas(const std::vector<std::shared_ptr<const MeshData>
       j.triangles = (uint32_t)d.indices.size() / 3;
       j.positions = input;
       input += d.vertices.size() * sizeof(glm::vec3);
+      j.attrs = input; // normals and texture coordinates, then the indices again: what the shader keeps
+      input += d.vertices.size() * 5 * sizeof(float);
       j.indices = input;
       input += d.indices.size() * sizeof(uint32_t);
       j.geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
@@ -128,7 +171,7 @@ bool VulkanRT::Impl::BuildBlas(const std::vector<std::shared_ptr<const MeshData>
       if (query) vkDestroyQueryPool(device, query, nullptr);
       Destroy(in), Destroy(work), Destroy(big);
     };
-    bool ok = CreateBuffer(in, input, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, true) &&
+    bool ok = CreateBuffer(in, input, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true) &&
               CreateBuffer(work, scratch + scratchAlign, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false) &&
               CreateBuffer(big, storage, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, false);
     VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
@@ -143,6 +186,12 @@ bool VulkanRT::Impl::BuildBlas(const std::vector<std::shared_ptr<const MeshData>
       const MeshData& d = *meshes[first + i];
       auto* positions = reinterpret_cast<glm::vec3*>(static_cast<uint8_t*>(in.mapped) + j.positions);
       for (size_t v = 0; v < d.vertices.size(); ++v) positions[v] = {d.vertices[v].px, d.vertices[v].py, d.vertices[v].pz};
+      auto* attrs = reinterpret_cast<float*>(static_cast<uint8_t*>(in.mapped) + j.attrs);
+      for (size_t v = 0; v < d.vertices.size(); ++v) {
+        const Vertex3D& x = d.vertices[v];
+        const float five[5] = {x.nx, x.ny, x.nz, x.u, x.v};
+        std::memcpy(attrs + v * 5, five, sizeof(five));
+      }
       std::memcpy(static_cast<uint8_t*>(in.mapped) + j.indices, d.indices.data(), d.indices.size() * sizeof(uint32_t));
       VkAccelerationStructureCreateInfoKHR ci{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
       ci.buffer = big.buffer;
@@ -178,13 +227,18 @@ bool VulkanRT::Impl::BuildBlas(const std::vector<std::shared_ptr<const MeshData>
       Blas b;
       b.mesh = meshes[first + i];
       VkDeviceSize offset = 0;
-      if (!Place(compact[i], b.block, offset)) return drop(), false;
+      if (!Place(structures, compact[i], b.block, offset)) return drop(), false;
+      const VkDeviceSize attrBytes = b.mesh->vertices.size() * 5 * sizeof(float), indexBytes = b.mesh->indices.size() * sizeof(uint32_t);
+      if (!Place(vertexData, attrBytes + indexBytes, b.data.block, b.data.offset)) return drop(), false;
+      b.indexOffset = b.data.offset + attrBytes;
+      const VkBufferCopy keep{jobs[i].attrs, b.data.offset, attrBytes + indexBytes}; // attrs and indices lie together
+      vkCmdCopyBuffer(c, in.buffer, vertexData.blocks[b.data.block].buffer.buffer, 1, &keep);
       VkAccelerationStructureCreateInfoKHR ci{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
-      ci.buffer = blocks[b.block].buffer.buffer;
+      ci.buffer = structures.blocks[b.block].buffer.buffer;
       ci.offset = offset;
       ci.size = compact[i];
       ci.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-      if (!Ok(vkCreateAccelerationStructureKHR(device, &ci, nullptr, &b.as), "compacted bottom level")) return --blocks[b.block].live, drop(), false;
+      if (!Ok(vkCreateAccelerationStructureKHR(device, &ci, nullptr, &b.as), "compacted bottom level")) return Free(structures, b.block), Free(vertexData, b.data.block), drop(), false;
       VkCopyAccelerationStructureInfoKHR copy{VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR, nullptr, made[i], b.as,
                                               VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR};
       vkCmdCopyAccelerationStructureKHR(c, &copy);
@@ -246,12 +300,13 @@ bool VulkanRT::Impl::SetScene(const std::vector<RtInstance>& instances) {
   if (!t.as || n > t.capacity) {
     vkDeviceWaitIdle(device);
     if (t.as) vkDestroyAccelerationStructureKHR(device, t.as, nullptr), t.as = VK_NULL_HANDLE;
-    Destroy(t.storage), Destroy(t.scratch), Destroy(t.instances);
+    Destroy(t.storage), Destroy(t.scratch), Destroy(t.instances), Destroy(t.surfaces);
     t.capacity = std::max(n + n / 4, 64u);
     VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
     vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, &t.capacity, &sizes);
     if (!CreateBuffer(t.storage, sizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, false) ||
         !CreateBuffer(t.scratch, sizes.buildScratchSize + scratchAlign, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false) ||
+        !CreateBuffer(t.surfaces, t.capacity * sizeof(Surface), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true) ||
         !CreateBuffer(t.instances, t.capacity * sizeof(VkAccelerationStructureInstanceKHR), VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, true))
       return false;
     VkAccelerationStructureCreateInfoKHR ci{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
@@ -270,11 +325,30 @@ bool VulkanRT::Impl::SetScene(const std::vector<RtInstance>& instances) {
     qi.queryCount = 2;
     if (!Ok(vkCreateQueryPool(device, &qi, nullptr, &t.query), "timestamps")) return false;
   }
+  auto* surfaces = static_cast<Surface*>(t.surfaces.mapped);
   auto* out = static_cast<VkAccelerationStructureInstanceKHR*>(t.instances.mapped);
   uint32_t placed = 0;
   for (uint32_t i = 0; i < n; ++i) {
     const RtInstance& in = instances[i];
     if (!usable(in)) continue;
+    const Blas& b = blas[in.mesh.get()];
+    const RtMaterial& m = in.material;
+    Surface s;
+    s.attrs = vertexData.blocks[b.data.block].buffer.address + b.data.offset;
+    s.indices = vertexData.blocks[b.data.block].buffer.address + b.indexOffset;
+    const glm::vec3 albedo = m.baseMap.Valid() ? m.baseColor * Mean(m.baseMap) : m.baseColor;
+    const glm::vec3 emissive = m.emissiveMap.Valid() ? m.emissive * Mean(m.emissiveMap) : m.emissive;
+    std::memcpy(s.albedo, &albedo, sizeof(s.albedo));
+    std::memcpy(s.emissive, &emissive, sizeof(s.emissive));
+    s.roughness = m.roughness;
+    s.metallic = m.metallic;
+    if (m.masked && m.baseMap.Valid()) {
+      const Alpha a = Coverage(m.baseMap);
+      s.alphaOffset = a.offset;
+      s.alphaSize = a.size;
+      s.alphaCutoff = m.alphaCutoff;
+    }
+    std::memcpy(&surfaces[i], &s, sizeof(s));
     VkAccelerationStructureInstanceKHR x{};
     for (int row = 0; row < 3; ++row)
       for (int col = 0; col < 4; ++col) x.transform.matrix[row][col] = in.model[col][row];
@@ -283,9 +357,18 @@ bool VulkanRT::Impl::SetScene(const std::vector<RtInstance>& instances) {
     // Front faces wind counter-clockwise (Core/Space.h). Vulkan judges the winding in the mesh's own space, where its
     // default agrees, so the outer side stays the front in a mirrored placement too.
     x.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR |
-              (in.masked ? (uint32_t)VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR : (uint32_t)VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR);
-    x.accelerationStructureReference = blas[in.mesh.get()].address;
+              (m.masked ? (uint32_t)VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR : (uint32_t)VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR);
+    x.accelerationStructureReference = b.address;
     std::memcpy(&out[placed++], &x, sizeof(x));
+  }
+  if (alphaBytes.size() != alphaUploaded) {
+    if (alphaBytes.size() * sizeof(uint32_t) > alpha.size) {
+      vkDeviceWaitIdle(device);
+      Destroy(alpha);
+      if (!CreateBuffer(alpha, alphaBytes.size() * sizeof(uint32_t) * 2, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true)) return false;
+    }
+    std::memcpy(alpha.mapped, alphaBytes.data(), alphaBytes.size() * sizeof(uint32_t)); // only appended to
+    alphaUploaded = alphaBytes.size();
   }
   geometry.geometry.instances.data.deviceAddress = t.instances.address;
   info.dstAccelerationStructure = t.as;
@@ -308,12 +391,14 @@ bool VulkanRT::Impl::SetScene(const std::vector<RtInstance>& instances) {
 }
 
 bool VulkanRT::Impl::InitTrace() {
-  const VkDescriptorSetLayoutBinding bindings[3] = {
+  const VkDescriptorSetLayoutBinding bindings[5] = {
       {0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
       {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-      {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+      {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+      {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+      {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
   VkDescriptorSetLayoutCreateInfo si{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  si.bindingCount = 3;
+  si.bindingCount = 5;
   si.pBindings = bindings;
   if (!Ok(vkCreateDescriptorSetLayout(device, &si, nullptr, &traceSetLayout), "trace set layout")) return false;
   const VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(uint32_t)};
@@ -334,7 +419,7 @@ bool VulkanRT::Impl::InitTrace() {
   const bool made = Ok(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &tracePipeline), "trace pipeline");
   vkDestroyShaderModule(device, module, nullptr);
   if (!made) return false;
-  const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2}};
+  const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4}};
   VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   di.maxSets = 1;
   di.poolSizeCount = 2;
@@ -348,7 +433,7 @@ bool VulkanRT::Impl::InitTrace() {
 }
 
 bool VulkanRT::Impl::Trace(const std::vector<RtRay>& in, std::vector<RtHit>& out) {
-  static_assert(sizeof(RtRay) == 32 && sizeof(RtHit) == 16); // the shader's layout
+  static_assert(sizeof(RtRay) == 32 && sizeof(RtHit) == 64 && sizeof(Surface) == 64); // the shader's layout
   out.assign(in.size(), {});
   if (lost || !hasScene) return false;
   if (in.empty()) return true;
@@ -363,9 +448,10 @@ bool VulkanRT::Impl::Trace(const std::vector<RtRay>& in, std::vector<RtHit>& out
   VkWriteDescriptorSetAccelerationStructureKHR scene{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
   scene.accelerationStructureCount = 1;
   scene.pAccelerationStructures = &tlas[tlasNow].as;
-  const VkDescriptorBufferInfo buffers[2] = {{rays.buffer, 0, VK_WHOLE_SIZE}, {hits.buffer, 0, VK_WHOLE_SIZE}};
-  VkWriteDescriptorSet writes[3];
-  for (uint32_t i = 0; i < 3; ++i) {
+  const VkDescriptorBufferInfo buffers[4] = {{rays.buffer, 0, VK_WHOLE_SIZE}, {hits.buffer, 0, VK_WHOLE_SIZE},
+                                             {tlas[tlasNow].surfaces.buffer, 0, VK_WHOLE_SIZE}, {alpha.buffer, 0, VK_WHOLE_SIZE}};
+  VkWriteDescriptorSet writes[5];
+  for (uint32_t i = 0; i < 5; ++i) {
     writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     writes[i].dstSet = traceSet;
     writes[i].dstBinding = i;
@@ -374,7 +460,7 @@ bool VulkanRT::Impl::Trace(const std::vector<RtRay>& in, std::vector<RtHit>& out
     if (i) writes[i].pBufferInfo = &buffers[i - 1];
     else writes[i].pNext = &scene;
   }
-  vkUpdateDescriptorSets(device, 3, writes, 0, nullptr);
+  vkUpdateDescriptorSets(device, 5, writes, 0, nullptr);
   VkCommandBuffer c = Begin();
   if (!c) return false;
   const uint32_t count = (uint32_t)in.size();
@@ -391,12 +477,15 @@ bool VulkanRT::Impl::Trace(const std::vector<RtRay>& in, std::vector<RtHit>& out
 void VulkanRT::Impl::DestroyScene() {
   for (auto& [mesh, b] : blas) Release(b);
   blas.clear();
-  for (Block& k : blocks) Destroy(k.buffer);
-  blocks.clear();
+  for (Arena* a : {&structures, &vertexData}) {
+    for (Block& k : a->blocks) Destroy(k.buffer);
+    a->blocks.clear();
+  }
+  Destroy(alpha);
   for (Tlas& t : tlas) {
     if (t.as) vkDestroyAccelerationStructureKHR(device, t.as, nullptr);
     if (t.query) vkDestroyQueryPool(device, t.query, nullptr);
-    Destroy(t.storage), Destroy(t.scratch), Destroy(t.instances);
+    Destroy(t.storage), Destroy(t.scratch), Destroy(t.instances), Destroy(t.surfaces);
     t = {};
   }
   Destroy(rays), Destroy(hits);

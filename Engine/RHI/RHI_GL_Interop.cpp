@@ -145,6 +145,14 @@ bool RHI::ReadTexture(TextureHandle t, int32_t w, int32_t h, std::vector<float>&
   glGetTextureImage(t.id, 0, GL_RGBA, GL_FLOAT, (GLsizei)(rgba.size() * sizeof(float)), rgba.data());
   return glGetError() == GL_NO_ERROR;
 }
+
+bool RHI::TextureSize(TextureHandle t, int32_t& w, int32_t& h) const {
+  w = h = 0;
+  if (!t.Valid()) return false;
+  glGetTextureLevelParameteriv(t.id, 0, GL_TEXTURE_WIDTH, &w);
+  glGetTextureLevelParameteriv(t.id, 0, GL_TEXTURE_HEIGHT, &h);
+  return w > 0 && h > 0;
+}
 #else
 bool RHI::ExternalSharing() const { return false; }
 bool RHI::DeviceUUID(uint8_t[16]) const { return false; }
@@ -155,5 +163,6 @@ void RHI::DestroySemaphore(SemaphoreHandle) {}
 void RHI::SignalSemaphore(SemaphoreHandle, const TextureHandle*, uint32_t) {}
 void RHI::WaitSemaphore(SemaphoreHandle, const TextureHandle*, uint32_t) {}
 bool RHI::ReadTexture(TextureHandle, int32_t, int32_t, std::vector<float>&) { return false; }
+bool RHI::TextureSize(TextureHandle, int32_t&, int32_t&) const { return false; }
 #endif
 } // namespace bdg

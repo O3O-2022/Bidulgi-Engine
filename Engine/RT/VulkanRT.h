@@ -21,12 +21,20 @@ struct SharedImage {
   bool Valid() const { return id != 0 && texture.Valid(); }
 };
 
+// What a ray finds out about a surface. Textures are taken as their mean colour (read once); an alpha-masked base map
+// also gives a small coverage grid, so rays pass through its holes. Normal maps and material graphs are not read.
+struct RtMaterial {
+  glm::vec3 baseColor{0.8f}, emissive{0}; // linear
+  float metallic = 0, roughness = 0.5f, alphaCutoff = 0.5f;
+  TextureHandle baseMap, emissiveMap;
+  bool masked = false; // alpha-tested: rays must ask before stopping here
+};
 // One placed mesh of the traced scene. The mesh's CPU copy is its identity: its bottom-level structure is built the
 // first time it is seen and kept while it is used. Meshes without a CPU copy (skinned targets) are not traced yet.
 struct RtInstance {
   std::shared_ptr<const MeshData> mesh;
   glm::mat4 model{1.f};
-  bool masked = false; // alpha-tested: rays must ask before stopping here
+  RtMaterial material;
 };
 struct RtRay {
   glm::vec3 origin{0};
@@ -39,6 +47,12 @@ struct RtHit {
   uint32_t instance = 0; // index in the list given to SetScene
   uint32_t triangle = 0; // of that instance's mesh
   uint32_t backface = 0;
+  glm::vec3 normal{0}; // the mesh's smooth normal, world space, outward (not turned toward the ray)
+  float unused0 = 0;
+  glm::vec3 albedo{0};
+  float unused1 = 0;
+  glm::vec3 emissive{0};
+  float unused2 = 0;
 };
 struct RtStats {
   uint32_t instances = 0, meshes = 0, built = 0; // built: bottom-level structures made by the last SetScene

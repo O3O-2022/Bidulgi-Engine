@@ -1,22 +1,74 @@
 #version 460
 #extension GL_EXT_ray_query : require
-// GFX-9: the closest surface along each ray of a list.
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+// GFX-9: the closest surface along each ray of a list, and what it is made of.
 layout(local_size_x = 64) in;
 layout(set = 0, binding = 0) uniform accelerationStructureEXT uScene;
 struct Ray { vec4 origin; vec4 dir; }; // origin.w: how far to look
-struct Hit { float t; uint instance; uint triangle; uint backface; };
+struct Hit { float t; uint instance; uint triangle; uint backface; vec4 normal; vec4 albedo; vec4 emissive; };
 layout(set = 0, binding = 1, std430) readonly buffer Rays { Ray rays[]; };
 layout(set = 0, binding = 2, std430) writeonly buffer Hits { Hit hits[]; };
+
+// One per instance: where its mesh's normals, texture coordinates (5 floats a vertex) and indices are, and its material.
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Floats { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Uints { uint v[]; };
+struct Surface {
+  uvec2 attrs; uvec2 indices;
+  vec4 albedo;   // a: alpha cutoff
+  vec4 emissive; // a: roughness
+  uint alphaOffset; uint alphaSize; float metallic; uint unused;
+};
+layout(set = 0, binding = 3, std430) readonly buffer Surfaces { Surface surfaces[]; };
+layout(set = 0, binding = 4, std430) readonly buffer Coverage { uint coverage[]; }; // alpha grids, a byte per texel
 layout(push_constant) uniform Push { uint count; } pc;
+
+uvec3 Corners(Surface s, uint triangle) {
+  Uints ids = Uints(s.indices);
+  return uvec3(ids.v[triangle * 3u], ids.v[triangle * 3u + 1u], ids.v[triangle * 3u + 2u]);
+}
+// Is the masked surface there at this point of the triangle?
+bool Solid(Surface s, uint triangle, vec2 bary) {
+  if (s.alphaSize == 0u) return true;
+  Floats f = Floats(s.attrs);
+  uvec3 c = Corners(s, triangle);
+  vec3 w = vec3(1.0 - bary.x - bary.y, bary);
+  vec2 uv = vec2(0.0);
+  for (int i = 0; i < 3; ++i) uv += w[i] * vec2(f.v[c[i] * 5u + 3u], f.v[c[i] * 5u + 4u]);
+  uvec2 size = uvec2(s.alphaSize & 0xffffu, s.alphaSize >> 16);
+  uvec2 p = min(uvec2(fract(uv) * vec2(size)), size - 1u);
+  uint k = p.y * size.x + p.x;
+  uint a = (coverage[s.alphaOffset + k / 4u] >> (8u * (k % 4u))) & 255u;
+  return float(a) / 255.0 >= s.albedo.a;
+}
+
 void main() {
   uint i = gl_GlobalInvocationID.x;
   if (i >= pc.count) return;
   rayQueryEXT q;
   rayQueryInitializeEXT(q, uScene, gl_RayFlagsNoneEXT, 0xFF, rays[i].origin.xyz, 0.0, rays[i].dir.xyz, rays[i].origin.w);
-  while (rayQueryProceedEXT(q)) rayQueryConfirmIntersectionEXT(q); // alpha-masked surfaces: solid until step 3 gives their alpha
-  Hit h = Hit(-1.0, 0u, 0u, 0u);
-  if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT)
-    h = Hit(rayQueryGetIntersectionTEXT(q, true), uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)),
-            uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true)), rayQueryGetIntersectionFrontFaceEXT(q, true) ? 0u : 1u);
+  while (rayQueryProceedEXT(q)) {
+    Surface s = surfaces[rayQueryGetIntersectionInstanceCustomIndexEXT(q, false)];
+    if (Solid(s, uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, false)), rayQueryGetIntersectionBarycentricsEXT(q, false)))
+      rayQueryConfirmIntersectionEXT(q);
+  }
+  Hit h = Hit(-1.0, 0u, 0u, 0u, vec4(0.0), vec4(0.0), vec4(0.0));
+  if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+    h.t = rayQueryGetIntersectionTEXT(q, true);
+    h.instance = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true));
+    h.triangle = uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
+    h.backface = rayQueryGetIntersectionFrontFaceEXT(q, true) ? 0u : 1u;
+    Surface s = surfaces[h.instance];
+    Floats f = Floats(s.attrs);
+    uvec3 c = Corners(s, h.triangle);
+    vec2 bary = rayQueryGetIntersectionBarycentricsEXT(q, true);
+    vec3 w = vec3(1.0 - bary.x - bary.y, bary);
+    vec3 n = vec3(0.0);
+    for (int k = 0; k < 3; ++k) n += w[k] * vec3(f.v[c[k] * 5u], f.v[c[k] * 5u + 1u], f.v[c[k] * 5u + 2u]);
+    n = n * mat3(rayQueryGetIntersectionWorldToObjectEXT(q, true)); // the inverse transpose
+    h.normal = vec4(normalize(n), 0.0);
+    h.albedo = vec4(s.albedo.rgb, 0.0);
+    h.emissive = vec4(s.emissive.rgb, 0.0);
+  }
   hits[i] = h;
 }

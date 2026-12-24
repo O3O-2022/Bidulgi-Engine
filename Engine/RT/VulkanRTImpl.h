@@ -93,7 +93,21 @@ struct VulkanRT::Impl {
     void* mapped = nullptr;
   };
   struct Block { Buffer buffer; VkDeviceSize used = 0; int live = 0; }; // bottom-level structures share big buffers
+  struct Place3 { uint32_t block = 0; VkDeviceSize offset = 0; };
+  struct Arena { std::vector<Block> blocks; VkBufferUsageFlags usage = 0; };
+  // one surface as the shader reads it (trace.comp, std430)
+  struct Surface {
+    VkDeviceAddress attrs = 0, indices = 0;
+    float albedo[3] = {}, alphaCutoff = 0;
+    float emissive[3] = {}, roughness = 0;
+    uint32_t alphaOffset = 0, alphaSize = 0;
+    float metallic = 0;
+    uint32_t unused = 0;
+  };
+  struct Alpha { uint32_t offset = 0, size = 0; };
   struct Blas {
+    Place3 data; // normals, texture coordinates and indices, in `vertexData`
+    VkDeviceSize indexOffset = 0;
     std::shared_ptr<const MeshData> mesh;
     VkAccelerationStructureKHR as = VK_NULL_HANDLE;
     VkDeviceAddress address = 0;
@@ -101,14 +115,20 @@ struct VulkanRT::Impl {
     uint64_t lastUsed = 0;
   };
   struct Tlas {
-    Buffer storage, instances, scratch;
+    Buffer storage, instances, scratch, surfaces;
     VkAccelerationStructureKHR as = VK_NULL_HANDLE;
     uint32_t capacity = 0;
     VkQueryPool query = VK_NULL_HANDLE;
     bool timed = false;
   };
   std::unordered_map<const MeshData*, Blas> blas;
-  std::vector<Block> blocks;
+  Arena structures{{}, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR};
+  Arena vertexData{{}, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+  std::unordered_map<uint32_t, glm::vec3> means; // texture -> mean linear colour
+  std::unordered_map<uint32_t, Alpha> alphaOf;   // texture -> its coverage grid
+  std::vector<uint32_t> alphaBytes{0xFFFFFFFFu}; // every grid, a byte per texel
+  Buffer alpha;
+  size_t alphaUploaded = 0;
   Tlas tlas[kTlas];
   uint32_t tlasNow = 0;
   bool hasScene = false;
@@ -125,7 +145,10 @@ struct VulkanRT::Impl {
 
   bool CreateBuffer(Buffer& b, VkDeviceSize size, VkBufferUsageFlags usage, bool host);
   void Destroy(Buffer& b);
-  bool Place(VkDeviceSize size, uint32_t& block, VkDeviceSize& offset);
+  bool Place(Arena& arena, VkDeviceSize size, uint32_t& block, VkDeviceSize& offset);
+  void Free(Arena& arena, uint32_t block);
+  glm::vec3 Mean(TextureHandle t);
+  Alpha Coverage(TextureHandle t);
   void Release(Blas& b);
   bool BuildBlas(const std::vector<std::shared_ptr<const MeshData>>& meshes);
   bool SetScene(const std::vector<RtInstance>& instances);

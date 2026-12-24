@@ -187,7 +187,8 @@ public:
   // Hands the textures to the other API (signal) or takes them back (wait); they stay in the "general" layout.
   void SignalSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count);
   void WaitSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count);
-  bool ReadTexture(TextureHandle t, int32_t w, int32_t h, std::vector<float>& rgba); // level 0 of a 2D texture (tests)
+  bool ReadTexture(TextureHandle t, int32_t w, int32_t h, std::vector<float>& rgba); // level 0 of a 2D texture
+  bool TextureSize(TextureHandle t, int32_t& w, int32_t& h) const;                  // of level 0
 
 private:
   struct PipelineGL { uint32_t program = 0, vao = 0, stride = 0; bool alphaBlend = false, additive = false, wireframe = false, depthTest = false, depthWrite = true; CullMode cull = CullMode::None; float biasC = 0, biasS = 0; uint32_t instanceStride = 0;
