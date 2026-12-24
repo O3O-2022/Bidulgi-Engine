@@ -8,6 +8,8 @@
 #include <chrono>
 #include "Core/Log.h"
 #include <algorithm>
+#include <chrono>
+#include <unordered_set>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -742,6 +744,46 @@ void main() {
   oColor = vec4(n, dot(vWorld - uCamPos.xyz, uCamFwd.xyz));
 }
 )";
+// Graph materials with an alpha mask (material graph): the same depth passes with the graph's opacity in place of the base map's alpha.
+const char* kShadowGraphVS = R"(#version 450 core
+#FRAME_UBO
+#OBJECTS_VS
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUV;
+out vec2 vUV; out vec3 vWorld; out vec3 vNormal; out vec4 vTangent;
+layout(std140, binding = 2) uniform ShadowPass3D { mat4 uShadowVP; }; // the cascade being drawn
+void main() {
+  vObject = int(aObject + 0.5); vUV = aUV;
+  vec4 w = uModel * vec4(aPos, 1.0);
+  vWorld = w.xyz; vNormal = mat3(uModel) * aNormal; vTangent = vec4(1.0, 0.0, 0.0, 1.0);
+  gl_Position = uShadowVP * w;
+}
+)";
+const char* kShadowGraphFS = R"(#version 450 core
+#FRAME_UBO
+#OBJECTS_FS
+in vec2 vUV; in vec3 vWorld; in vec3 vNormal; in vec4 vTangent;
+#SURFACE_FN
+void main() {
+  Surface s = EvalSurface();
+  if (uParams.w > 0.5 && uParams.w < 1.5 && s.base.a < uExtra.z) discard;
+}
+)";
+const char* kPrepassGraphFS = R"(#version 450 core
+#FRAME_UBO
+#OBJECTS_FS
+in vec3 vWorld; in vec3 vNormal; in vec2 vUV; in vec4 vTangent;
+out vec4 oColor;
+#SURFACE_FN
+void main() {
+  Surface s = EvalSurface();
+  if (uParams.w > 0.5 && uParams.w < 1.5 && s.base.a < uExtra.z) discard;
+  vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing) n = -n;
+  oColor = vec4(n, dot(vWorld - uCamPos.xyz, uCamFwd.xyz));
+}
+)";
 // Occlusion: 12 cosine-weighted samples in the normal's hemisphere within uAO.x metres, turned per pixel; a sample
 // counts when the visible surface at its pixel is in front of it, by no more than the radius (range check).
 // uAO = (radius, intensity, -, -); uAO2 = (blur step x, y in texels, -, -)
@@ -1342,6 +1384,62 @@ bool ProjectToPixel(const Camera3D& cam, int32_t w, int32_t h, const glm::vec3& 
   return true;
 }
 
+namespace {
+PipelineDesc ScenePD(const std::string& vs, const std::string& fs) {
+  PipelineDesc pd;
+  pd.vertexSource = vs.c_str();
+  pd.fragmentSource = fs.c_str();
+  pd.attrs[0] = {0, 3, offsetof(Vertex3D, px)};
+  pd.attrs[1] = {1, 3, offsetof(Vertex3D, nx)};
+  pd.attrs[2] = {2, 2, offsetof(Vertex3D, u)};
+  pd.attrs[3] = {3, 4, offsetof(Vertex3D, tx)};
+  pd.attrs[4] = {4, 1, 0, 1};
+  pd.attrs[5] = {5, 2, offsetof(Vertex3D, lu)};
+  pd.attrCount = 6;
+  pd.stride = sizeof(Vertex3D);
+  pd.instanceStride = sizeof(float);
+  pd.depthTest = true;
+  return pd;
+}
+} // namespace
+
+// One graph's pipelines: the three scene variants, and the masked depth variants (shadow, SSAO prepass). All or nothing: a graph the
+// driver refuses stays at state 2 and its objects keep drawing with the standard surface.
+void Renderer3D::BuildGraphPipes(GraphPipes& gp) {
+  const std::string vs = Src(kVS), fs = FragmentSource(gp.surfaceFn);
+  PipelineDesc pd = ScenePD(vs, fs);
+  pd.cull = CullMode::Back;
+  pd.debugName = "graph3d";
+  gp.opaque = rhi_->CreatePipeline(pd);
+  pd.cull = CullMode::None;
+  gp.twoSided = rhi_->CreatePipeline(pd);
+  pd.alphaBlend = true;
+  pd.depthWrite = false;
+  gp.blend = rhi_->CreatePipeline(pd);
+  const std::string svs = Src(kShadowGraphVS), sfs = Src(kShadowGraphFS, &gp.surfaceFn), pfs = Src(kPrepassGraphFS, &gp.surfaceFn);
+  PipelineDesc sd = ScenePD(svs, sfs);
+  sd.cull = CullMode::None;
+  sd.depthBiasConstant = 2.f;
+  sd.depthBiasSlope = 2.5f;
+  sd.depthWrite = true;
+  sd.debugName = "graph3d.shadow";
+  gp.shadow = rhi_->CreatePipeline(sd);
+  PipelineDesc pre = ScenePD(vs, pfs);
+  pre.depthWrite = true;
+  pre.cull = CullMode::Back;
+  pre.debugName = "graph3d.prepass";
+  gp.prepass = rhi_->CreatePipeline(pre);
+  pre.cull = CullMode::None;
+  gp.prepassTwo = rhi_->CreatePipeline(pre);
+  const bool ok = gp.opaque.Valid() && gp.twoSided.Valid() && gp.blend.Valid() && gp.shadow.Valid() && gp.prepass.Valid() && gp.prepassTwo.Valid();
+  if (!ok)
+    for (PipelineHandle* h : {&gp.opaque, &gp.twoSided, &gp.blend, &gp.shadow, &gp.prepass, &gp.prepassTwo}) {
+      if (h->Valid()) rhi_->DestroyPipeline(*h);
+      *h = {};
+    }
+  gp.state = ok ? 1 : 2;
+}
+
 std::string Renderer3D::FragmentSource(const std::string& surfaceFn) { return surfaceFn.empty() ? Src(kFS) : Src(kFS, &surfaceFn); }
 std::string Renderer3D::DefaultSurfaceFn() { return kSurfaceDefaultText(); }
 
@@ -1674,6 +1772,11 @@ void Renderer3D::Shutdown() {
   DestroyMesh(blobQuad_);
   rhi_->DestroyBuffer(clusterBuffer_);
   for (PipelineHandle p : {prepass_, prepassTwo_, ssao_, aoBlur_}) rhi_->DestroyPipeline(p);
+  for (auto& [hash, gp] : graphPipes_)
+    for (PipelineHandle p : {gp.opaque, gp.twoSided, gp.blend, gp.shadow, gp.prepass, gp.prepassTwo})
+      if (p.Valid()) rhi_->DestroyPipeline(p);
+  graphPipes_.clear();
+  rhi_->DestroyBuffer(matParamBuffer_);
   for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1]}) rhi_->DestroyRenderTarget(t);
   rhi_->DestroyBuffer(probesUbo_);
   rhi_->DestroyBuffer(prefilterUbo_);
@@ -2364,15 +2467,48 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   // lists the objects it draws (inside its frustum: the camera's, or the light's for the shadow map), sorted so alike
   // objects (same pipeline, mesh and textures) sit together; each run of alike objects is one instanced draw whose
   // instances read their object index from a per-frame index stream.
-  auto pipeOf = [&](const Material3D& m) { return m.alpha == Material3D::Alpha::Blend ? blend_ : m.doubleSided ? twoSided_ : opaque_; };
+  { // material graphs (5-2b): at most one graph's pipelines are built a frame; its objects draw with the standard surface until then
+    size_t graphs = 0, pending = 0;
+    bool built = false;
+    std::unordered_set<uint64_t> seen;
+    for (const DrawItem3D& it : items) {
+      const Material3D& m = it.material;
+      if (!m.graph || !m.graph->ok) continue;
+      GraphPipes& gp = graphPipes_[m.graph->hash];
+      if (gp.surfaceFn.empty()) gp.surfaceFn = m.graph->surfaceFn;
+      if (gp.state == 0 && !built) { BuildGraphPipes(gp); built = true; }
+      if (seen.insert(m.graph->hash).second) { ++graphs; pending += gp.state == 0; }
+    }
+    stats_.graphMaterials = graphs;
+    stats_.graphPending = pending;
+  }
+  auto graphOf = [&](const Material3D& m) -> const GraphPipes* {
+    if (!m.graph || !m.graph->ok) return nullptr;
+    auto it = graphPipes_.find(m.graph->hash);
+    return it != graphPipes_.end() && it->second.state == 1 ? &it->second : nullptr;
+  };
+  auto graphTexKey = [&](const Material3D& m, size_t k) { // the sampler a graph uses: ids 0..3 as they are, 4.. folded into the last
+    if (k < 4) return m.graphTex[k].id;
+    uint32_t h = 0;
+    for (size_t j = 4; j < 8; ++j) h = h * 31u + m.graphTex[j].id;
+    return h;
+  };
+  auto pipeOf = [&](const Material3D& m) {
+    if (const GraphPipes* g = graphOf(m)) return m.alpha == Material3D::Alpha::Blend ? g->blend : m.doubleSided ? g->twoSided : g->opaque;
+    return m.alpha == Material3D::Alpha::Blend ? blend_ : m.doubleSided ? twoSided_ : opaque_;
+  };
   auto runKey = [&](size_t i) {
     const Material3D& m = items[i].material;
+    if (graphOf(m))
+      return std::make_tuple(pipeOf(m).id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4));
     return std::make_tuple(pipeOf(m).id, (uintptr_t)items[i].mesh, m.baseMap.id, m.metalRoughMap.id, m.normalMap.id, m.occlusionMap.id,
                            m.emissiveMap.id);
   };
-  auto shadowKey = [&](size_t i) { // depth only: the base map matters for alpha-masked holes alone
+  auto shadowKey = [&](size_t i) { // depth only: the base map matters for alpha-masked holes alone (a graph's opacity: its own pipeline and textures)
     const Material3D& m = items[i].material;
     bool masked = m.alpha == Material3D::Alpha::Mask;
+    if (masked && graphOf(m))
+      return std::make_tuple(graphOf(m)->shadow.id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4));
     return std::make_tuple((uint32_t)0, (uintptr_t)items[i].mesh, masked ? m.baseMap.id : 0u, (uint32_t)0, (uint32_t)0, (uint32_t)0,
                            (uint32_t)0); // same shape as runKey
   };
@@ -2458,10 +2594,19 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   }
   if (!indexStream.empty()) rhi_->UpdateBuffer(instanceIds_, indexStream.data(), indexStream.size() * sizeof(float));
   std::vector<ObjectData> objects(items.size());
+  std::vector<float> matBlock(4, 0.f); // graph materials' parameters (storage buffer 12): per object [time, parameters...] in vec4 slots
+  static const auto matClock0 = std::chrono::steady_clock::now();
+  const float matTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - matClock0).count();
   for (size_t k = 0; k < items.size(); ++k) {
     if (!drawable[k]) continue;
     const DrawItem3D& it = items[k];
     ObjectData& o = objects[k];
+    if (graphOf(it.material)) {
+      o.lightmap[2] = (float)(matBlock.size() / 4);
+      matBlock.insert(matBlock.end(), {matTime, 0.f, 0.f, 0.f});
+      matBlock.insert(matBlock.end(), it.material.graphParams.begin(), it.material.graphParams.end());
+      matBlock.resize((matBlock.size() + 3) / 4 * 4, 0.f);
+    }
     std::memcpy(o.model, glm::value_ptr(it.model), sizeof(o.model));
     const Material3D& m = it.material;
     o.baseColor[0] = m.baseColor.r; o.baseColor[1] = m.baseColor.g; o.baseColor[2] = m.baseColor.b; o.baseColor[3] = m.baseColor.a;
@@ -2479,6 +2624,13 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   }
   if (!objects.empty()) rhi_->UpdateBuffer(objectBuffer_, objects.data(), objects.size() * sizeof(ObjectData));
   rhi_->BindStorageBuffer(0, objectBuffer_);
+  if (matBlock.size() * sizeof(float) > matParamCapacity_) {
+    rhi_->DestroyBuffer(matParamBuffer_);
+    matParamCapacity_ = matBlock.size() * sizeof(float) * 2;
+    matParamBuffer_ = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, matParamCapacity_, true);
+  }
+  rhi_->UpdateBuffer(matParamBuffer_, matBlock.data(), matBlock.size() * sizeof(float));
+  rhi_->BindStorageBuffer(12, matParamBuffer_);
   auto drawRun = [&](PipelineHandle p, const Run& r) {
     const Mesh3D& mesh = *items[r.item].mesh;
     rhi_->DrawIndexedInstanced(p, mesh.vertices, mesh.indices, mesh.indexCount, r.count, r.first, instanceIds_);
@@ -2520,7 +2672,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->EndRenderTarget();
   }
   const float aniso = std::min((float)std::max(q.anisotropy, 1), rhi_->MaxAnisotropy());
+  auto bindGraphTex = [&](const Material3D& m) { // a graph's texture parameters: units 12 and up
+    for (uint32_t i = 0; i < 8; ++i) rhi_->BindTexture(12 + i, m.graphTex[i].Valid() ? m.graphTex[i] : white_);
+  };
   auto bindMaps = [&](const Material3D& m) {
+    if (graphOf(m)) { bindGraphTex(m); return; }
     const TextureHandle maps[5] = {m.baseMap, m.metalRoughMap, m.normalMap, m.occlusionMap, m.emissiveMap};
     for (uint32_t slot = 0; slot < 5; ++slot) {
       if (maps[slot].Valid()) rhi_->SetTextureAnisotropy(maps[slot], aniso); // 3-5b
@@ -2560,8 +2716,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rhi_->BindUniformBuffer(2, shadowPassUbo_);
       for (const Run& r : shadowRuns[c]) { // alike casters in one draw too
         const Material3D& m = items[r.item].material;
-        rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_);
-        drawRun(shadowPipe_, r);
+        if (const GraphPipes* g = graphOf(m); g && m.alpha == Material3D::Alpha::Mask) { bindGraphTex(m); drawRun(g->shadow, r); }
+        else { rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_); drawRun(shadowPipe_, r); }
         stats_.shadowCasters += r.count;
       }
     }
@@ -2583,8 +2739,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rhi_->BindUniformBuffer(2, shadowPassUbo_);
       for (const Run& r : localRuns[t]) {
         const Material3D& m = items[r.item].material;
-        rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_);
-        drawRun(shadowPipe_, r);
+        if (const GraphPipes* g = graphOf(m); g && m.alpha == Material3D::Alpha::Mask) { bindGraphTex(m); drawRun(g->shadow, r); }
+        else { rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_); drawRun(shadowPipe_, r); }
         localCasters += r.count;
       }
     }
@@ -2655,6 +2811,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->BeginRenderTarget(geoRT_, {0, 0, 0, 65000.f});
     for (size_t r = 0; r < opaqueRuns; ++r) {
       const Material3D& m = items[runs[r].item].material;
+      if (const GraphPipes* g = graphOf(m); g && m.alpha == Material3D::Alpha::Mask) { bindGraphTex(m); drawRun(m.doubleSided ? g->prepassTwo : g->prepass, runs[r]); continue; }
       rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_);
       drawRun(m.doubleSided ? prepassTwo_ : prepass_, runs[r]);
     }

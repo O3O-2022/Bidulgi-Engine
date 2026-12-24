@@ -196,6 +196,37 @@ bool MaterialLibrary::Find(const std::string& ref, Material3D& out, std::string*
   mat.doubleSided = m.twoSided;
   mat.alpha = m.blend == "masked" ? Material3D::Alpha::Mask : m.blend == "translucent" ? Material3D::Alpha::Blend : Material3D::Alpha::Opaque;
   mat.alphaCutoff = m.cutoff;
+  if (!m.graphLines.empty()) { // a material graph (5-2b): compiled once per graph text; a broken graph keeps the last good one, else the standard surface
+    std::string text;
+    for (const std::string& l : m.graphLines) text += l + "\n";
+    MatGraph g;
+    std::string perr;
+    std::shared_ptr<const MatCompiled> compiled;
+    if (ParseMatGraph(text, g, &perr)) {
+      for (const auto& [name, p] : m.params)
+        g.params.push_back({name, p.type == MaterialParam::Type::Texture ? "texture" : p.type == MaterialParam::Type::Color ? "color" : "float", ""});
+      MatCompiled c = CompileMatGraph(g);
+      if (c.ok) compiled = std::make_shared<const MatCompiled>(std::move(c));
+      else {
+        for (const MatCompileError& e : c.errors) LogWarn("material: {}: {}{}", r->path, e.node.empty() ? std::string() : "node " + e.node + ": ", e.message);
+        res.graphErrors = c.errors;
+      }
+    } else LogWarn("material: {}: {}", r->path, perr);
+    if (compiled) lastGood_[r->guid] = compiled;
+    else if (auto it = lastGood_.find(r->guid); it != lastGood_.end()) compiled = it->second; // the last good shader stays in use
+    if (compiled) {
+      mat.graph = compiled;
+      for (const std::string& name : compiled->floats) {
+        const MaterialParam& p = m.params.at(name);
+        if (p.type == MaterialParam::Type::Color) mat.graphParams.insert(mat.graphParams.end(), {p.c.r, p.c.g, p.c.b, p.c.a});
+        else mat.graphParams.insert(mat.graphParams.end(), {p.f, 0.f, 0.f, 0.f});
+      }
+      for (size_t i = 0; i < compiled->textures.size() && i < 8; ++i) {
+        const MaterialParam& p = m.params.at(compiled->textures[i]);
+        if (!p.texture.empty()) mat.graphTex[i] = Texture(p.texture);
+      }
+    }
+  }
   res.ok = true;
   out = mat;
   return true;
