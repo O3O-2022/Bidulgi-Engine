@@ -4,7 +4,7 @@
 
 ## 도구
 - **Emscripten SDK 7.0.5** (`C:\GameProjects\emsdk`, 자체 Node 24 · Python 3.13). `emcc.exe` · `emcmake.exe`가 `upstream\emscripten`에 있고, 셸마다 `emsdk_env.bat`을 부른다. 저장소 밖에 두고 커밋하지 않는다.
-- 빌드: `tools/web/build.ps1` (`EMSDK` 환경변수 또는 위 기본 위치에서 SDK를 찾고, 없으면 받는 방법을 알려 주고 멈춤). 생성기는 매개변수(`-Generator`, 기본 `NMake Makefiles`; Ninja가 생기면 `-Generator Ninja`). `Web/`은 별도 CMake 프로젝트라 라이브러리(SDL3 …)가 `build-web/`에 한 번 만들어져 남는다.
+- 빌드: `tools/web/build.ps1` (`EMSDK` 환경변수 또는 위 기본 위치에서 SDK를 찾고, 없으면 받는 방법을 알려 주고 멈춤). 생성기는 Ninja 1.13.2(`pip install ninja`; `NINJA_EXE` 또는 PATH 또는 Python Scripts 폴더에서 찾아 `CMAKE_MAKE_PROGRAM`으로 넘김, `-Generator`로 바꿀 수 있음). `Web/`은 별도 CMake 프로젝트라 라이브러리(SDL3 …)가 `build-web/`에 한 번 만들어져 남는다.
 - 시험: `tools/web/serve.ps1`로 로컬 서버를 열고 `http://localhost:8000/bidulgi_web.html`(주소는 `localhost`로: 서버가 IPv6에만 묶일 수 있어 `127.0.0.1`은 거부될 수 있음). 자동 화면 확인은 `tools/web/shot.ps1 -Name 이름`(헤드리스 Chrome + SwiftShader, 콘솔 로그 출력, `shots/web/`에 PNG). 브라우저 콘솔이 GL 오류를 바로 보여 줘서 데스크톱 ES 경로 없이 이쪽으로 시험한다.
 
 ## 단계 (각 단계 = 실제 브라우저 화면 + 커밋 하나, 데스크톱은 그대로)
