@@ -260,6 +260,7 @@ struct RenderStats {
   int localShadowSkipped = 0; // shadow-casting lights over the tier's limit (or off screen): lit without shadows
   bool taa = false;         // temporal anti-aliasing ran (round 6)
   bool taaHistory = false;  // ... and blended with an earlier frame (false right after a camera cut)
+  bool rtGi = false;        // GFX-11: fine indirect light from rays replaced the probe light (and SSAO)
   bool rtReflect = false;   // GFX-10: reflections from rays were blended in
   bool ssr = false;         // screen-space reflections were traced (round 6; not on the first frame after a cut)
   bool volumetricFog = false; // the froxel fog ran (round 6)
@@ -403,7 +404,7 @@ private:
     bool valid = false;
     uint32_t frame = 0, sceneAge = 0;
   };
-  std::unordered_map<uint32_t, RtState> rtRefl_;
+  std::unordered_map<uint32_t, RtState> rtRefl_, rtGi_; // the same stages for the reflections (GFX-10) and the fine indirect light (GFX-11)
   PipelineHandle rtAccum_, rtBlur_;
   BufferHandle rtUbo_;
   std::shared_ptr<RtReflect> rtReflect_;

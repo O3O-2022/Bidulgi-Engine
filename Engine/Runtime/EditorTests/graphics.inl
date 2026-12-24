@@ -3,6 +3,7 @@
 #include "Core/DDS.h"
 #include "Render3D/DynamicGI.h"
 #include "Render3D/PathReference.h"
+#include "Render3D/RtReflect.h"
 #include <map>
 #include <execution>
 #include <numeric>
@@ -993,7 +994,7 @@ BDG_EDITOR_TEST("BDG_GITIER_TEST", InjectGITierTest, ReportGITierTest)
 // taken away and baked again changes the baked light beside it. GPU and frame times per tier are logged;
 // BDG_GIROOM_DUMP=<prefix> writes the pictures.
 namespace giroomtest {
-std::string ran = "-", blotch = "-", lightmap = "-", tiers = "-", baked = "-", traced = "-", moving = "-", rebake = "-";
+std::string ran = "-", blotch = "-", lightmap = "-", tiers = "-", baked = "-", traced = "-", moving = "-", rebake = "-", fine = "-";
 double lum[3] = {0, 0, 0}, corner[3] = {0, 0, 0}, ms[3] = {0, 0, 0};
 int msN[3] = {0, 0, 0};
 double steadyMs = 0, burstMs = 0;
@@ -1223,6 +1224,21 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
     const double err = errorAgainst([&](const glm::vec3& p, const glm::vec3& n) { return gi ? gi->Irradiance(p, n) : glm::vec3(0); }, true, worst);
     traced = err < 0.2 ? "1" : std::format("0(mean {:.0f} % worst {:.0f} %)", 100 * err, 100 * worst);
     bdg::LogInfo("giroom: traced probes vs path trace: mean error {:.1f} %, worst {:.1f} %", 100 * err, 100 * worst);
+    { // GFX-11: a pixel of the fine indirect light is one ray a frame; the accumulation (about two dozen frames) and the filter (a few pixels) average many of them.
+      // 256 samples of the same ray stand for that, 16 for no averaging at all, 4096 for what it converges to (the check: the estimate itself, not its noise)
+      const bdg::Light3D& light = sv->LastLight();
+      auto fineWith = [&](uint32_t samples, double& fineWorst) {
+        return gi ? errorAgainst([&](const glm::vec3& p, const glm::vec3& n) {
+          glm::vec3 sum(0.f);
+          for (uint32_t k = 0; k < samples; ++k) sum += bdg::RtReflect::GiSample(*gi, light, p, n, k * 2654435761u + 17u, bdg::RtReflect::kGiRange);
+          return sum / (float)samples;
+        }, true, fineWorst) : 1.0;
+      };
+      double w16 = 0, w256 = 0, w4k = 0;
+      const double e16 = fineWith(16, w16), e256 = fineWith(256, w256), e4k = fineWith(4096, w4k);
+      fine = e4k < err ? "1" : std::format("0(fine {:.1f} % vs probes {:.1f} %)", 100 * e4k, 100 * err);
+      bdg::LogInfo("giroom: fine rays vs path trace: mean error {:.1f} %, worst {:.1f} % converged (4096 samples); {:.1f} % with 256, {:.1f} % with 16; probes alone {:.1f} %", 100 * e4k, 100 * w4k, 100 * e256, 100 * e16, 100 * err);
+    }
     // the cube moved from a corner into the doorway's light: it gets different light, and what the reference says
     refAt[0] = {0.7f, 0.95f, -1.4f}; // above the cube
     refAt[1] = {2.0f, 0.3f, 1.0f};
@@ -1297,7 +1313,7 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
 }
 void ReportGIRoomTest(bdg_engine*) {
   using namespace giroomtest;
-  bdg::LogInfo("giroom test: ran={} tiers={} baked={} lightmap={} traced={} blotch={} moving={} rebake={}", ran, tiers, baked, lightmap, traced, blotch, moving, rebake);
+  bdg::LogInfo("giroom test: ran={} tiers={} baked={} lightmap={} traced={} blotch={} moving={} rebake={} fine={}", ran, tiers, baked, lightmap, traced, blotch, moving, rebake, fine);
 }
 BDG_EDITOR_TEST("BDG_GIROOM_TEST", InjectGIRoomTest, ReportGIRoomTest)
 

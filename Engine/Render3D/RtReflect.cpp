@@ -50,7 +50,10 @@ glm::vec3 RtReflect::ShadeHit(const DynamicGI& world, const Light3D& light, cons
   }
   glm::vec3 ambient;
   if (world.Probes() > 0 && world.Seeded()) ambient = world.Irradiance(p + n * 0.05f, n, true);
-  else ambient = glm::mix(V(light.ground), V(light.sky), n.y * 0.5f + 0.5f); // no grid: the hemisphere the forward shader falls back to
+  else if (light.background.draw) { // no grid: the sky's own colours (what the sky probe holds), up half zenith and horizon, down the ground
+    const SkyBackground3D& bg = light.background;
+    ambient = glm::mix(V(bg.ground, bg.intensity), 0.5f * (V(bg.zenith, bg.intensity) + V(bg.horizon, bg.intensity)), n.y * 0.5f + 0.5f);
+  } else ambient = glm::mix(V(light.ground), V(light.sky), n.y * 0.5f + 0.5f); // no grid: the hemisphere the forward shader falls back to
   return albedo * (e / kPi + ambient) + emissive;
 }
 
@@ -101,6 +104,56 @@ void RtReflect::Trace(const DynamicGI& world, const Light3D& light, const Camera
     if (!got || h2.backface) return; // nothing there (the sky): the probe knows it better
     const glm::vec3 p2 = p + n * 0.01f + R * h2.t;
     const glm::vec3 c = ShadeHit(world, light, p2, normal[h2.tri], albedo[h2.tri], glow[h2.tri]);
+    px[0] = c.x;
+    px[1] = c.y;
+    px[2] = c.z;
+    px[3] = stamp;
+  });
+}
+
+glm::vec3 RtReflect::GiSample(const DynamicGI& world, const Light3D& light, const glm::vec3& p, const glm::vec3& n, uint32_t seed, float range) {
+  const RayScene& scene = world.Scene();
+  const bool probes = world.Probes() > 0 && world.Seeded();
+  const uint32_t s = Hash(seed);
+  const float u1 = U01(s), u2 = U01(Hash(s + 1u)), r = std::sqrt(u1), phi = 2.f * kPi * u2;
+  const glm::vec3 t = glm::normalize(std::fabs(n.x) > 0.5f ? glm::cross(n, glm::vec3(0, 1, 0)) : glm::cross(n, glm::vec3(1, 0, 0))), b = glm::cross(n, t);
+  const glm::vec3 d = glm::normalize(t * (r * std::cos(phi)) + b * (r * std::sin(phi)) + n * std::sqrt(1.f - u1));
+  RayHit h;
+  const glm::vec3 o = p + n * 0.01f;
+  if (!scene.Intersect(o, d, 1e30f, h)) return world.Sky(light, d); // left the scene: the sky, whatever the range
+  if (h.backface) return glm::vec3(0.f);
+  if (probes && h.t > range) return world.Irradiance(p + n * 0.05f, n, true); // far surfaces are the probes' business (their value is the light from all directions)
+  const std::vector<glm::vec3>& normal = world.Normals();
+  return ShadeHit(world, light, o + d * h.t, normal[h.tri], world.Albedos()[h.tri], world.Emissives()[h.tri]);
+}
+
+void RtReflect::TraceGi(const DynamicGI& world, const Light3D& light, const Camera& cam, int w, int h, uint32_t frame, int rays, Rows& out) const {
+  out.y.clear();
+  out.rgba.clear();
+  if (w <= 0 || h <= 0) return;
+  const RayScene& scene = world.Scene();
+  const float stamp = Stamp(frame);
+  const int perFrame = std::clamp((rays + w - 1) / std::max(w, 1), 1, h);
+  int stride = 7;
+  while (std::gcd(stride, h) != 1) ++stride;
+  for (int j = 0; j < perFrame; ++j) out.y.push_back((int)(((uint64_t)frame * perFrame + j) * stride % (uint64_t)h));
+  out.rgba.assign((size_t)perFrame * w * 4, 0.f);
+  const bool have = scene.Triangles() > 0;
+  const std::vector<glm::vec3>& normal = world.Normals();
+  std::vector<int> ids((size_t)perFrame * w);
+  std::iota(ids.begin(), ids.end(), 0);
+  std::for_each(BDG_PAR ids.begin(), ids.end(), [&](int k) {
+    float* px = &out.rgba[(size_t)k * 4];
+    px[3] = -stamp;
+    if (!have) return;
+    const int x = k % w, y = out.y[(size_t)(k / w)];
+    const glm::vec2 ndc = (glm::vec2(x + 0.5f, y + 0.5f) / glm::vec2((float)w, (float)h)) * 2.f - 1.f;
+    const glm::vec4 farP = cam.invViewProj * glm::vec4(ndc, 1.f, 1.f);
+    const glm::vec3 d = glm::normalize(glm::vec3(farP) / farP.w - cam.pos);
+    RayHit hit;
+    if (!scene.Intersect(cam.pos, d, 1e30f, hit) || hit.backface) return;
+    const glm::vec3 n = normal[hit.tri], p = cam.pos + d * hit.t;
+    const glm::vec3 c = GiSample(world, light, p, n, (uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u ^ frame * 83492791u, kGiRange);
     px[0] = c.x;
     px[1] = c.y;
     px[2] = c.z;
