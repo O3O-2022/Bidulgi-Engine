@@ -487,7 +487,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [ ] **GFX-6. 입체 표면** — 높이 맵으로 파인 벽과 바닥 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
 - [ ] **GFX-7. 가려진 물체 안 그리기, 자동 LOD** — 큰 장면 속도 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
 - [x] **GFX-8. 업스케일** — 낮은 해상도를 선명하게, 자동 해상도 [upscaling](features/upscaling.md) (2026-12-24; 67% 차이 0.93, Bistro High 멈춤 7.6→5.8ms; 웹·빌드한 게임은 미확인)
-- [ ] **GFX-9. Vulkan 광선 추적 바탕** — 그래픽 카드의 전용 기능으로 장면을 추적(GFX-10·11의 바탕) [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
+- [x] **GFX-9. Vulkan 광선 추적 바탕** — 그래픽 카드의 전용 기능으로 장면을 추적(GFX-10·11의 바탕) [ray-tracing](features/ray-tracing.md) (2026-12-24; CPU 추적과 일치, Bistro CPU 0.6ms·GPU 약 1ms; 스킨 메시는 아직 제외)
 - [ ] **GFX-10. 화면 밖 반사** — SSR이 놓친 곳을 광선으로 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
 - [ ] **GFX-11. 세밀한 간접광** — 픽셀 단위 간접광 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
 - [ ] **Android·Web** (GLES 3.0 / WebGL2 백엔드, Emscripten)
