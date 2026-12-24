@@ -2,7 +2,19 @@
 #include <cstdio>
 #include <deque>
 #include <mutex>
+#ifdef _WIN32
 #include <share.h>
+#endif
+
+namespace {
+std::FILE* LogOpen(const char* path) {
+#ifdef _WIN32
+  return _fsopen(path, "w", _SH_DENYNO); // readable while running
+#else
+  return std::fopen(path, "w");
+#endif
+}
+}
 
 namespace bdg {
 namespace {
@@ -61,7 +73,7 @@ void LogWrite(LogLevel level, std::string_view msg) {
   std::fprintf(level == LogLevel::Error ? stderr : stdout, "[%s] %.*s\n", tag, (int)msg.size(), msg.data());
   std::fflush(stdout);
   // Also write to Bidulgi.log in the working folder (a windowed app has no console).
-  static std::FILE* file = _fsopen(LogPath().c_str(), "w", _SH_DENYNO); // readable while running
+  static std::FILE* file = LogOpen(LogPath().c_str());
   if (file) { std::fprintf(file, "[%s] %.*s\n", tag, (int)msg.size(), msg.data()); std::fflush(file); }
 }
 }
