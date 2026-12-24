@@ -1,7 +1,9 @@
 #include "Render3D/MaterialGraph.h"
 #include <yyjson.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <map>
 #include <cstdlib>
 #include <format>
 #include <set>
@@ -419,8 +421,181 @@ bool ParseMatGraph(std::string_view text, MatGraph& out, std::string* error) {
   return true;
 }
 
-MatCompiled CompileMatGraph(const MatGraph& g) {
+
+namespace {
+// ---- expressions in inputs ("uv * 2", "saturate(a.r - 0.5)") ------------------------------------------------------------------
+// An input text that is more than one value is turned into nodes before compiling (Add / Subtract / Multiply / Divide and the math nodes),
+// so every target (the surface shader, lane B's bodies and CPU steps) gets them with no new case. + - * / ( ), unary -, and the calls
+// sin cos abs floor fract saturate min max pow lerp clamp smoothstep normalize dot. A name keeps its meaning (a node id, a parameter,
+// uv, time, with .xyzw / .rgba); a number, "#rrggbb" and [r,g,b] stay as they are.
+class Expander {
+public:
+  Expander(MatGraph& g, std::vector<MatCompileError>& errors, std::map<std::string, std::string>& owners) : g_(g), errs_(errors), owners_(owners) {}
+  void Run() {
+    const size_t count = g_.nodes.size();
+    for (size_t i = 0; i < count; ++i)
+      for (auto& [pin, text] : std::map<std::string, std::string>(g_.nodes[i].in)) {
+        std::string r;
+        if (Expand(text, g_.nodes[i].id, r)) g_.nodes[i].in[pin] = r;
+      }
+    for (auto& [name, text] : std::map<std::string, std::string>(g_.outs)) {
+      std::string r;
+      if (Expand(text, "", r)) g_.outs[name] = r;
+    }
+  }
+
+private:
+  MatGraph& g_;
+  std::vector<MatCompileError>& errs_;
+  std::map<std::string, std::string>& owners_;
+  std::string s_, owner_;
+  size_t at_ = 0;
+  int counter_ = 0;
+  bool failed_ = false;
+
+  static bool IsNumber(const std::string& t) {
+    char* e = nullptr;
+    std::strtod(t.c_str(), &e);
+    return !t.empty() && e && *e == 0 && e != t.c_str();
+  }
+  bool Expand(const std::string& text, const std::string& owner, std::string& out) {
+    std::string t = text;
+    while (!t.empty() && t.front() == ' ') t.erase(0, 1);
+    while (!t.empty() && t.back() == ' ') t.pop_back();
+    if (t.empty() || IsNumber(t) || t.front() == '#' || t.front() == '[') return false;
+    if (t.find_first_of("+-*/() ,") == std::string::npos) return false; // one name (maybe with a swizzle)
+    s_ = t;
+    owner_ = owner;
+    at_ = 0;
+    failed_ = false;
+    std::string r = Sum();
+    Skip();
+    if (!failed_ && at_ != s_.size()) Fail("식을 읽을 수 없습니다: " + s_.substr(at_));
+    if (failed_) return false;
+    out = r;
+    return true;
+  }
+  void Fail(const std::string& m) {
+    if (failed_) return;
+    failed_ = true;
+    errs_.push_back({owner_, "식 오류 (" + s_ + "): " + m});
+  }
+  void Skip() { while (at_ < s_.size() && s_[at_] == ' ') ++at_; }
+  bool Eat(char c) { Skip(); if (at_ < s_.size() && s_[at_] == c) { ++at_; return true; } return false; }
+  std::string Make(const std::string& node, const std::vector<std::string>& args) {
+    const MatNodeSpec* spec = FindMaterialNode(node);
+    if (!spec || args.size() > spec->in.size()) { Fail(node + "에 맞지 않는 인수 개수"); return "0"; }
+    MatGraphNode n;
+    n.id = "xp" + std::to_string(counter_++);
+    n.node = node;
+    for (size_t i = 0; i < args.size(); ++i) n.in[spec->in[i].pin] = args[i];
+    owners_[n.id] = owner_;
+    g_.nodes.push_back(n);
+    return n.id;
+  }
+  std::string Sum() {
+    std::string l = Product();
+    for (;;) {
+      if (Eat('+')) l = Make("Add", {l, Product()});
+      else if (Eat('-')) l = Make("Subtract", {l, Product()});
+      else return l;
+      if (failed_) return l;
+    }
+  }
+  std::string Product() {
+    std::string l = Unary();
+    for (;;) {
+      if (Eat('*')) l = Make("Multiply", {l, Unary()});
+      else if (Eat('/')) l = Make("Divide", {l, Unary()});
+      else return l;
+      if (failed_) return l;
+    }
+  }
+  std::string Unary() {
+    if (Eat('-')) {
+      const std::string v = Unary();
+      return IsNumber(v) ? (v.front() == '-' ? v.substr(1) : "-" + v) : Make("Multiply", {v, "-1"});
+    }
+    return Primary();
+  }
+  std::string Primary() {
+    Skip();
+    if (failed_ || at_ >= s_.size()) { Fail("값이 빠졌습니다"); return "0"; }
+    if (Eat('(')) {
+      std::string v = Sum();
+      if (!Eat(')')) Fail("닫는 괄호가 없습니다");
+      return v;
+    }
+    const char c = s_[at_];
+    if (c == '[') { // a vector literal, kept whole
+      const size_t e = s_.find(']', at_);
+      if (e == std::string::npos) { Fail("] 가 없습니다"); return "0"; }
+      std::string v = s_.substr(at_, e - at_ + 1);
+      at_ = e + 1;
+      return v;
+    }
+    if (c == '#') {
+      size_t e = at_ + 1;
+      while (e < s_.size() && std::isxdigit((unsigned char)s_[e])) ++e;
+      std::string v = s_.substr(at_, e - at_);
+      at_ = e;
+      return v;
+    }
+    if (std::isdigit((unsigned char)c) || c == '.') {
+      size_t e = at_;
+      while (e < s_.size() && (std::isdigit((unsigned char)s_[e]) || s_[e] == '.')) ++e;
+      if (e < s_.size() && (s_[e] == 'e' || s_[e] == 'E') && e + 1 < s_.size() && (std::isdigit((unsigned char)s_[e + 1]) || ((s_[e + 1] == '-' || s_[e + 1] == '+') && e + 2 < s_.size() && std::isdigit((unsigned char)s_[e + 2])))) {
+        e += 2;
+        while (e < s_.size() && std::isdigit((unsigned char)s_[e])) ++e;
+      }
+      std::string v = s_.substr(at_, e - at_);
+      at_ = e;
+      return v;
+    }
+    if (std::isalpha((unsigned char)c) || c == '_') {
+      size_t e = at_;
+      while (e < s_.size() && (std::isalnum((unsigned char)s_[e]) || s_[e] == '_' || s_[e] == '.')) ++e;
+      std::string name = s_.substr(at_, e - at_);
+      at_ = e;
+      Skip();
+      if (at_ < s_.size() && s_[at_] == '(') { // a call
+        static const std::map<std::string, std::string> fn = {
+            {"sin", "Sin"}, {"cos", "Cos"}, {"abs", "Abs"}, {"floor", "Floor"}, {"fract", "Fract"}, {"saturate", "Saturate"}, {"min", "Min"},
+            {"max", "Max"}, {"pow", "Power"}, {"lerp", "Lerp"}, {"mix", "Lerp"}, {"clamp", "Clamp"}, {"smoothstep", "Smoothstep"}, {"normalize", "Normalize"}, {"dot", "Dot"}};
+        const auto it = fn.find(name);
+        if (it == fn.end()) { Fail("모르는 함수: " + name); return "0"; }
+        ++at_;
+        std::vector<std::string> args;
+        if (!Eat(')')) {
+          do args.push_back(Sum()); while (!failed_ && Eat(','));
+          if (!Eat(')')) Fail("닫는 괄호가 없습니다");
+        }
+        return failed_ ? "0" : Make(it->second, args);
+      }
+      return name;
+    }
+    Fail(std::string("읽을 수 없는 글자: ") + c);
+    ++at_;
+    return "0";
+  }
+};
+
+// Expands the expressions of `g` into nodes. Errors of a node made here are reported on the node that holds the expression.
+bool ExpandExpressions(MatGraph& g, std::vector<MatCompileError>& errors, std::map<std::string, std::string>& owners) {
+  Expander(g, errors, owners).Run();
+  return errors.empty();
+}
+void RemapErrors(std::vector<MatCompileError>& errors, const std::map<std::string, std::string>& owners) {
+  for (MatCompileError& e : errors)
+    if (auto it = owners.find(e.node); it != owners.end()) e.node = it->second;
+}
+} // namespace
+
+MatCompiled CompileMatGraph(const MatGraph& gIn) {
+  MatGraph g = gIn;
+  std::map<std::string, std::string> owners;
   MatCompiled bad;
+  if (!ExpandExpressions(g, bad.errors, owners)) return bad;
   if (g.Empty()) { // no outputs: not a graph material
     bad.errors.push_back({"", "출력이 없습니다 (out 줄)"});
     return bad;
@@ -429,17 +604,24 @@ MatCompiled CompileMatGraph(const MatGraph& g) {
   for (const MatGraphNode& n : g.nodes)
     if (!ids.insert(n.id).second) bad.errors.push_back({n.id, "같은 id가 둘 이상 있습니다"});
   if (!bad.errors.empty()) return bad;
-  return Compiler(g).Run();
+  MatCompiled r = Compiler(g).Run();
+  RemapErrors(r.errors, owners);
+  return r;
 }
 
-MatBody CompileMatBody(const MatGraph& g, const MatTarget& target) {
+MatBody CompileMatBody(const MatGraph& gIn, const MatTarget& target) {
+  MatGraph g = gIn;
+  std::map<std::string, std::string> owners;
   MatBody bad;
+  if (!ExpandExpressions(g, bad.errors, owners)) return bad;
   std::set<std::string> ids;
   for (const MatGraphNode& n : g.nodes)
     if (!ids.insert(n.id).second) bad.errors.push_back({n.id, "같은 id가 둘 이상 있습니다"});
   if (g.Empty()) bad.errors.push_back({"", "출력이 없습니다 (out 줄)"});
   if (!bad.errors.empty()) return bad;
-  return Compiler(g, &target).RunBody();
+  MatBody r = Compiler(g, &target).RunBody();
+  RemapErrors(r.errors, owners);
+  return r;
 }
 
 std::string MatMathPrelude() { return Compiler::Helpers(); }

@@ -102,6 +102,15 @@ void DynamicGI::Configure(const ProbeVolume3D& volume) {
   ++version_;
 }
 
+void DynamicGI::Scale(float factor) {
+  for (size_t i = 0; i + 3 < sh_.size(); i += 4) { // the w of each vec4 stays (the first one's is the valid flag)
+    sh_[i] *= factor;
+    sh_[i + 1] *= factor;
+    sh_[i + 2] *= factor;
+  }
+  ++version_;
+}
+
 size_t DynamicGI::SeededProbes() const { return (size_t)std::count(seeded_.begin(), seeded_.end(), (uint8_t)1); }
 
 bool DynamicGI::Seeded() const {

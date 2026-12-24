@@ -705,6 +705,7 @@ void EditorModel::BuildAssetInspector() {
   const std::string e = Ext(r->path);
   if (r->importer == "model" || e == ".material" || e == ".matinst")
     inspector_->Add(MakeLabel("끌어서 돌리기 · 휠로 확대")).variant = 1;
+  if (assetInspectorExtra) assetInspectorExtra(*inspector_, r->path);
   if (e == ".material" || e == ".matinst") BuildMaterialParams(*r);
 }
 
@@ -766,6 +767,7 @@ void EditorModel::BuildMaterialParams(const AssetRecord& r) {
       out << SaveMaterial(d);
       out.close();
       assets->Refresh();
+      if (materialFileChanged) materialFileChanged();
       LogInfo("material: {}: {} = {}", path, name, w.text2);
     };
   }

@@ -430,6 +430,7 @@ private:
   glm::vec3 autoLo_{0}, autoHi_{0}; // the scene's opaque bounds for the auto volume
   glm::vec3 GITextureMean(TextureHandle t);
   void BindBakedVisibility();
+  DynamicGI ConvergedTrace(const std::vector<DrawItem3D>& items, const Light3D& light); // the volume traced until it settles (bakes)
   bool visFromTrace_ = false; // the visibility buffer holds the traced tier's data
     int giBoost_ = 0;          // frames left of the quick sweeps after a sudden light change
   glm::vec4 giLightKey_{0}; // the light the probes were last traced with (direction, strength), to spot a sudden change

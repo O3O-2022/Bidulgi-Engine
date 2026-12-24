@@ -2488,7 +2488,12 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         const float change = glm::length(glm::vec3(key) - glm::vec3(giLightKey_)) * 2.f + std::fabs(strength - giLightKey_.w) / std::max(std::max(strength, giLightKey_.w), 0.5f) +
                              std::fabs(skyNow - giLightSky_) / std::max(std::max(skyNow, giLightSky_), 0.5f);
         if (giLightKey_.w != 0.f || giLightSky_ != 0.f)
-          if (change > 0.25f && dynGI_->SeededProbes() == dynGI_->Probes()) giBoost_ = 30;
+          if (change > 0.25f && dynGI_->SeededProbes() == dynGI_->Probes()) {
+            giBoost_ = 30;
+            // start from the new light level: the old light times the ratio of new to old (sky and direct light together)
+            const float oldTotal = 0.35f * giLightKey_.w + giLightSky_, newTotal = 0.35f * strength + skyNow; // 0.35: a typical albedo, the direct light reaches the probes only once bounced
+            if (oldTotal > 1e-3f && newTotal > 1e-3f) dynGI_->Scale(std::clamp(newTotal / oldTotal, 0.05f, 20.f));
+          }
         giLightKey_ = key;
         giLightSky_ = skyNow;
       }
@@ -3483,7 +3488,14 @@ int Renderer3D::BakeLightmaps(const std::vector<DrawItem3D>& items, const Light3
     const size_t at = (((size_t)face * skySize + y) * skySize + x) * 4;
     return at + 2 < env.size() ? glm::vec3(env[at], env[at + 1], env[at + 2]) : glm::vec3(0);
   };
-  in.ambient = [this](const glm::vec3& p, const glm::vec3& n) { return AmbientAt(p, n); };
+  // Surfaces without a lightmap give the light they have: inside the probe volume from a converged trace of it (the
+  // volume baked before would be stale, and the global probe's sky light leaks into a closed room), else AmbientAt.
+  std::shared_ptr<DynamicGI> wallTrace;
+  if (hasVolume_) wallTrace = std::make_shared<DynamicGI>(ConvergedTrace(items, light));
+  in.ambient = [this, wallTrace](const glm::vec3& p, const glm::vec3& n) {
+    if (wallTrace && glm::all(glm::greaterThanEqual(p, volume_.boxMin)) && glm::all(glm::lessThanEqual(p, volume_.boxMax))) return wallTrace->Irradiance(p, n);
+    return AmbientAt(p, n);
+  };
   LightmapResult r;
   std::string err;
   if (!BakeLightmapAtlas(in, settings, r, &err)) {
@@ -3559,6 +3571,18 @@ void Renderer3D::BindBakedVisibility() { // the baked volume tests visibility li
   dynamicGIOn_ = true;
 }
 
+DynamicGI Renderer3D::ConvergedTrace(const std::vector<DrawItem3D>& items, const Light3D& light) {
+  DynamicGI tracer;
+  tracer.Configure(volume_);
+  tracer.SetScene(items, [this](TextureHandle t) { return GITextureMean(t); });
+  DynamicGI::Settings ts;
+  ts.raysPerProbe = 256;
+  ts.probesPerUpdate = (int)tracer.Probes();
+  ts.hysteresis = 0.5f;
+  for (int i = 0; i < 12; ++i) tracer.Update(light, ts);
+  return tracer;
+}
+
 int Renderer3D::BakeProbes(const std::vector<DrawItem3D>& items, const Light3D& light) {
   if ((probes_.empty() && !hasVolume_) || !rhi_) return 0;
   badTexels_ = 0;
@@ -3577,14 +3601,7 @@ int Renderer3D::BakeProbes(const std::vector<DrawItem3D>& items, const Light3D& 
     // through a closed roof, and so light a shut room from outside (compared against a path trace, round 8).
     const glm::ivec3 cnt = volume_.count;
     const size_t n = (size_t)cnt.x * cnt.y * cnt.z;
-    DynamicGI tracer;
-    tracer.Configure(volume_);
-    tracer.SetScene(items, [this](TextureHandle t) { return GITextureMean(t); });
-    DynamicGI::Settings ts;
-    ts.raysPerProbe = 256;
-    ts.probesPerUpdate = (int)tracer.Probes();
-    ts.hysteresis = 0.5f;
-    for (int i = 0; i < 12; ++i) tracer.Update(light, ts);
+    DynamicGI tracer = ConvergedTrace(items, light);
     invalidVolumeProbes_ = tracer.InsideProbes();
     std::vector<float> next = tracer.SH();
     next.resize(n * 36, 0.f);

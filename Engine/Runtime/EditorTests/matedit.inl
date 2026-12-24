@@ -6,7 +6,7 @@
 void InjectMatEditTest(bdg_engine* e, int frame, float) {
   bdg::EditorModel* m = e->model.get();
   if (!m || !e->editor) return;
-  static int stage = 0, stageFrame = 0, opened = 0, red = 0, link = 0, saved = 0, undo = 0, error = 0, node = 0, follow = 0, details = 0, drawn = 0, param = 0;
+  static int stage = 0, stageFrame = 0, opened = 0, red = 0, link = 0, saved = 0, undo = 0, error = 0, node = 0, follow = 0, details = 0, drawn = 0, param = 0, nodeDetails = 0, ballWhite = 0, ballParam = 0;
   static std::string newId;
   const char* which = std::getenv("BDG_MATEDIT_TEST");
   const bool beforeOnly = which && std::string(which) == "before";
@@ -113,8 +113,36 @@ void InjectMatEditTest(bdg_engine* e, int frame, float) {
       next(6);
     }
     break;
-  case 6:
-    if (since == 4) next(9);
+  case 6: // a selected node: Details lists its inputs, a value typed there goes to the node
+    if (since == 1) g.SelectNode("c1");
+    if (since == 6) {
+      bdg::Widget* f = e->editor->Find("insp.node.a");
+      if (f && f->onCommit) { f->text2 = "0.25"; f->onCommit(*f); }
+    }
+    if (since == 12) {
+      const bdg::GraphNodeIn* in = g.Doc()->graph->Find("c1")->Input("a");
+      nodeDetails = in && in->text == "0.25" && e->editor->Find("insp.node.b") && e->editor->Find("insp.mp.Rough");
+      g.SetInput(*m, "c1", "a", "BaseTint");
+      bdg::LogInfo("matedit test: node={}", nodeDetails);
+      next(7);
+    }
+    break;
+  case 7: // the ball is lit well enough to read: white constants and then the colour parameter, the middle of the picture is not black
+    if (since == 1) { g.SetInput(*m, "c1", "a", "1"); g.SetInput(*m, "c1", "b", "1"); }
+    if (since == 10 || since == 24) {
+      int32_t w = 0, h = 0;
+      std::vector<uint8_t> px;
+      e->previews.ReadLive(w, h, px);
+      long sum = 0, n = 0;
+      for (int32_t y = h / 2 - 8; y < h / 2 + 8 && w > 16 && h > 16; ++y)
+        for (int32_t x = w / 2 - 8; x < w / 2 + 8; ++x) { const size_t i = ((size_t)y * w + x) * 4; sum += px[i] + px[i + 1] + px[i + 2]; n += 3; }
+      (since == 10 ? ballWhite : ballParam) = n ? (int)(sum / n) : -1;
+      if (since == 10) g.SetInput(*m, "c1", "a", "BaseTint");
+      if (since == 24) bdg::LogInfo("matedit test: ball={} (white {} param {})", ballWhite > 120 && ballParam > 60, ballWhite, ballParam);
+    }
+    if (since == 25) { m->Select("g5"); g.SetPreviewShape(2); } // the scene's ground (a Plane or a model): the preview on the selected object's mesh
+    if (since == 32) { float px, py, pw, ph; bdg::LogInfo("matedit test: selmesh={}", g.PreviewDrawn() || !g.PreviewRect(px, py, pw, ph)); }
+    if (since == 36) next(9);
     break;
   default: break;
   }

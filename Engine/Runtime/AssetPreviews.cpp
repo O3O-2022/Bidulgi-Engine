@@ -59,6 +59,18 @@ void AssetPreviews::Init(RHI& rhi, Renderer3D& r3d, MaterialLibrary* materials) 
   thumbRT_ = rhi.CreateRenderTarget(kRenderSize, kRenderSize, 1);
 }
 
+void AssetPreviews::SetShape(int shape, const std::string& mesh) {
+  shape_ = shape;
+  if (shape != 2 || mesh == pickedName_ || !r3d_) return;
+  if (picked_.indexCount) r3d_->DestroyMesh(picked_);
+  picked_ = {};
+  pickedName_ = mesh;
+  if (mesh == "Cube" || mesh == "Box") picked_ = r3d_->CreateMesh(MakeBox(0.8f, 0.8f, 0.8f));
+  else if (mesh == "Plane") picked_ = r3d_->CreateMesh(MakePlaneXZ(1.f, 1.f));
+  else if (mesh == "Cylinder") picked_ = r3d_->CreateMesh(MakeCylinder(0.4f, 0.8f));
+  else if (mesh == "Sphere") picked_ = r3d_->CreateMesh(MakeSphere(0.5f, 48, 24));
+}
+
 void AssetPreviews::SetAssets(const AssetDatabase* db, const fs::path& cacheDir) {
   db_ = db;
   cacheDir_ = cacheDir;
@@ -74,6 +86,7 @@ void AssetPreviews::Shutdown() {
   if (liveImage_.Valid()) rhi_->DestroyTexture(liveImage_);
   r3d_->DestroyMesh(sphere_);
   r3d_->DestroyMesh(cube_);
+  if (picked_.indexCount) r3d_->DestroyMesh(picked_);
   if (thumbRT_.Valid()) rhi_->DestroyRenderTarget(thumbRT_);
   if (liveRT_.Valid()) rhi_->DestroyRenderTarget(liveRT_);
   rhi_ = nullptr;
@@ -237,7 +250,7 @@ bool AssetPreviews::RenderToPixels(const AssetRecord& r, int32_t size, float yaw
     }
   } else {
     DrawItem3D it;
-    it.mesh = shape_ == 1 ? &cube_ : &sphere_;
+    it.mesh = shape_ == 1 ? &cube_ : shape_ == 2 && picked_.indexCount ? &picked_ : &sphere_;
     it.material = material_;
     items.push_back(it);
   }
@@ -259,9 +272,16 @@ bool AssetPreviews::RenderToPixels(const AssetRecord& r, int32_t size, float yaw
   light.sky = {0.32f, 0.36f, 0.42f, 1};
   light.ground = {0.12f, 0.11f, 0.10f, 1};
   light.background.draw = false;
+  if (!hasModel_) { // a material on a ball: a key light, a stronger fill from the sky (a dark material still reads), a mid-grey ground
+    light.toLight = glm::normalize(glm::vec3(-0.5f, 0.7f, 0.7f));
+    light.intensity = 3.0f;
+    light.sky = {0.62f, 0.66f, 0.72f, 1};
+    light.ground = {0.30f, 0.29f, 0.28f, 1};
+  }
   QualitySettings q = QualityPreset(QualityTier::Medium);
   q.shadows = false;
-  r3d_->Render(rt, size, size, cam, light, items, {0.16f, 0.18f, 0.21f, 1}, nullptr, &q);
+  const Color back = hasModel_ ? Color{0.16f, 0.18f, 0.21f, 1} : Color{0.36f, 0.37f, 0.39f, 1};
+  r3d_->Render(rt, size, size, cam, light, items, back, nullptr, &q);
   if (rgba) {
     int32_t w = 0, h = 0;
     rhi_->ReadRenderTarget(rt, w, h, *rgba);

@@ -103,12 +103,13 @@ public:
   TextureHandle previewTex;
   bool previewFlip = false;
   bool previewOn = false; // Engine has previews to give
-  struct PreviewAsk { std::string path; int w = 0, h = 0, shape = 0; float yaw = 0, pitch = 0, zoom = 1; };
+  struct PreviewAsk { std::string path, mesh; int w = 0, h = 0, shape = 0; float yaw = 0, pitch = 0, zoom = 1; };
   bool PreviewWant(float scale, PreviewAsk& ask) const; // the picture to render now; false = none shown
   bool PreviewRect(float& x, float& y, float& w, float& h) const; // false = not shown (not a material, too small, no callback)
   bool PreviewDrawn() const { return pvDrawn_; }                 // a picture was drawn in the last Draw (test hook)
   bool PreviewDragging() const { return pvDrag_; }
   int PreviewShape() const { return pvShape_; }
+  void SetPreviewShape(int s) { pvShape_ = s; } // test hook
   float PreviewYaw() const { return pvYaw_; }
   bool listOpen = true; // on by default when the view is wide enough (>= 760 units), until the toolbar button is used
   void SetListOpen(bool on) { listOpen = on; listUser_ = true; }

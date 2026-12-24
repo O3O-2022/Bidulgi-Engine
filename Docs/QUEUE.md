@@ -446,7 +446,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 
 - [x] **5-1. Graph 텍스트 형식 + VM** — [visual-scripting](features/visual-scripting.md), JSONL 저장, 식 노드(`"in":{"y":"speed*dt"}`).
 - [x] **5-1b. 열다가 튕기지 않는 Graph** — 불러오기 전 구조 검사(깨진 노드는 빨갛게 표시하고 나머지는 열기), VM 명령 수·호출 깊이·메모리 제한, `bdg validate --fix`, 에셋을 열다 크래시 나면 다음 실행에서 그 에셋 격리(안전 모드). 완료 조건: 무한 루프·재귀·순환 참조·깨진 연결 그래프를 열어도 에디터가 살아 있음 [pain-points](planning/pain-points.md)
-- [ ] **5-2b. 머티리얼 그래프 에디터** — 그래프 에디터 공통 화면 재사용, 출력 노드·파라미터 노드·미리보기, 셰이더 캐시, 순열 수 표시
+- [x] **5-2b. 머티리얼 그래프 에디터** — 그래프 에디터 공통 화면 재사용, 출력 노드·파라미터 노드·미리보기 (구·큐브·선택한 메시), Details(선택한 노드·파라미터·인스턴스), 입력의 식. 빼놓은 것(셰이더 캐시·순열 수 표시, 파라미터 범위, 노드 썸네일, 모델 에셋 메시 미리보기)은 materials-and-textures.md 참고
 - [x] **5-2. 그래프 에디터** — 노드 그래프 위젯(줌·팬·박스 선택·와이어·미니맵), 목표: 노드 5천 개 60fps.
 - [x] **5-3. Lua(Luau)** — 샌드박스, `Behaviour{}` 선언, 핫 리로드, 타입 정의 자동 생성.
 - [x] **5-3b. 쉬운 API를 Lua·Graph·Python에 노출** — 생성 코드, 언어 간 이름 일치 검사 CI [easy-api](features/easy-api.md)
@@ -479,6 +479,14 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **허브·시작 화면** — 프로젝트 없이 켜면 허브: 최근 프로젝트(그림·폴더·마지막으로 연 때, 열기·빼기), 열기…, 새 프로젝트(템플릿 카드 7개·이름·위치), 엔진 버전 표시, `--project`, File > 프로젝트 허브, 첫 실행 튜토리얼 6단계. `BDG_HUB_TEST` + 단위 테스트 6개 → CI (레인 C) [projects-and-templates](features/projects-and-templates.md#구현-현황--허브시작-화면-2026-12-11-10-레인-c)
 - [x] **엔진 버전 관리** (로컬만: 내려받기·변환 도구·런처 exe는 아직 없음) — 여러 버전 나란히, `.bdgproject`, 허브·`bdg open`이 프로젝트의 엔진으로 엶, `bdg engine` ([projects-and-templates](features/projects-and-templates.md#2-엔진-버전))
 - [x] **템플릿**: 빈, 기본 3D·2D, 1인칭 슈팅, 3인칭, 2D 플랫포머(+ 멀티플레이 아레나), 템플릿마다 그림 `Templates/thumbnails/` (레인 C, 2026-12-11)
+- [ ] **GFX-1. 하늘과 구름** — 시간에 따른 하늘, 입체 구름과 그림자 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
+- [ ] **GFX-2. 물** — 파도, 반사와 굴절, 물가 거품, 부력 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
+- [ ] **GFX-3. 재질 종류** — 클리어코트, 피부, 천, 이방성 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
+- [ ] **GFX-4. 면 조명과 접촉 그림자** — 사각형·관 조명, 화면 공간 그림자 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
+- [ ] **GFX-5. 모션 블러** — 카메라와 물체 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
+- [ ] **GFX-6. 입체 표면** — 높이 맵으로 파인 벽과 바닥 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
+- [ ] **GFX-7. 가려진 물체 안 그리기, 자동 LOD** — 큰 장면 속도 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
+- [ ] **GFX-8. 업스케일** — 낮은 해상도를 선명하게, 자동 해상도 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
 - [ ] **Android·Web** (GLES 3.0 / WebGL2 백엔드, Emscripten)
 - [ ] **Halo GI Tier 0** — 라이트맵 + 프로브 + 반사 프로브 ([global-illumination](features/global-illumination.md))
 - [x] **애니메이션 보강** — 손 IK(손잡이·벽, 팔꿈치·무릎 한계), 리그 보기(IK 체인·목표·래그돌 몸체 겹쳐 그리기); 부분 래그돌·히트 리액션 블렌드는 7-1b가 이미 함 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)

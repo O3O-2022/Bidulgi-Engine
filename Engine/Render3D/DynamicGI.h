@@ -55,6 +55,7 @@ public:
   static glm::vec3 OctDir(const glm::vec2& uv);
   uint64_t Version() const { return version_; }      // changes with each update
   int InsideProbes() const { return inside_; }        // switched off at their last update
+  void Scale(float factor); // every probe's light times factor (the light setup changed by that much: start from there, not from the old value)
   size_t SeededProbes() const;                         // probes with a value
   bool Seeded() const;                                 // every probe traced at least once since Configure
   uint64_t RaysTraced() const { return rays_; }
