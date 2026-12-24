@@ -62,7 +62,7 @@ QualitySettings QualityPreset(QualityTier t) {
     case QualityTier::Medium:
       q.anisotropy = 4;
       q.water = true; // GFX-2
-      q.cloudSteps = 4; // GFX-1
+      q.cloudSteps = 6; // GFX-1
       q.skyBakeInterval = 6;
       q.dynamicGI = true; // a cheaper Tier 1: the scene's own probe volume, a few rays and probes per frame
       q.giRays = 32;
@@ -84,7 +84,7 @@ QualitySettings QualityPreset(QualityTier t) {
       q.shadowSmallCull = true;
       q.shadowSweepCull = true;
       q.water = true;             // GFX-2
-      q.cloudSteps = t == QualityTier::Ultra ? 12 : 8; // GFX-1
+      q.cloudSteps = t == QualityTier::Ultra ? 16 : 12; // GFX-1
       q.skyBakeInterval = 1;
       q.contactSteps = t == QualityTier::Ultra ? 24 : 12; // GFX-4
       q.parallaxSteps = t == QualityTier::Ultra ? 64 : t == QualityTier::High ? 48 : 24; // GFX-6
