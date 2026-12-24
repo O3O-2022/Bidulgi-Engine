@@ -6,7 +6,7 @@
 <title>__BDG_TITLE__</title>
 <style>
   html, body { margin: 0; height: 100%; background: #101418; overflow: hidden; font-family: system-ui, sans-serif; color: #cfd6df; }
-  #canvas { display: block; width: 100vw !important; height: 100vh !important; outline: none; }
+  #canvas { display: block; width: 100vw !important; height: 100vh !important; outline: none; touch-action: none; }
   #boot { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #101418; }
   #bar { width: min(320px, 60vw); height: 6px; background: #2a323c; border-radius: 3px; overflow: hidden; }
   #fill { width: 0%; height: 100%; background: #6aa7ff; transition: width .15s; }
@@ -73,7 +73,23 @@
     },
     monitorRunDependencies: function () {}
   };
-  addEventListener('keydown', function (e) { if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].indexOf(e.code) >= 0) e.preventDefault(); });
+  // Keys the page must not scroll or move focus with while the game runs
+  var held = {}, heldMouse = {};
+  addEventListener('keydown', function (e) {
+    held[e.code] = e.key;
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'PageUp', 'PageDown', 'Home', 'End'].indexOf(e.code) >= 0) e.preventDefault();
+  }, true);
+  addEventListener('keyup', function (e) { delete held[e.code]; }, true);
+  addEventListener('mousedown', function (e) { heldMouse[e.button] = 1; }, true);
+  addEventListener('mouseup', function (e) { delete heldMouse[e.button]; }, true);
+  // Focus lost (another tab or window): every held key and mouse button is let go, so nothing stays pressed in the game
+  function releaseAll() {
+    Object.keys(held).forEach(function (code) { dispatchEvent(new KeyboardEvent('keyup', { code: code, key: held[code], bubbles: true })); });
+    Object.keys(heldMouse).forEach(function (b) { dispatchEvent(new MouseEvent('mouseup', { button: +b, bubbles: true })); });
+    held = {}; heldMouse = {};
+  }
+  addEventListener('blur', releaseAll);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) releaseAll(); });
 </script>
 {{{ SCRIPT }}}
 </body>
