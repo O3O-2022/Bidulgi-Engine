@@ -57,6 +57,7 @@ std::string SceneView::ToolbarTooltip(const std::string& name) const {
   if (name == "view") return "뷰 모드 (Alt+4 Lit · Alt+3 Unlit · Alt+2 Wireframe)";
   if (name == "show") return "표시: 와이어프레임, 경계 상자, 통계, 아이콘, 예산, 격자";
   if (name == "gi") return "GI 굽기 (한 번 더 튐)";
+  if (name == "gimode") return "GI 단계: 구운 값(Tier 0) 또는 실행 중 추적(Tier 1) 미리보기";
   if (name == "align") return "정렬 / 분배 (두 개 이상 선택)";
   if (name == "tool") return "다른 도구: 선택 Q · 측정 M · 블록아웃 B · 지형 T · 스플라인 N";
   if (name == "gz.move") return "이동 (W)";
@@ -180,6 +181,11 @@ void SceneView::OpenChipMenu(const Chip& chip, EditorModel& model) {
   } else if (chip.name == "tier") {
     for (int k = (int)QualityTier::Potato; k <= (int)QualityTier::Ultra; ++k)
       items.push_back({TierLabel((QualityTier)k), [this, k] { quality = QualityPreset((QualityTier)k); }, true, (int)quality.tier == k});
+  } else if (chip.name == "gimode") { // GI tier preview: what the baked data gives (Tier 0) or the traced probe grid (Tier 1)
+    const bool pixel = quality.lighting == LightingMode::Pixel;
+    items.push_back({"구운 값만 (Tier 0)", [this] { quality.dynamicGI = false; }, true, !quality.dynamicGI});
+    items.push_back({"실행 중 추적 (Tier 1)", [this] { quality.dynamicGI = true; quality.giAutoVolume = true; }, pixel, quality.dynamicGI});
+    items.push_back({"간접광만 보기", [this] { debugView = debugView == DebugView::Indirect ? DebugView::Lit : DebugView::Indirect; }, true, debugView == DebugView::Indirect});
   } else if (chip.name == "snapv" || chip.name == "snap") {
     for (float step : kSnapSteps)
       items.push_back({Num(step) + " m", [this, step] { snap.move = step; snap.always = true; }, true, snap.move == step});
@@ -223,6 +229,7 @@ std::string SceneView::ToolbarLabel(const std::string& name, bool compact) const
   if (name == "tier") return std::string(TierLabel(quality.tier)) + (quality.lighting == LightingMode::Unlit && !compact ? " · Unlit" : "");
   if (name == "view") return compact ? std::string(DebugViewName(debugView)).substr(0, 6) : DebugViewName(debugView);
   if (name == "show") return "Show";
+  if (name == "gimode") return quality.lighting != LightingMode::Pixel ? "GI 없음" : quality.dynamicGI ? "GI 추적" : "GI 구움";
   if (name == "gi") return compact ? "GI" : std::format("Bake GI ({})", probes_.size() + (hasVolume_ ? 1 : 0) + lightmapItems_);
   if (name == "align") return "Align";
   if (name == "tool") return compact ? "…" : "Tools";
@@ -238,7 +245,7 @@ std::string SceneView::ToolbarLabel(const std::string& name, bool compact) const
 bool SceneView::ToolbarClick(const Chip& hit, EditorModel& model, bool fromMenu) {
   const std::string& n = hit.name;
   auto tool = [&](const char* id) { model.tool = id; LogInfo("tool: {}", id); };
-  if (n == "view" || n == "persp" || n == "show" || n == "tool" || n == "tier" || n == "snapv" || n == "rsnapv" || n == "ssnapv" || n == "more") {
+  if (n == "view" || n == "persp" || n == "show" || n == "tool" || n == "tier" || n == "gimode" || n == "snapv" || n == "rsnapv" || n == "ssnapv" || n == "more") {
     if (fromMenu && ui_) ui_->CloseMenu();
     OpenChipMenu(hit, model);
   } else if (n == "gz.move") tool("move");
@@ -277,6 +284,7 @@ void SceneView::DrawToolbar(Batch2D& b, const Theme& t, UIContext& ui, const Wid
   const bool several = model && model->Selection().size() >= 2;
   const bool hasGI = !(probes_.empty() && !hasVolume_ && !lightmapItems_);
   std::vector<std::string> left = {"persp", "tier", "view", "show"};
+  if (hasGI || quality.dynamicGI) left.insert(left.begin() + 2, "gimode"); // after the quality tier
   if (hasGI) left.push_back("gi");
   if (several) left.push_back("align");
   left.push_back("tool");
@@ -306,7 +314,7 @@ void SceneView::DrawToolbar(Batch2D& b, const Theme& t, UIContext& ui, const Wid
   size_t dropAt = 0;
   while (total(l, r, compact, !overflow_.empty()) > x1 - x0) {
     // the left group goes first, least used first; the view mode menu stays longest
-    static const char* order[] = {"tool", "align", "persp", "tier", "gi", "show"};
+    static const char* order[] = {"tool", "align", "persp", "gimode", "tier", "gi", "show"};
     auto next = l.end();
     for (const char* o : order)
       if (next == l.end()) next = std::find(l.begin(), l.end(), std::string(o));

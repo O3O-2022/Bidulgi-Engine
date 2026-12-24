@@ -30,6 +30,7 @@
 #include "Runtime/VideoWriter.h"
 #include "Runtime/AnimGraphEditor.h"
 #include "Runtime/SequencerEditor.h"
+#include "Render3D/MaterialGraph.h"
 #include "Runtime/ConsoleView.h"
 #include "Core/FreezeWatchdog.h"
 #include "Runtime/AiPanel.h"
@@ -2337,7 +2338,9 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/freeze.inl"        // the freeze watchdog
 #include "Runtime/EditorTests/enginever.inl"     // engine versions side by side (hub)
 #include "Runtime/EditorTests/vfxeditor.inl"   // 6-VFX P-2: the VFX editor
+#include "Runtime/EditorTests/matgraph.inl"       // material graph: every node compiles on the GPU
 #include "Runtime/EditorTests/vfxgpu.inl"      // 6-VFX P-3: GPU particles
+#include "Runtime/EditorTests/matrender.inl"      // material graph in the renderer: same picture, 50 materials cost
 #include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
@@ -2833,6 +2836,13 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
     // Per-user layout (.cache is git-ignored); BDG_LAYOUT overrides for tests.
     const char* custom = std::getenv("BDG_LAYOUT");
     dock->dock->layoutPath = custom ? custom : bdg::PathToU8((std::filesystem::current_path() / ".cache" / "EditorLayout.jsonl"));
+    // Tabs that add themselves on their first frame: known now, so a saved layout keeps them where they were. Menu-only, so
+    // an older layout does not get them in its first panel (their own code puts them beside Project / Console).
+    for (auto [id, title] : {std::pair<const char*, const char*>{"problems", "문제"}, {"graphhistory", "실행 기록"}, {"graphsentence", "문장으로 보기"},
+                             {"sequencer", "Sequencer"}, {"runtimestate", "실행 중 상태"}, {"ai", "AI"}}) {
+      dock->dock->titles[id] = title;
+      dock->dock->menuOnly.insert(id);
+    }
     if (dock->dock->Load(dock->dock->layoutPath)) bdg::LogInfo("dock: layout loaded {}", dock->dock->layoutPath);
     bdg::LogInfo("dock: {}", dock->dock->Describe());
     if (const char* tab = std::getenv("BDG_DOCK_TAB")) { // 0 Project, 1 Console, 2 Build Log, 3 Profiler (screenshots/tests)

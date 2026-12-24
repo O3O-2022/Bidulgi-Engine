@@ -44,7 +44,8 @@ void GraphSentencePanel::Tick(Widget& dock) {
     const int leaf = d.FindLeaf("console");
     if (leaf >= 0) {
       auto& tabs = d.nodes[leaf].tabs;
-      tabs.insert(tabs.begin(), "graphsentence");
+      const auto after = std::find(tabs.begin(), tabs.end(), d.FindLeaf("graphhistory") == leaf ? "graphhistory" : "console");
+      tabs.insert(after == tabs.end() ? after : after + 1, "graphsentence"); // never before the open tab: that would open another one
     }
   }
   d.titles["graphsentence"] = "문장으로 보기";

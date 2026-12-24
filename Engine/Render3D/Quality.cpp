@@ -61,6 +61,10 @@ QualitySettings QualityPreset(QualityTier t) {
       break;
     case QualityTier::Medium:
       q.anisotropy = 4;
+      q.dynamicGI = true; // a cheaper Tier 1: the scene's own probe volume, a few rays and probes per frame
+      q.giRays = 32;
+      q.giProbesPerFrame = 8;
+      q.giHysteresis = 0.7f;
       break; // the other defaults above are medium
     case QualityTier::High:
     case QualityTier::Ultra:
@@ -83,7 +87,10 @@ QualitySettings QualityPreset(QualityTier t) {
       q.ssrSteps = t == QualityTier::Ultra ? 64 : 40;
       q.volumetricFog = true;          // round 6: froxel fog where a post volume asks for it
       q.dynamicGI = true;              // round 6: GI Tier 1 (traced probe volume) where there is a probe volume
-      q.giProbesPerFrame = t == QualityTier::Ultra ? 48 : 24;
+      q.giAutoVolume = true;
+      q.giDensity = t == QualityTier::Ultra ? 2 : 1;
+      q.giRays = t == QualityTier::Ultra ? 128 : 48;
+      q.giProbesPerFrame = t == QualityTier::Ultra ? 96 : 24;
       q.fogGridX = t == QualityTier::Ultra ? 96 : 64;
       q.fogGridY = t == QualityTier::Ultra ? 54 : 36;
       q.fogSlices = t == QualityTier::Ultra ? 64 : 48;
@@ -211,6 +218,8 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
     else if (key == "volfog") q.volumetricFog = v != 0;
     else if (key == "dyngi") q.dynamicGI = v != 0;
     else if (key == "givis") q.giVisibility = v != 0;
+    else if (key == "gidensity") q.giDensity = std::clamp((int)v, 1, 4);
+    else if (key == "giauto") q.giAutoVolume = v != 0;
     else if (key == "girays") q.giRays = std::clamp((int)v, 8, 512);
     else if (key == "giprobes") q.giProbesPerFrame = std::clamp((int)v, 1, 4096);
     else if (key == "fogslices") q.fogSlices = std::clamp((int)v, 8, 128);

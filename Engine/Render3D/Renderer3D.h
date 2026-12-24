@@ -11,6 +11,7 @@
 #include "RHI/RHI.h"
 #include <glm/glm.hpp>
 #include <functional>
+#include "Render3D/MaterialGraph.h"
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -37,6 +38,12 @@ struct Material3D {
   // Optional maps (glTF layout): base colour (SRGBA8), metal/rough (G roughness, B metallic), tangent-space
   // normal, occlusion (R), emissive (SRGBA8).
   TextureHandle baseMap, metalRoughMap, normalMap, occlusionMap, emissiveMap;
+  // Material graph (Render3D/MaterialGraph): the compiled surface and its parameters. null = the standard surface. The renderer builds one
+  // pipeline per graph hash (a frame at a time; until it is ready the standard one draws), reads `graphParams` (4 floats per parameter, in
+  // graph->floats order) from a per-material block and binds `graphTex` (graph->textures order) at texture units 12 and up.
+  std::shared_ptr<const MatCompiled> graph;
+  std::vector<float> graphParams;
+  TextureHandle graphTex[8];
 };
 
 struct DrawItem3D {
@@ -191,6 +198,7 @@ struct RenderStats {
   std::vector<Pass> passes; // GPU time per pass of the newest finished frame (empty until one is ready)
   uint32_t sceneDraws = 0;  // draw calls of the scene pass (with instancing: one per run of alike objects)
   size_t objects = 0;       // objects drawn in the scene pass
+  size_t graphMaterials = 0, graphPending = 0; // distinct material graphs drawn / still being built (drawn with the standard surface meanwhile)
   size_t culled = 0;        // objects outside the camera frustum (not drawn)
   size_t shadowCulled = 0;  // opaque objects outside the light's frustum (not drawn into the shadow map)
   size_t lightmapped = 0;   // objects drawn with a baked lightmap
@@ -218,6 +226,14 @@ class DynamicGI;
 struct DdsImage;
 class Renderer3D {
 public:
+  // The surface hook (material graph): the scene fragment shader with `surfaceFn` (GLSL defining `Surface EvalSurface()`, see the
+  // comment above kSurfaceStruct in Renderer3D.cpp) in place of the standard PBR surface; empty = the standard one.
+  static std::string FragmentSource(const std::string& surfaceFn = {});
+  static std::string DefaultSurfaceFn(); // the standard surface function (what a graph replaces)
+  // Builds the scene shader with `surfaceFn` on the GPU driver and drops it again: true = it compiles and links (checks; a material
+  // that fails here keeps its last good shader). Needs Init.
+  bool CompileSurface(const std::string& surfaceFn, std::string* log = nullptr);
+
   bool Init(RHI& rhi);
   void Shutdown();
   Mesh3D CreateMesh(const MeshData& data);
@@ -296,6 +312,12 @@ public:
 private:
   RHI* rhi_ = nullptr;
   PipelineHandle opaque_, twoSided_, blend_;
+  // Graph materials: one set of pipelines per graph hash, built at most one hash per frame (state 0 pending, 1 ready, 2 failed)
+  struct GraphPipes { PipelineHandle opaque, twoSided, blend, shadow, prepass, prepassTwo; int state = 0; bool masked = false; std::string surfaceFn; };
+  std::unordered_map<uint64_t, GraphPipes> graphPipes_;
+  BufferHandle matParamBuffer_;
+  size_t matParamCapacity_ = 0;
+  void BuildGraphPipes(GraphPipes& gp);
   BufferHandle frameUbo_, objectBuffer_, instanceIds_; // object constants (storage buffer), per-pass object index lists
   size_t objectCapacity_ = 0, indexCapacity_ = 0;
   TextureHandle white_;
@@ -403,6 +425,11 @@ private:
   static constexpr int kVolumeSize = 32, kMaxVolumeProbes = 16 * 16 * 16;
   ProbeVolume3D volume_;
   bool hasVolume_ = false, volumeBaked_ = false;
+  ProbeVolume3D volumeUser_;  // what SetVolume was given (volume_.count may be denser while Tier 1 traces it)
+  glm::vec3 autoLo_{0}, autoHi_{0}; // the scene's opaque bounds for the auto volume
+  int giBoost_ = 0;
+  size_t autoItems_ = 0;    // item count the auto volume was fitted for
+  bool autoVolume_ = false; // hasVolume_ came from the scene's bounds (GI Tier 1, no LightProbeVolume), not SetVolume
   std::vector<float> volumeSH_; // 9 * 4 floats per probe
   BufferHandle volumeBuffer_;
   size_t volumeCapacity_ = 0;

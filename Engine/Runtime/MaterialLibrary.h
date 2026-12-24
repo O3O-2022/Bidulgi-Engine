@@ -21,6 +21,8 @@ public:
   // ref: "Materials/M_Gold.material", "guid:<guid>" or a file stem ("M_Gold"). false: no such material asset.
   bool Find(const std::string& ref, Material3D& out, std::string* error = nullptr);
   const AssetRecord* Locate(const std::string& ref, bool materialsOnly) const;
+  // The compile errors of a material's graph (empty: none, or not a graph), for the editor's red nodes.
+  std::vector<MatCompileError> GraphErrors(const std::string& ref) const { auto it = resolved_.find(ref); return it == resolved_.end() ? std::vector<MatCompileError>{} : it->second.graphErrors; }
 
   struct Stats { int materials = 0, textures = 0; };
   Stats GetStats() const { return {(int)resolved_.size(), (int)textures_.size()}; }
@@ -49,7 +51,8 @@ private:
   };
   int limits_[kTextureGroups] = {16384, 16384, 16384, 16384, 16384};
   std::unordered_map<std::string, TexEntry> textures_;        // by guid
-  struct Resolved { Material3D material; bool ok = false; std::string error; };
+  struct Resolved { Material3D material; bool ok = false; std::string error; std::vector<MatCompileError> graphErrors; };
+  std::unordered_map<std::string, std::shared_ptr<const MatCompiled>> lastGood_; // by guid: the last graph that compiled
   std::unordered_map<std::string, Resolved> resolved_;        // by ref
 };
 }

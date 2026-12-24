@@ -149,8 +149,12 @@ bool ParseMaterial(std::string_view text, MaterialDef& out, std::string* error) 
       yyjson_val* v = yyjson_obj_get(o, "value");
       if (ReadValue(v, GuessType(v), p)) out.params[set] = p;
       else out.warnings.push_back(std::format("line {}: bad value for {}", lineNo, set));
+    } else if (yyjson_obj_get(o, "node") || yyjson_obj_get(o, "out")) { // a material graph line: kept as written
+      std::string l(line);
+      while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
+      out.graphLines.push_back(std::move(l));
     } else {
-      out.warnings.push_back(std::format("line {}: ignored (node graphs come with M5)", lineNo));
+      out.warnings.push_back(std::format("line {}: ignored", lineNo));
     }
     yyjson_doc_free(d);
   }
@@ -186,6 +190,7 @@ std::string SaveMaterial(const MaterialDef& m) {
     s += m.instance ? std::format("{{\"set\":{},\"value\":{}}}\n", Quote(name), value)
                     : std::format("{{\"param\":{},\"type\":\"{}\",\"value\":{}}}\n", Quote(name), type, value);
   }
+  for (const std::string& l : m.graphLines) s += l + "\n";
   return s;
 }
 

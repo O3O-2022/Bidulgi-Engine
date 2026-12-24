@@ -29,8 +29,11 @@ public:
     int raysPerProbe = 64;
     int probesPerUpdate = 32;
     float hysteresis = 0.5f;  // share of the old value kept per update of a probe
+    bool unseededOnly = false; // trace every probe that has no value yet (instead of the next share), probesPerUpdate ignored
   };
   // The grid (box, counts). Another box or count starts over.
+  // The same cells moved by whole cells keep the probes that stay (a grid following the camera).
+  static constexpr int kMaxCount = 32;
   void Configure(const ProbeVolume3D& volume);
   // The scene to trace: opaque items with a CPU mesh copy (others are left out). Rebuilt only when the meshes,
   // placements or colours changed. Returns true when it was rebuilt. textureMean: a texture's mean linear colour
@@ -52,6 +55,7 @@ public:
   static glm::vec3 OctDir(const glm::vec2& uv);
   uint64_t Version() const { return version_; }      // changes with each update
   int InsideProbes() const { return inside_; }        // switched off at their last update
+  size_t SeededProbes() const;                         // probes with a value
   bool Seeded() const;                                 // every probe traced at least once since Configure
   uint64_t RaysTraced() const { return rays_; }
   size_t Triangles() const { return scene_.Triangles(); }

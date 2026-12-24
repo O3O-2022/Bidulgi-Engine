@@ -8,6 +8,8 @@
 #include <chrono>
 #include "Core/Log.h"
 #include <algorithm>
+#include <chrono>
+#include <unordered_set>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -234,8 +236,13 @@ vec3 RayAt(vec2 uv) {
   return normalize(p.xyz / p.w - uCamPos.xyz);
 }
 )";
-std::string Src(const char* text) { // expands #FRAME_UBO, #SKY_FN, #OBJECTS_VS, #OBJECTS_FS, #PROBES_FN, #FACE_DIR
+const char* kSurfaceStructText();
+const char* kSurfaceDefaultText();
+std::string Src(const char* text, const std::string* surface = nullptr); // (kSurfaceStruct / kSurfaceDefault are defined below)
+std::string Src(const char* text, const std::string* surface) { // expands #FRAME_UBO, #SKY_FN, #OBJECTS_VS, #OBJECTS_FS, #PROBES_FN, #FACE_DIR, #SURFACE_FN
   std::string s = text;
+  if (size_t at = s.find("#SURFACE_FN"); at != std::string::npos) // the surface hook: the default PBR surface, or a material graph's
+    s.replace(at, std::strlen("#SURFACE_FN"), std::string(kSurfaceStructText()) + (surface ? *surface : std::string(kSurfaceDefaultText())));
   const std::string vsObjects = std::string(kObjectsCommon) + kObjectsVS, fsObjects = std::string(kObjectsCommon) + kObjectsFS;
   for (auto [token, body] : {std::pair{"#FRAME_UBO", kFrameUBO}, std::pair{"#SKY_FN", kSkyFn}, std::pair{"#OBJECTS_VS", vsObjects.c_str()},
                              std::pair{"#OBJECTS_FS", fsObjects.c_str()}, std::pair{"#PROBES_FN", kProbesFn}, std::pair{"#FACE_DIR", kFaceDir}, std::pair{"#SSR_FN", kSsrFn}, std::pair{"#VIEW_FN", kViewFn}, std::pair{"#FOG_COMMON", kFogCommon}})
@@ -285,6 +292,37 @@ void main() {
 // Object3D: params = (metallic, roughness, unlit, alpha mode 0 opaque / 1 mask / 2 blend),
 // emissive = (rgb, normal scale), maps = has (base, metal-rough, normal, occlusion), extra = (has emissive,
 // occlusion strength, alpha cutoff, -).
+// The surface hook (material graph, Docs/features/materials-and-textures.md §2): what the material says about one pixel. The lighting
+// in main() (lights, shadows, GI, reflections, decals, fog) only reads this struct; #SURFACE_FN is replaced by the default below or by
+// the code a material graph generates (Render3D/MaterialGraph). EvalSurface() is called once at the top of main(), in uniform control
+// flow, so any texture() inside it keeps implicit derivatives. A replacement must define `Surface EvalSurface()` and read only
+// vUV, vWorld, vNormal, vTangent, vObject (uObjects[vObject]) and the uniforms above it; it may add samplers at binding >= 12.
+//   base.rgb  linear albedo (or the colour of an unlit surface); base.a  opacity (alpha mask / blend read it)
+//   metallic, rough   before the clamp;   emissive   linear, may exceed 1
+//   hasNormal, normalTS   tangent-space normal (z up) when the material has one
+//   occlusion   1 = none; dims indirect light only
+const char* kSurfaceStruct = R"(struct Surface { vec4 base; float metallic; float rough; vec3 emissive; bool hasNormal; vec3 normalTS; float occlusion; };
+)";
+const char* kSurfaceDefault = R"(Surface EvalSurface() { // the standard PBR material: parameters x maps
+  float bias = uCounts.z; // lower tiers read smaller mips (texture resolution setting)
+  vec4 baseTex = texture(uBaseMap, vUV, bias), mr = texture(uMetalRoughMap, vUV, bias), nTex = texture(uNormalMap, vUV, bias);
+  vec4 occ = texture(uOcclusionMap, vUV, bias), emTex = texture(uEmissiveMap, vUV, bias);
+  Surface s;
+  s.base = uBaseColor * (uMaps.x > 0.5 ? baseTex : vec4(1.0));
+  s.emissive = uEmissive.rgb * (uExtra.x > 0.5 ? emTex.rgb : vec3(1.0));
+  s.metallic = uParams.x;
+  s.rough = uParams.y;
+  if (uMaps.y > 0.5) { s.rough *= mr.g; s.metallic *= mr.b; }
+  s.hasNormal = uMaps.z > 0.5;
+  s.normalTS.xy = nTex.xy * 2.0 - 1.0; // X and Y from the map; Z rebuilt so BC5 (two channel) maps work too
+  s.normalTS.z = sqrt(max(1.0 - dot(s.normalTS.xy, s.normalTS.xy), 0.0));
+  s.normalTS.xy *= uEmissive.w;
+  s.occlusion = uMaps.w > 0.5 ? 1.0 + uExtra.y * (occ.r - 1.0) : 1.0;
+  return s;
+}
+)";
+const char* kSurfaceStructText() { return kSurfaceStruct; }
+const char* kSurfaceDefaultText() { return kSurfaceDefault; }
 const char* kFS = R"(#version 450 core
 #FRAME_UBO
 #OBJECTS_FS
@@ -446,18 +484,17 @@ void ClusterLights(vec3 world, out uint first, out uint count) { // this pixel's
   first = uCl[c * 2];
   count = uCl[c * 2 + 1];
 }
+#SURFACE_FN
 void main() {
-  // Every map is sampled and every derivative taken before any branch (implicit LOD needs uniform control flow).
-  float bias = uCounts.z; // lower tiers read smaller mips (texture resolution setting)
-  vec4 baseTex = texture(uBaseMap, vUV, bias), mr = texture(uMetalRoughMap, vUV, bias), nTex = texture(uNormalMap, vUV, bias);
-  vec4 occ = texture(uOcclusionMap, vUV, bias), emTex = texture(uEmissiveMap, vUV, bias);
+  // The surface and every derivative are taken before any branch (implicit LOD needs uniform control flow).
+  Surface surf = EvalSurface();
   vec3 dpx = dFdx(vWorld), dpy = dFdy(vWorld);
   vec2 duvx = dFdx(vUV), duvy = dFdy(vUV);
 
-  vec4 base = uBaseColor * (uMaps.x > 0.5 ? baseTex : vec4(1.0));
+  vec4 base = surf.base;
   if (uParams.w > 0.5 && uParams.w < 1.5 && base.a < uExtra.z) discard; // alpha mask
   float alpha = uParams.w > 1.5 ? base.a : 1.0;
-  vec3 emissive = uEmissive.rgb * (uExtra.x > 0.5 ? emTex.rgb : vec3(1.0));
+  vec3 emissive = surf.emissive;
   // debug view (queue 3-8, DebugView): 0 lit, 1 albedo, 2 normal, 3 rough, 4 metal, 5 depth, 6 shadow, 7 indirect,
   // 8 cascades, 9 ao, 10 lights, 11 unlit, 12 lighting only, 13 detail lighting, 14 reflections, 15 emissive,
   // 16 wireframe, 17 overdraw, 18 texel density, 19 LOD, 20 motion (16, 17, 20: drawn by their own passes)
@@ -487,18 +524,13 @@ void main() {
   vec3 b = cross(ng, t) * w;
   if (!gl_FrontFacing) { t = -t; b = -b; ng = -ng; }
   vec3 N = ng;
-  if (uMaps.z > 0.5 && view != 12) { // lighting only: the bare surface
-    vec3 tn;
-    tn.xy = nTex.xy * 2.0 - 1.0; // X and Y from the map; Z rebuilt so BC5 (two channel) maps work too
-    tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.0));
-    tn.xy *= uEmissive.w;
-    N = normalize(mat3(t, b, ng) * tn);
+  if (surf.hasNormal && view != 12) { // lighting only: the bare surface
+    N = normalize(mat3(t, b, ng) * surf.normalTS);
   }
 
   vec3 V = normalize(uCamPos.xyz - vWorld), L = normalize(uToLight.xyz), H = normalize(V + L);
   float NoV = max(dot(N, V), 1e-4), NoL = max(dot(N, L), 0.0), NoH = max(dot(N, H), 0.0), VoH = max(dot(V, H), 0.0);
-  float metallic = uParams.x, rough = uParams.y;
-  if (uMaps.y > 0.5) { rough *= mr.g; metallic *= mr.b; }
+  float metallic = surf.metallic, rough = surf.rough;
   metallic = clamp(metallic, 0.0, 1.0);
   rough = clamp(rough, 0.045, 1.0);
   if (view == 12 || view == 13) { base.rgb = vec3(0.5); metallic = 0.0; emissive = vec3(0.0); } // grey: the light alone
@@ -547,7 +579,7 @@ void main() {
     env = mix(env, ssr.rgb, ssr.a);
   }
   vec2 ab = EnvBRDFApprox(NoV, rough);
-  float ao = (uMaps.w > 0.5 ? 1.0 + uExtra.y * (occ.r - 1.0) : 1.0) * ssao; // occlusion dims indirect light only
+  float ao = surf.occlusion * ssao; // occlusion dims indirect light only
   color += (diffuse * ambient + env * (f0 * ab.x + ab.y)) * ao;
   color += emissive;
   // Linear light; tone mapping and display encoding happen in post. Capped below the half-float maximum: a sharp
@@ -707,6 +739,46 @@ in vec3 vWorld; in vec3 vNormal; in vec2 vUV;
 out vec4 oColor;
 void main() {
   if (uParams.w > 0.5 && uParams.w < 1.5 && uBaseColor.a * (uMaps.x > 0.5 ? texture(uBaseMap, vUV).a : 1.0) < uExtra.z) discard;
+  vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing) n = -n;
+  oColor = vec4(n, dot(vWorld - uCamPos.xyz, uCamFwd.xyz));
+}
+)";
+// Graph materials with an alpha mask (material graph): the same depth passes with the graph's opacity in place of the base map's alpha.
+const char* kShadowGraphVS = R"(#version 450 core
+#FRAME_UBO
+#OBJECTS_VS
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUV;
+out vec2 vUV; out vec3 vWorld; out vec3 vNormal; out vec4 vTangent;
+layout(std140, binding = 2) uniform ShadowPass3D { mat4 uShadowVP; }; // the cascade being drawn
+void main() {
+  vObject = int(aObject + 0.5); vUV = aUV;
+  vec4 w = uModel * vec4(aPos, 1.0);
+  vWorld = w.xyz; vNormal = mat3(uModel) * aNormal; vTangent = vec4(1.0, 0.0, 0.0, 1.0);
+  gl_Position = uShadowVP * w;
+}
+)";
+const char* kShadowGraphFS = R"(#version 450 core
+#FRAME_UBO
+#OBJECTS_FS
+in vec2 vUV; in vec3 vWorld; in vec3 vNormal; in vec4 vTangent;
+#SURFACE_FN
+void main() {
+  Surface s = EvalSurface();
+  if (uParams.w > 0.5 && uParams.w < 1.5 && s.base.a < uExtra.z) discard;
+}
+)";
+const char* kPrepassGraphFS = R"(#version 450 core
+#FRAME_UBO
+#OBJECTS_FS
+in vec3 vWorld; in vec3 vNormal; in vec2 vUV; in vec4 vTangent;
+out vec4 oColor;
+#SURFACE_FN
+void main() {
+  Surface s = EvalSurface();
+  if (uParams.w > 0.5 && uParams.w < 1.5 && s.base.a < uExtra.z) discard;
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
   oColor = vec4(n, dot(vWorld - uCamPos.xyz, uCamFwd.xyz));
@@ -1312,6 +1384,89 @@ bool ProjectToPixel(const Camera3D& cam, int32_t w, int32_t h, const glm::vec3& 
   return true;
 }
 
+namespace {
+PipelineDesc ScenePD(const std::string& vs, const std::string& fs) {
+  PipelineDesc pd;
+  pd.vertexSource = vs.c_str();
+  pd.fragmentSource = fs.c_str();
+  pd.attrs[0] = {0, 3, offsetof(Vertex3D, px)};
+  pd.attrs[1] = {1, 3, offsetof(Vertex3D, nx)};
+  pd.attrs[2] = {2, 2, offsetof(Vertex3D, u)};
+  pd.attrs[3] = {3, 4, offsetof(Vertex3D, tx)};
+  pd.attrs[4] = {4, 1, 0, 1};
+  pd.attrs[5] = {5, 2, offsetof(Vertex3D, lu)};
+  pd.attrCount = 6;
+  pd.stride = sizeof(Vertex3D);
+  pd.instanceStride = sizeof(float);
+  pd.depthTest = true;
+  return pd;
+}
+} // namespace
+
+// One graph's pipelines: the three scene variants, and the masked depth variants (shadow, SSAO prepass). All or nothing: a graph the
+// driver refuses stays at state 2 and its objects keep drawing with the standard surface.
+void Renderer3D::BuildGraphPipes(GraphPipes& gp) {
+  const std::string vs = Src(kVS), fs = FragmentSource(gp.surfaceFn);
+  PipelineDesc pd = ScenePD(vs, fs);
+  pd.cull = CullMode::Back;
+  pd.debugName = "graph3d";
+  gp.opaque = rhi_->CreatePipeline(pd);
+  pd.cull = CullMode::None;
+  gp.twoSided = rhi_->CreatePipeline(pd);
+  pd.alphaBlend = true;
+  pd.depthWrite = false;
+  gp.blend = rhi_->CreatePipeline(pd);
+  const std::string svs = Src(kShadowGraphVS), sfs = Src(kShadowGraphFS, &gp.surfaceFn), pfs = Src(kPrepassGraphFS, &gp.surfaceFn);
+  PipelineDesc sd = ScenePD(svs, sfs);
+  sd.cull = CullMode::None;
+  sd.depthBiasConstant = 2.f;
+  sd.depthBiasSlope = 2.5f;
+  sd.depthWrite = true;
+  sd.debugName = "graph3d.shadow";
+  gp.shadow = rhi_->CreatePipeline(sd);
+  PipelineDesc pre = ScenePD(vs, pfs);
+  pre.depthWrite = true;
+  pre.cull = CullMode::Back;
+  pre.debugName = "graph3d.prepass";
+  gp.prepass = rhi_->CreatePipeline(pre);
+  pre.cull = CullMode::None;
+  gp.prepassTwo = rhi_->CreatePipeline(pre);
+  const bool ok = gp.opaque.Valid() && gp.twoSided.Valid() && gp.blend.Valid() && gp.shadow.Valid() && gp.prepass.Valid() && gp.prepassTwo.Valid();
+  if (!ok)
+    for (PipelineHandle* h : {&gp.opaque, &gp.twoSided, &gp.blend, &gp.shadow, &gp.prepass, &gp.prepassTwo}) {
+      if (h->Valid()) rhi_->DestroyPipeline(*h);
+      *h = {};
+    }
+  gp.state = ok ? 1 : 2;
+}
+
+std::string Renderer3D::FragmentSource(const std::string& surfaceFn) { return surfaceFn.empty() ? Src(kFS) : Src(kFS, &surfaceFn); }
+std::string Renderer3D::DefaultSurfaceFn() { return kSurfaceDefaultText(); }
+
+bool Renderer3D::CompileSurface(const std::string& surfaceFn, std::string* log) {
+  if (!rhi_) return false;
+  const std::string vs = Src(kVS), fs = FragmentSource(surfaceFn);
+  PipelineDesc pd;
+  pd.vertexSource = vs.c_str();
+  pd.fragmentSource = fs.c_str();
+  pd.attrs[0] = {0, 3, offsetof(Vertex3D, px)};
+  pd.attrs[1] = {1, 3, offsetof(Vertex3D, nx)};
+  pd.attrs[2] = {2, 2, offsetof(Vertex3D, u)};
+  pd.attrs[3] = {3, 4, offsetof(Vertex3D, tx)};
+  pd.attrs[4] = {4, 1, 0, 1};
+  pd.attrs[5] = {5, 2, offsetof(Vertex3D, lu)};
+  pd.attrCount = 6;
+  pd.stride = sizeof(Vertex3D);
+  pd.instanceStride = sizeof(float);
+  pd.depthTest = true;
+  pd.debugName = "material.check";
+  PipelineHandle h = rhi_->CreatePipeline(pd);
+  const bool ok = h.Valid();
+  if (!ok && log) *log = "the driver refused the shader (see the log above)";
+  if (ok) rhi_->DestroyPipeline(h);
+  return ok;
+}
+
 bool Renderer3D::Init(RHI& rhi) {
   rhi_ = &rhi;
   const std::string vs = Src(kVS), fs = Src(kFS), gridVS = Src(kGridVS), gridFS = Src(kGridFS), skyFS = Src(kSkyFS),
@@ -1617,6 +1772,11 @@ void Renderer3D::Shutdown() {
   DestroyMesh(blobQuad_);
   rhi_->DestroyBuffer(clusterBuffer_);
   for (PipelineHandle p : {prepass_, prepassTwo_, ssao_, aoBlur_}) rhi_->DestroyPipeline(p);
+  for (auto& [hash, gp] : graphPipes_)
+    for (PipelineHandle p : {gp.opaque, gp.twoSided, gp.blend, gp.shadow, gp.prepass, gp.prepassTwo})
+      if (p.Valid()) rhi_->DestroyPipeline(p);
+  graphPipes_.clear();
+  rhi_->DestroyBuffer(matParamBuffer_);
   for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1]}) rhi_->DestroyRenderTarget(t);
   rhi_->DestroyBuffer(probesUbo_);
   rhi_->DestroyBuffer(prefilterUbo_);
@@ -2243,6 +2403,66 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     f.shadow2[2] = band;
   }
   { // GI Tier 1 (round 6): the probe volume traced again, a share of probes per frame, with visibility
+    const bool giOk = q.dynamicGI && q.lighting == LightingMode::Pixel && !(extras && extras->linearOutput);
+    if (giOk && q.giAutoVolume && (!hasVolume_ || autoVolume_)) {
+      // no LightProbeVolume in the scene: a grid over its opaque geometry (2 m cells, at most 16 per axis); a scene
+      // bigger than that gets a 32 x 16 x 32 m grid that follows the camera in whole cells (probes that stay keep their value)
+      if (itemsIn.size() != autoItems_ || !autoVolume_) {
+        glm::vec3 lo(1e30f), hi(-1e30f);
+        for (const DrawItem3D& it : itemsIn) {
+          if (!it.mesh || !it.mesh->source || it.material.alpha == Material3D::Alpha::Blend || it.mesh->boundsMin == it.mesh->boundsMax) continue;
+          for (int c = 0; c < 8; ++c) {
+            const glm::vec3 corner((c & 1) ? it.mesh->boundsMax.x : it.mesh->boundsMin.x, (c & 2) ? it.mesh->boundsMax.y : it.mesh->boundsMin.y,
+                                   (c & 4) ? it.mesh->boundsMax.z : it.mesh->boundsMin.z);
+            const glm::vec3 wc = glm::vec3(it.model * glm::vec4(corner, 1.f));
+            lo = glm::min(lo, wc);
+            hi = glm::max(hi, wc);
+          }
+        }
+        autoItems_ = itemsIn.size();
+        autoLo_ = lo;
+        autoHi_ = hi;
+      }
+      if (autoLo_.x < autoHi_.x && autoLo_.y < autoHi_.y && autoLo_.z < autoHi_.z) {
+        ProbeVolume3D v;
+        const glm::vec3 size = autoHi_ - autoLo_;
+        if (size.x <= 32.f && size.y <= 16.f && size.z <= 32.f) {
+          v.boxMin = glm::floor(autoLo_);
+          v.boxMax = glm::ceil(autoHi_) + 1.f;
+          v.count = glm::clamp(glm::ivec3(glm::ceil((v.boxMax - v.boxMin) / 2.f)), glm::ivec3(2), glm::ivec3(16));
+        } else {
+          v.count = glm::ivec3(16, 8, 16);
+          v.boxMin = volume_.boxMin;
+          const glm::vec3 centre = (volume_.boxMin + volume_.boxMax) * 0.5f;
+          const bool moved = !autoVolume_ || std::fabs(cam.position.x - centre.x) > 6.f || std::fabs(cam.position.z - centre.z) > 6.f ||
+                             cam.position.y < volume_.boxMin.y + 2.f || cam.position.y > volume_.boxMax.y - 4.f;
+          if (moved) v.boxMin = glm::floor((cam.position - glm::vec3(16.f, 6.f, 16.f)) / 2.f) * 2.f;
+          v.boxMax = v.boxMin + glm::vec3(v.count) * 2.f;
+        }
+        if (!autoVolume_ || v.boxMin != volume_.boxMin || v.boxMax != volume_.boxMax || v.count != volume_.count) {
+          volume_ = v;
+          hasVolume_ = autoVolume_ = true;
+          volumeBaked_ = false;
+          UploadProbes();
+        }
+      }
+    } else if (autoVolume_ && !(giOk && q.giAutoVolume)) {
+      hasVolume_ = autoVolume_ = false;
+      volumeBaked_ = false;
+      UploadProbes();
+    }
+    if (giOk && hasVolume_ && !autoVolume_) { // the scene's own volume, denser where the quality asks (ultra: twice the probes per axis)
+      const glm::ivec3 dense = glm::clamp(volumeUser_.count * std::max(q.giDensity, 1), glm::ivec3(1), glm::ivec3(DynamicGI::kMaxCount));
+      if (dense != volume_.count) {
+        volume_.count = dense;
+        volumeBaked_ = false;
+        UploadProbes();
+      }
+    } else if (!autoVolume_ && hasVolume_ && volume_.count != volumeUser_.count) {
+      volume_.count = volumeUser_.count;
+      volumeBaked_ = false;
+      UploadProbes();
+    }
     const bool want = q.dynamicGI && hasVolume_ && q.lighting == LightingMode::Pixel && !(extras && extras->linearOutput);
     if (want) {
       if (!dynGI_) dynGI_ = std::make_shared<DynamicGI>();
@@ -2269,11 +2489,20 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       gs.raysPerProbe = q.giRays;
       gs.probesPerUpdate = q.giProbesPerFrame;
       gs.hysteresis = q.giHysteresis;
-      if (!dynGI_->Seeded()) { // a new grid starts settled: every probe traced a few times now (light bouncing in), as
+      if (dynGI_->SeededProbes() == 0) { // a new grid starts settled: every probe traced a few times now (light bouncing in), as
         DynamicGI::Settings all = gs; // a bake would, instead of fading in over many frames
         all.probesPerUpdate = (int)dynGI_->Probes();
         for (int i = 0; i < 4; ++i) dynGI_->Update(light, all);
+      } else if (!dynGI_->Seeded()) { // a grid that moved: the new cells now, then a quicker round robin for a few frames
+        DynamicGI::Settings fresh = gs;
+        fresh.unseededOnly = true;
+        dynGI_->Update(light, fresh);
+        giBoost_ = 8;
       } else {
+        if (giBoost_ > 0) {
+          --giBoost_;
+          gs.probesPerUpdate = std::max(gs.probesPerUpdate, (int)(dynGI_->Probes() / 4));
+        }
         dynGI_->Update(light, gs);
       }
       const std::vector<float>& sh = dynGI_->SH();
@@ -2307,15 +2536,48 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   // lists the objects it draws (inside its frustum: the camera's, or the light's for the shadow map), sorted so alike
   // objects (same pipeline, mesh and textures) sit together; each run of alike objects is one instanced draw whose
   // instances read their object index from a per-frame index stream.
-  auto pipeOf = [&](const Material3D& m) { return m.alpha == Material3D::Alpha::Blend ? blend_ : m.doubleSided ? twoSided_ : opaque_; };
+  { // material graphs (5-2b): at most one graph's pipelines are built a frame; its objects draw with the standard surface until then
+    size_t graphs = 0, pending = 0;
+    bool built = false;
+    std::unordered_set<uint64_t> seen;
+    for (const DrawItem3D& it : items) {
+      const Material3D& m = it.material;
+      if (!m.graph || !m.graph->ok) continue;
+      GraphPipes& gp = graphPipes_[m.graph->hash];
+      if (gp.surfaceFn.empty()) gp.surfaceFn = m.graph->surfaceFn;
+      if (gp.state == 0 && !built) { BuildGraphPipes(gp); built = true; }
+      if (seen.insert(m.graph->hash).second) { ++graphs; pending += gp.state == 0; }
+    }
+    stats_.graphMaterials = graphs;
+    stats_.graphPending = pending;
+  }
+  auto graphOf = [&](const Material3D& m) -> const GraphPipes* {
+    if (!m.graph || !m.graph->ok) return nullptr;
+    auto it = graphPipes_.find(m.graph->hash);
+    return it != graphPipes_.end() && it->second.state == 1 ? &it->second : nullptr;
+  };
+  auto graphTexKey = [&](const Material3D& m, size_t k) { // the sampler a graph uses: ids 0..3 as they are, 4.. folded into the last
+    if (k < 4) return m.graphTex[k].id;
+    uint32_t h = 0;
+    for (size_t j = 4; j < 8; ++j) h = h * 31u + m.graphTex[j].id;
+    return h;
+  };
+  auto pipeOf = [&](const Material3D& m) {
+    if (const GraphPipes* g = graphOf(m)) return m.alpha == Material3D::Alpha::Blend ? g->blend : m.doubleSided ? g->twoSided : g->opaque;
+    return m.alpha == Material3D::Alpha::Blend ? blend_ : m.doubleSided ? twoSided_ : opaque_;
+  };
   auto runKey = [&](size_t i) {
     const Material3D& m = items[i].material;
+    if (graphOf(m))
+      return std::make_tuple(pipeOf(m).id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4));
     return std::make_tuple(pipeOf(m).id, (uintptr_t)items[i].mesh, m.baseMap.id, m.metalRoughMap.id, m.normalMap.id, m.occlusionMap.id,
                            m.emissiveMap.id);
   };
-  auto shadowKey = [&](size_t i) { // depth only: the base map matters for alpha-masked holes alone
+  auto shadowKey = [&](size_t i) { // depth only: the base map matters for alpha-masked holes alone (a graph's opacity: its own pipeline and textures)
     const Material3D& m = items[i].material;
     bool masked = m.alpha == Material3D::Alpha::Mask;
+    if (masked && graphOf(m))
+      return std::make_tuple(graphOf(m)->shadow.id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4));
     return std::make_tuple((uint32_t)0, (uintptr_t)items[i].mesh, masked ? m.baseMap.id : 0u, (uint32_t)0, (uint32_t)0, (uint32_t)0,
                            (uint32_t)0); // same shape as runKey
   };
@@ -2401,10 +2663,19 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   }
   if (!indexStream.empty()) rhi_->UpdateBuffer(instanceIds_, indexStream.data(), indexStream.size() * sizeof(float));
   std::vector<ObjectData> objects(items.size());
+  std::vector<float> matBlock(4, 0.f); // graph materials' parameters (storage buffer 12): per object [time, parameters...] in vec4 slots
+  static const auto matClock0 = std::chrono::steady_clock::now();
+  const float matTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - matClock0).count();
   for (size_t k = 0; k < items.size(); ++k) {
     if (!drawable[k]) continue;
     const DrawItem3D& it = items[k];
     ObjectData& o = objects[k];
+    if (graphOf(it.material)) {
+      o.lightmap[2] = (float)(matBlock.size() / 4);
+      matBlock.insert(matBlock.end(), {matTime, 0.f, 0.f, 0.f});
+      matBlock.insert(matBlock.end(), it.material.graphParams.begin(), it.material.graphParams.end());
+      matBlock.resize((matBlock.size() + 3) / 4 * 4, 0.f);
+    }
     std::memcpy(o.model, glm::value_ptr(it.model), sizeof(o.model));
     const Material3D& m = it.material;
     o.baseColor[0] = m.baseColor.r; o.baseColor[1] = m.baseColor.g; o.baseColor[2] = m.baseColor.b; o.baseColor[3] = m.baseColor.a;
@@ -2422,6 +2693,13 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   }
   if (!objects.empty()) rhi_->UpdateBuffer(objectBuffer_, objects.data(), objects.size() * sizeof(ObjectData));
   rhi_->BindStorageBuffer(0, objectBuffer_);
+  if (matBlock.size() * sizeof(float) > matParamCapacity_) {
+    rhi_->DestroyBuffer(matParamBuffer_);
+    matParamCapacity_ = matBlock.size() * sizeof(float) * 2;
+    matParamBuffer_ = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, matParamCapacity_, true);
+  }
+  rhi_->UpdateBuffer(matParamBuffer_, matBlock.data(), matBlock.size() * sizeof(float));
+  rhi_->BindStorageBuffer(12, matParamBuffer_);
   auto drawRun = [&](PipelineHandle p, const Run& r) {
     const Mesh3D& mesh = *items[r.item].mesh;
     rhi_->DrawIndexedInstanced(p, mesh.vertices, mesh.indices, mesh.indexCount, r.count, r.first, instanceIds_);
@@ -2463,7 +2741,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->EndRenderTarget();
   }
   const float aniso = std::min((float)std::max(q.anisotropy, 1), rhi_->MaxAnisotropy());
+  auto bindGraphTex = [&](const Material3D& m) { // a graph's texture parameters: units 12 and up
+    for (uint32_t i = 0; i < 8; ++i) rhi_->BindTexture(12 + i, m.graphTex[i].Valid() ? m.graphTex[i] : white_);
+  };
   auto bindMaps = [&](const Material3D& m) {
+    if (graphOf(m)) { bindGraphTex(m); return; }
     const TextureHandle maps[5] = {m.baseMap, m.metalRoughMap, m.normalMap, m.occlusionMap, m.emissiveMap};
     for (uint32_t slot = 0; slot < 5; ++slot) {
       if (maps[slot].Valid()) rhi_->SetTextureAnisotropy(maps[slot], aniso); // 3-5b
@@ -2503,8 +2785,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rhi_->BindUniformBuffer(2, shadowPassUbo_);
       for (const Run& r : shadowRuns[c]) { // alike casters in one draw too
         const Material3D& m = items[r.item].material;
-        rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_);
-        drawRun(shadowPipe_, r);
+        if (const GraphPipes* g = graphOf(m); g && m.alpha == Material3D::Alpha::Mask) { bindGraphTex(m); drawRun(g->shadow, r); }
+        else { rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_); drawRun(shadowPipe_, r); }
         stats_.shadowCasters += r.count;
       }
     }
@@ -2526,8 +2808,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rhi_->BindUniformBuffer(2, shadowPassUbo_);
       for (const Run& r : localRuns[t]) {
         const Material3D& m = items[r.item].material;
-        rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_);
-        drawRun(shadowPipe_, r);
+        if (const GraphPipes* g = graphOf(m); g && m.alpha == Material3D::Alpha::Mask) { bindGraphTex(m); drawRun(g->shadow, r); }
+        else { rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_); drawRun(shadowPipe_, r); }
         localCasters += r.count;
       }
     }
@@ -2599,6 +2881,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->BeginRenderTarget(geoRT_, {0, 0, 0, 65000.f});
     for (size_t r = 0; r < opaqueRuns; ++r) {
       const Material3D& m = items[runs[r].item].material;
+      if (const GraphPipes* g = graphOf(m); g && m.alpha == Material3D::Alpha::Mask) { bindGraphTex(m); drawRun(m.doubleSided ? g->prepassTwo : g->prepass, runs[r]); continue; }
       rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_);
       drawRun(m.doubleSided ? prepassTwo_ : prepass_, runs[r]);
     }
@@ -3073,11 +3356,13 @@ void Renderer3D::SetColorGrading(const ColorGrading3D* g) {
 
 void Renderer3D::SetVolume(const ProbeVolume3D* volume) {
   hasVolume_ = volume != nullptr;
+  autoVolume_ = false;
   volumeBaked_ = false;
   if (volume) {
     volume_ = *volume;
     volume_.count = glm::clamp(volume_.count, glm::ivec3(1), glm::ivec3(16));
     volume_.boxMax = glm::max(volume_.boxMax, volume_.boxMin + glm::vec3(0.01f));
+    volumeUser_ = volume_;
   }
   if (rhi_) UploadProbes();
 }

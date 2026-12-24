@@ -127,6 +127,7 @@ public:
   bool JumpToBookmark(const EditorModel& model, int slot);     // false: no bookmark with that number
   bool StoreBookmark(EditorModel& model, int slot);            // through commands (one undo step)
   std::string BookmarkName(const EditorModel& model, int slot) const; // "" when there is none
+  std::string ToolbarLabelFor(const std::string& name) const { return ToolbarLabel(name, false); } // test hook: a chip's text
   bool ChipCenter(const std::string& name, float& x, float& y) const; // test hook: "view", "wire", "bounds", "stats"
   // Scene icons (E-3): size 0 off, 1 small, 2 medium, 3 large (the "Icons" chip steps through them).
   int iconSize = 2;

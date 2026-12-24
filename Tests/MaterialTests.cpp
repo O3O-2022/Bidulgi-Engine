@@ -22,7 +22,8 @@ TEST_CASE("materials: .material and .matinst parse, save and resolve (queue 3-1b
   CHECK(m.name == "M_Rock" && !m.instance && m.blend == "masked" && m.twoSided && std::fabs(m.cutoff - 0.3f) < 1e-6f);
   CHECK(std::fabs(m.params["BaseColor"].c.r - 0.2158605f) < 1e-4f); // sRGB 128 -> linear
   CHECK(m.params["Roughness"].f == 0.8f && m.params["BaseColorMap"].texture == "Textures/Rock_D.png");
-  CHECK(m.warnings.size() == 2); // Wetness (not used by the standard shader yet) + the node line (M5)
+  CHECK(m.warnings.size() == 1);   // Wetness (not used by the standard shader yet)
+  CHECK(m.graphLines.size() == 1); // the node line is a material graph line now (kept as written, written back by SaveMaterial)
 
   MaterialDef again; // save -> parse keeps everything
   CHECK(ParseMaterial(SaveMaterial(m), again, &err));

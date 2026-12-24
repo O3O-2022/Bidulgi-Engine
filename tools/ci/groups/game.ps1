@@ -2,6 +2,7 @@
 # Run through tools/ci/run.ps1 (dot-sourced after common.ps1, from the repository root); it adds to $errors.
 # 4-6b async waits: game time (paused = no progress), cancelled on delete / disable / self-destroy, back on the game thread;
 # WaitForEvent, RunOnWorker + Jobs.ParallelFor, a job after another (4-6c)
+$env:BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" # the engine's sample behaviours, for the C# parts below (removed before the hub check)
 $log = Invoke-Editor 'Release' @{ BDG_AWAIT_TEST = '1' } 70
 if ($log -notmatch 'await test: pause=1 deleted=1 disabled=1 timed=1 self=1 jobs=1 errors=0') { $errors += 'C# await test failed' }
 # 4-6b / 4-6c in Play: a Lua wait, a graph Game.Wait node and a C++ BTask wait 0.25 s of game time (paused: no
@@ -446,3 +447,31 @@ foreach ($s in @(@('RenderReference', 'RenderReference'), @('IndoorScene', 'Cloi
   if ($log -match '(compare summary: [^\r\n]*)') { Write-Host "::notice::$($s[1]) $($Matches[1])" }
 }
 Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
+# Material graph (5-2b): the scene shader with every node of the library as its surface compiles on the GPU driver, the example graph too,
+# and a broken surface is refused (a broken graph never replaces the shader in use)
+$log = Invoke-Editor 'Release' @{ BDG_MATGRAPH_TEST = '1' } 20
+if ($log -notmatch 'matgraph test: standard=1 nodes=\d+ bad=0 refused=1') { $errors += 'material graph GPU compile test failed' }
+# Material graph in the renderer (5-2b): the standard parameters written as a graph give the same picture (the Scene view, pixel for pixel),
+# and 50 graph materials cost no more than 50 standard ones (frame time; the numbers are in the notice; a generous limit for CI noise)
+Add-Type -AssemblyName System.Drawing
+$mr = Join-Path $env:RUNNER_TEMP 'bdg-matrender'
+$mrAvg = @{}
+foreach ($mode in 'standard', 'graph', 'perf-standard', 'perf-graph') {
+  $d = Join-Path $mr $mode
+  Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force "$d/Assets" | Out-Null
+  $envs = @{ BDG_MATRENDER_TEST = $mode; BDG_ASSETS = "$d/Assets" }
+  if ($mode -notlike 'perf*') { $envs.BDG_SCREENSHOT = "$d/shot.png" }
+  $log = Invoke-Editor 'Release' $envs 90
+  if ($log -match "matrender test: mode=$mode avg_ms=([\d.]+)") { $mrAvg[$mode] = [double]$Matches[1] } else { $errors += "material render test ($mode) did not report" }
+}
+if ((Test-Path "$mr/standard/shot.png") -and (Test-Path "$mr/graph/shot.png")) {
+  $a = [System.Drawing.Bitmap]::FromFile("$mr/standard/shot.png"); $b = [System.Drawing.Bitmap]::FromFile("$mr/graph/shot.png")
+  $diff = 0
+  $x0 = [int]($a.Width * 0.21); $x1 = [int]($a.Width * 0.74); $y0 = [int]($a.Height * 0.14); $y1 = [int]($a.Height * 0.67) # the Scene view
+  for ($y = $y0; $y -lt $y1; $y += 2) { for ($x = $x0; $x -lt $x1; $x += 2) { if ($a.GetPixel($x, $y).ToArgb() -ne $b.GetPixel($x, $y).ToArgb()) { $diff++ } } }
+  $a.Dispose(); $b.Dispose()
+  Write-Host "::notice::graph material vs standard material: $diff differing pixels (sampled); 50 materials: standard $($mrAvg['perf-standard']) ms, graph $($mrAvg['perf-graph']) ms per frame"
+  if ($diff -gt 0) { $errors += "a graph material does not give the standard material's picture ($diff pixels differ)" }
+} else { $errors += 'material render test: no screenshots' }
+if ($mrAvg['perf-standard'] -and $mrAvg['perf-graph'] -and $mrAvg['perf-graph'] -gt $mrAvg['perf-standard'] * 1.5 + 1) { $errors += "50 graph materials cost much more than 50 standard ones ($($mrAvg['perf-graph']) vs $($mrAvg['perf-standard']) ms)" }
