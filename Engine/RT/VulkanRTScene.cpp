@@ -257,7 +257,7 @@ bool VulkanRT::Impl::BuildBlas(const std::vector<std::shared_ptr<const MeshData>
   return true;
 }
 
-bool VulkanRT::Impl::SetScene(const std::vector<RtInstance>& instances) {
+bool VulkanRT::Impl::SetScene(const std::vector<RtInstance>& instances, double budgetMs) {
   if (lost) return false;
   const auto t0 = std::chrono::steady_clock::now();
   ++sceneSerial;
@@ -270,7 +270,17 @@ bool VulkanRT::Impl::SetScene(const std::vector<RtInstance>& instances) {
     if (auto it = blas.find(i.mesh.get()); it != blas.end()) it->second.lastUsed = sceneSerial;
     else if (wanted.emplace(i.mesh.get(), true).second) missing.push_back(i.mesh);
   }
-  if (!missing.empty() && !BuildBlas(missing)) return false;
+  auto late = [&] { return budgetMs > 0 && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() >= budgetMs; };
+  if (budgetMs <= 0) {
+    if (!missing.empty() && !BuildBlas(missing)) return false;
+  } else { // a few at a time until the time is up: the rest next call
+    for (size_t at = 0; at < missing.size() && !late();) {
+      std::vector<std::shared_ptr<const MeshData>> some;
+      size_t triangles = 0;
+      for (; at < missing.size() && some.size() < 32 && triangles < 50000; ++at) some.push_back(missing[at]), triangles += missing[at]->indices.size() / 3;
+      if (!BuildBlas(some)) return false;
+    }
+  }
   // meshes nobody has placed for a while are dropped (nothing on the GPU may still read them)
   bool idle = false;
   for (auto it = blas.begin(); it != blas.end();) {
@@ -328,11 +338,19 @@ bool VulkanRT::Impl::SetScene(const std::vector<RtInstance>& instances) {
   auto* surfaces = static_cast<Surface*>(t.surfaces.mapped);
   auto* out = static_cast<VkAccelerationStructureInstanceKHR*>(t.instances.mapped);
   uint32_t placed = 0;
+  stats.pending = 0;
   for (uint32_t i = 0; i < n; ++i) {
     const RtInstance& in = instances[i];
     if (!usable(in)) continue;
-    const Blas& b = blas[in.mesh.get()];
+    const auto built = blas.find(in.mesh.get());
     const RtMaterial& m = in.material;
+    const bool reads = (m.baseMap.Valid() && !means.count(m.baseMap.id)) || (m.emissiveMap.Valid() && !means.count(m.emissiveMap.id)) ||
+                       (m.masked && m.baseMap.Valid() && !alphaOf.count(m.baseMap.id));
+    if (built == blas.end() || (reads && late())) { // not built yet, or its textures are read by a later call
+      ++stats.pending;
+      continue;
+    }
+    const Blas& b = built->second;
     Surface s;
     s.attrs = vertexData.blocks[b.data.block].buffer.address + b.data.offset;
     s.indices = vertexData.blocks[b.data.block].buffer.address + b.indexOffset;

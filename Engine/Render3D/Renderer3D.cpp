@@ -1,6 +1,9 @@
 #include <meshoptimizer.h>
 #include "Render3D/Renderer3D.h"
 #include "Render3D/RtReflect.h"
+#ifndef __EMSCRIPTEN__
+#include "RT/RtDraws.h"
+#endif
 #include "Render3D/DynamicGI.h"
 #include "Core/DDS.h"
 #include "Assets/GltfImport.h"
@@ -14,6 +17,7 @@
 #include <unordered_set>
 #include <cmath>
 #include <cstring>
+#include <numeric>
 #include <string>
 #include <format>
 #include <functional>
@@ -2803,9 +2807,17 @@ void Renderer3D::Shutdown() {
   rhi_->DestroyBuffer(rtUbo_);
   for (auto& [id, st] : rtRefl_) {
     rhi_->DestroyTexture(st.rays);
+#ifndef __EMSCRIPTEN__
+    if (st.sharedId) {
+      rt::SharedImage old{st.shared, st.w, st.h, st.sharedId};
+      vk_->DestroyImage(old);
+    }
+#endif
     for (RenderTargetHandle t : {st.acc[0], st.acc[1], st.blur}) rhi_->DestroyRenderTarget(t);
   }
   rtRefl_.clear();
+  vk_.reset(); // before the RHI it shares with goes
+  vkTried_ = false;
   for (auto& [id, st] : occlusion_) {
     rhi_->DestroyRenderTarget(st.rt);
     for (uint32_t slot : st.slots) rhi_->DestroyReadback(slot);
@@ -3281,9 +3293,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   const bool taaOn = q.taa && view == DebugView::Lit && !(extras && extras->linearOutput);
   // Screen-space reflections (round 6): per-pixel lighting on a camera's lit view; they read the previous frame.
   const bool ssrOn = q.ssr && q.lighting == LightingMode::Pixel && view == DebugView::Lit && !(extras && extras->linearOutput);
-  // Reflections of what is off screen (GFX-10): rays traced on the CPU for now (Render3D/RtReflect), per-pixel lighting on a camera's lit view.
-  const bool rtOn = q.rtReflect > 0 && rtAccum_.Valid() && rtBlur_.Valid() && q.lighting == LightingMode::Pixel && (view == DebugView::Lit || view == DebugView::Reflections) &&
+  // Reflections of what is off screen (GFX-10): rays on the ray tracing GPU (or, for checks, the CPU), per-pixel lighting on a camera's lit view.
+  bool rtOn = q.rtReflect > 0 && rtAccum_.Valid() && rtBlur_.Valid() && q.lighting == LightingMode::Pixel && (view == DebugView::Lit || view == DebugView::Reflections) &&
                     !(extras && extras->linearOutput);
+  if (rtOn && !q.rtReflectCpu) rtOn = GpuRays();
   // Contact shadows (GFX-4): High and up, for the sun or lights that ask.
   bool contactOn = q.contactSteps > 0 && q.lighting == LightingMode::Pixel && view == DebugView::Lit && !(extras && extras->linearOutput);
   if (contactOn) {
@@ -4487,8 +4500,17 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     RtState& rs = rtRefl_[rt.id];
     const int hw = std::max(w / 2, 1), hh = std::max(h / 2, 1);
     const glm::vec3 fwdNow = glm::normalize(cam.target - cam.position);
+    const bool gpu = !q.rtReflectCpu;
     if (rs.w != hw || rs.h != hh || !rs.rays.Valid()) {
       rhi_->DestroyTexture(rs.rays);
+#ifndef __EMSCRIPTEN__
+      if (rs.sharedId) {
+        rt::SharedImage old{rs.shared, rs.w, rs.h, rs.sharedId};
+        vk_->DestroyImage(old);
+        rs.shared = {};
+        rs.sharedId = 0;
+      }
+#endif
       for (RenderTargetHandle t : {rs.acc[0], rs.acc[1], rs.blur}) rhi_->DestroyRenderTarget(t);
       const std::vector<float> zero((size_t)hw * hh * 4, 0.f);
       TextureDesc td;
@@ -4505,18 +4527,94 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     if (glm::distance(rs.prevPos, cam.position) > 2.f || glm::dot(rs.prevFwd, fwdNow) < 0.85f) rs.valid = false; // a camera cut starts again
     if (!rtReflect_) rtReflect_ = std::make_shared<RtReflect>();
     DynamicGI* world = q.dynamicGI && dynGI_ && dynGI_->Triangles() > 0 ? dynGI_.get() : nullptr;
-    if (!world) { // no GI grid tracing the scene: a scene of its own, checked every few frames
-      if (rs.sceneAge++ % 10 == 0) rtReflect_->Own().SetScene(itemsIn, [this](TextureHandle t) { return GITextureMean(t); });
-      world = &rtReflect_->Own();
+    const glm::mat4 invVP = glm::inverse(vp0);
+    stats_.rtReflectGpu = false;
+#ifndef __EMSCRIPTEN__
+    if (gpu) {
+      if (!rs.sharedId) {
+        const rt::SharedImage made = vk_->CreateImage(hw, hh);
+        rs.shared = made.texture;
+        rs.sharedId = made.id;
+      }
+      // the surfaces as the CPU tracer counts them (DynamicGI::SetScene): metal darkens, the metal-rough map counts
+      std::vector<rt::RtInstance> scene;
+      rt::RtInstances(itemsIn, scene);
+      for (size_t i = 0; i < scene.size(); ++i) {
+        rt::RtMaterial& m = scene[i].material;
+        const Material3D& from = itemsIn[i].material;
+        float metal = from.metallic;
+        if (scene[i].mesh && from.metalRoughMap.Valid()) {
+          const glm::vec3 mr = GITextureMean(from.metalRoughMap);
+          metal *= std::clamp(mr.z, 0.f, 1.f);
+          m.roughness = std::clamp(m.roughness * std::clamp(mr.y, 0.f, 1.f), 0.f, 1.f);
+        }
+        if (scene[i].mesh && from.unlit) { // glows with its own colour
+          m.emissive = m.emissive * (from.emissiveMap.Valid() ? GITextureMean(from.emissiveMap) : glm::vec3(1.f)) +
+                       m.baseColor * (from.baseMap.Valid() ? GITextureMean(from.baseMap) : glm::vec3(1.f));
+          m.emissiveMap = {};
+          m.baseColor = glm::vec3(0.f);
+        }
+        m.metallic = std::clamp(metal, 0.f, 1.f);
+        m.baseColor *= 1.f - 0.8f * m.metallic;
+      }
+      rt::RtReflectFrame rf;
+      rf.invViewProj = invVP;
+      rf.camPos = cam.position;
+      rf.toSun = glm::length(light.toLight) > 1e-6f ? glm::normalize(light.toLight) : glm::vec3(0, 1, 0);
+      rf.sunColor = {light.color.r, light.color.g, light.color.b};
+      rf.sunIntensity = light.intensity;
+      rf.sunShadows = light.shadows;
+      rf.sky = {light.sky.r, light.sky.g, light.sky.b};
+      rf.ground = {light.ground.r, light.ground.g, light.ground.b};
+      rf.mirrorBelow = RtReflect::kMirrorBelow;
+      rf.offAbove = RtReflect::kOffAbove;
+      for (const LocalLight3D& l : light.locals) {
+        if (l.intensity <= 0 || rf.lights.size() >= 64) continue; // the first 64 reach a hit
+        rt::RtLight g;
+        g.positionRange = glm::vec4(l.position, std::max(l.range, 1e-3f));
+        g.colorIntensity = {l.color.r, l.color.g, l.color.b, l.intensity};
+        if (l.spot) {
+          g.directionSpot = glm::vec4(glm::normalize(l.direction), 1.f);
+          g.cone = {std::cos(glm::radians(std::max(l.outerAngle, 0.1f) * 0.5f)),
+                    std::cos(glm::radians(std::clamp(l.innerAngle, 0.f, l.outerAngle - 0.01f) * 0.5f)), 0.f, 0.f};
+        }
+        rf.lights.push_back(g);
+      }
+      if (world && world->Probes() > 0 && world->Seeded()) {
+        const ProbeVolume3D& v = world->Volume();
+        rf.probeSH = &world->SH();
+        rf.probeVisibility = &world->Visibility();
+        rf.boxMin = v.boxMin;
+        rf.boxMax = v.boxMax;
+        rf.probeCount = v.count;
+        rf.probeIntensity = v.intensity;
+        rf.probeVersion = world->Version();
+      }
+      rf.frame = rs.frame;
+      rf.stamp = RtReflect::Stamp(rs.frame);
+      rf.rows = (uint32_t)std::clamp((q.rtReflect * 1000 + hw - 1) / hw, 1, hh);
+      rf.stride = 7;
+      while (std::gcd((int)rf.stride, hh) != 1) ++rf.stride;
+      if (rs.sharedId && vk_->SetScene(scene, 4.0)) // new meshes a few milliseconds at a time
+        stats_.rtReflectGpu = vk_->Reflect({rs.shared, hw, hh, rs.sharedId}, rf);
+      stats_.rtReflectMs = vk_->Stats().reflectMs;
+      stats_.rtPending = vk_->Stats().pending;
+    } else
+#endif
+    {
+      if (!world) { // no GI grid tracing the scene: a scene of its own, checked every few frames
+        if (rs.sceneAge++ % 10 == 0) rtReflect_->Own().SetScene(itemsIn, [this](TextureHandle t) { return GITextureMean(t); });
+        world = &rtReflect_->Own();
+      }
+      RtReflect::Camera rc;
+      rc.pos = cam.position;
+      rc.invViewProj = invVP;
+      RtReflect::Rows rows;
+      rtReflect_->Trace(*world, light, rc, hw, hh, rs.frame, q.rtReflect * 1000, rows);
+      for (size_t k = 0; k < rows.y.size(); ++k) rhi_->UpdateTexture2D(rs.rays, 0, rows.y[k], hw, 1, TextureFormat::RGBA16F, &rows.rgba[k * (size_t)hw * 4]);
     }
-    RtReflect::Camera rc;
-    rc.pos = cam.position;
-    rc.invViewProj = glm::inverse(vp0);
-    RtReflect::Rows rows;
-    rtReflect_->Trace(*world, light, rc, hw, hh, rs.frame, q.rtReflect * 1000, rows);
-    for (size_t k = 0; k < rows.y.size(); ++k) rhi_->UpdateTexture2D(rs.rays, 0, rows.y[k], hw, 1, TextureFormat::RGBA16F, &rows.rgba[k * (size_t)hw * 4]);
     struct RtData { float invVP[16], prevVP[16], pos[4], fwd[4], p[4], qq[4]; } rd{};
-    std::memcpy(rd.invVP, glm::value_ptr(rc.invViewProj), sizeof(rd.invVP));
+    std::memcpy(rd.invVP, glm::value_ptr(invVP), sizeof(rd.invVP));
     std::memcpy(rd.prevVP, glm::value_ptr(rs.valid ? rs.prevVP : vp0), sizeof(rd.prevVP));
     Put(rd.pos, cam.position);
     Put(rd.fwd, fwdNow);
@@ -4529,7 +4627,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->BindUniformBuffer(8, rtUbo_);
     const int prev = rs.cur, next = 1 - rs.cur;
     rhi_->BeginRenderTarget(rs.acc[next], {0, 0, 0, 0});
-    rhi_->BindTexture(0, rs.rays);
+    rhi_->BindTexture(0, gpu && rs.sharedId ? rs.shared : rs.rays);
     rhi_->BindTexture(1, rhi_->RenderTargetColor(rs.acc[prev]));
     rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
     rhi_->Draw(rtAccum_, fullscreen_, 3);
@@ -5264,6 +5362,20 @@ bool Renderer3D::LightmapAt(const glm::vec3& p, const glm::vec3& n, glm::vec3& v
     if (d2 < best) { best = d2; value = lmTexelValue_[i]; }
   }
   return best < 1e30f;
+}
+
+bool Renderer3D::GpuRays() {
+#ifndef __EMSCRIPTEN__
+  if (!vkTried_) {
+    vkTried_ = true;
+    std::string why;
+    vk_ = rt::VulkanRT::Create(*rhi_, why);
+    if (!vk_) LogInfo("ray traced reflections are off: {}", why);
+  }
+  return vk_ && !vk_->Lost();
+#else
+  return false;
+#endif
 }
 
 glm::vec3 Renderer3D::GITextureMean(TextureHandle t) { // a texture's mean linear colour, read once from its smallest mip

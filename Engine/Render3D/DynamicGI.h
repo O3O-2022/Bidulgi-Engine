@@ -45,6 +45,7 @@ public:
   // Traces the next probes (round robin). Returns how many were updated.
   int Update(const Light3D& light, const Settings& s);
 
+  const ProbeVolume3D& Volume() const { return volume_; }
   size_t Probes() const { return (size_t)count_.x * count_.y * count_.z; }
   // 9 x vec4 per probe: SH9 of irradiance / pi (rgb), w of the first = valid (0: inside geometry, switched off).
   const std::vector<float>& SH() const { return sh_; }

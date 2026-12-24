@@ -59,6 +59,28 @@ struct RtStats {
   uint64_t blasBytes = 0;                        // video memory of the bottom-level structures (compacted)
   double cpuMs = 0;                              // the last SetScene on the CPU
   double tlasMs = -1;                            // the GPU time of a recent top-level build; -1 = not measured yet
+  double reflectMs = -1;                         // the GPU time of a recent Reflect dispatch
+  uint32_t pending = 0;                          // instances left out of the last SetScene: its time ran out first
+};
+// What Reflect needs of one frame: the camera, the lights a hit is lit by, the probe grid and which rows to trace.
+struct RtLight {
+  glm::vec4 positionRange{0}, colorIntensity{0}, directionSpot{0}, cone{0}; // directionSpot.w 1 = spot; cone: cos outer, cos inner
+};
+struct RtReflectFrame {
+  glm::mat4 invViewProj{1.f};
+  glm::vec3 camPos{0}, toSun{0, 1, 0}, sunColor{1}, sky{0}, ground{0};
+  float sunIntensity = 0, mirrorBelow = 0.1f, offAbove = 0.3f, stamp = 1;
+  bool sunShadows = true;
+  std::vector<RtLight> lights;
+  // the GI probe grid (DynamicGI::SH / Visibility); null = hits take the sky / ground hemisphere. Copied when
+  // probeVersion changes.
+  const std::vector<float>* probeSH = nullptr;
+  const std::vector<float>* probeVisibility = nullptr;
+  glm::vec3 boxMin{0}, boxMax{0};
+  glm::ivec3 probeCount{0};
+  float probeIntensity = 1;
+  uint64_t probeVersion = 0;
+  uint32_t frame = 0, rows = 1, stride = 1; // row j of the frame: ((frame * rows + j) * stride) % height
 };
 
 class VulkanRT {
@@ -77,7 +99,12 @@ public:
   bool DispatchPattern(const SharedImage& image, uint32_t frame);
   // The traced scene: builds what is new and rebuilds the top level. The instance index is the position in the list;
   // entries without a mesh stay in place as holes.
-  bool SetScene(const std::vector<RtInstance>& instances);
+  // budgetMs > 0: new meshes and textures are taken in only for about that long; what is left out is a hole until a
+  // later call (Stats().pending).
+  bool SetScene(const std::vector<RtInstance>& instances, double budgetMs = 0);
+  // Reflections of what is off screen into `image` (GFX-10, the GPU source of Render3D/RtReflect), after OpenGL's work
+  // so far and before what it draws next. The commands are flushed: the CPU does not wait.
+  bool Reflect(const SharedImage& image, const RtReflectFrame& frame);
   // Traces the rays and waits for the answers (tests and tools; effects trace on the GPU).
   bool Trace(const std::vector<RtRay>& rays, std::vector<RtHit>& hits);
   const RtStats& Stats() const;

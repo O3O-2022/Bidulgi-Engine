@@ -261,6 +261,9 @@ struct RenderStats {
   bool taa = false;         // temporal anti-aliasing ran (round 6)
   bool taaHistory = false;  // ... and blended with an earlier frame (false right after a camera cut)
   bool rtReflect = false;   // GFX-10: reflections from rays were blended in
+  bool rtReflectGpu = false; // ... and the rays ran on the ray tracing GPU
+  double rtReflectMs = -1;   // GPU time of a recent ray dispatch
+  uint32_t rtPending = 0;    // meshes not in the traced scene yet (built a few per frame)
   bool ssr = false;         // screen-space reflections were traced (round 6; not on the first frame after a cut)
   bool volumetricFog = false; // the froxel fog ran (round 6)
   bool dynamicGI = false;     // GI Tier 1 updated the probe volume this frame (round 6)
@@ -269,6 +272,9 @@ struct RenderStats {
 
 class DynamicGI;
 class RtReflect;
+namespace rt {
+class VulkanRT;
+}
 struct DdsImage;
 class Renderer3D {
 public:
@@ -402,7 +408,12 @@ private:
     glm::vec3 prevPos{0.f}, prevFwd{0.f, 0.f, -1.f};
     bool valid = false;
     uint32_t frame = 0, sceneAge = 0;
+    TextureHandle shared; // the same image written by the ray tracing GPU (an rt::SharedImage)
+    uint32_t sharedId = 0;
   };
+  bool GpuRays(); // ray tracing beside OpenGL (GFX-9), made at the first use; false when this machine cannot
+  std::shared_ptr<rt::VulkanRT> vk_;
+  bool vkTried_ = false;
   std::unordered_map<uint32_t, RtState> rtRefl_;
   PipelineHandle rtAccum_, rtBlur_;
   BufferHandle rtUbo_;

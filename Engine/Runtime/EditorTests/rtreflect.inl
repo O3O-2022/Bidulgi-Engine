@@ -12,7 +12,8 @@ struct Out {
   int ran = 0, floorOk = 0, wallOk = 0, rough = 0, off = 0, edge = 0;
   double floorErr = -1, wallErr = -1, offErr = -1, roughDiff = -1, edgeStep = -1;
   int floorN = 0, wallN = 0, offscreen = 0;
-  double ms = -1;
+  double ms = -1, gpuMs = -1;
+  int gpu = 0; // the ray tracing GPU: the same checks passed on it (-1: there is none here)
 };
 Out out;
 constexpr int kW = 640, kH = 360;
@@ -176,8 +177,10 @@ void Save(const std::vector<uint8_t>& px, const char* name) {
   std::ofstream(std::string(dir) + "/" + name + ".png", std::ios::binary).write((const char*)png.data(), (std::streamsize)png.size());
 }
 
-void Run(bdg::RHI& rhi) {
+// The checks with the rays from the CPU or the ray tracing GPU. false: the GPU source is not there.
+bool Check(bdg::RHI& rhi, bool cpu, Out& res) {
   Stage s(rhi);
+  s.q.rtReflectCpu = cpu;
   const auto* box = s.Mesh(bdg::MakeBox(1, 1, 1));
   s.Add(box, {0, -0.1f, 0}, {40, 0.2f, 40}, {0.9f, 0.9f, 0.9f, 1}, 0.02f, 1.f);        // 0: mirror floor
   s.Add(box, {0, 1.f, -8.f}, {8, 2, 0.2f}, {0.9f, 0.9f, 0.9f, 1}, 0.02f, 1.f);        // 1: mirror wall
@@ -193,9 +196,10 @@ void Run(bdg::RHI& rhi) {
   const std::vector<uint8_t> floorOff = s.Shot(2);
   s.q.rtReflect = 60;
   const std::vector<uint8_t> floorOn = s.Shot(8);
+  if (!cpu && !s.r.Stats().rtReflectGpu) return false;
   Save(floorOn, "floor-on");
   Save(floorOff, "floor-off");
-  CompareMirror(s, rf, floorOn, out.floorErr, out.floorN, out.offscreen, "floor-expected");
+  CompareMirror(s, rf, floorOn, res.floorErr, res.floorN, res.offscreen, "floor-expected");
   double offErr = 0;
   int offN = 0, offScr = 0;
   CompareMirror(s, rf, floorOff, offErr, offN, offScr);
@@ -208,17 +212,17 @@ void Run(bdg::RHI& rhi) {
   Save(wallOn, "wall-on");
   Save(wallOff, "wall-off");
   int wallScr = 0;
-  CompareMirror(s, rf, wallOn, out.wallErr, out.wallN, wallScr, "wall-expected");
-  out.offscreen += wallScr;
+  CompareMirror(s, rf, wallOn, res.wallErr, res.wallN, wallScr, "wall-expected");
+  res.offscreen += wallScr;
   double wallOffErr = 0;
   CompareMirror(s, rf, wallOff, wallOffErr, offN, offScr);
-  out.offErr = std::min(offErr, wallOffErr);
+  res.offErr = std::min(offErr, wallOffErr);
   // the rough panel: the same with the rays on or off (the left third of the wall picture, below the wall)
-  out.roughDiff = MeanDiff(wallOn, wallOff, 60, 150, 180, 230);
-  out.floorOk = out.floorN > 300 && out.floorErr >= 0 && out.floorErr < 0.06;
-  out.wallOk = out.wallN > 300 && out.wallErr >= 0 && out.wallErr < 0.06;
-  out.off = out.offErr > 0.12;
-  out.rough = out.roughDiff < 0.01;
+  res.roughDiff = MeanDiff(wallOn, wallOff, 60, 150, 180, 230);
+  res.floorOk = res.floorN > 300 && res.floorErr >= 0 && res.floorErr < 0.06;
+  res.wallOk = res.wallN > 300 && res.wallErr >= 0 && res.wallErr < 0.06;
+  res.off = res.offErr > 0.12;
+  res.rough = res.roughDiff < 0.01;
   // edge: a tall red box half out of the picture at the right; its mirror image in the floor is partly one SSR finds (what is on screen)
   // and partly one only the rays find. Lit view, SSR on, with the rays off, only on, and both: no step bigger than the picture already has.
   s.Add(box, {5.4f, 1.5f, -6.f}, {1.6f, 3, 1.6f}, {0.9f, 0.15f, 0.1f, 1}, 0.8f, 0.f);
@@ -242,7 +246,7 @@ void Run(bdg::RHI& rhi) {
     return worst;
   };
   const double stepBoth = maxStep(both), stepRays = maxStep(raysOnly), stepSsr = maxStep(ssrOnly);
-  out.edgeStep = stepBoth - std::max(stepRays, stepSsr);
+  res.edgeStep = stepBoth - std::max(stepRays, stepSsr);
   { // what the CPU rays cost a frame in this small scene (the setting off is the plain path)
     auto perFrame = [&](int rays) {
       s.q.ssr = true;
@@ -253,10 +257,24 @@ void Run(bdg::RHI& rhi) {
       return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 20.0;
     };
     const double offMs = perFrame(0), onMs = perFrame(60);
-    out.ms = onMs - offMs;
+    res.ms = onMs - offMs;
+    res.gpuMs = s.r.Stats().rtReflectMs;
   }
-  out.edge = out.edgeStep < 0.04 && MeanDiff(both, raysOnly, 0, 0, kW, kH) < 0.05;
-  out.ran = 1;
+  res.edge = res.edgeStep < 0.04 && MeanDiff(both, raysOnly, 0, 0, kW, kH) < 0.05;
+  res.ran = 1;
+  return true;
+}
+
+void Run(bdg::RHI& rhi) {
+  Check(rhi, true, out);
+  Out g;
+  if (!Check(rhi, false, g)) {
+    out.gpu = -1;
+    return;
+  }
+  out.gpu = g.floorOk && g.wallOk && g.rough && g.off && g.edge;
+  bdg::LogInfo("rtreflect test: ray tracing GPU: floor={} wall={} rough={} off={} edge={}; error floor {:.4f}, wall {:.4f}, edge step {:.4f}; the rays add {:.1f} ms a frame, dispatch {:.3f} ms",
+               g.floorOk, g.wallOk, g.rough, g.off, g.edge, g.floorErr, g.wallErr, g.edgeStep, g.ms, g.gpuMs);
 }
 } // namespace edtest_rtreflect
 
@@ -265,7 +283,8 @@ void InjectRtReflectTest(bdg_engine* e, int frame, float) {
 }
 void ReportRtReflectTest(bdg_engine*) {
   const auto& o = edtest_rtreflect::out;
-  bdg::LogInfo("rtreflect test: ran={} floor={} wall={} rough={} off={} edge={}", o.ran, o.floorOk, o.wallOk, o.rough, o.off, o.edge);
+  bdg::LogInfo("rtreflect test: ran={} floor={} wall={} rough={} off={} edge={} gpu={}", o.ran, o.floorOk, o.wallOk, o.rough, o.off, o.edge,
+               o.gpu < 0 ? "unsupported" : std::to_string(o.gpu));
   bdg::LogInfo("rtreflect test: error against the path trace: floor {:.4f} ({} px), wall {:.4f} ({} px), without rays {:.4f}; rough panel diff {:.4f}; {} compared pixels reflect something off screen; edge step {:.4f}; CPU rays cost {:.1f} ms a frame here (57 600 rays)",
                o.floorErr, o.floorN, o.wallErr, o.wallN, o.offErr, o.roughDiff, o.offscreen, o.edgeStep, o.ms);
 }

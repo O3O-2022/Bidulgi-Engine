@@ -129,6 +129,7 @@ void RHI::SignalSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint
   glFlush(); // the other API waits for it: it must reach the GPU
 }
 
+void RHI::Flush() { glFlush(); }
 void RHI::WaitSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count) {
   if (!s.Valid() || !Gl().ok || count > 16) return;
   GLuint ids[16];
@@ -162,6 +163,7 @@ SemaphoreHandle RHI::ImportSemaphore(void*) { return {}; }
 void RHI::DestroySemaphore(SemaphoreHandle) {}
 void RHI::SignalSemaphore(SemaphoreHandle, const TextureHandle*, uint32_t) {}
 void RHI::WaitSemaphore(SemaphoreHandle, const TextureHandle*, uint32_t) {}
+void RHI::Flush() {}
 bool RHI::ReadTexture(TextureHandle, int32_t, int32_t, std::vector<float>&) { return false; }
 bool RHI::TextureSize(TextureHandle, int32_t&, int32_t&) const { return false; }
 #endif
