@@ -71,7 +71,14 @@ void GraphEditor::DrawPreview(Batch2D& b, UIContext& ui, const Theme& t, float s
   if (!pvShown_) return;
   b.Rect(x, y, w, h, A(t.C("win"), 0.92f), 4, 1, t.C("line"));
   const float fs = t.FontSize("label", 12);
-  for (int i = 0; i < 2; ++i) {
+  const bool effect = Doc() && Doc()->vfx;
+  if (effect) { // a particle module: the effect itself, and what a node input may name
+    ui.Text(x + 8, y + (kPvBar - fs) * 0.5f, fs, t.C("fg"), "이펙트 미리보기");
+    const char* names = "입력: age age01 life seed time dt position velocity color size";
+    b.Rect(x, y - fs - 10, ui.Measure(fs, names) + 16, fs + 8, A(t.C("win"), 0.92f), 4);
+    ui.Text(x + 8, y - fs - 7, fs, t.C("fg-dim"), names);
+  }
+  for (int i = 0; i < (effect ? 0 : 2); ++i) {
     const bool on = pvShape_ == i;
     b.Rect(x + 4 + i * 44.f, y + 3, 40, kPvBar - 6, on ? A(t.C("accent"), 0.35f) : A(t.C("fg"), 0.08f), 3);
     ui.Text(x + 4 + i * 44.f + (40 - ui.Measure(fs, kShapes[i])) * 0.5f, y + (kPvBar - fs) * 0.5f, fs, on ? t.C("fg") : t.C("fg-dim"), kShapes[i]);

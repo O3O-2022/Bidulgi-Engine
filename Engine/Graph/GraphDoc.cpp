@@ -1,5 +1,6 @@
 #include "Graph/GraphDoc.h"
 #include "Render3D/MaterialGraphDoc.h"
+#include "VFX/VfxGraphDoc.h"
 #include "Core/Utf8Path.h"
 #include <algorithm>
 #include <filesystem>
@@ -56,7 +57,8 @@ bool ApplyGraphCommand(Scene&, Command& cmd, Command& inv, std::string* error) {
     const std::string old = GraphDocs::VarsJson(*d->graph);
     d->graph->vars = parsed->vars;
     d->graph->Validate();
-    if (d->material) { RefreshMaterialPreamble(*d); CheckMaterialGraph(*d->graph, d->preamble); }
+    if (d->vfx) CheckVfxGraph(*d->graph);
+    else if (d->material) { RefreshMaterialPreamble(*d); CheckMaterialGraph(*d->graph, d->preamble); }
     ++d->rev;
     inv.name = "graph";
     inv.target = cmd.target;
@@ -83,7 +85,8 @@ bool ApplyGraphCommand(Scene&, Command& cmd, Command& inv, std::string* error) {
     else g.nodes.insert(g.nodes.begin() + (index < 0 || index > (int)g.nodes.size() ? (int)g.nodes.size() : index), std::move(n));
   }
   g.Validate();
-  if (d->material) { RefreshMaterialPreamble(*d); CheckMaterialGraph(g, d->preamble); }
+  if (d->vfx) CheckVfxGraph(g);
+  else if (d->material) { RefreshMaterialPreamble(*d); CheckMaterialGraph(g, d->preamble); }
   ++d->rev;
   inv.name = "graph";
   inv.target = cmd.target;
@@ -115,6 +118,13 @@ GraphDoc* GraphDocs::Open(const std::string& key, const std::string& file, bool 
   GraphDoc doc;
   doc.key = key;
   doc.file = file;
+  if (IsVfxGraphKey(key)) { // one module of an effect: no file of its own
+    if (!ReadVfxGraph(key, doc.preamble, error)) return nullptr;
+    doc.material = doc.vfx = true;
+    doc.graph = VfxGraphToNodes(doc.preamble);
+    docs_[key] = std::move(doc);
+    return &docs_[key];
+  }
   std::string text;
   if (!ReadTextU8(file, text) || text.empty()) {
     if (!create) {
@@ -175,6 +185,13 @@ bool GraphDocs::Save(const std::string& key, std::string* error) {
   if (d->safeMode) {
     if (error) *error = "safe mode: this graph is read-only";
     return false;
+  }
+  if (d->vfx) {
+    const std::string next = NodesToVfxGraph(*d->graph);
+    if (!WriteVfxGraph(key, d->preamble, next, error)) return false;
+    d->preamble = next;
+    d->savedRev = d->rev;
+    return true;
   }
   if (d->material) RefreshMaterialPreamble(*d);
   const std::string text = d->material ? GraphToMaterialText(*d->graph, d->preamble) : d->graph->Write();

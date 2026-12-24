@@ -6,6 +6,8 @@
 #include "Render3D/MaterialGraphDoc.h"
 #include "Render2D/Batch2D.h"
 #include "Runtime/EditorModel.h"
+#include "Anim/AnimAssets.h"
+#include "VFX/VfxGraphDoc.h"
 #include "Runtime/GraphHistoryPanel.h"
 #include "UI/Theme.h"
 #include "UI/UI.h"
@@ -85,6 +87,7 @@ bool GraphEditor::Open(EditorModel& model, const std::string& assetPath, bool cr
   error_.clear();
   if (!model.assets) { error_ = "no project open"; return false; }
   if (!doc_.empty() && doc_ != assetPath) GraphDocs::Instance().Close(doc_);
+  if (IsVfxGraphKey(assetPath) && AnimAssets::Instance().Root() != model.assets->Root()) AnimAssets::Instance().SetRoot(model.assets->Root());
   GraphDoc* d = GraphDocs::Instance().Open(assetPath, model.assets->Root() + "/" + assetPath, create, &error_);
   if (!d) return false;
   doc_ = assetPath;
@@ -221,8 +224,11 @@ GraphEditor::Spec GraphEditor::MakeSpec(const GraphNode& n) const {
     s.execOut = {"then"};
     s.info = EventValues(op);
   } else if (IsMaterialOp(op)) { // a material graph node (the document is a .material file, Render3D/MaterialGraphDoc)
-    s.kind = op == "Mat.Output" ? 2 : 3;
-    if (op == "Mat.Output") {
+    s.kind = op == "Mat.Output" || op == "Mat.Particle" ? 2 : 3;
+    if (op == "Mat.Particle") {
+      s.title = "파티클 출력";
+      s.in = {"Position", "Velocity", "Color", "Size"};
+    } else if (op == "Mat.Output") {
       s.title = "머티리얼 출력";
       s.in = {"BaseColor", "Metallic", "Roughness", "Normal", "Emissive", "Opacity", "AO"};
     } else if (const MatNodeSpec* ms = FindMaterialNode(op.substr(4))) {
