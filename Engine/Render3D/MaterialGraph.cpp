@@ -94,13 +94,19 @@ public:
     }
   }
   MatCompiled Run() {
-    const char* names[] = {"BaseColor", "Metallic", "Roughness", "Normal", "Emissive", "Opacity", "AO"};
+    // the last nine are the material kinds (GFX-3): written only when wired, so other graphs keep their shader
+    const std::pair<const char*, const char*> kinds[] = {
+        {"ClearCoat", "coat"}, {"ClearCoatRoughness", "coatRough"}, {"Subsurface", "skin"}, {"SubsurfaceColor", "skinColor"}, {"Sheen", "sheen"},
+        {"SheenColor", "sheenColor"}, {"SheenRoughness", "sheenRough"}, {"Anisotropy", "aniso"}, {"AnisotropyAngle", "anisoAngle"}};
+    const char* names[] = {"BaseColor", "Metallic", "Roughness", "Normal", "Emissive", "Opacity", "AO", "ClearCoat", "ClearCoatRoughness",
+                           "Subsurface", "SubsurfaceColor", "Sheen", "SheenColor", "SheenRoughness", "Anisotropy", "AnisotropyAngle"};
     std::map<std::string, std::string> res;
     for (const auto& [o, text] : g_.outs) {
       if (std::find(std::begin(names), std::end(names), o) == std::end(names)) { Err("", "알 수 없는 출력: " + o); continue; }
       Value v;
       if (Ref(text, "", v, 0) && v.texture) Err("", o + "에 텍스처를 바로 연결할 수 없습니다 (TextureSample을 거치세요)");
-      else if (!v.expr.empty()) res[o] = Convert(v, o == "BaseColor" || o == "Emissive" || o == "Normal" ? 3 : 1);
+      else if (!v.expr.empty())
+        res[o] = Convert(v, o == "BaseColor" || o == "Emissive" || o == "Normal" || o == "SubsurfaceColor" || o == "SheenColor" ? 3 : 1);
     }
     std::string body = "Surface EvalSurface() {\n" + code_;
     auto out = [&](const char* name, const char* def) { return res.count(name) ? res[name] : std::string(def); };
@@ -109,7 +115,11 @@ public:
     body += std::format("  s.metallic = {};\n  s.rough = {};\n", out("Metallic", "0.0"), out("Roughness", "0.5"));
     body += std::format("  s.emissive = {};\n", out("Emissive", "vec3(0.0)"));
     body += res.count("Normal") ? std::format("  s.hasNormal = true;\n  s.normalTS = normalize({});\n", res["Normal"]) : "  s.hasNormal = false;\n  s.normalTS = vec3(0.0, 0.0, 1.0);\n";
-    body += std::format("  s.occlusion = {};\n  return s;\n}}\n", out("AO", "1.0"));
+    body += std::format("  s.occlusion = {};\n", out("AO", "1.0"));
+    for (const auto& [o, field] : kinds)
+      if (res.count(o)) // the angle is written in degrees, like the material value
+        body += std::format("  gKind.{} = {};\n", field, std::string_view(o) == "AnisotropyAngle" ? "radians(" + res[o] + ")" : res[o]);
+    body += "  return s;\n}\n";
     std::string pre = std::string(kPrelude);
     for (size_t i = 0; i < out_.textures.size(); ++i) pre += std::format("layout(binding = {}) uniform sampler2D uMatTex{};\n", 12 + i, i);
     out_.surfaceFn = pre + body;

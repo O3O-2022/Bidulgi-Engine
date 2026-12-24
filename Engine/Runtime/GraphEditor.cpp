@@ -231,7 +231,8 @@ GraphEditor::Spec GraphEditor::MakeSpec(const GraphNode& n) const {
       s.in = {"Position", "Velocity", "Color", "Size"};
     } else if (op == "Mat.Output") {
       s.title = "머티리얼 출력";
-      s.in = {"BaseColor", "Metallic", "Roughness", "Normal", "Emissive", "Opacity", "AO"};
+      s.in = {"BaseColor", "Metallic", "Roughness", "Normal", "Emissive", "Opacity", "AO", "ClearCoat", "ClearCoatRoughness", "Subsurface", "SubsurfaceColor",
+    "Sheen", "SheenColor", "SheenRoughness", "Anisotropy", "AnisotropyAngle"};
     } else if (const MatNodeSpec* ms = FindMaterialNode(op.substr(4))) {
       s.title = ms->korean + "  " + ms->name;
       for (const MatNodeSpec::In& i : ms->in) s.in.push_back(i.pin);

@@ -39,6 +39,13 @@ struct Material3D {
   // Optional maps (glTF layout): base colour (SRGBA8), metal/rough (G roughness, B metallic), tangent-space
   // normal, occlusion (R), emissive (SRGBA8).
   TextureHandle baseMap, metalRoughMap, normalMap, occlusionMap, emissiveMap;
+  // Material kinds (GFX-3), each off at 0; on top of the standard surface or a graph's.
+  float clearCoat = 0, clearCoatRoughness = 0.1f;          // a clear layer (car paint, lacquer)
+  float subsurface = 0;                                    // skin: light wraps past the terminator
+  Color subsurfaceColor{1.f, 0.35f, 0.2f, 1};              // linear: the colour that travels furthest under it
+  float sheen = 0, sheenRoughness = 0.5f;                  // cloth: the soft rim of fibres (roughness 0.4 to 1)
+  Color sheenColor{1, 1, 1, 1};
+  float anisotropy = 0, anisotropyAngle = 0;               // hair, brushed metal: -1..1 along the tangent, turned by degrees
   // Material graph (Render3D/MaterialGraph): the compiled surface and its parameters. null = the standard surface. The renderer builds one
   // pipeline per graph hash (a frame at a time; until it is ready the standard one draws), reads `graphParams` (4 floats per parameter, in
   // graph->floats order) from a per-material block and binds `graphTex` (graph->textures order) at texture units 12 and up.
