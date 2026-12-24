@@ -6,10 +6,11 @@
 //   validator its problem is in the Problems tab
 //   error    an exception is logged with file and line
 //   limit    an endless loop is stopped by the time limit, and by the stop button
+//   reload   a script added while the editor runs shows up; open: the error line resolves to the file
 //   missing  without Python nothing runs (and the editor says so)
 // Without an installed Python the report says python=0 and the rest is skipped.
 namespace edtest_pytools {
-int python = -1, ask = 0, menu = 0, undo = 0, validator = 0, error = 0, limit = 0, stop = 0, missing = 0;
+int python = -1, ask = 0, menu = 0, undo = 0, validator = 0, error = 0, limit = 0, stop = 0, missing = 0, reload = 0, open = 0;
 std::filesystem::path root;
 uint64_t logMark = 0;
 size_t depth = 0;
@@ -129,6 +130,10 @@ def markers():
     logMark = bdg::LogLatestSeq();
     if (py.Run("Tools/Break")) Wait(e, [&] { return py.Running().empty(); });
     error = Logged("Tools/a.py:16: ZeroDivisionError");
+    std::string name; // what a click on that Console line opens
+    int line = 0;
+    open = bdg::ConsoleView::FindSource("python: Tools/a.py:16: ZeroDivisionError", name, line) && line == 16 && e->console.resolve &&
+           !e->console.resolve(name).empty();
     logMark = bdg::LogLatestSeq();
     py.SetTimeLimit(1500);
     if (py.Run("Tools/Loop")) limit = Wait(e, [&] { return py.Running().empty(); }, 10) && Logged("시간 제한");
@@ -144,11 +149,13 @@ def markers():
     py.SetPython("none");
     missing = !py.PythonFound() && !py.Run("Tools/Break");
     py.SetPython("");
+    std::ofstream(root / "Tools" / "b.py", std::ios::binary) << "import bdg\n\n@bdg.menu(\"Tools/Added later\")\ndef added():\n    pass\n";
+    reload = Wait(e, [&] { return py.Menus().size() == 4; });
   }
 }
 void ReportPyToolsTest(bdg_engine*) {
   using namespace edtest_pytools;
-  bdg::LogInfo("pytools test: python={} ask={} menu={} undo={} validator={} error={} limit={} stop={} missing={}", python, ask, menu, undo,
-               validator, error, limit, stop, missing);
+  bdg::LogInfo("pytools test: python={} ask={} menu={} undo={} validator={} error={} limit={} stop={} missing={} reload={} open={}", python, ask, menu, undo,
+               validator, error, limit, stop, missing, reload, open);
 }
 BDG_EDITOR_TEST("BDG_PYTOOLS_TEST", InjectPyToolsTest, ReportPyToolsTest)
