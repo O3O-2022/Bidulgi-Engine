@@ -1485,3 +1485,84 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
 }
 void ReportPerfSceneTest(bdg_engine*) {}
 BDG_EDITOR_TEST("BDG_PERFSCENE_TEST", InjectPerfSceneTest, ReportPerfSceneTest)
+
+// BDG_SHADOWCACHE_TEST=1 (--frames 40): the shadow map is not drawn again while the cascades and the casters stay as they were
+// (GFX-7), so what changes a shadow must refresh it in the same frame. A cube over a floor is moved, then the sun turned, then the
+// cube scaled; each time the picture with the cache on must equal the picture with it off. Fails too when a change leaves the picture as it was.
+namespace shadowcache {
+struct State { int ran = 0, cube = 0, sun = 0, scale = 0, changed = 0; };
+State st;
+gfxtest::Shot prev;
+double Diff(const gfxtest::Shot& a, const gfxtest::Shot& b) {
+  if (a.w != b.w || a.h != b.h || a.px.empty()) return 1e9;
+  double sum = 0;
+  for (size_t i = 0; i < a.px.size(); ++i) sum += std::abs((int)a.px[i] - (int)b.px[i]);
+  return sum / (double)a.px.size();
+}
+}
+void InjectShadowCacheTest(bdg_engine* e, int frame, float) {
+  using namespace shadowcache;
+  bdg::SceneView* sv = e->sceneView.get();
+  bdg::EditorModel* m = e->model.get();
+  if (!sv || !m) return;
+  static gfxtest::Shot on;
+  if (frame == 2) {
+    m->NewScene(bdg::SceneTemplate::Empty);
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) gfxtest::Run(m, "del", id, "{}");
+    gfxtest::Run(m, "add", "", R"({"id":"ssun","name":"Sun"})");
+    gfxtest::Run(m, "set", "ssun", R"({"path":"Transform.rotation","value":[-50,20,0]})");
+    gfxtest::Run(m, "addcomp", "ssun", R"({"type":"Light","value":{"type":"Directional","intensity":4}})");
+    gfxtest::Run(m, "add", "", R"({"id":"sfloor","name":"floor"})");
+    gfxtest::Run(m, "set", "sfloor", R"({"path":"Transform.position","value":[0,-0.1,0]})");
+    gfxtest::Run(m, "set", "sfloor", R"({"path":"Transform.scale","value":[12,0.2,12]})");
+    gfxtest::Run(m, "addcomp", "sfloor", R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_White"}})");
+    gfxtest::Run(m, "add", "", R"({"id":"scube","name":"cube"})");
+    gfxtest::Run(m, "set", "scube", R"({"path":"Transform.position","value":[0,0.5,0]})");
+    gfxtest::Run(m, "addcomp", "scube", R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_White"}})");
+    m->SetSelection({});
+    sv->showGrid = false;
+    sv->iconSize = 0;
+    sv->camera.pivot = {0, 0.3f, 0};
+    sv->camera.yaw = 0;
+    sv->camera.pitch = -45;
+    sv->camera.distance = 7.f;
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::High);
+    sv->quality.ssr = sv->quality.volumetricFog = sv->quality.dynamicGI = false;
+    sv->quality.giOff = true;
+    sv->quality.shadowCache = true;
+  }
+  // phases at 40, 50, 60: mutate; +3 cache on picture; +4 cache off; +7 cache off picture; +8 cache on again
+  const int phase = frame >= 40 ? (frame - 40) / 10 : -1;
+  const int at = frame >= 40 ? (frame - 40) % 10 : -1;
+  if (phase < 0 || phase > 2) return;
+  if (at == 0) {
+    if (phase == 0) gfxtest::Run(m, "set", "scube", R"({"path":"Transform.position","value":[1.5,0.5,0.5]})");
+    if (phase == 1) gfxtest::Run(m, "set", "ssun", R"({"path":"Transform.rotation","value":[-35,110,0]})");
+    if (phase == 2) gfxtest::Run(m, "set", "scube", R"({"path":"Transform.scale","value":[2.2,2.2,2.2]})");
+  }
+  if (at == 3) on = gfxtest::Grab(e);
+  if (at == 4) sv->quality.shadowCache = false;
+  if (at == 7) {
+    const gfxtest::Shot off = gfxtest::Grab(e);
+    const double d = Diff(on, off), moved = prev.px.empty() ? 99.0 : Diff(on, prev);
+    if (d >= 0.05) { // where the two pictures differ
+      int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
+      for (int y = 0; y < on.h; ++y)
+        for (int x = 0; x < on.w; ++x)
+          for (int c = 0; c < 3; ++c)
+            if (std::abs((int)on.px[((size_t)y * on.w + x) * 4 + c] - (int)off.px[((size_t)y * on.w + x) * 4 + c]) > 12) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+      bdg::LogInfo("shadowcache: pictures differ in x {}..{} y {}..{} of {}x{}", x0, x1, y0, y1, on.w, on.h);
+    }
+    bdg::LogInfo("shadowcache: phase {}: cache on vs off {:.3f}, change from the last phase {:.2f}", phase, d, moved);
+    (phase == 0 ? st.cube : phase == 1 ? st.sun : st.scale) = d < 0.05 ? 1 : 0;
+    if (moved > 0.2) ++st.changed;
+    prev = on;
+    st.ran = 1;
+  }
+  if (at == 8) sv->quality.shadowCache = true;
+}
+void ReportShadowCacheTest(bdg_engine*) {
+  using namespace shadowcache;
+  bdg::LogInfo("shadowcache test: ran={} cube={} sun={} scale={} changed={}", st.ran, st.cube, st.sun, st.scale, st.changed == 3 ? 1 : 0);
+}
+BDG_EDITOR_TEST("BDG_SHADOWCACHE_TEST", InjectShadowCacheTest, ReportShadowCacheTest)

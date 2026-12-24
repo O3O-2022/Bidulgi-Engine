@@ -3265,13 +3265,15 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     fold(&skinSerial_, sizeof(skinSerial_));
     for (int c = 0; c < cascades; ++c)
       for (const Run& r : shadowRuns[c]) {
-        const DrawItem3D& it = items[r.item];
-        fold(&it.mesh, sizeof(it.mesh));
-        fold(&it.mesh->contentHash, sizeof(it.mesh->contentHash));
-        fold(&it.model, sizeof(it.model));
         fold(&r.count, sizeof(r.count));
-        fold(&it.material.alpha, sizeof(it.material.alpha));
-        fold(&it.material.baseMap.id, sizeof(it.material.baseMap.id));
+        for (uint32_t k = 0; k < r.count; ++k) { // every object of an instanced run (the run's first item alone would miss the others moving)
+          const DrawItem3D& it = items[(size_t)indexStream[r.first + k]];
+          fold(&it.mesh, sizeof(it.mesh));
+          fold(&it.mesh->contentHash, sizeof(it.mesh->contentHash));
+          fold(&it.model, sizeof(it.model));
+          fold(&it.material.alpha, sizeof(it.material.alpha));
+          fold(&it.material.baseMap.id, sizeof(it.material.baseMap.id));
+        }
       }
     shadowSame = shadowRT_.Valid() && key == shadowKey_;
     shadowKey_ = key;
