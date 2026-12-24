@@ -156,3 +156,15 @@ TEST_CASE("material graph: expressions in inputs become nodes") {
   CHECK(unknown.errors[0].node == "n");
   CHECK(!compile("{\"material\":\"M\"}\n{\"out\":\"BaseColor\",\"from\":\"foo(1)\"}\n").ok);
 }
+
+TEST_CASE("material graph: the material kinds are written only when wired, so other graphs keep their shader (GFX-3)") {
+  const MatCompiled plain = Compile(kRock);
+  CHECK(plain.ok && Count(plain.surfaceFn, "gKind") == 0);
+  CHECK(plain.surfaceFn.ends_with("  s.occlusion = 1.0;\n  return s;\n}\n"));
+  const std::string car = std::string(kRock) + "{\"out\":\"ClearCoat\",\"from\":\"1\"}\n{\"out\":\"SheenColor\",\"from\":\"t1\"}\n"
+                                               "{\"out\":\"AnisotropyAngle\",\"from\":\"90\"}\n";
+  const MatCompiled c = Compile(car.c_str());
+  CHECK(c.ok && c.hash != plain.hash);
+  CHECK(Count(c.surfaceFn, "gKind.coat = 1.0;") == 1 && Count(c.surfaceFn, "gKind.sheenColor = ") == 1);
+  CHECK(Count(c.surfaceFn, "gKind.anisoAngle = radians(") == 1 && Count(c.surfaceFn, "gKind.skin") == 0);
+}

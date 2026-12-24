@@ -99,6 +99,28 @@ public:
   BPROPERTY(Edit, Range = "0,10", Tooltip = "Sun disk size in degrees (0 = no disk)") float sunSize = 1.5f;
 };
 
+// Water (graphics upgrades GFX-2): a rectangle of waves at the object's height, `depth` metres deep. Dynamic bodies
+// in it float.
+BCLASS(Component)
+struct Water {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Range = "0.5,2000", Header = "Shape", Tooltip = "Metres along x") float width = 40.f;
+  BPROPERTY(Edit, Range = "0.5,2000", Tooltip = "Metres along z") float length = 40.f;
+  BPROPERTY(Edit, Range = "0.1,500", Tooltip = "Water below the surface: underwater fog and buoyancy reach this far") float depth = 10.f;
+  BPROPERTY(Edit, Range = "0,5", Header = "Waves", Tooltip = "Crest to trough, metres") float waveHeight = 0.25f;
+  BPROPERTY(Edit, Range = "0.2,200", Tooltip = "Metres between the crests of the longest wave") float waveLength = 7.f;
+  BPROPERTY(Edit, Range = "0,5") float waveSpeed = 1.f;
+  BPROPERTY(Edit, Range = "0,360", Tooltip = "Where the waves travel, degrees from +x toward +z") float direction = 30.f;
+  BPROPERTY(Edit, Header = "Look") Color shallow{0.10f, 0.45f, 0.45f, 1};
+  BPROPERTY(Edit) Color deep{0.005f, 0.05f, 0.09f, 1};
+  BPROPERTY(Edit, Range = "0.1,100", Tooltip = "Metres of water that hide most of what is behind") float clarity = 4.f;
+  BPROPERTY(Edit, Range = "0,5", Tooltip = "Depth in metres where the shore foam ends (0 = no foam)") float foam = 0.35f;
+  BPROPERTY(Edit, Range = "0,1") float roughness = 0.08f;
+  BPROPERTY(Edit, Range = "0,10", Header = "Physics", Tooltip = "1 = a body neither rises nor sinks; 2 = floats half out; 0 = no buoyancy") float buoyancy = 2.f;
+  BPROPERTY(Edit, Range = "0,20", Tooltip = "How fast the water slows bodies down") float drag = 2.f;
+};
+
 // World Settings (queue 2-6): values for the whole scene on one object; the first one in the scene is used.
 BCLASS(Component)
 struct WorldSettings {

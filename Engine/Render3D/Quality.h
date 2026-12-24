@@ -66,6 +66,8 @@ struct QualitySettings {
   // spot lights, integrated front to back; where a post volume sets fog density. High and ultra.
   bool volumetricFog = false;
   int fogGridX = 64, fogGridY = 36, fogSlices = 48;
+  // Water (GFX-2): refraction, depth colour, foam, reflections and underwater fog. Off: a flat tinted sheet.
+  bool water = false;
   // GI Tier 1 (round 6, Render3D/DynamicGI.h): a light probe volume is traced again while running, a share of probes
   // per frame (rays against the scene's triangles), with per-probe visibility against light leaks. Medium (cheaper), high and ultra.
   bool dynamicGI = false;

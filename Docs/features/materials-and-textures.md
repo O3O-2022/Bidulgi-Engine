@@ -48,7 +48,7 @@ Dynamic Instance (실행 중)           스크립트에서 값 변경: SetFloat(
 ### 구현 현황 — 머티리얼 그래프 (5-2b, 2026-12, 첫 부분: 컴파일러)
 
 - **셰이더 훅**: 장면 프래그먼트 셰이더의 `main()`은 표면을 `Surface EvalSurface()` 하나로만 얻습니다(기본 색·불투명도, 금속성, 거칠기, 발광, 탄젠트 공간 법선, 가림). 조명·그림자·GI·반사·안개·디버그 뷰는 `main()`에 그대로 있고 이 구조체만 읽습니다. `Renderer3D::FragmentSource(surfaceFn)`이 다른 표면 함수로 셰이더 전체를 만들고, `DefaultSurfaceFn()`이 기본(PBR 파라미터 × 맵)입니다. 기본 장면의 그림은 같습니다.
-- **그래프 → GLSL** (`Render3D/MaterialGraph.*`): `.material`의 `{"id","node","in"}`·`{"out","from"}` 줄과 `{"param"}` 줄을 읽어 `EvalSurface()`로 컴파일합니다. 노드 31개: 상수, UV(TexCoord · Tiling · Panner · Rotator), TextureSample · NormalMap, 수학 17개(Add … Smoothstep · Dot · Normalize), Time, Fresnel, Noise, VertexColor(지금 메시에 정점 색이 없어 흰색), WorldPosition. 입력은 노드 id, `id.rgb` 같은 성분, 파라미터 이름, `uv`·`time`, 숫자, `#rrggbb`, `[r,g,b]`. 출력은 BaseColor · Metallic · Roughness · Normal · Emissive · Opacity · AO.
+- **그래프 → GLSL** (`Render3D/MaterialGraph.*`): `.material`의 `{"id","node","in"}`·`{"out","from"}` 줄과 `{"param"}` 줄을 읽어 `EvalSurface()`로 컴파일합니다. 노드 31개: 상수, UV(TexCoord · Tiling · Panner · Rotator), TextureSample · NormalMap, 수학 17개(Add … Smoothstep · Dot · Normalize), Time, Fresnel, Noise, VertexColor(지금 메시에 정점 색이 없어 흰색), WorldPosition. 입력은 노드 id, `id.rgb` 같은 성분, 파라미터 이름, `uv`·`time`, 숫자, `#rrggbb`, `[r,g,b]`. 출력은 BaseColor · Metallic · Roughness · Normal · Emissive · Opacity · AO, 그리고 아래 재질 종류의 아홉 값(연결한 것만 셰이더에 쓰이므로 다른 그래프의 셰이더와 해시는 그대로입니다).
 - **캐시 키**: 같은 그래프 = 같은 GLSL = 같은 해시(`MatCompiled.hash`). 파라미터 값은 코드에 들어가지 않고 재질별 블록(`uMatP`, 칸마다 vec4, 0번 칸 = 시간)에서 읽으므로 인스턴스는 새 셰이더가 아닙니다. 텍스처 파라미터는 `uMatTex<N>`(바인딩 12부터).
 - **오류**: 노드에 붙습니다(`MatCompileError.node`: 모르는 노드 · 없는 입력 · 순환 · 모르는 이름 · 같은 id · 텍스처 자리에 값…). 실패하면 `surfaceFn`이 비어 있어 호출하는 쪽이 마지막으로 잘 된 셰이더를 그대로 씁니다(물체가 안 보이게 되지 않음). `Renderer3D::CompileSurface`로 GPU 드라이버가 받는지도 확인합니다.
 - 시험: 단위 테스트 3개(`Tests/MaterialGraphTests.cpp`: 예제 · 같은 그래프 같은 셰이더 · 라이브러리 모든 노드 · 오류 위치), `BDG_MATGRAPH_TEST`(CI game 그룹: 모든 노드와 예제가 **GPU에서 컴파일**, 깨진 표면은 거부).
@@ -59,6 +59,19 @@ Dynamic Instance (실행 중)           스크립트에서 값 변경: SetFloat(
 - **미리보기와 파라미터 (5-2b 넷째 부분)**: 그래프 캔버스 왼쪽 아래 작은 패널에 **구 / 큐브**로 머티리얼을 보여 주고, 끌어서 돌리고 휠로 확대합니다(`GraphEditorPreview.cpp`, 그림은 `AssetPreviews::Live`가 프레임의 2D 그리기 전에 그림). 컴파일 오류가 없는 편집은 **파일에 바로 저장**돼 미리보기·Details·장면의 머티리얼이 함께 바뀝니다(오류가 있으면 저장하지 않고 마지막으로 잘 된 셰이더가 남음). 그래프가 열려 있으면 Details가 그 머티리얼을 보여 주고, **파라미터**(이름 · 값; 실수 · 색 `#rrggbb` · 텍스처 경로)를 거기서 고치면 파일에 쓰입니다. 머티리얼 인스턴스(`.matinst`)는 부모의 파라미터를 보여 주고 **바꾼 것만** 자기 파일에 씁니다. 그래프와 Details가 같은 파일을 만지므로 그래프는 저장 때마다 머리글·파라미터 줄을 파일에서 다시 읽습니다. 출력 노드 등은 가장 긴 핀 이름에 맞춰 넓어집니다.
 - **마무리 (5-2b 다섯째 부분)**: 노드 하나를 고르면 **Details에 그 노드의 입력**(핀 이름과 값)이 파라미터 위에 나오고, 거기서 고친 값은 그래프 명령으로 노드에 들어갑니다(되돌리기 가능). 미리보기의 셋째 버튼 "선택"은 장면에서 고른 물체의 `MeshRenderer.mesh`(Cube · Sphere · Plane · Cylinder)에 머티리얼을 씌웁니다. **입력에 식**을 쓸 수 있습니다: `uv * 2`, `saturate((1 - a.r) * 2 + 0.1)`, `lerp([1,0,0], #00ff00, f * 0.5)` — `+ - * /`, 괄호, 단항 `-`, 함수 `sin cos abs floor fract saturate min max pow lerp clamp smoothstep normalize dot`. 식은 컴파일 전에 **Add·Multiply 같은 노드로 풀어서**(`Expander`, MaterialGraph.cpp) 모든 대상(표면 셰이더, 다른 레인의 본문·CPU 단계)이 새 경우 없이 같은 코드를 받고, 식의 오류는 그 식을 가진 노드에 표시됩니다(스크립트 그래프의 식 파서는 값 종류(벡터 너비)가 달라 쓰지 않았습니다).
 - **빼놓은 것**: 선택한 메시가 모델 에셋이면 구로 대신 보여 줍니다, 파라미터의 범위(`range`)와 Bool 표시, 노드 썸네일, 셰이더 캐시·순열 수 표시(파이프라인은 해시마다 하나라 같은 그래프는 한 번만 컴파일됨), 디스크에 저장하지 않은 채 미리보기만 하기(지금은 오류 없는 편집이 곧바로 파일에 저장됨).
+
+### 재질 종류 (GFX-3)
+
+`.material` / `.matinst`의 파라미터(또는 그래프 출력)로 켭니다. 값이 0이면 꺼지고, 넷 다 0인 재질은 예전과 같은 그림입니다.
+
+| 파라미터 | 뜻 |
+|---|---|
+| `ClearCoat`(0~1), `ClearCoatRoughness` | 표면 위의 투명한 막: 자동차 도장, 옻칠. 노멀 맵이 아니라 메시의 노멀로 비춥니다 |
+| `Subsurface`(0~1), `SubsurfaceColor` | 피부: 빛이 명암 경계를 넘어 돌아가고, 지정한 색이 가장 멀리 갑니다 (두께를 재는 산란은 아닙니다) |
+| `Sheen`(0~1), `SheenColor`, `SheenRoughness`(0.4~1) | 천: 섬유가 만드는 가장자리 광택 (Charlie 분포) |
+| `Anisotropy`(-1~1), `AnisotropyAngle`(도) | 머리카락, 결 있는 금속: 접선 방향으로 늘어난 하이라이트와 반사 |
+
+Medium 이상의 픽셀 조명에서만 보입니다 (Low의 정점 조명과 Potato는 표준 재질 그대로). 확인: `BDG_MATKIND_TEST=1` (흰 방 에너지 검사 포함, `BDG_MATKIND_PNG=<폴더>`로 켠/끈 그림).
 
 ## 3. 언리얼의 문제를 고치는 부분
 

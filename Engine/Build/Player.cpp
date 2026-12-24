@@ -462,6 +462,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     area.w = (float)w;
     area.h = (float)h;
     view->gameShake = play.Shake();
+    view->waterTime = play.Time();
     view->RenderGame(model, haveAssets ? &assets : nullptr, area, 1.f);
     rhi.BeginFrame(w, h, {0, 0, 0, 1});
     batch.Begin(w, h);

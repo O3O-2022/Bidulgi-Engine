@@ -410,6 +410,30 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
         grading_.lutSize = lutCacheSize_;
         grading_.lut = lutCache_;
       }
+      if (c.type == &Water::StaticType()) { // GFX-2
+        const Water& wa = *static_cast<const Water*>(c.data);
+        WaterSurface3D s;
+        s.center = glm::vec3(world[3]);
+        s.size = {std::max(wa.width, 0.5f), std::max(wa.length, 0.5f)};
+        s.depth = std::max(wa.depth, 0.1f);
+        s.waveHeight = wa.waveHeight;
+        s.waveLength = wa.waveLength;
+        s.waveSpeed = wa.waveSpeed;
+        s.direction = wa.direction;
+        s.shallow = wa.shallow;
+        s.deep = wa.deep;
+        s.clarity = wa.clarity;
+        s.foam = wa.foam;
+        s.roughness = wa.roughness;
+        s.time = (float)waterTime;
+        light_.waters.push_back(s);
+        Icon ic{id, s.center, 4, "comp-reflection-probe"};
+        ic.tint = {0.45f, 0.8f, 1.f, 1};
+        ic.world = world;
+        ic.a = s.size.x;
+        ic.b = s.size.y;
+        icons_.push_back(ic);
+      }
       if (c.type == &PostProcessVolume::StaticType()) { // E-6
         const PostProcessVolume& pv = *static_cast<const PostProcessVolume*>(c.data);
         PostVolume3D v;
@@ -1857,6 +1881,14 @@ void SceneView::DrawSelectionShapes(Batch2D& b, const Theme& t, const EditorMode
     const glm::vec3 fwd = glm::normalize(glm::vec3(ic.world * glm::vec4(0, 0, -1, 0)));
     const glm::vec3 up = glm::normalize(glm::vec3(ic.world * glm::vec4(0, 1, 0, 0)));
     const glm::vec3 right = glm::normalize(glm::cross(fwd, up));
+    if (ic.kind == 4) { // water: the rectangle it covers (it does not turn with the object)
+      const glm::vec3 x(ic.a * 0.5f, 0, 0), z(0, 0, ic.b * 0.5f);
+      const Color blue{0.45f, 0.8f, 1.f, 0.9f};
+      line(p - x - z, p + x - z, blue);
+      line(p + x - z, p + x + z, blue);
+      line(p + x + z, p - x + z, blue);
+      line(p - x + z, p - x - z, blue);
+    }
     if (ic.kind == 2) { // camera frustum (16:9, like the Game view's default)
       const float tanY = std::tan(glm::radians(std::clamp(ic.a, 1.f, 179.f)) * 0.5f), tanX = tanY * 16.f / 9.f;
       const float dn = std::max(ic.b, 0.01f), df = std::clamp(ic.c, dn + 0.01f, 25.f);

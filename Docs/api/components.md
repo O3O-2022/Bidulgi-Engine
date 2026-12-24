@@ -494,6 +494,25 @@
 | `screen` |  | string | — |
 | `openOnStart` |  | bool | `true` |
 
+## Water
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `width` |  | float | `40` |
+| `length` |  | float | `40` |
+| `depth` |  | float | `10` |
+| `waveHeight` |  | float | `0.25` |
+| `waveLength` |  | float | `7` |
+| `waveSpeed` |  | float | `1` |
+| `direction` |  | float | `30` |
+| `shallow` |  | color | `0.1,0.45,0.45,1` |
+| `deep` |  | color | `0.005,0.05,0.09,1` |
+| `clarity` |  | float | `4` |
+| `foam` |  | float | `0.35` |
+| `roughness` |  | float | `0.08` |
+| `buoyancy` |  | float | `2` |
+| `drag` |  | float | `2` |
+
 ## WorldSettings (월드 설정)
 
 | 필드 | 한국어 | 타입 | 기본값 |

@@ -8,6 +8,7 @@
 #include "Render3D/ColorGrading.h"
 #include "Render3D/PostVolume.h"
 #include "Render3D/Quality.h"
+#include "Render3D/Water.h"
 #include "RHI/RHI.h"
 #include <glm/glm.hpp>
 #include <functional>
@@ -38,6 +39,13 @@ struct Material3D {
   // Optional maps (glTF layout): base colour (SRGBA8), metal/rough (G roughness, B metallic), tangent-space
   // normal, occlusion (R), emissive (SRGBA8).
   TextureHandle baseMap, metalRoughMap, normalMap, occlusionMap, emissiveMap;
+  // Material kinds (GFX-3), each off at 0; on top of the standard surface or a graph's.
+  float clearCoat = 0, clearCoatRoughness = 0.1f;          // a clear layer (car paint, lacquer)
+  float subsurface = 0;                                    // skin: light wraps past the terminator
+  Color subsurfaceColor{1.f, 0.35f, 0.2f, 1};              // linear: the colour that travels furthest under it
+  float sheen = 0, sheenRoughness = 0.5f;                  // cloth: the soft rim of fibres (roughness 0.4 to 1)
+  Color sheenColor{1, 1, 1, 1};
+  float anisotropy = 0, anisotropyAngle = 0;               // hair, brushed metal: -1..1 along the tangent, turned by degrees
   // Material graph (Render3D/MaterialGraph): the compiled surface and its parameters. null = the standard surface. The renderer builds one
   // pipeline per graph hash (a frame at a time; until it is ready the standard one draws), reads `graphParams` (4 floats per parameter, in
   // graph->floats order) from a per-material block and binds `graphTex` (graph->textures order) at texture units 12 and up.
@@ -89,6 +97,7 @@ struct Light3D {
   Color sky{0.3f, 0.36f, 0.45f, 1}, ground{0.1f, 0.09f, 0.08f, 1}; // ambient hemisphere (linear) without a sky
   bool shadows = false;                  // directional shadow map fitted to the camera
   float shadowDistance = 40.f;           // metres from the camera that get shadows
+  std::vector<WaterSurface3D> waters;    // Water components (GFX-2)
   std::vector<LocalLight3D> locals;      // per pixel: up to the tier's maxLights (<= kMaxClusteredLights); per vertex: first 16
   SkyBackground3D background;
   // World Settings (2-6). Fog: colour = mix(fogColor, surface, exp(-fogDensity * metres past fogStart)); 0 = off.
@@ -381,6 +390,12 @@ private:
   // SSAO (3-5b): normals + view depth of opaque objects (full size), occlusion and its blur (half size).
   PipelineHandle prepass_, prepassTwo_, ssao_, aoBlur_;
   PipelineHandle skin_;          // 7-1 compute skinning
+  PipelineHandle water_, waterSimple_, underwater_; // GFX-2
+  BufferHandle waterGrid_, waterUbo_;
+  uint32_t waterVerts_ = 0;
+  RenderTargetHandle waterRT_; // the picture behind the water (refraction)
+  int waterW_ = 0, waterH_ = 0;
+  void DrawWater(const Light3D& light, const glm::vec3& eye, int w, int h, bool full, bool ssr);
   uint64_t skinnedVertices_ = 0;
   RenderTargetHandle geoRT_, aoRT_[2];
   bool geoDrawn_ = false; // this Render() made geoRT_
@@ -469,7 +484,7 @@ private:
   int lightmapInside_ = 0;
   void UploadProbes();
   // GPU timings: a few frames of timestamp queries in flight, read back when the GPU has finished them.
-  static constexpr int kTimerFrames = 4, kMarks = 8;
+  static constexpr int kTimerFrames = 4, kMarks = 16;
   struct TimerFrame { uint32_t q[kMarks] = {}; const char* names[kMarks] = {}; int marks = 0; bool pending = false; };
   TimerFrame timers_[kTimerFrames];
   int timerFrame_ = 0;

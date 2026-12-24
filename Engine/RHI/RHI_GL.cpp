@@ -1,13 +1,19 @@
 #include "RHI/RHI.h"
 #include "Platform/Window.h"
 #include "Core/Log.h"
+#ifdef BDG_GLES
+#include "RHI/GlEsCompat.h" // OpenGL ES 3.0 / WebGL2 (Emscripten): same RHI, direct state access emulated, shaders translated (GlslEs)
+#include "RHI/GlslEs.h"
+#else
 #include <glad/gl.h>
+#endif
 #include <algorithm>
 #include <string>
 #include <string_view>
 
 namespace bdg {
 namespace {
+#ifndef BDG_GLES
 GLADapiproc LoadProc(const char* name) { return (GLADapiproc)Window::GetGLProcAddress(name); }
 
 void GLAD_API_PTR OnGLDebug(GLenum, GLenum type, GLuint id, GLenum severity, GLsizei, const GLchar* msg, const void*) {
@@ -17,6 +23,7 @@ void GLAD_API_PTR OnGLDebug(GLenum, GLenum type, GLuint id, GLenum severity, GLs
   else
     LogWarn("gl [{}]: {}", id, msg);
 }
+#endif
 
 GLuint CompileStage(GLenum stage, const char* src, const char* name) {
   GLuint s = glCreateShader(stage);
@@ -36,6 +43,28 @@ GLuint CompileStage(GLenum stage, const char* src, const char* name) {
 }
 
 bool RHI::Init(Window&) {
+#ifdef BDG_GLES
+  glVersion = (const char*)glGetString(GL_VERSION);
+  gpuName = (const char*)glGetString(GL_RENDERER);
+  LogInfo("rhi: {} | {}", glVersion, gpuName);
+  GLint extensions = 0;
+  glGetIntegerv(GL_NUM_EXTENSIONS, &extensions);
+  for (GLint i = 0; i < extensions; ++i)
+    if (const char* x = (const char*)glGetStringi(GL_EXTENSIONS, (GLuint)i)) {
+      const std::string_view name(x);
+      if (name == "GL_EXT_texture_filter_anisotropic") {
+        GLfloat most = 1;
+        glGetFloatv(0x84FF /* GL_MAX_TEXTURE_MAX_ANISOTROPY */, &most);
+        maxAniso_ = std::max(most, 1.f);
+      }
+    }
+  GLint align = 256, units = 16;
+  glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &align);
+  glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &units);
+  uboAlign_ = (size_t)std::max(align, 16);
+  bdgesc::gScratchUnit = (GLuint)std::max(units - 1, 0); // texture edits (the DSA emulation) use the last unit
+  return true;
+#else
   int version = gladLoadGL(LoadProc);
   if (!version) { LogError("failed to load OpenGL functions (glad)"); return false; }
   if (GLAD_VERSION_MAJOR(version) * 10 + GLAD_VERSION_MINOR(version) < 45) {
@@ -70,6 +99,7 @@ bool RHI::Init(Window&) {
     LogInfo("rhi: GL debug output on");
   }
   return true;
+#endif
 }
 
 void RHI::Shutdown() {
@@ -120,6 +150,9 @@ void RHI::BeginFrame(int32_t w, int32_t h, Color c) {
 // At most two frames wait in the driver. Without vsync (scripted runs, a hidden window) a slow GPU or software OpenGL
 // falls behind by thousands of frames, and the next texture upload (a new glyph) then waits for all of them.
 void RHI::EndFrame() {
+#ifdef BDG_GLES
+  return; // the browser paces frames; WebGL2 has no blocking client wait
+#endif
   void*& slot = frameFences_[frameIndex_++ % 2];
   if (GLsync old = static_cast<GLsync>(slot)) {
     glClientWaitSync(old, GL_SYNC_FLUSH_COMMANDS_BIT, 2'000'000'000); // 2 s: a lost context must not hang the editor
@@ -129,9 +162,14 @@ void RHI::EndFrame() {
 }
 
 // ---- Buffers (DSA) ----
-BufferHandle RHI::CreateBuffer(BufferUsage, const void* data, size_t size, bool dynamic) {
+BufferHandle RHI::CreateBuffer(BufferUsage usage, const void* data, size_t size, bool dynamic) {
   GLuint b = 0;
   glCreateBuffers(1, &b);
+#ifdef BDG_GLES
+  bdgesc::BufTargets()[b] = usage == BufferUsage::Index ? GL_ELEMENT_ARRAY_BUFFER : usage == BufferUsage::Uniform ? GL_UNIFORM_BUFFER : GL_ARRAY_BUFFER;
+#else
+  (void)usage;
+#endif
   glNamedBufferStorage(b, (GLsizeiptr)size, data, dynamic ? GL_DYNAMIC_STORAGE_BIT : 0);
   bufferBytes_[b] = size;
   mem_.buffers += size;
@@ -152,7 +190,11 @@ void RHI::BindUniformBuffer(uint32_t slot, BufferHandle b) {
   glBindBufferBase(GL_UNIFORM_BUFFER, slot, b.id);
 }
 
+#ifdef BDG_GLES
+void RHI::BindStorageBuffer(uint32_t, BufferHandle) {} // storage buffers become data textures (GlslEs); the host side follows in the renderer step
+#else
 void RHI::BindStorageBuffer(uint32_t slot, BufferHandle b) { glBindBufferBase(GL_SHADER_STORAGE_BUFFER, slot, b.id); }
+#endif
 
 void RHI::BindUniformBufferRange(uint32_t slot, BufferHandle b, size_t offset, size_t size) {
   glBindBufferRange(GL_UNIFORM_BUFFER, slot, b.id, (GLintptr)offset, (GLsizeiptr)size);
@@ -219,10 +261,14 @@ GLenum InternalOf(TextureFormat f) {
 bool RHI::SupportsTextureFormat(TextureFormat f) {
   if (!IsBlockTexture(f)) return true;
   if (const char* no = std::getenv("BDG_NO_BLOCK_TEXTURES"); no && *no == '1') return false;
+#ifdef BDG_GLES
+  return false; // block formats need browser extensions; the decode path (BDG_NO_BLOCK_TEXTURES) is used
+#else
   GLint ok = 0;
   glGetInternalformativ(GL_TEXTURE_2D, InternalOf(f), GL_INTERNALFORMAT_SUPPORTED, 1, &ok);
   while (glGetError() != GL_NO_ERROR) {} // a driver that does not know the enum reports an error: not supported
   return ok == GL_TRUE;
+#endif
 }
 
 TextureHandle RHI::CreateTextureMips(const TextureDesc& d, const std::vector<const void*>& levels, const std::vector<size_t>& sizes) {
@@ -236,6 +282,7 @@ TextureHandle RHI::CreateTextureMips(const TextureDesc& d, const std::vector<con
     case TextureFormat::SRGBA8: internal = GL_SRGB8_ALPHA8; break;
     case TextureFormat::RGBA8: internal = GL_RGBA8; break;
     case TextureFormat::R8: internal = GL_R8; break;
+    default: break; // the others keep InternalOf()
   }
   const bool block = IsBlockTexture(d.format);
   GLuint t = 0;
@@ -283,6 +330,9 @@ void RHI::UpdateTexture2D(TextureHandle t, int32_t x, int32_t y, int32_t w, int3
 }
 
 TextureHandle RHI::CreateCubemap(int32_t size, int32_t levels, int32_t layers) {
+#ifdef BDG_GLES
+  if (layers > 0) return {}; // no cubemap arrays in ES 3.0 (GI tier 0 is off)
+#endif
   GLuint t = 0;
   glCreateTextures(layers > 0 ? GL_TEXTURE_CUBE_MAP_ARRAY : GL_TEXTURE_CUBE_MAP, 1, &t);
   if (layers > 0) glTextureStorage3D(t, levels, GL_RGBA16F, size, size, 6 * layers);
@@ -290,7 +340,9 @@ TextureHandle RHI::CreateCubemap(int32_t size, int32_t levels, int32_t layers) {
   glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, levels > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
   glTextureParameteri(t, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   for (GLenum w : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R}) glTextureParameteri(t, w, GL_CLAMP_TO_EDGE);
-  glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+#ifndef BDG_GLES
+  glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS); // ES cubemaps are always seamless
+#endif
   uint64_t bytes = (uint64_t)size * size * 8 * 6 * std::max(layers, 1) * (levels > 1 ? 4 : 3) / 3;
   textureBytes_[t] = bytes;
   mem_.textures += bytes;
@@ -314,14 +366,23 @@ void RHI::EndTextureTarget() {
 }
 
 void RHI::CopyToCubeFace(TextureHandle src, int32_t size, TextureHandle cube, int32_t layer, int32_t level) {
+#ifdef BDG_GLES
+  (void)src; (void)size; (void)cube; (void)layer; (void)level; // glCopyImageSubData is not in ES 3.0
+#else
   auto it = texInfo_.find(cube.id);
   if (it == texInfo_.end()) return;
   GLenum target = it->second.layers > 0 ? GL_TEXTURE_CUBE_MAP_ARRAY : GL_TEXTURE_CUBE_MAP;
   glCopyImageSubData(src.id, GL_TEXTURE_2D, 0, 0, 0, 0, cube.id, target, level, 0, 0, layer, size, size, 1);
+#endif
 }
 
 void RHI::GenerateMips(TextureHandle t) { if (t.Valid()) glGenerateTextureMipmap(t.id); }
 
+#ifdef BDG_GLES
+bool RHI::ReadTextureLevel(TextureHandle, int32_t, std::vector<float>&) { return false; } // glGetTextureImage: not in ES
+bool RHI::ReadTextureMean(TextureHandle, float[4], bool*) { return false; }
+void RHI::UploadCubeFaces(TextureHandle, int32_t, int32_t, int32_t, const float*) {}      // 3D sub-image on a cube map: not in ES
+#else
 bool RHI::ReadTextureLevel(TextureHandle t, int32_t level, std::vector<float>& rgba) {
   auto it = texInfo_.find(t.id);
   if (!t.Valid() || it == texInfo_.end()) return false;
@@ -359,6 +420,8 @@ void RHI::UploadCubeFaces(TextureHandle t, int32_t level, int32_t firstFace, int
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
   glTextureSubImage3D(t.id, level, 0, 0, firstFace, s, s, faces, GL_RGBA, GL_FLOAT, rgba);
 }
+
+#endif
 
 void RHI::SetTextureAnisotropy(TextureHandle t, float level) {
   if (!t.Valid()) return;
@@ -557,13 +620,30 @@ void RHI::ReadRenderTarget(RenderTargetHandle rt, int32_t& w, int32_t& h, std::v
   h = t.h;
   rgba.resize((size_t)w * h * 4);
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
+#ifdef BDG_GLES
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, t.fbo);
+  glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+#else
   glGetTextureImage(t.color, 0, GL_RGBA, GL_UNSIGNED_BYTE, (GLsizei)rgba.size(), rgba.data());
+#endif
 }
 
 // ---- Pipelines: program + vertex layout (VAO) + blend / depth / cull state ----
 PipelineHandle RHI::CreatePipeline(const PipelineDesc& d) {
+#ifdef BDG_GLES
+  EsShader evs = TranslateGlslToEs(d.vertexSource, 0), efs = TranslateGlslToEs(d.fragmentSource, 0);
+  if (!evs.ok || !efs.ok) {
+    LogError("pipeline '{}': GLSL ES translation failed: {}", d.debugName, evs.ok ? efs.error : evs.error);
+    return {};
+  }
+  if (!evs.storage.empty() || !efs.storage.empty()) LogWarn("pipeline '{}': storage buffers are not wired in the GLES backend yet", d.debugName);
+  GLuint vs = CompileStage(GL_VERTEX_SHADER, evs.source.c_str(), d.debugName);
+  GLuint fs = CompileStage(GL_FRAGMENT_SHADER, efs.source.c_str(), d.debugName);
+#else
   GLuint vs = CompileStage(GL_VERTEX_SHADER, d.vertexSource, d.debugName);
   GLuint fs = CompileStage(GL_FRAGMENT_SHADER, d.fragmentSource, d.debugName);
+#endif
   if (!vs || !fs) { glDeleteShader(vs); glDeleteShader(fs); return {}; }
   GLuint prog = glCreateProgram();
   glAttachShader(prog, vs);
@@ -581,6 +661,16 @@ PipelineHandle RHI::CreatePipeline(const PipelineDesc& d) {
     return {};
   }
   glObjectLabel(GL_PROGRAM, prog, -1, d.debugName);
+#ifdef BDG_GLES
+  glUseProgram(prog); // layout(binding = N) is not in ES 3.0: the translator reports them, set here
+  for (const EsShader* e : {&evs, &efs}) {
+    for (const auto& [name, unit] : e->samplers)
+      if (GLint loc = glGetUniformLocation(prog, name.c_str()); loc >= 0) glUniform1i(loc, unit);
+    for (const auto& [name, binding] : e->blocks)
+      if (GLuint idx = glGetUniformBlockIndex(prog, name.c_str()); idx != GL_INVALID_INDEX) glUniformBlockBinding(prog, idx, (GLuint)binding);
+  }
+  glUseProgram(0);
+#endif
 
   GLuint vao = 0;
   glCreateVertexArrays(1, &vao);
@@ -596,6 +686,11 @@ PipelineHandle RHI::CreatePipeline(const PipelineDesc& d) {
   return {(uint32_t)pipelines_.size() - 1};
 }
 
+#ifdef BDG_GLES
+PipelineHandle RHI::CreateComputePipeline(const char*, const char*) { return {}; } // no compute in ES 3.0: callers use their CPU path
+void RHI::Dispatch(PipelineHandle, uint32_t, uint32_t, uint32_t) {}
+void RHI::ComputeBarrier() {}
+#else
 PipelineHandle RHI::CreateComputePipeline(const char* source, const char* debugName) {
   GLuint cs = CompileStage(GL_COMPUTE_SHADER, source, debugName);
   if (!cs) return {};
@@ -626,6 +721,7 @@ void RHI::Dispatch(PipelineHandle p, uint32_t x, uint32_t y, uint32_t z) {
 }
 
 void RHI::ComputeBarrier() { glMemoryBarrier(GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT | GL_ELEMENT_ARRAY_BARRIER_BIT); }
+#endif
 
 void RHI::DestroyPipeline(PipelineHandle p) {
   if (!p.Valid() || p.id >= pipelines_.size()) return;
@@ -673,6 +769,12 @@ void RHI::DrawIndexed(PipelineHandle p, BufferHandle vertices, BufferHandle indi
   ++drawCalls_;
 }
 
+#ifdef BDG_GLES
+uint32_t RHI::CreateQuery() { return 0; } // no GPU timestamps in WebGL2
+void RHI::DestroyQuery(uint32_t) {}
+void RHI::Timestamp(uint32_t) {}
+bool RHI::QueryNs(uint32_t, uint64_t&) { return false; }
+#else
 uint32_t RHI::CreateQuery() {
   GLuint q = 0;
   glCreateQueries(GL_TIMESTAMP, 1, &q);
@@ -694,14 +796,23 @@ bool RHI::QueryNs(uint32_t q, uint64_t& ns) {
   ns = v;
   return true;
 }
+#endif
 
 void RHI::DrawIndexedInstanced(PipelineHandle p, BufferHandle vertices, BufferHandle indices, uint32_t count, uint32_t instances,
                                uint32_t firstInstance, BufferHandle instanceData) {
   const PipelineGL* g = Bind(p, vertices);
   if (!g || instances == 0) return;
+#ifdef BDG_GLES
+  // No base instance in ES 3.0: the instance stream starts firstInstance elements into the buffer instead.
+  if (g->instanceStride && instanceData.Valid())
+    glVertexArrayVertexBufferOffset(g->vao, 1, instanceData.id, (GLintptr)firstInstance * (GLintptr)g->instanceStride, (GLsizei)g->instanceStride);
+  glVertexArrayElementBuffer(g->vao, indices.id);
+  glDrawElementsInstanced(GL_TRIANGLES, (GLsizei)count, GL_UNSIGNED_INT, nullptr, (GLsizei)instances);
+#else
   if (g->instanceStride && instanceData.Valid()) glVertexArrayVertexBuffer(g->vao, 1, instanceData.id, 0, (GLsizei)g->instanceStride);
   glVertexArrayElementBuffer(g->vao, indices.id);
   glDrawElementsInstancedBaseInstance(GL_TRIANGLES, (GLsizei)count, GL_UNSIGNED_INT, nullptr, (GLsizei)instances, firstInstance);
+#endif
   ++drawCalls_;
 }
 
@@ -718,7 +829,13 @@ bool RHI::VideoMemoryKB(int64_t& total, int64_t& available) const {
 Color RHI::ReadPixel(int32_t x, int32_t y) {
   float px[4] = {};
   glReadBuffer(GL_BACK);
+#ifdef BDG_GLES
+  uint8_t b[4] = {};
+  glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, b);
+  for (int i = 0; i < 4; ++i) px[i] = b[i] / 255.f;
+#else
   glReadPixels(x, y, 1, 1, GL_RGBA, GL_FLOAT, px);
+#endif
   return {px[0], px[1], px[2], px[3]};
 }
 

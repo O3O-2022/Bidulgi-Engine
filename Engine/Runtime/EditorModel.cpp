@@ -1425,7 +1425,7 @@ const std::vector<EditorModel::CreateKind>& EditorModel::CreateKinds() {
       {"cube", "큐브", "3D 도형"}, {"sphere", "구", "3D 도형"}, {"plane", "평면", "3D 도형"}, {"cylinder", "원기둥", "3D 도형"}, {"cone", "원뿔", "3D 도형"},
       {"light.directional", "방향광", "라이트"}, {"light.point", "점광", "라이트"}, {"light.spot", "스포트라이트", "라이트"},
       {"camera", "카메라", "렌더링"}, {"postvolume", "포스트 프로세스 볼륨", "렌더링"}, {"reflectionprobe", "반사 프로브", "렌더링"},
-      {"audio", "오디오 소스", "오디오·효과"}, {"particles", "파티클", "오디오·효과"},
+      {"water", "물", "렌더링"}, {"audio", "오디오 소스", "오디오·효과"}, {"particles", "파티클", "오디오·효과"},
       {"canvas", "UI 캔버스", "UI"}, {"ui.text", "UI 텍스트", "UI"}, {"ui.button", "UI 버튼", "UI"},
   };
   return k;
@@ -1440,7 +1440,7 @@ std::string EditorModel::ComponentGroup(const std::string& type) {
       {"오디오", {"AudioSource", "AudioListener"}},
       {"UI", {"UICanvas", "UIElement"}},
       {"효과", {"ParticleSystem"}},
-      {"월드", {"Terrain", "WorldSettings"}},
+      {"월드", {"Terrain", "Water", "WorldSettings"}},
       {"네트워크", {"NetworkObject", "NetworkTransform", "GameMode", "PlayerStart"}},
   };
   for (const auto& [group, types] : groups)
@@ -1469,6 +1469,7 @@ std::string EditorModel::CreateObject(const std::string& kind, const std::string
       {"camera", {"Camera", "Camera", nullptr, nullptr, "[0,1,-5]"}},
       {"postvolume", {"Post Process Volume", "PostProcessVolume", nullptr, nullptr, nullptr}},
       {"reflectionprobe", {"Reflection Probe", "ReflectionProbe", nullptr, nullptr, "[0,1,0]"}},
+      {"water", {"Water", "Water", nullptr, nullptr, nullptr}},
       {"audio", {"Audio Source", "AudioSource", nullptr, nullptr, nullptr}},
       {"particles", {"Particle System", "ParticleSystem", nullptr, nullptr, nullptr}},
       {"canvas", {"Canvas", "UICanvas", nullptr, nullptr, nullptr}},

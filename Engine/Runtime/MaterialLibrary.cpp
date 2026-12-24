@@ -186,6 +186,15 @@ bool MaterialLibrary::Find(const std::string& ref, Material3D& out, std::string*
   mat.emissive = {em.r * strength, em.g * strength, em.b * strength, 1};
   mat.normalScale = num("NormalStrength", 1.f);
   mat.occlusionStrength = num("AOStrength", 1.f);
+  mat.clearCoat = num("ClearCoat", 0.f); // GFX-3
+  mat.clearCoatRoughness = num("ClearCoatRoughness", mat.clearCoatRoughness);
+  mat.subsurface = num("Subsurface", 0.f);
+  mat.subsurfaceColor = color("SubsurfaceColor", mat.subsurfaceColor);
+  mat.sheen = num("Sheen", 0.f);
+  mat.sheenColor = color("SheenColor", mat.sheenColor);
+  mat.sheenRoughness = num("SheenRoughness", mat.sheenRoughness);
+  mat.anisotropy = num("Anisotropy", 0.f);
+  mat.anisotropyAngle = num("AnisotropyAngle", 0.f);
   mat.baseMap = texture("BaseColorMap");
   mat.normalMap = texture("NormalMap");
   mat.emissiveMap = texture("EmissiveMap");

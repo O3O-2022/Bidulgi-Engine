@@ -391,3 +391,13 @@ if ($log -notmatch 'vfx gpu test: compute=0 same=1 depth=0 soft=1 custom=1') { $
 $log = Invoke-Editor 'Release' @{ BDG_VFX_P4_TEST = '1'; BDG_ASSETS = "$ga/VfxGpu/Assets" } 12
 if ($log -notmatch 'vfx p4 test: bullet=1 debris=1 explosion=1') { $errors += 'particle renderer / event example test failed' }
 if ($log -match '(vfx p4 test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# GFX-2 water: no water = the same picture; waves, refraction, reflection, shore foam, underwater, the Low tier's sheet, floating
+New-Item -ItemType Directory -Force "$ga/Water/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_WATER_TEST = '1'; BDG_ASSETS = "$ga/Water/Assets" } 400
+if ($log -notmatch 'water test: off=1 waves=1 refract=1 reflect=1 foam=1 under=1 tiers=1 float=1') { $errors += 'water test failed' }
+if ($log -match '(water test: off=[^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# GFX-3 material kinds: each changes its object, no energy gain in a white furnace, a graph with every kind matches
+New-Item -ItemType Directory -Force "$ga/MatKinds/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_MATKIND_TEST = '1'; BDG_ASSETS = "$ga/MatKinds/Assets" } 12
+if ($log -notmatch 'matkind test: each=1 furnace=1 graph=1 ran=1') { $errors += 'material kinds test failed' }
+if ($log -match '(matkind test: each=[^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
