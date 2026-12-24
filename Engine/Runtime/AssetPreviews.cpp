@@ -59,6 +59,18 @@ void AssetPreviews::Init(RHI& rhi, Renderer3D& r3d, MaterialLibrary* materials) 
   thumbRT_ = rhi.CreateRenderTarget(kRenderSize, kRenderSize, 1);
 }
 
+void AssetPreviews::SetShape(int shape, const std::string& mesh) {
+  shape_ = shape;
+  if (shape != 2 || mesh == pickedName_ || !r3d_) return;
+  if (picked_.indexCount) r3d_->DestroyMesh(picked_);
+  picked_ = {};
+  pickedName_ = mesh;
+  if (mesh == "Cube" || mesh == "Box") picked_ = r3d_->CreateMesh(MakeBox(0.8f, 0.8f, 0.8f));
+  else if (mesh == "Plane") picked_ = r3d_->CreateMesh(MakePlaneXZ(1.f, 1.f));
+  else if (mesh == "Cylinder") picked_ = r3d_->CreateMesh(MakeCylinder(0.4f, 0.8f));
+  else if (mesh == "Sphere") picked_ = r3d_->CreateMesh(MakeSphere(0.5f, 48, 24));
+}
+
 void AssetPreviews::SetAssets(const AssetDatabase* db, const fs::path& cacheDir) {
   db_ = db;
   cacheDir_ = cacheDir;
@@ -74,6 +86,7 @@ void AssetPreviews::Shutdown() {
   if (liveImage_.Valid()) rhi_->DestroyTexture(liveImage_);
   r3d_->DestroyMesh(sphere_);
   r3d_->DestroyMesh(cube_);
+  if (picked_.indexCount) r3d_->DestroyMesh(picked_);
   if (thumbRT_.Valid()) rhi_->DestroyRenderTarget(thumbRT_);
   if (liveRT_.Valid()) rhi_->DestroyRenderTarget(liveRT_);
   rhi_ = nullptr;
@@ -237,7 +250,7 @@ bool AssetPreviews::RenderToPixels(const AssetRecord& r, int32_t size, float yaw
     }
   } else {
     DrawItem3D it;
-    it.mesh = shape_ == 1 ? &cube_ : &sphere_;
+    it.mesh = shape_ == 1 ? &cube_ : shape_ == 2 && picked_.indexCount ? &picked_ : &sphere_;
     it.material = material_;
     items.push_back(it);
   }

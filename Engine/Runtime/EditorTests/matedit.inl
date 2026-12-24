@@ -6,7 +6,7 @@
 void InjectMatEditTest(bdg_engine* e, int frame, float) {
   bdg::EditorModel* m = e->model.get();
   if (!m || !e->editor) return;
-  static int stage = 0, stageFrame = 0, opened = 0, red = 0, link = 0, saved = 0, undo = 0, error = 0, node = 0, follow = 0, details = 0, drawn = 0, param = 0;
+  static int stage = 0, stageFrame = 0, opened = 0, red = 0, link = 0, saved = 0, undo = 0, error = 0, node = 0, follow = 0, details = 0, drawn = 0, param = 0, nodeDetails = 0;
   static std::string newId;
   const char* which = std::getenv("BDG_MATEDIT_TEST");
   const bool beforeOnly = which && std::string(which) == "before";
@@ -113,8 +113,25 @@ void InjectMatEditTest(bdg_engine* e, int frame, float) {
       next(6);
     }
     break;
-  case 6:
-    if (since == 4) next(9);
+  case 6: // a selected node: Details lists its inputs, a value typed there goes to the node
+    if (since == 1) g.SelectNode("c1");
+    if (since == 6) {
+      bdg::Widget* f = e->editor->Find("insp.node.a");
+      if (f && f->onCommit) { f->text2 = "0.25"; f->onCommit(*f); }
+    }
+    if (since == 12) {
+      const bdg::GraphNodeIn* in = g.Doc()->graph->Find("c1")->Input("a");
+      nodeDetails = in && in->text == "0.25" && e->editor->Find("insp.node.b") && e->editor->Find("insp.mp.Rough");
+      g.SetInput(*m, "c1", "a", "BaseTint");
+      bdg::LogInfo("matedit test: node={}", nodeDetails);
+      m->Select("g5"); // the scene's ground (a Plane or a model): the preview on the selected object's mesh
+      g.SetPreviewShape(2);
+      next(7);
+    }
+    break;
+  case 7:
+    if (since == 6) { float px, py, pw, ph; bdg::LogInfo("matedit test: selmesh={}", g.PreviewDrawn() || !g.PreviewRect(px, py, pw, ph)); }
+    if (since == 8) next(9);
     break;
   default: break;
   }
