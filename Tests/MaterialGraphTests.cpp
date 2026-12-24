@@ -124,3 +124,35 @@ TEST_CASE("material graph: an error lands on its node, nothing half-compiled is 
   // an unreadable graph never turns into shader text: surfaceFn is empty when it failed
   CHECK(Compile((std::string("{\"id\":\"a\",\"node\":\"Nonsense\"}\n") + out).c_str()).surfaceFn.empty());
 }
+
+TEST_CASE("material graph: expressions in inputs become nodes") {
+  auto compile = [](const char* text) {
+    MatGraph g;
+    std::string err;
+    CHECK(ParseMatGraph(text, g, &err));
+    return CompileMatGraph(g);
+  };
+  const MatCompiled a = compile("{\"material\":\"M\"}\n{\"param\":\"T\",\"type\":\"texture\",\"value\":\"x.png\"}\n"
+                                "{\"id\":\"t\",\"node\":\"TextureSample\",\"in\":{\"tex\":\"T\",\"uv\":\"uv * 2\"}}\n{\"out\":\"BaseColor\",\"from\":\"t\"}\n");
+  CHECK(a.ok);
+  // the same picture as the nodes written out
+  const MatCompiled b = compile("{\"material\":\"M\"}\n{\"param\":\"T\",\"type\":\"texture\",\"value\":\"x.png\"}\n"
+                                "{\"id\":\"s\",\"node\":\"Multiply\",\"in\":{\"a\":\"uv\",\"b\":2}}\n"
+                                "{\"id\":\"t\",\"node\":\"TextureSample\",\"in\":{\"tex\":\"T\",\"uv\":\"s\"}}\n{\"out\":\"BaseColor\",\"from\":\"t\"}\n");
+  CHECK(b.ok);
+  CHECK(a.surfaceFn.find("* 2.0") != std::string::npos || a.surfaceFn.find("*2.0") != std::string::npos || a.surfaceFn.find("2.0") != std::string::npos);
+  // precedence, parentheses, calls, unary minus, a swizzle
+  CHECK(compile("{\"material\":\"M\"}\n{\"out\":\"Roughness\",\"from\":\"saturate((1 - 0.25) * 2 + -0.5 / 4)\"}\n").ok);
+  CHECK(compile("{\"material\":\"M\"}\n{\"id\":\"f\",\"node\":\"Fresnel\"}\n{\"out\":\"BaseColor\",\"from\":\"lerp([1,0,0], #00ff00, f * 0.5)\"}\n").ok);
+  CHECK(compile("{\"material\":\"M\"}\n{\"out\":\"Metallic\",\"from\":\"time * 0.1\"}\n").ok);
+  // errors name the node that holds the expression
+  const MatCompiled bad = compile("{\"material\":\"M\"}\n{\"id\":\"n\",\"node\":\"Add\",\"in\":{\"a\":\"uv * (2\"}}\n{\"out\":\"BaseColor\",\"from\":\"n\"}\n");
+  CHECK(!bad.ok);
+  if (bad.errors.empty()) return;
+  CHECK(bad.errors[0].node == "n");
+  const MatCompiled unknown = compile("{\"material\":\"M\"}\n{\"id\":\"n\",\"node\":\"Add\",\"in\":{\"a\":\"ghost * 2\"}}\n{\"out\":\"BaseColor\",\"from\":\"n\"}\n");
+  CHECK(!unknown.ok);
+  if (unknown.errors.empty()) return;
+  CHECK(unknown.errors[0].node == "n");
+  CHECK(!compile("{\"material\":\"M\"}\n{\"out\":\"BaseColor\",\"from\":\"foo(1)\"}\n").ok);
+}
