@@ -196,16 +196,18 @@ vec4 TraceSSR(vec3 P, vec3 N, vec3 R, float rough) {
   // Steps spaced quadratically: short near the surface, where most reflected things are, longer far away. With equal
   // steps of maxD / steps (0.5 m on high) a ray often landed more than the thickness behind a near object's face and
   // missed it: striped reflections.
-  float prev = 0.0, hitT = -1.0;
+  float prev = 0.0, hitT = -1.0, prevBehind = -1.0;
   for (int i = 1; i <= steps; ++i) {
-    float s = (float(i) - 0.5 + noise * 0.5) / float(steps), t = maxD * s * s;
+    float s = (float(i) - 1.0 + noise) / float(steps), t = maxD * s * s; // the start is jittered over a whole step, so a miss is noise (the TAA history averages it), not a ring
     vec3 p = start + R * t;
     vec4 c = uViewProj * vec4(p, 1.0);
     if (c.w <= 0.0) break;
     vec2 uv = c.xy / c.w * 0.5 + 0.5;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
     float behind = dot(p - uCamPos.xyz, uCamFwd.xyz) - textureLod(uGeoSSR, uv, 0.0).w;
-    if (behind > 0.0 && behind < uSsr.z + t * 0.02) { hitT = t; break; }
+    // a hit: just behind the surface, or a ray that crossed a thin surface between two far-apart steps (the cause of ring-shaped gaps)
+    if (behind > 0.0 && (behind < uSsr.z + t * 0.02 || (prevBehind <= 0.0 && behind < (t - prev) * 0.5 + uSsr.z))) { hitT = t; break; }
+    prevBehind = behind;
     prev = t;
   }
   if (hitT < 0.0) return vec4(0.0);
