@@ -23,3 +23,5 @@ __pycache__/
 # C# scripting build output (dotnet)
 /Scripting/**/bin/
 /Scripting/**/obj/
+build-web/
+build-web.log

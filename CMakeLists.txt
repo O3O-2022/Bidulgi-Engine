@@ -266,7 +266,7 @@ add_library(BidulgiEngine STATIC
   Engine/Scene/Components.h Engine/Scene/SampleComponents.h
   Engine/Platform/Window.h Engine/Platform/Window.cpp
   Engine/Platform/Accessibility.h Engine/Platform/Accessibility_Win.cpp
-  Engine/RHI/RHI.h         Engine/RHI/RHI_GL.cpp
+  Engine/RHI/RHI.h         Engine/RHI/RHI_GL.cpp Engine/RHI/GlslEs.cpp Engine/RHI/GlslEs.h
   Engine/Render2D/Batch2D.h Engine/Render2D/Batch2D.cpp
   Engine/Render3D/MeshGen.h Engine/Render3D/MeshGen.cpp
   Engine/Render3D/MaterialGraph.h Engine/Render3D/MaterialGraph.cpp Engine/Render3D/MaterialGraphDoc.h Engine/Render3D/MaterialGraphDoc.cpp Engine/Render3D/Renderer3D.h Engine/Render3D/Renderer3D.cpp
@@ -463,6 +463,7 @@ add_executable(BidulgiTests # one file per line: branches that add tests then me
   Tests/EngineVersionTests.cpp
   Tests/MaterialGraphTests.cpp
   Tests/MaterialGraphDocTests.cpp
+  Tests/GlslEsTests.cpp
   Tests/bdg_test.h
   Tests/BTestComponent.h
   $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/Editor/utf8.manifest>

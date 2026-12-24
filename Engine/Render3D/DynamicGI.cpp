@@ -130,6 +130,7 @@ bool DynamicGI::SetScene(const std::vector<DrawItem3D>& items, const std::functi
     key = Fold(key, &it.model, sizeof(it.model));
     key = Fold(key, &it.material.baseColor, sizeof(it.material.baseColor));
     key = Fold(key, &it.material.emissive, sizeof(it.material.emissive));
+    key = Fold(key, &it.material.metalRoughMap.id, sizeof(it.material.metalRoughMap.id));
     key = Fold(key, &it.material.baseMap.id, sizeof(it.material.baseMap.id));
     key = Fold(key, &it.material.emissiveMap.id, sizeof(it.material.emissiveMap.id));
   }
@@ -144,7 +145,11 @@ bool DynamicGI::SetScene(const std::vector<DrawItem3D>& items, const std::functi
     const MeshData& src = *it.mesh->source;
     auto tint = [&](TextureHandle t) { return !t.Valid() ? glm::vec3(1.f) : textureMean ? textureMean(t) : glm::vec3(0.5f); };
     const glm::vec3 base = V(it.material.baseColor) * tint(it.material.baseMap);
-    const glm::vec3 albedo = it.material.unlit ? glm::vec3(0.f) : base * (1.f - std::clamp(it.material.metallic, 0.f, 1.f) * 0.8f);
+    // glTF layout: the metallic factor times the map's blue channel (an imported material has factor 1 and a map that is 0 for
+    // stone and wood; taking the factor alone made every such surface five times too dark for the tracer)
+    float metal = it.material.metallic;
+    if (it.material.metalRoughMap.Valid()) metal *= textureMean ? std::clamp(textureMean(it.material.metalRoughMap).z, 0.f, 1.f) : 0.f;
+    const glm::vec3 albedo = it.material.unlit ? glm::vec3(0.f) : base * (1.f - std::clamp(metal, 0.f, 1.f) * 0.8f);
     const glm::vec3 glow = V(it.material.emissive) * tint(it.material.emissiveMap) + (it.material.unlit ? base : glm::vec3(0.f));
     for (size_t t = 0; t + 2 < src.indices.size(); t += 3) {
       glm::vec3 p[3];
@@ -213,7 +218,7 @@ int DynamicGI::Update(const Light3D& light, const Settings& s) {
   std::iota(ks.begin(), ks.end(), 0);
   // in up to 32 rounds: probes traced later in an update see the grid the earlier rounds wrote (light bounces through the
   // whole grid within one sweep, as when the probes were traced one after the other)
-  const int chunk = std::max(1, todo / 32);
+  const int chunk = std::max(todo / 32, std::min(todo, 8)); // at most 32 rounds, each at least 8 probes wide (a thin round does not fill the cores)
   for (int c0 = 0; c0 < todo; c0 += chunk) {
   const int c1 = std::min(todo, c0 + chunk);
   std::for_each(std::execution::par, ks.begin() + c0, ks.begin() + c1, [&](int k) {

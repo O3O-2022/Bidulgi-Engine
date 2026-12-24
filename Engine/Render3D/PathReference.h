@@ -2,6 +2,7 @@
 // A brute-force reference for the traced probe grid (Docs/features/global-illumination.md, quality assurance): the ambient
 // light (irradiance / pi) at a point from many cosine-distributed paths through the scene's triangles, bounced up to 12 times,
 // lit by the sun (shadow rays) and the sky. Slow (seconds for a dozen points); for tests and checks only.
+#include "Render3D/DynamicGI.h"
 #include "Render3D/Renderer3D.h"
 #include "Render3D/RayScene.h"
 #include <atomic>
@@ -22,6 +23,12 @@ struct PathReference {
     return r;
   }
   float U() { return std::uniform_real_distribution<float>(0.f, 1.f)(Rng()); }
+  // the triangles and colours a traced grid already holds (textured surfaces with the tracer's mean colours)
+  void BuildFrom(const DynamicGI& gi) {
+    scene = gi.Scene();
+    albedo = gi.Albedos();
+    normal = gi.Normals();
+  }
   void Build(const std::vector<DrawItem3D>& items) {
     std::vector<glm::vec3> corners;
     for (const DrawItem3D& it : items) {
