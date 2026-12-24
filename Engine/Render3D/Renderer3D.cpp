@@ -2853,9 +2853,14 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       // the traced scene follows changes at once, moving objects at most every 30 frames (a rebuild also retraces the
       // visibility masks)
       auto textureMean = [this](TextureHandle t) { return GITextureMean(t); };
-      if (++giSceneAge_ >= 30 && dynGI_->SetScene(itemsIn, textureMean)) {
-        ++giRebuilds_;
-        giSceneAge_ = 0;
+      if (++giSceneAge_ >= 30) {
+        const auto ts = std::chrono::steady_clock::now();
+        const bool rebuilt = dynGI_->SetScene(itemsIn, textureMean);
+        if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: scene check {:.1f} ms, rebuilt {}", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ts).count(), rebuilt);
+        if (rebuilt) {
+          ++giRebuilds_;
+          giSceneAge_ = 0;
+        }
       }
       { // a sudden change of the light (a switch, the sun jumping): every probe is traced again within about half a second,
         // with little of the old value kept, instead of one share per frame over seconds
@@ -2894,7 +2899,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       } else if (!dynGI_->Seeded()) { // a grid that moved: the new cells now, then a quicker round robin for a few frames
         DynamicGI::Settings fresh = gs;
         fresh.unseededOnly = true;
-        dynGI_->Update(light, fresh);
+        // a moved grid has hundreds of new cells: some per frame, as many as fit in about 2.5 ms (all at once was a 150-240 ms hitch in Bistro)
+        fresh.probesPerUpdate = std::max(4, (int)(2500.f / std::max(giRayUs_ * (float)fresh.raysPerProbe, 1.f)));
+        const auto tf = std::chrono::steady_clock::now();
+        const int fr = dynGI_->Update(light, fresh);
+        if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: moved grid, {} new probes in {:.1f} ms", fr, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tf).count());
         giBoost_ = 8;
       } else {
         if (giBoost_ > 0) {
@@ -2907,12 +2916,12 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
           gs.probesPerUpdate = std::max(gs.probesPerUpdate, (int)(dynGI_->Probes() / 8));
           gs.hysteresis = std::max(gs.hysteresis, 0.9f);
         }
-        if (giBoost_ > 0 || giSettle_ > 0) { // the quick and refining sweeps get a time budget, not a probe count: a big scene's rays cost more
-          const float budgetUs = (giBoost_ > 0 ? 4000.f : 3000.f);
+        { // every sweep gets a time budget, not a probe count: a big scene's rays cost more (the steady state a little less than the quick and refining sweeps)
+          const float budgetUs = giBoost_ > 0 ? 4000.f : giSettle_ > 0 ? 3000.f : 1500.f;
           const int fits = (int)(budgetUs / std::max(giRayUs_ * (float)gs.raysPerProbe, 1.f));
-          if (fits < q.giProbesPerFrame) { // a slow scene: the tier's probe count stays, the rays per probe shrink to the budget
-            gs.probesPerUpdate = q.giProbesPerFrame;
-            gs.raysPerProbe = std::clamp((int)(budgetUs / std::max(giRayUs_ * (float)q.giProbesPerFrame, 1.f)), std::min(q.giRays, 64), gs.raysPerProbe);
+          if (fits < std::min(q.giProbesPerFrame, gs.probesPerUpdate)) { // a slow scene: fewer probes per frame (at least 8), and the rays shrink to the budget below that
+            gs.probesPerUpdate = std::max(fits, 8);
+            gs.raysPerProbe = std::clamp((int)(budgetUs / std::max(giRayUs_ * (float)gs.probesPerUpdate, 1.f)), std::min(q.giRays, 32), gs.raysPerProbe);
           } else gs.probesPerUpdate = std::min(gs.probesPerUpdate, fits);
         }
         const auto t0 = std::chrono::steady_clock::now();
@@ -2923,6 +2932,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         }
         if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: traced {} probes, {} rays each, in {:.2f} ms", traced, gs.raysPerProbe, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
       }
+      const auto tUp = std::chrono::steady_clock::now();
       const std::vector<float>& sh = dynGI_->SH();
       const size_t n = dynGI_->Probes();
       if (n * 9 > volumeCapacity_) {
@@ -2939,6 +2949,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         visBuffer_ = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, visCapacity_, true);
       }
       rhi_->UpdateBuffer(visBuffer_, vis.data(), vis.size() * sizeof(float));
+      if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: upload {:.2f} ms, {} probes, {} MB of visibility", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tUp).count(), n, vis.size() * 4 / 1048576);
       visFromTrace_ = true;
       volumeBaked_ = true;
       dynamicGIOn_ = q.giVisibility; // the shader's visibility test (off: a comparison for tests)

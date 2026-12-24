@@ -1440,8 +1440,10 @@ BDG_EDITOR_TEST("BDG_GISCENE_TEST", InjectGISceneTest, ReportGISceneTest)
 // BDG_PERFSCENE_TEST=1 (with BDG_ASSETS / BDG_SCENE_FILE / BDG_BOOKMARK / BDG_QUALITY): where the milliseconds of a real scene go: GPU
 // time per pass, draw calls, objects, and the CPU time of the frame (diagnosis for the speed work, not a CI check).
 namespace perfscene {
-double cpuSum = 0;
+double cpuSum = 0, cpuWorst = 0, gpuWorst = 0, gpuSumAll = 0;
 int cpuN = 0;
+const bool path = std::getenv("BDG_PERFPATH") != nullptr; // fly the camera 0.15 m and 0.5 degrees per frame (frames 100..219), no cached shadow map
+const int last_ = path ? 220 : 140;
 std::map<std::string, std::pair<double, int>> passSum; // GPU ms per pass summed over the frames 100..139
 std::chrono::steady_clock::time_point last;
 }
@@ -1452,12 +1454,22 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
   const auto now = std::chrono::steady_clock::now();
   const double dt = std::chrono::duration<double, std::milli>(now - last).count();
   last = now;
-  if (frame >= 100 && frame < 140) {
+  if (path && frame >= 100 && frame < 220) {
+    sv->camera.pivot += sv->camera.Forward() * 0.15f;
+    sv->camera.yaw += 0.5f;
+  }
+  if (frame >= 100 && frame < last_) {
     cpuSum += dt;
+    cpuWorst = std::max(cpuWorst, dt);
+    double g = 0;
+    for (const auto& p : sv->LastStats().passes) g += p.ms;
+    gpuSumAll += g;
+    gpuWorst = std::max(gpuWorst, g);
     ++cpuN;
     for (const auto& p : sv->LastStats().passes) { auto& a = passSum[p.name]; a.first += p.ms; ++a.second; }
   }
-  if (frame == 140) {
+  if (frame == last_) {
+    bdg::LogInfo("perfscene: {} frames: CPU frame mean {:.1f} ms worst {:.1f} ms, GPU mean {:.1f} ms worst {:.1f} ms", cpuN, cpuN ? cpuSum / cpuN : 0.0, cpuWorst, cpuN ? gpuSumAll / cpuN : 0.0, gpuWorst);
     const bdg::RenderStats& s = sv->LastStats();
     double gpu = 0;
     for (const auto& p : s.passes) gpu += p.ms;
