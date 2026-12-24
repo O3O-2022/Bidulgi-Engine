@@ -2070,10 +2070,11 @@ struct PrefilterData { float p[4]; };
 void Put(float* dst, const glm::vec3& v, float w = 0) { dst[0] = v.x; dst[1] = v.y; dst[2] = v.z; dst[3] = w; }
 void Put(float* dst, Color c, float scale = 1) { dst[0] = c.r * scale; dst[1] = c.g * scale; dst[2] = c.b * scale; dst[3] = c.a; }
 
+constexpr float kStaggerPad = 1.15f; // far cascades (stagger on): the light box is this much wider than the slice
 // Orthographic light camera around the bounding sphere of the view slice [near, distance]; the centre snaps to
 // whole shadow texels so the map does not shimmer while the camera moves.
 glm::mat4 FitShadow(const Camera3D& cam, float aspect, const glm::vec3& toLight, float sliceNear, float distance, int mapSize,
-                    float& texelWorld, float& depthRange) {
+                    float& texelWorld, float& depthRange, float pad = 1.f) {
   float nearZ = std::max(cam.nearZ, sliceNear), farZ = std::min(cam.farZ, distance);
   float ty = std::tan(glm::radians(cam.fovY * 0.5f)), tx = ty * aspect;
   glm::vec3 f = glm::normalize(cam.target - cam.position), r = glm::normalize(glm::cross(f, glm::vec3(0, 1, 0)));
@@ -2087,7 +2088,7 @@ glm::mat4 FitShadow(const Camera3D& cam, float aspect, const glm::vec3& toLight,
   for (const glm::vec3& c : corners) center += c / 8.f;
   float radius = 0;
   for (const glm::vec3& c : corners) radius = std::max(radius, glm::distance(c, center));
-  radius = std::ceil(radius * 16.f) / 16.f; // steady size: no flicker from tiny changes
+  radius = std::ceil(radius * pad * 16.f) / 16.f; // steady size (pad: room around the slice, so an older picture still covers a slightly moved one): no flicker from tiny changes
   glm::vec3 L = glm::normalize(toLight), up = std::fabs(L.y) > 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
   texelWorld = 2.f * radius / (float)mapSize;
   glm::mat4 rot = glm::lookAt(glm::vec3(0), -L, up);
@@ -3341,6 +3342,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   const bool shaftsOn = shaftFade > 0.001f;
 
   const int cascades = std::clamp(q.shadowCascades, 1, 4);
+  bool tileReuse[4] = {};
   if (light.shadows && q.shadows && q.lighting == LightingMode::Pixel && light.intensity > 0) {
     // Cascades (3-5b): view depth split between uniform and logarithmic (practical split, lambda 0.8); more cascades
     // also reach further (2.5x). Each cascade is fitted to its slice, starting a blend band early.
@@ -3351,7 +3353,23 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       const float k = (float)(c + 1) / cascades;
       const float split = c == cascades - 1 ? farZ : 0.8f * nearZ * std::pow(farZ / nearZ, k) + 0.2f * (nearZ + (farZ - nearZ) * k);
       float texelWorld = 0, depthRange = 1;
-      cascadeVP_[c] = FitShadow(cam, aspect, light.toLight, prev * (1.f - band), split, q.shadowMapSize, texelWorld, depthRange);
+      cascadeVP_[c] = FitShadow(cam, aspect, light.toLight, prev * (1.f - band), split, q.shadowMapSize, texelWorld, depthRange, q.shadowStagger && c >= 1 ? kStaggerPad : 1.f);
+      tileReuse[c] = false;
+      if (q.shadowStagger && c >= 1 && shadowTilesOK_ && shadowSize_ == q.shadowMapSize && shadowTiles_ == cascades && shadowTileAge_[c] < c) {
+        // The far cascades change slowly: keep the last picture of this tile while the new fit is only a few texels away (and as big).
+        const glm::vec4 mid = glm::inverse(cascadeVP_[c]) * glm::vec4(0, 0, 0, 1);
+        const glm::vec4 inOld = shadowTileVP_[c] * glm::vec4(mid.x / mid.w, mid.y / mid.w, mid.z / mid.w, 1.f);
+        const float offNdc = std::max(std::abs(inOld.x), std::abs(inOld.y));
+        const float sizeRatio = cascadeVP_[c][0][0] / shadowTileVP_[c][0][0];
+        if (offNdc <= 1.f - 1.f / kStaggerPad - 0.02f && std::abs(sizeRatio - 1.f) < 0.01f) tileReuse[c] = true;
+      }
+      if (tileReuse[c]) {
+        cascadeVP_[c] = shadowTileVP_[c];
+        ++shadowTileAge_[c];
+      } else {
+        shadowTileVP_[c] = cascadeVP_[c];
+        shadowTileAge_[c] = 0;
+      }
       std::memcpy(f.cascadeVP[c], glm::value_ptr(cascadeVP_[c]), sizeof(f.cascadeVP[c]));
       f.cascadeSplit[c] = split;
       f.cascadeInfo[c][0] = 0.02f / depthRange;  // 2 cm in depth
@@ -3710,6 +3728,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   }
   if (f.shadow[0] > 0.5f) {
     for (int c = 0; c < cascades; ++c) {
+      if (tileReuse[c]) { shadowRuns[c].clear(); continue; } // this tile keeps its last picture
       const Frustum lightFrustum = Frustum::FromMatrix(cascadeVP_[c]);
       std::vector<size_t> casters;
       for (size_t i = 0; i < items.size(); ++i) {
@@ -3926,9 +3945,14 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       shadowRT_ = rhi_->CreateDepthTarget(q.shadowMapSize * cascades, q.shadowMapSize);
       shadowSize_ = q.shadowMapSize;
       shadowTiles_ = cascades;
+      shadowTilesOK_ = false;
     }
-    rhi_->BeginRenderTarget(shadowRT_, {0, 0, 0, 0});
+    const bool partial = shadowTilesOK_ && (tileReuse[0] || tileReuse[1] || tileReuse[2] || tileReuse[3]);
+    if (partial) rhi_->BeginRenderTargetKeep(shadowRT_);
+    else rhi_->BeginRenderTarget(shadowRT_, {0, 0, 0, 0});
     for (int c = 0; c < cascades; ++c) {
+      if (tileReuse[c]) continue;
+      if (partial) rhi_->ClearDepthRect(c * q.shadowMapSize, 0, q.shadowMapSize, q.shadowMapSize);
       rhi_->SetViewport(c * q.shadowMapSize, 0, q.shadowMapSize, q.shadowMapSize);
       rhi_->UpdateBuffer(shadowPassUbo_, glm::value_ptr(cascadeVP_[c]), sizeof(float) * 16);
       rhi_->BindUniformBuffer(2, shadowPassUbo_);
@@ -3940,7 +3964,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       }
     }
     rhi_->EndRenderTarget();
-  }
+    shadowTilesOK_ = true;
+  } else if (!(f.shadow[0] > 0.5f)) shadowTilesOK_ = false;
   uint32_t localCasters = 0;
   if (!tileVP.empty()) { // point / spot shadow atlas (3-4b)
     const int32_t aw = localCols * localTile, ah = localRows * localTile;

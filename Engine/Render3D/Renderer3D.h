@@ -364,6 +364,9 @@ private:
   BufferHandle lightsUbo_;
   RenderTargetHandle shadowRT_, noShadowRT_; // shadow atlas (one tile per cascade, size by tier); 1x1 stand-in when off
   int32_t shadowSize_ = 0, shadowTiles_ = 0;
+  glm::mat4 shadowTileVP_[4];     // the matrix each cascade tile was last drawn with (the far tiles are redrawn every 2nd and 3rd frame)
+  int shadowTileAge_[4] = {};
+  bool shadowTilesOK_ = false;    // the tiles hold a finished picture
   glm::mat4 cascadeVP_[4]{};
   // Point / spot shadows (3-4b): one depth atlas of square tiles, a light-space matrix per tile (storage buffer).
   RenderTargetHandle localShadowRT_;

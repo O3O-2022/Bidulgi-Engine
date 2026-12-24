@@ -694,6 +694,14 @@ void RHI::BeginRenderTargetKeep(RenderTargetHandle rt) {
   glViewport(0, 0, t.w, t.h);
 }
 
+void RHI::ClearDepthRect(int32_t x, int32_t y, int32_t w, int32_t h) {
+  glDepthMask(GL_TRUE);
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(x, y, w, h);
+  glClear(GL_DEPTH_BUFFER_BIT);
+  glDisable(GL_SCISSOR_TEST);
+}
+
 void RHI::EndRenderTarget() {
   if (currentTarget_ && currentTarget_ < targets_.size()) {
     const TargetGL& t = targets_[currentTarget_];
