@@ -3092,9 +3092,27 @@ void Renderer3D::DrawWater(const Light3D& light, const glm::vec3& eye, int w, in
   if (!ssr) rhi_->BindTexture(10, white_);
 }
 
+// BDG_CPU_PROFILE: where the CPU time of a Render call went (phase names with the milliseconds since the one before), for the slow-frame log.
+namespace {
+struct CpuPhases {
+  std::chrono::steady_clock::time_point last;
+  std::string text;
+  void Mark(const char* name) {
+    static const bool on = std::getenv("BDG_CPU_PROFILE") != nullptr;
+    if (!on) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (!std::strcmp(name, "begin")) text.clear();
+    else text += std::format(" {} {:.1f};", name, std::chrono::duration<double, std::milli>(now - last).count());
+    last = now;
+  }
+} gPhases;
+}
+std::string RenderCpuPhases() { return gPhases.text; }
+
 void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camera3D& camIn, const Light3D& light,
                         const std::vector<DrawItem3D>& itemsIn, Color clear, const RenderExtras* extras, const QualitySettings* quality) {
   if (!rhi_ || !rt.Valid() || w <= 0 || h <= 0) return;
+  gPhases.Mark("begin");
   // Lightmapped items draw their own mesh copy (atlas coordinates) while mesh and placement match the bake.
   std::vector<DrawItem3D> swapped;
   std::vector<uint8_t> usesLightmap;
@@ -3532,6 +3550,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     f.shadow2[1] = q.shadowSoftness;
     f.shadow2[2] = band;
   }
+  gPhases.Mark("setup, cascades");
   { // GI Tier 1 (round 6): the probe volume traced again, a share of probes per frame, with visibility
     if (q.giOff != giOff_) {
       giOff_ = q.giOff;
@@ -3851,6 +3870,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     }
     return out;
   };
+  gPhases.Mark("GI, lights, sky");
   // camera pass: opaque runs, then blended objects back to front
   std::vector<size_t> opaqueList, blendList;
   size_t culled = 0, occludedCount = 0;
@@ -4005,6 +4025,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     instanceIds_ = rhi_->CreateBuffer(BufferUsage::Vertex, nullptr, indexCapacity_ * sizeof(float), true);
   }
   if (!indexStream.empty()) rhi_->UpdateBuffer(instanceIds_, indexStream.data(), indexStream.size() * sizeof(float));
+  gPhases.Mark("culling, runs");
   std::vector<ObjectData> objects(items.size());
   std::vector<float> matBlock(4, 0.f); // graph materials' parameters (storage buffer 12): per object [time, parameters...] in vec4 slots
   static const auto matClock0 = std::chrono::steady_clock::now();
@@ -4212,6 +4233,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->EndRenderTarget();
     shadowTilesOK_ = true;
   } else if (!(f.shadow[0] > 0.5f)) shadowTilesOK_ = false;
+  gPhases.Mark("object data, shadow pass");
   uint32_t localCasters = 0;
   if (!tileVP.empty()) { // point / spot shadow atlas (3-4b)
     const int32_t aw = localCols * localTile, ah = localRows * localTile;
@@ -4383,6 +4405,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     draws_ += 4;
     if (timing) Mark(timer, "ssao");
   }
+  gPhases.Mark("local shadows, fog, geo, ssao");
   rhi_->BindTexture(8, ssaoOn ? rhi_->RenderTargetColor(aoRT_[0]) : white_);
   if (ssrOn) { // SSR: this frame's depth / normals, the previous frame's picture
     rhi_->BindTexture(10, rhi_->RenderTargetColor(geoRT_));
@@ -4751,6 +4774,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     Mark(timer, "overlays");
     timer.pending = true;
   }
+  gPhases.Mark("scene and post");
   stats_.draws = draws_;
   stats_.triangles = triangles_;
   stats_.renderScale = scale;
