@@ -467,12 +467,14 @@ foreach ($mode in 'standard', 'graph', 'perf-standard', 'perf-graph') {
 }
 if ((Test-Path "$mr/standard/shot.png") -and (Test-Path "$mr/graph/shot.png")) {
   $a = [System.Drawing.Bitmap]::FromFile("$mr/standard/shot.png"); $b = [System.Drawing.Bitmap]::FromFile("$mr/graph/shot.png")
-  $diff = 0
+  $diff = 0; $rounding = 0; $most = 0 # another shader for the same surface may round the last bits differently (software OpenGL): up to 2 of 255 is the same picture
   $x0 = [int]($a.Width * 0.21); $x1 = [int]($a.Width * 0.74); $y0 = [int]($a.Height * 0.14); $y1 = [int]($a.Height * 0.67) # the Scene view
-  for ($y = $y0; $y -lt $y1; $y += 2) { for ($x = $x0; $x -lt $x1; $x += 2) { if ($a.GetPixel($x, $y).ToArgb() -ne $b.GetPixel($x, $y).ToArgb()) { $diff++ } } }
+  for ($y = $y0; $y -lt $y1; $y += 2) { for ($x = $x0; $x -lt $x1; $x += 2) { $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y)
+    $d = [math]::Max([math]::Abs($p.R - $q.R), [math]::Max([math]::Abs($p.G - $q.G), [math]::Abs($p.B - $q.B)))
+    if ($d -gt $most) { $most = $d }; if ($d -gt 2) { $diff++ } elseif ($d) { $rounding++ } } }
   $a.Dispose(); $b.Dispose()
-  Write-Host "::notice::graph material vs standard material: $diff differing pixels (sampled); 50 materials: standard $($mrAvg['perf-standard']) ms, graph $($mrAvg['perf-graph']) ms per frame"
-  if ($diff -gt 0) { $errors += "a graph material does not give the standard material's picture ($diff pixels differ)" }
+  Write-Host "::notice::graph material vs standard material: $diff differing pixels, $rounding in the last bits, largest step $most (sampled); 50 materials: standard $($mrAvg['perf-standard']) ms, graph $($mrAvg['perf-graph']) ms per frame"
+  if ($diff -gt 0) { $errors += "a graph material does not give the standard material's picture ($diff pixels differ, by up to $most)" }
 } else { $errors += 'material render test: no screenshots' }
 if ($mrAvg['perf-standard'] -and $mrAvg['perf-graph'] -and $mrAvg['perf-graph'] -gt $mrAvg['perf-standard'] * 1.5 + 1) { $errors += "50 graph materials cost much more than 50 standard ones ($($mrAvg['perf-graph']) vs $($mrAvg['perf-standard']) ms)" }
 # Material graph editor (5-2b): a .material opens in the Graph tab (same canvas, link search, node list, small map), the link list offers what can
