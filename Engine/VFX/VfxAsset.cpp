@@ -57,7 +57,7 @@ float EffectDef::LongestLife() const {
   for (const EmitterDef& e : emitters) {
     float life = 1;
     for (const Module& m : e.modules)
-      if (m.kind == Kind::Lifetime) life = m.value.hi;
+      if (m.kind == Kind::Lifetime && m.enabled) life = m.value.hi;
     longest = std::max(longest, life);
   }
   return longest;
@@ -92,6 +92,7 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
   };
   int lineNo = 0;
   size_t pos = 0;
+  std::string notes; // comment lines waiting for the next item
   while (pos <= text.size()) {
     size_t end = text.find('\n', pos);
     if (end == std::string_view::npos) end = text.size();
@@ -101,6 +102,7 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
     while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.remove_suffix(1);
     while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
     if (line.empty() || line.starts_with("//") || line.starts_with("#")) {
+      if (!line.empty()) notes += std::string(line) + "\n";
       if (end == text.size()) break;
       continue;
     }
@@ -113,9 +115,15 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
     }
     if (const char* name = yyjson_get_str(yyjson_obj_get(o, "vfx"))) {
       out.name = name;
+      out.raw = std::string(line);
+      out.notes = std::move(notes);
+      notes.clear();
     } else if (const char* ename = yyjson_get_str(yyjson_obj_get(o, "emitter"))) {
       EmitterDef e;
       e.name = ename;
+      e.raw = std::string(line);
+      e.notes = std::move(notes);
+      notes.clear();
       e.max = std::clamp((int)Num(yyjson_obj_get(o, "max"), 100), 1, 100000);
       e.duration = std::max(Num(yyjson_obj_get(o, "duration"), 1), 0.01f);
       e.delay = std::max(Num(yyjson_obj_get(o, "delay"), 0), 0.f);
@@ -130,11 +138,18 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
         const KindInfo* info = nullptr;
         for (const KindInfo& k : kKinds)
           if (std::string_view(k.name) == mod) info = &k;
-        if (!info) { problem(lineNo, std::format("unknown module \"{}\"", mod)); goto next; }
+        if (!info) { // kept as text, so saving from the editor does not lose it
+          problem(lineNo, std::format("unknown module \"{}\"", mod));
+          notes += std::string(line) + "\n";
+          goto next;
+        }
         if (const char* st = yyjson_get_str(yyjson_obj_get(o, "stage")); st && std::string_view(st) != kStageNames[(int)info->stage])
           problem(lineNo, std::format("{} belongs to the {} stage, not {}", mod, kStageNames[(int)info->stage], st));
-        if (yyjson_val* en = yyjson_obj_get(o, "enabled"); yyjson_is_bool(en) && !yyjson_get_bool(en)) goto next;
         Module m;
+        if (yyjson_val* en = yyjson_obj_get(o, "enabled"); yyjson_is_bool(en)) m.enabled = yyjson_get_bool(en);
+        m.raw = std::string(line);
+        m.notes = std::move(notes);
+        notes.clear();
         m.kind = info->kind;
         m.stage = info->stage;
         yyjson_val* value = yyjson_obj_get(o, "value");
@@ -214,8 +229,6 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
             m.intensity = std::max(Num(yyjson_obj_get(o, "intensity"), 1), 0.f);
             if (yyjson_obj_get(o, "material") || yyjson_obj_get(o, "flipbook"))
               problem(lineNo, "Sprite: materials and flipbooks come later; drawn as a soft round sprite");
-            out.emitters.back().blend = m.blend;
-            out.emitters.back().intensity = m.intensity;
             break;
           }
         }
@@ -227,11 +240,149 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
   next:
     if (end == text.size()) break;
   }
+  out.tail = std::move(notes);
+  ApplyDerived(out);
   if (out.emitters.empty()) {
     if (error) *error = "no emitter in the effect";
     return false;
   }
   return true;
+}
+
+Stage StageOf(Kind k) {
+  for (const KindInfo& i : kKinds)
+    if (i.kind == k) return i.stage;
+  return Stage::ParticleSpawn;
+}
+const char* StageName(Stage s) { return kStageNames[(int)s]; }
+const std::vector<Kind>& AllKinds() {
+  static const std::vector<Kind> all = [] {
+    std::vector<Kind> v;
+    for (const KindInfo& i : kKinds) v.push_back(i.kind);
+    return v;
+  }();
+  return all;
+}
+
+void ApplyDerived(EffectDef& d) {
+  for (EmitterDef& e : d.emitters) {
+    e.blend = Blend::Alpha;
+    e.intensity = 1;
+    for (const Module& m : e.modules)
+      if (m.kind == Kind::Sprite && m.enabled) e.blend = m.blend, e.intensity = m.intensity;
+  }
+}
+
+Module DefaultModule(Kind k) {
+  Module m;
+  m.kind = k;
+  m.stage = StageOf(k);
+  switch (k) {
+    case Kind::SpawnRate: m.value = {20, 20}; break;
+    case Kind::SpawnBurst: m.count = 30; break;
+    case Kind::Lifetime: m.value = {0.6f, 1.2f}; break;
+    case Kind::PositionSphere: m.value = {0.3f, 0.3f}; break;
+    case Kind::PositionCone: m.value = {0.5f, 0.5f}; m.vec = {0, 1, 0}; break;
+    case Kind::VelocityCone: m.vec = {0, 1, 0}; m.speed = {1, 3}; m.angle = 30; break;
+    case Kind::Velocity: m.vec = {0, 1, 0}; break;
+    case Kind::Size: m.value = {0.1f, 0.2f}; break;
+    case Kind::Color: m.color = {1, 0.6f, 0.2f, 1}; break;
+    case Kind::Gravity: m.vec = {0, -9.81f, 0}; break;
+    case Kind::Drag: m.value = {1, 1}; break;
+    case Kind::ColorOverLife: m.gradient = {{0.f, {1, 1, 1, 1}}, {1.f, {1, 1, 1, 0}}}; break;
+    case Kind::SizeOverLife: m.curve = {{0.f, 1.f}, {1.f, 0.f}}; break;
+    case Kind::Sprite: m.blend = Blend::Additive; m.intensity = 2; break;
+    default: break;
+  }
+  return m;
+}
+
+namespace {
+std::string F(float v) {
+  std::string s = std::format("{:.4f}", v);
+  while (s.back() == '0') s.pop_back();
+  if (s.back() == '.') s.pop_back();
+  return s == "-0" ? "0" : s;
+}
+std::string R(const Range& r) { return r.lo == r.hi ? F(r.lo) : std::format("[{},{}]", F(r.lo), F(r.hi)); }
+std::string V3(const glm::vec3& v) { return std::format("[{},{},{}]", F(v.x), F(v.y), F(v.z)); }
+std::string V4(const glm::vec4& v) { return std::format("[{},{},{},{}]", F(v.x), F(v.y), F(v.z), F(v.w)); }
+std::string Quote(const std::string& s) {
+  std::string out = "\"";
+  for (char c : s) {
+    if (c == '"' || c == '\\') out += '\\';
+    if ((unsigned char)c >= 0x20) out += c;
+  }
+  return out + "\"";
+}
+} // namespace
+
+std::string ModuleLine(const Module& m) {
+  std::string s = std::format("{{\"stage\":\"{}\",\"module\":\"{}\"", kStageNames[(int)m.stage], KindName(m.kind));
+  auto add = [&](const char* key, const std::string& v) { s += std::format(",\"{}\":{}", key, v); };
+  switch (m.kind) {
+    case Kind::SpawnRate: add("rate", R(m.value)); break;
+    case Kind::SpawnBurst:
+      add("count", std::to_string(m.count));
+      if (m.time > 0) add("time", F(m.time));
+      break;
+    case Kind::Lifetime:
+    case Kind::Size:
+    case Kind::Drag: add("value", R(m.value)); break;
+    case Kind::PositionPoint: add("value", V3(m.vec)); break;
+    case Kind::PositionSphere:
+      add("radius", R(m.value));
+      if (m.surface) add("surface", "true");
+      break;
+    case Kind::PositionCone: add("angle", F(m.angle)); add("length", R(m.value)); add("axis", V3(m.vec)); break;
+    case Kind::VelocityCone: add("angle", F(m.angle)); add("speed", R(m.speed)); add("axis", V3(m.vec)); break;
+    case Kind::Velocity:
+      add("value", V3(m.vec));
+      if (m.spread != glm::vec3(0)) add("random", V3(m.spread));
+      break;
+    case Kind::Color: add("value", V4(m.color)); break;
+    case Kind::Gravity: add("value", V3(m.vec)); break;
+    case Kind::ColorOverLife: {
+      std::string keys = "[";
+      for (size_t i = 0; i < m.gradient.size(); ++i)
+        keys += std::format("{}[{},{}]", i ? "," : "", F(m.gradient[i].first), V4(m.gradient[i].second));
+      add("gradient", keys + "]");
+      break;
+    }
+    case Kind::SizeOverLife: {
+      std::string keys = "[";
+      for (size_t i = 0; i < m.curve.size(); ++i) keys += std::format("{}[{},{}]", i ? "," : "", F(m.curve[i].first), F(m.curve[i].second));
+      add("curve", keys + "]");
+      break;
+    }
+    case Kind::Collision:
+      add("plane", F(m.plane)); add("bounce", F(m.bounce)); add("friction", F(m.friction));
+      if (m.kill) add("kill", "true");
+      break;
+    case Kind::Sprite:
+      add("blend", m.blend == Blend::Additive ? "\"additive\"" : "\"alpha\"");
+      add("intensity", F(m.intensity));
+      break;
+  }
+  if (!m.enabled) add("enabled", "false");
+  return s + "}";
+}
+
+std::string SaveEffect(const EffectDef& d) {
+  std::string out = d.notes;
+  out += d.raw.empty() ? std::format("{{\"vfx\":{}}}\n", Quote(d.name)) : d.raw + "\n";
+  for (const EmitterDef& e : d.emitters) {
+    out += e.notes;
+    if (!e.raw.empty()) out += e.raw + "\n";
+    else {
+      out += std::format("{{\"emitter\":{},\"max\":{},\"duration\":{},\"loop\":{}", Quote(e.name), e.max, F(e.duration), e.loop ? "true" : "false");
+      if (e.delay > 0) out += ",\"delay\":" + F(e.delay);
+      if (e.local) out += ",\"space\":\"local\"";
+      out += "}\n";
+    }
+    for (const Module& m : e.modules) out += m.notes + (m.raw.empty() ? ModuleLine(m) : m.raw) + "\n";
+  }
+  return out + d.tail;
 }
 
 bool LoadEffectFile(const std::string& path, EffectDef& out, std::vector<std::string>* problems, std::string* error) {

@@ -19,11 +19,18 @@ int main(int argc, char** argv) {
   desc.title = "Bidulgi Engine - Editor";
   desc.width = 1280;
   desc.height = 720;
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4996) // getenv: read once at start, before any thread
+#endif
   if (const char* env = std::getenv("BDG_WINDOW_SIZE"); env && *env) {
     char* end = nullptr;
     long w = std::strtol(env, &end, 10), h = (end && *end == 'x') ? std::strtol(end + 1, nullptr, 10) : 0;
     if (w > 0 && h > 0) { desc.width = (int32_t)w; desc.height = (int32_t)h; }
   }
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) desc.max_frames = std::atoi(argv[++i]);
     else if (std::strcmp(argv[i], "--dump-tokens") == 0 && i + 1 < argc) desc.dump_tokens_path = argv[++i];

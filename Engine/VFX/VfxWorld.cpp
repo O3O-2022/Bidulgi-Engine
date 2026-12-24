@@ -174,6 +174,13 @@ size_t VfxWorld::Alive(uint32_t id) const {
   return n;
 }
 
+bool VfxWorld::Retune(uint32_t id, std::shared_ptr<const vfx::EffectDef> def) {
+  Effect* in = Get(id);
+  if (!in || !def || def->emitters.size() != in->emitters.size()) return false;
+  in->def = std::move(def);
+  return true;
+}
+
 void VfxWorld::Move(uint32_t id, const glm::vec3& position, const glm::quat& rotation) {
   if (Effect* in = Get(id)) {
     in->position = position;
@@ -253,7 +260,7 @@ void VfxWorld::Spawn(Effect& in, const vfx::EmitterDef& e, EmitterState& st, int
     }
     Particle p;
     for (const vfx::Module& m : e.modules) {
-      if (m.stage != vfx::Stage::ParticleSpawn) continue;
+      if (m.stage != vfx::Stage::ParticleSpawn || !m.enabled) continue;
       switch (m.kind) {
         case vfx::Kind::Lifetime: p.life = std::max(m.value.Pick(in.rng), 0.001f); break;
         case vfx::Kind::PositionPoint: p.pos += m.vec; break;
@@ -296,6 +303,7 @@ void VfxWorld::StepInstance(Effect& in, float dt) {
           st.cycleTime = -1e-6f; // bursts at time 0 fire on the first step of a cycle
         }
         for (const vfx::Module& m : e.modules) {
+          if (!m.enabled) continue;
           if (m.kind == vfx::Kind::SpawnBurst && m.time > st.cycleTime && m.time <= local) Spawn(in, e, st, m.count);
           if (m.kind == vfx::Kind::SpawnRate) {
             st.spawnAcc += m.value.Pick(in.rng) * dt;
@@ -314,12 +322,13 @@ void VfxWorld::StepInstance(Effect& in, float dt) {
       bool dead = p.age >= p.life;
       if (!dead) {
         for (const vfx::Module& m : e.modules) {
+          if (!m.enabled) continue;
           if (m.kind == vfx::Kind::Gravity) p.vel += m.vec * dt;
           else if (m.kind == vfx::Kind::Drag) p.vel *= std::max(0.f, 1.f - m.value.lo * dt);
         }
         p.pos += p.vel * dt;
         for (const vfx::Module& m : e.modules) {
-          if (m.kind != vfx::Kind::Collision) continue;
+          if (m.kind != vfx::Kind::Collision || !m.enabled) continue;
           const float y = e.local ? (in.position + in.rotation * p.pos).y : p.pos.y;
           if (y < m.plane && p.vel.y < 0) {
             if (m.kind == vfx::Kind::Collision && m.kill) { dead = true; break; }
