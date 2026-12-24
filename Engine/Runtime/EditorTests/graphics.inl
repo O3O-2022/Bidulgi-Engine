@@ -3,6 +3,7 @@
 #include "Core/DDS.h"
 #include "Render3D/DynamicGI.h"
 #include "Render3D/PathReference.h"
+#include <map>
 #include <execution>
 #include <numeric>
 
@@ -1035,6 +1036,8 @@ std::vector<bdg::DrawItem3D> refItems;
 glm::vec3 refAt[2] = {}, refN{0, 1, 0};
 }
 void InjectGIRoomTest(bdg_engine* e, int frame, float) {
+  if (const char* hold = std::getenv("BDG_GIROOM_BUDGET")) // with the time budget: that many more frames of refining before the checks
+    if (frame > 125) frame = std::max(125, frame - std::atoi(hold)); // 125: after the wall was moved
   using namespace giroomtest;
   bdg::EditorModel* m = e->model.get();
   bdg::SceneView* sv = e->sceneView.get();
@@ -1148,7 +1151,8 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
     if (frame == tierAt[t]) {
       sv->quality.giOff = t == 0;
       sv->quality.dynamicGI = t == 2;
-      sv->quality.giProbesPerFrame = bdg::QualityPreset(bdg::QualityTier::High).giProbesPerFrame; // the tier as shipped
+      sv->quality.giProbesPerFrame = bdg::QualityPreset(bdg::QualityTier::High).giProbesPerFrame; // the tier as shipped,
+      sv->quality.giTimeBudget = std::getenv("BDG_GIROOM_BUDGET") != nullptr; // but the same work on a slow PC as on a fast one
     }
     if (frame >= tierAt[t] + 4 && frame < tierAt[t] + 10)
       if (!sv->LastStats().passes.empty()) {
@@ -1418,6 +1422,288 @@ void InjectGISceneTest(bdg_engine* e, int frame, float) {
     bdg::LogInfo("giscene:   without visibility {:.3f} {:.3f} {:.3f}; probes {} inside {} seeded {}", nv.x, nv.y, nv.z, gi->Probes(), gi->InsideProbes(), gi->SeededProbes());
     ++shown;
   }
+  shown = 0; // walls: horizontal rays from the camera, shaded points (facing away from the sun or in its shadow)
+  for (int i = 0; i < 720 && shown < 6; ++i) {
+    const float a = i * 2.39996f;
+    const glm::vec3 dir(std::cos(a), 0.f, std::sin(a));
+    bdg::RayHit hit;
+    if (!ref.scene.Intersect(cam, dir, 25.f, hit) || hit.backface) continue;
+    const glm::vec3 p = cam + dir * hit.t, n = ref.normal[hit.tri];
+    if (std::abs(n.y) > 0.3f || glm::dot(n, dir) > 0.f) continue;
+    if (glm::dot(n, ref.L) > 0.f && !ref.scene.Occluded(p + n * 0.02f, ref.L, 1e30f)) continue; // lit by the sun: not a shade point
+    const glm::vec3 g = gi->Irradiance(p, n), rr = ref.Ambient(p + n * 0.02f, n, 4000);
+    bdg::LogInfo("giscene: wall at {:.1f} {:.1f} {:.1f}: reference {:.3f} {:.3f} {:.3f} traced {:.3f} {:.3f} {:.3f} ({:+.0f} %), albedo {:.2f}", p.x, p.y, p.z, rr.x, rr.y, rr.z,
+                 g.x, g.y, g.z, 100.0 * ((g.x + g.y + g.z) / std::max(rr.x + rr.y + rr.z, 1e-3f) - 1.0), (ref.albedo[hit.tri].x + ref.albedo[hit.tri].y + ref.albedo[hit.tri].z) / 3.f);
+    ++shown;
+  }
 }
 void ReportGISceneTest(bdg_engine*) {}
 BDG_EDITOR_TEST("BDG_GISCENE_TEST", InjectGISceneTest, ReportGISceneTest)
+
+// BDG_PERFSCENE_TEST=1 (with BDG_ASSETS / BDG_SCENE_FILE / BDG_BOOKMARK / BDG_QUALITY): where the milliseconds of a real scene go: GPU
+// time per pass, draw calls, objects, and the CPU time of the frame (diagnosis for the speed work, not a CI check).
+namespace perfscene {
+double cpuSum = 0, cpuWorst = 0, gpuWorst = 0, gpuSumAll = 0;
+int cpuN = 0;
+const bool path = std::getenv("BDG_PERFPATH") != nullptr; // fly the camera 0.15 m and 0.5 degrees per frame (frames 100..219), no cached shadow map
+const int last_ = path ? 220 : 140;
+std::map<std::string, std::pair<double, int>> passSum; // GPU ms per pass summed over the frames 100..139
+std::chrono::steady_clock::time_point last;
+}
+void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
+  using namespace perfscene;
+  bdg::SceneView* sv = e->sceneView.get();
+  if (!sv) return;
+  const auto now = std::chrono::steady_clock::now();
+  const double dt = std::chrono::duration<double, std::milli>(now - last).count();
+  last = now;
+  if (path && frame >= 100 && frame < 220) {
+    sv->camera.pivot += sv->camera.Forward() * 0.15f;
+    sv->camera.yaw += 0.5f;
+  }
+  if (frame >= 100 && frame < last_) {
+    cpuSum += dt;
+    cpuWorst = std::max(cpuWorst, dt);
+    double g = 0;
+    for (const auto& p : sv->LastStats().passes) g += p.ms;
+    gpuSumAll += g;
+    gpuWorst = std::max(gpuWorst, g);
+    ++cpuN;
+    for (const auto& p : sv->LastStats().passes) { auto& a = passSum[p.name]; a.first += p.ms; ++a.second; }
+  }
+  if (frame == last_) {
+    bdg::LogInfo("perfscene: {} frames: CPU frame mean {:.1f} ms worst {:.1f} ms, GPU mean {:.1f} ms worst {:.1f} ms", cpuN, cpuN ? cpuSum / cpuN : 0.0, cpuWorst, cpuN ? gpuSumAll / cpuN : 0.0, gpuWorst);
+    const bdg::RenderStats& s = sv->LastStats();
+    double gpu = 0;
+    for (const auto& p : s.passes) gpu += p.ms;
+    bdg::LogInfo("perfscene: {}x{} draws {} scene draws {} objects {} culled {} shadow culled {} tris {} cascades {} frame {:.1f} ms, GPU {:.1f} ms", s.w, s.h, s.draws, s.sceneDraws,
+                 s.objects, s.culled, s.shadowCulled, (unsigned long long)s.triangles, s.cascades, cpuN ? cpuSum / cpuN : 0.0, gpu);
+    double avg = 0;
+    for (const auto& [name, a] : passSum) {
+      bdg::LogInfo("perfscene:   {:<22} {:.2f} ms (mean of {} frames)", name, a.first / std::max(a.second, 1), a.second);
+      avg += a.first / std::max(a.second, 1);
+    }
+    bdg::LogInfo("perfscene: mean GPU {:.1f} ms", avg);
+  }
+}
+void ReportPerfSceneTest(bdg_engine*) {}
+BDG_EDITOR_TEST("BDG_PERFSCENE_TEST", InjectPerfSceneTest, ReportPerfSceneTest)
+
+// BDG_SHADOWCACHE_TEST=1 (--frames 40): the shadow map is not drawn again while the cascades and the casters stay as they were
+// (GFX-7), so what changes a shadow must refresh it in the same frame. A cube over a floor is moved, then the sun turned, then the
+// cube scaled; each time the picture with the cache on must equal the picture with it off. Fails too when a change leaves the picture as it was.
+namespace shadowcache {
+struct State { int ran = 0, cube = 0, sun = 0, scale = 0, changed = 0; };
+State st;
+gfxtest::Shot prev;
+double Diff(const gfxtest::Shot& a, const gfxtest::Shot& b) {
+  if (a.w != b.w || a.h != b.h || a.px.empty()) return 1e9;
+  double sum = 0;
+  for (size_t i = 0; i < a.px.size(); ++i) sum += std::abs((int)a.px[i] - (int)b.px[i]);
+  return sum / (double)a.px.size();
+}
+}
+void InjectShadowCacheTest(bdg_engine* e, int frame, float) {
+  using namespace shadowcache;
+  bdg::SceneView* sv = e->sceneView.get();
+  bdg::EditorModel* m = e->model.get();
+  if (!sv || !m) return;
+  static gfxtest::Shot on;
+  if (frame == 2) {
+    m->NewScene(bdg::SceneTemplate::Empty);
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) gfxtest::Run(m, "del", id, "{}");
+    gfxtest::Run(m, "add", "", R"({"id":"ssun","name":"Sun"})");
+    gfxtest::Run(m, "set", "ssun", R"({"path":"Transform.rotation","value":[-50,20,0]})");
+    gfxtest::Run(m, "addcomp", "ssun", R"({"type":"Light","value":{"type":"Directional","intensity":4}})");
+    gfxtest::Run(m, "add", "", R"({"id":"sfloor","name":"floor"})");
+    gfxtest::Run(m, "set", "sfloor", R"({"path":"Transform.position","value":[0,-0.1,0]})");
+    gfxtest::Run(m, "set", "sfloor", R"({"path":"Transform.scale","value":[12,0.2,12]})");
+    gfxtest::Run(m, "addcomp", "sfloor", R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_White"}})");
+    gfxtest::Run(m, "add", "", R"({"id":"scube","name":"cube"})");
+    gfxtest::Run(m, "set", "scube", R"({"path":"Transform.position","value":[0,0.5,0]})");
+    gfxtest::Run(m, "addcomp", "scube", R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_White"}})");
+    m->SetSelection({});
+    sv->showGrid = false;
+    sv->iconSize = 0;
+    sv->camera.pivot = {0, 0.3f, 0};
+    sv->camera.yaw = 0;
+    sv->camera.pitch = -45;
+    sv->camera.distance = 7.f;
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::High);
+    sv->quality.ssr = sv->quality.volumetricFog = sv->quality.dynamicGI = false;
+    sv->quality.giOff = true;
+    sv->quality.shadowCache = true;
+  }
+  // phases at 40, 50, 60: mutate; +3 cache on picture; +4 cache off; +7 cache off picture; +8 cache on again
+  const int phase = frame >= 40 ? (frame - 40) / 10 : -1;
+  const int at = frame >= 40 ? (frame - 40) % 10 : -1;
+  if (phase < 0 || phase > 2) return;
+  if (at == 0) {
+    if (phase == 0) gfxtest::Run(m, "set", "scube", R"({"path":"Transform.position","value":[1.5,0.5,0.5]})");
+    if (phase == 1) gfxtest::Run(m, "set", "ssun", R"({"path":"Transform.rotation","value":[-35,110,0]})");
+    if (phase == 2) gfxtest::Run(m, "set", "scube", R"({"path":"Transform.scale","value":[2.2,2.2,2.2]})");
+  }
+  if (at == 3) on = gfxtest::Grab(e);
+  if (at == 4) sv->quality.shadowCache = false;
+  if (at == 7) {
+    const gfxtest::Shot off = gfxtest::Grab(e);
+    const double d = Diff(on, off), moved = prev.px.empty() ? 99.0 : Diff(on, prev);
+    if (d >= 0.05) { // where the two pictures differ
+      int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
+      for (int y = 0; y < on.h; ++y)
+        for (int x = 0; x < on.w; ++x)
+          for (int c = 0; c < 3; ++c)
+            if (std::abs((int)on.px[((size_t)y * on.w + x) * 4 + c] - (int)off.px[((size_t)y * on.w + x) * 4 + c]) > 12) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+      bdg::LogInfo("shadowcache: pictures differ in x {}..{} y {}..{} of {}x{}", x0, x1, y0, y1, on.w, on.h);
+    }
+    bdg::LogInfo("shadowcache: phase {}: cache on vs off {:.3f}, change from the last phase {:.2f}", phase, d, moved);
+    (phase == 0 ? st.cube : phase == 1 ? st.sun : st.scale) = d < 0.05 ? 1 : 0;
+    if (moved > 0.2) ++st.changed;
+    prev = on;
+    st.ran = 1;
+  }
+  if (at == 8) sv->quality.shadowCache = true;
+}
+void ReportShadowCacheTest(bdg_engine*) {
+  using namespace shadowcache;
+  bdg::LogInfo("shadowcache test: ran={} cube={} sun={} scale={} changed={}", st.ran, st.cube, st.sun, st.scale, st.changed == 3 ? 1 : 0);
+}
+BDG_EDITOR_TEST("BDG_SHADOWCACHE_TEST", InjectShadowCacheTest, ReportShadowCacheTest)
+
+// BDG_SKYDAY_TEST=1 (--frames 260; BDG_SKYDAY_PNG=<dir> saves a picture per hour): GFX-1, the sky from the hour.
+//   order   noon is brighter than the evening, the evening than the night (mean light of the picture)
+//   cloud   clouds change the sky and shade the ground; with coverage 0 the picture is the cloudless one
+//   smooth  sunrise and sunset stepped by 0.01 h per frame (a day in about 15 minutes): no frame differs from the next by more than a little (no flicker)
+// The log also gives the scene pass GPU ms with and without clouds.
+namespace skyday {
+struct State { int ran = 0, order = 0, cloud = 0, smooth = 0; double msOn = -1, msOff = -1, worstStep = 0, frameMs = 0; int frameN = 0; };
+State st;
+std::vector<double> lum;
+gfxtest::Shot last;
+double Mean(const gfxtest::Shot& s, bool lower) {
+  double sum = 0;
+  size_t n = 0;
+  for (int y = lower ? 0 : s.h * 2 / 3; y < (lower ? s.h / 4 : s.h); ++y)
+    for (int x = 0; x < s.w; ++x)
+      for (int c = 0; c < 3; ++c) { sum += s.px[((size_t)y * s.w + x) * 4 + c]; ++n; }
+  return n ? sum / (double)n : 0;
+}
+double SceneMs(bdg::SceneView* sv) {
+  for (const auto& p : sv->LastStats().passes)
+    if (std::string(p.name) == "scene") return p.ms;
+  return -1;
+}
+}
+void InjectSkyDayTest(bdg_engine* e, int frame, float) {
+  using namespace skyday;
+  bdg::SceneView* sv = e->sceneView.get();
+  bdg::EditorModel* m = e->model.get();
+  if (!sv || !m) return;
+  const char* dump = std::getenv("BDG_SKYDAY_PNG");
+  static gfxtest::Shot noCloud, cloudy;
+  static double floorNo = 0, floorYes = 0, skyNo = 0, skyYes = 0;
+  auto sky = [&](float hour, float coverage) {
+    gfxtest::Run(m, "set", "skysky", std::format(R"({{"path":"Sky.timeOfDay","value":{}}})", hour));
+    gfxtest::Run(m, "set", "skysky", std::format(R"({{"path":"Sky.cloudCoverage","value":{}}})", coverage));
+  };
+  if (frame == 2) {
+    m->NewScene(bdg::SceneTemplate::Empty);
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) gfxtest::Run(m, "del", id, "{}");
+    gfxtest::Run(m, "add", "", R"({"id":"skysun","name":"Sun"})");
+    gfxtest::Run(m, "addcomp", "skysun", R"({"type":"Light","value":{"type":"Directional","intensity":2.5,"castShadows":true}})");
+    gfxtest::Run(m, "add", "", R"({"id":"skysky","name":"Sky"})");
+    gfxtest::Run(m, "addcomp", "skysky", R"({"type":"Sky","value":{"atmosphere":true,"timeOfDay":12,"cloudCoverage":0}})");
+    gfxtest::Run(m, "add", "", R"({"id":"skyfloor","name":"floor"})");
+    gfxtest::Run(m, "set", "skyfloor", R"({"path":"Transform.position","value":[0,-0.1,0]})");
+    gfxtest::Run(m, "set", "skyfloor", R"({"path":"Transform.scale","value":[400,0.2,400]})");
+    gfxtest::Run(m, "addcomp", "skyfloor", R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_White"}})");
+    for (int i = 0; i < 3; ++i) {
+      const std::string id = std::format("skybox{}", i);
+      gfxtest::Run(m, "add", "", std::format(R"({{"id":"{}","name":"{}"}})", id, id));
+      gfxtest::Run(m, "set", id, std::format(R"({{"path":"Transform.position","value":[{},{},{}]}})", 8 + 6 * i, 1.5, -4 + 4 * i));
+      gfxtest::Run(m, "set", id, R"({"path":"Transform.scale","value":[3,3,3]})");
+      gfxtest::Run(m, "addcomp", id, R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_White"}})");
+    }
+    m->SetSelection({});
+    sv->showGrid = false;
+    sv->iconSize = 0;
+    sv->camera.pivot = {0, 1.6f, 0};
+    sv->camera.yaw = -90;   // looks along +X, towards the sunrise
+    sv->camera.pitch = 12;
+    sv->camera.distance = 0.5f;
+    sv->camera.fovY = 70;
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::High);
+    sv->quality.ssr = sv->quality.volumetricFog = sv->quality.dynamicGI = false;
+    sv->quality.giOff = true;
+    sv->waterTime = 0;
+  }
+  if (frame >= 2 && frame < 300) sv->waterTime = frame * 0.5; // clouds drift 3 m per frame at 6 m/s
+  // clouds off / on at noon
+  if (frame == 6) sky(12.f, 0.f);
+  if (frame == 22) { noCloud = gfxtest::Grab(e); floorNo = Mean(noCloud, true); skyNo = Mean(noCloud, false); st.msOff = SceneMs(sv); }
+  if (frame == 23) sky(12.f, 1.f); // overcast: the ground shade is the same everywhere, so it can be measured
+  if (frame == 40) {
+    cloudy = gfxtest::Grab(e);
+    floorYes = Mean(cloudy, true);
+    skyYes = Mean(cloudy, false);
+    st.msOn = SceneMs(sv);
+    st.cloud = std::fabs(skyYes - skyNo) > 1.0 && std::fabs(floorYes - floorNo) > 0.2 ? 1 : 0;
+    bdg::LogInfo("skyday: clouds change the sky mean {:.1f} -> {:.1f}, the floor mean {:.1f} -> {:.1f}", skyNo, skyYes, floorNo, floorYes);
+    if (dump) bdg::WritePNG((std::string(dump) + "_noon_cloudless.png").c_str(), noCloud.w, noCloud.h, noCloud.px.data(), true);
+    sky(6.3f, 0.45f);
+  }
+  // the hours: 6.3 sunrise, 9, 12, 17.7, 18.6 sunset, 21, 0
+  static const float hours[] = {6.3f, 9.f, 12.f, 17.7f, 18.6f, 21.f, 0.f};
+  if (frame >= 41 && frame < 41 + 7 * 14) {
+    const int i = (frame - 41) / 14, at = (frame - 41) % 14;
+    if (at == 0) sky(hours[i], 0.45f);
+    if (at == 12) {
+      const gfxtest::Shot s = gfxtest::Grab(e);
+      lum.push_back(Mean(s, false) + Mean(s, true));
+      if (dump) bdg::WritePNG((std::string(dump) + std::format("_{:02d}h.png", (int)hours[i] * 10 + (int)((hours[i] - (int)hours[i]) * 10))).c_str(), s.w, s.h, s.px.data(), true);
+    }
+  }
+  if (frame == 41 + 7 * 14) {
+    bdg::LogInfo("skyday: picture light at 6.3 9 12 17.7 18.6 21 0 h: {:.1f} {:.1f} {:.1f} {:.1f} {:.1f} {:.1f} {:.1f}", lum[0], lum[1], lum[2], lum[3], lum[4], lum[5], lum[6]);
+    st.order = lum.size() == 7 && lum[2] > lum[3] && lum[3] > lum[5] && lum[1] > lum[5] && lum[2] > lum[6] * 3 ? 1 : 0;
+    st.ran = 1;
+    sky(5.9f, 0.45f);
+  }
+  // sunrise 5.9 -> 6.5 and sunset 18.4 -> 19.0 at 0.01 h a frame (the quickest part of the day)
+  const int s0 = 41 + 7 * 14 + 4;
+  if (frame >= s0 && frame < s0 + 122) {
+    const int k = frame - s0;
+    const float hour = k < 61 ? 5.9f + 0.01f * k : 18.4f + 0.01f * (k - 61); // 36 s per hour at 60 frames a second: a day in about 15 minutes
+    { // frame time over the window (a bake of the sky probe every frame is part of it)
+      static auto t = std::chrono::steady_clock::now();
+      const auto nowT = std::chrono::steady_clock::now();
+      if (k > 3) { st.frameMs += std::chrono::duration<double, std::milli>(nowT - t).count(); ++st.frameN; }
+      t = nowT;
+    }
+    if (k == 61) sky(18.4f, 0.45f), last = gfxtest::Shot();
+    else sky(hour, 0.45f);
+    if (k == 0) last = gfxtest::Shot();
+    if (k > 1 && k != 61 && k != 62) {
+      const gfxtest::Shot now = gfxtest::Grab(e);
+      if (!last.px.empty() && now.px.size() == last.px.size()) {
+        double sum = 0;
+        for (size_t i = 0; i < now.px.size(); i += 4 * 7) sum += std::abs((int)now.px[i] - (int)last.px[i]) + std::abs((int)now.px[i + 1] - (int)last.px[i + 1]) + std::abs((int)now.px[i + 2] - (int)last.px[i + 2]);
+        const double step = sum / (double)(now.px.size() / 28 * 3);
+        if (step > 1.0 || std::getenv("BDG_SKYDAY_VERBOSE")) bdg::LogInfo("skyday: hour {:.2f}: change since the last frame {:.2f}", hour, step);
+        st.worstStep = std::max(st.worstStep, step);
+      }
+      last = now;
+    }
+    if (k == 121) {
+      bdg::LogInfo("skyday: worst change between two frames while the hour runs {:.2f} (of 255)", st.worstStep);
+      st.smooth = st.worstStep < 3.5 ? 1 : 0;
+      bdg::LogInfo("skyday: mean frame time over the run {:.1f} ms", st.frameMs / std::max(st.frameN, 1));
+    }
+  }
+}
+void ReportSkyDayTest(bdg_engine*) {
+  using namespace skyday;
+  bdg::LogInfo("skyday test: ran={} order={} cloud={} smooth={}", st.ran, st.order, st.cloud, st.smooth);
+  bdg::LogInfo("skyday test: scene pass GPU ms {:.2f} with clouds, {:.2f} without", st.msOn, st.msOff);
+}
+BDG_EDITOR_TEST("BDG_SKYDAY_TEST", InjectSkyDayTest, ReportSkyDayTest)

@@ -2392,6 +2392,8 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/vfxgpu.inl"      // 6-VFX P-3: GPU particles
 #include "Runtime/EditorTests/water.inl"       // GFX-2: water
 #include "Runtime/EditorTests/matkinds.inl"    // GFX-3: material kinds
+#include "Runtime/EditorTests/arealights.inl"  // GFX-4: area lights, contact shadows
+#include "Runtime/EditorTests/parallax.inl"  // GFX-6: parallax surfaces
 #include "Runtime/EditorTests/pytools.inl"     // 5-4: Python editor tools
 #include "Runtime/EditorTests/vfxgraph.inl"    // 6-VFX P-5: the Custom module graph screen
 #include "Runtime/EditorTests/matrender.inl"      // material graph in the renderer: same picture, 50 materials cost

@@ -176,6 +176,11 @@
 | `range` | 범위 | float | `10` |
 | `spotAngle` | 스포트 각도 | float | `45` |
 | `innerSpotAngle` | 스포트 안쪽 각도 | float | `30` |
+| `width` |  | float | `1` |
+| `height` |  | float | `0.6` |
+| `length` |  | float | `1.5` |
+| `radius` |  | float | `0.04` |
+| `contactShadows` |  | bool | `false` |
 | `castShadows` | 그림자 드리우기 | bool | `true` |
 | `lightShafts` | 빛줄기 | bool | `false` |
 | `lightShaftIntensity` | 빛줄기 강도 | float | `1` |
@@ -359,6 +364,12 @@
 | `ground` | 땅 색 | color | `0.2,0.18,0.16,1` |
 | `intensity` | 강도 | float | `1` |
 | `sunSize` | 해 크기 | float | `1.5` |
+| `atmosphere` |  | bool | `false` |
+| `timeOfDay` |  | float | `12` |
+| `cloudCoverage` |  | float | `0.45` |
+| `cloudDensity` |  | float | `1` |
+| `cloudSpeed` |  | float | `6` |
+| `windDirection` |  | float | `60` |
 
 ## Spline
 

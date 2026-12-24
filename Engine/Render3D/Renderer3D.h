@@ -46,6 +46,9 @@ struct Material3D {
   float sheen = 0, sheenRoughness = 0.5f;                  // cloth: the soft rim of fibres (roughness 0.4 to 1)
   Color sheenColor{1, 1, 1, 1};
   float anisotropy = 0, anisotropyAngle = 0;               // hair, brushed metal: -1..1 along the tangent, turned by degrees
+  // Parallax (GFX-6): a height map (R, white = the mesh surface, black = deepest) recessed `heightScale` metres into it.
+  TextureHandle heightMap;
+  float heightScale = 0.05f;
   // Material graph (Render3D/MaterialGraph): the compiled surface and its parameters. null = the standard surface. The renderer builds one
   // pipeline per graph hash (a frame at a time; until it is ready the standard one draws), reads `graphParams` (4 floats per parameter, in
   // graph->floats order) from a per-material block and binds `graphTex` (graph->textures order) at texture units 12 and up.
@@ -81,6 +84,14 @@ struct LocalLight3D {
   // Shadow map (3-4b): a spot light renders one atlas tile through its cone, a point light six (cube faces). Only
   // the tier's localShadows nearest lights that are on screen get one; the others light without shadows.
   bool castShadows = false;
+  // Area lights (GFX-4). Rect: `width` along `right`, `height`, emitting to one side (`direction`); the caller also
+  // sets spot with a wide cone, which is what bakes, fog and per-vertex lighting use. Tube: `length` along `right`.
+  // `intensity` is the whole emitter's: far away it lights like a point light of the same intensity.
+  uint8_t area = 0; // 0 point or spot, 1 rect, 2 tube
+  float width = 1, height = 1, length = 1, radius = 0.05f;
+  glm::vec3 right{1, 0, 0};
+  bool reference = false;      // tests: integrate the emitter with many samples instead of the formulas
+  bool contactShadows = false; // short screen-space shadows where things touch (High and up)
 };
 
 // Procedural sky drawn behind everything; also the ambient light and the reflections (queue 3-4).
@@ -88,6 +99,12 @@ struct SkyBackground3D {
   bool draw = false;                           // false: keep the clear colour, ambient from Light3D sky/ground
   Color zenith{0.16f, 0.32f, 0.62f, 1}, horizon{0.62f, 0.70f, 0.80f, 1}, ground{0.20f, 0.18f, 0.16f, 1}; // linear
   float intensity = 1, sunSize = 1.5f;         // sun disk in degrees (0 = none)
+  // GFX-1: with `atmosphere` the colours above were worked out from the hour (SceneView), and the sky gets a glow round the sun
+  // and, from `cloudCoverage` > 0, a slab of clouds that also shades the ground.
+  bool atmosphere = false;
+  float cloudCoverage = 0.f, cloudDensity = 1.f;
+  float cloudOffsetX = 0.f, cloudOffsetZ = 0.f; // metres the wind has carried the clouds
+  float cloudBase = 1500.f, cloudThickness = 700.f;
 };
 
 struct Light3D {
@@ -96,6 +113,8 @@ struct Light3D {
   float intensity = 2.5f;
   Color sky{0.3f, 0.36f, 0.45f, 1}, ground{0.1f, 0.09f, 0.08f, 1}; // ambient hemisphere (linear) without a sky
   bool shadows = false;                  // directional shadow map fitted to the camera
+  bool contactShadows = false;           // the sun's screen-space contact shadows (GFX-4, High and up)
+  float contactLength = 0.25f;           // metres they reach
   float shadowDistance = 40.f;           // metres from the camera that get shadows
   std::vector<WaterSurface3D> waters;    // Water components (GFX-2)
   std::vector<LocalLight3D> locals;      // per pixel: up to the tier's maxLights (<= kMaxClusteredLights); per vertex: first 16
@@ -447,8 +466,12 @@ private:
   void BindBakedVisibility();
   DynamicGI ConvergedTrace(const std::vector<DrawItem3D>& items, const Light3D& light); // the volume traced until it settles (bakes)
   bool visFromTrace_ = false; // the visibility buffer holds the traced tier's data
-  int giSettle_ = 0;        // frames left of the refining sweeps after the quick ones
-  int giBoost_ = 0;          // frames left of the quick sweeps after a sudden light change
+  int skyBakeWait_ = 0;     // frames before the sky probe may be baked again while the sun moves (GFX-1)
+  uint64_t shadowKey_ = 0;  // what the shadow map holds: cascades, casters (GFX-7)
+  uint64_t skinSerial_ = 0; // counts skinning passes (a posed mesh changes its shadow without changing its address)
+  float giRayUs_ = 1.f;     // microseconds one traced ray costs (smoothed), to size the quick and refining sweeps
+  float giSettle_ = 0;      // work left of the refining sweeps after the quick ones, in full frames of them (a slow scene does a part per frame)
+  float giBoost_ = 0;        // work left of the quick sweeps after a sudden light change, counted the same way
   glm::vec4 giLightKey_{0}; // the light the probes were last traced with (direction, strength), to spot a sudden change
   float giLightSky_ = 0;
   size_t autoItems_ = 0;    // item count the auto volume was fitted for

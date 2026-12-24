@@ -41,6 +41,7 @@ GLuint CompileStage(GLenum stage, const char* src, const char* name) {
     char log[2048];
     glGetShaderInfoLog(s, sizeof(log), nullptr, log);
     LogError("shader '{}' ({}) compile failed: {}", name, stage == GL_VERTEX_SHADER ? "vs" : "fs", log);
+    if (const char* d = std::getenv("BDG_DUMP_FAILED_SHADER")) { if (FILE* fp = std::fopen(d, "wb")) { std::fwrite(src, 1, std::strlen(src), fp); std::fclose(fp); } }
     glDeleteShader(s);
     return 0;
   }

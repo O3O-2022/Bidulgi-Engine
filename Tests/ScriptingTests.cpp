@@ -25,7 +25,7 @@ TEST_CASE("C# bindings: components, fields, functions and enums from reflection 
   CHECK(cs.find("public float Ratio() => Call<float>(\"Ratio\");") != std::string::npos);
   CHECK(cs.find("public void Revive() => CallVoid(\"Revive\");") != std::string::npos);
   CHECK(cs.find("public Vector3 Position {") != std::string::npos);                 // Transform.position
-  CHECK(cs.find("public enum LightType { Directional = 0, Point = 1, Spot = 2 }") != std::string::npos);
+  CHECK(cs.find("public enum LightType { Directional = 0, Point = 1, Spot = 2, Rect = 3, Tube = 4 }") != std::string::npos);
   CHECK(cs.find("public LightType Type {") != std::string::npos);
   CHECK(cs == GenerateCSharpBindings()); // deterministic (the build rewrites it only when it changes)
 }

@@ -28,7 +28,7 @@ public:
 };
 
 BENUM()
-enum class LightType { Directional, Point, Spot };
+enum class LightType { Directional, Point, Spot, Rect, Tube };
 
 BCLASS(Component)
 struct Light {
@@ -41,6 +41,12 @@ public:
   BPROPERTY(Edit, Range = "1,179", ShowIf = "type == Spot", Tooltip = "Full cone angle in degrees") float spotAngle = 45.f;
   BPROPERTY(Edit, Range = "0,179", ShowIf = "type == Spot", Tooltip = "Full-brightness cone in degrees (soft edge out to spotAngle)")
   float innerSpotAngle = 30.f;
+  // Area lights (GFX-4): a rect shines along -Z from a panel `width` (X) by `height` (Y); a tube lies along X.
+  BPROPERTY(Edit, Range = "0.01,100", ShowIf = "type == Rect", Tooltip = "Panel width in metres") float width = 1.f;
+  BPROPERTY(Edit, Range = "0.01,100", ShowIf = "type == Rect", Tooltip = "Panel height in metres") float height = 0.6f;
+  BPROPERTY(Edit, Range = "0.01,100", ShowIf = "type == Tube", Tooltip = "Tube length in metres") float length = 1.5f;
+  BPROPERTY(Edit, Range = "0.001,2", ShowIf = "type == Tube", Tooltip = "Tube radius in metres") float radius = 0.04f;
+  BPROPERTY(Edit, Tooltip = "Short screen-space shadows where things touch (high quality and up)") bool contactShadows = false;
   BPROPERTY(Edit, Tooltip = "Shadow map. Point and spot lights: the quality tier's nearest few on screen (medium 1, high 4, ultra 8)")
   bool castShadows = true;
   BPROPERTY(Edit, ShowIf = "type == Directional", Tooltip = "God rays: the sky around the sun streaks past objects toward the camera (E-7)")
@@ -97,6 +103,13 @@ public:
   BPROPERTY(Edit) Color ground{0.20f, 0.18f, 0.16f, 1};
   BPROPERTY(Edit, Range = "0,10", Tooltip = "Scales the background and the ambient light it gives") float intensity = 1.f;
   BPROPERTY(Edit, Range = "0,10", Tooltip = "Sun disk size in degrees (0 = no disk)") float sunSize = 1.5f;
+  // GFX-1: the sky follows one number, the hour. The sun, its colour and the colours above are worked out from it.
+  BPROPERTY(Edit, Header = "Time of day", Tooltip = "Sky, sun and moon follow the hour below (the colours above are then ignored). Clouds need this on") bool atmosphere = false;
+  BPROPERTY(Edit, Range = "0,24", Tooltip = "Hour of the day: 6 sunrise, 12 noon, 18 sunset, 0 midnight") float timeOfDay = 12.f;
+  BPROPERTY(Edit, Range = "0,1", Tooltip = "Share of the sky the clouds cover (0 = none). High and ultra draw them; they shade the ground") float cloudCoverage = 0.45f;
+  BPROPERTY(Edit, Range = "0,3", Tooltip = "How dense and dark the clouds are") float cloudDensity = 1.f;
+  BPROPERTY(Edit, Range = "0,60", Tooltip = "Wind: metres per second the clouds drift") float cloudSpeed = 6.f;
+  BPROPERTY(Edit, Range = "0,360", Tooltip = "Wind direction in degrees") float windDirection = 60.f;
 };
 
 // Water (graphics upgrades GFX-2): a rectangle of waves at the object's height, `depth` metres deep. Dynamic bodies

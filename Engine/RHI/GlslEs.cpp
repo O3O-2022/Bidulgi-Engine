@@ -184,7 +184,7 @@ EsShader TranslateGlslToEs(const std::string& in, int storageUnitBase, const std
     const std::regex re("layout\\s*\\(\\s*std430\\s*,\\s*binding\\s*=\\s*(\\d+)\\s*\\)\\s*readonly\\s+buffer\\s+(\\w+)\\s*\\{\\s*(\\w+)\\s+(\\w+)\\s*\\[\\s*\\]\\s*;\\s*\\}\\s*;");
     std::vector<std::smatch> found;
     std::string work = src;
-    for (auto it = std::sregex_iterator(work.begin(), work.end(), re); it != std::sregex_iterator(); ++it) found.push_back(*it);
+    for (auto it = std::sregex_iterator(src.begin(), src.end(), re); it != std::sregex_iterator(); ++it) found.push_back(*it); // the matches point into src, because work changes below
     // from the back, so earlier positions stay valid
     for (size_t k = found.size(); k-- > 0;) {
       const std::smatch& m = found[k];

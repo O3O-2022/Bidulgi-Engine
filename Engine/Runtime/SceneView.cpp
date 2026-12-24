@@ -19,6 +19,7 @@
 #include "UI/UI.h"
 #include <algorithm>
 #include <chrono>
+#include <unordered_map>
 #include <cstring>
 #include <cmath>
 #include <filesystem>
@@ -26,6 +27,7 @@
 #include <format>
 #include <glm/gtc/matrix_transform.hpp>
 #include "VFX/VfxRender.h"
+#include "Render3D/Atmosphere.h"
 #include "Spline/SplineCurve.h"
 #include "Spline/SplineTool.h"
 #include "Terrain/TerrainTool.h"
@@ -57,9 +59,23 @@ bool RayTriangle(const glm::vec3& o, const glm::vec3& d, const glm::vec3& a, con
   return t > 1e-6f;
 }
 
+// The box of a mesh moved by `world`: the eight corners of its model-space box (found once per mesh, then cached by address and
+// vertex count; a re-imported mesh changes one of them). Walking every vertex of every object each frame cost 24 ms in Bistro.
 void Bounds(const MeshData& m, const glm::mat4& world, glm::vec3& lo, glm::vec3& hi, bool& any) {
-  for (const Vertex3D& v : m.vertices) {
-    glm::vec3 p = glm::vec3(world * glm::vec4(v.px, v.py, v.pz, 1.f));
+  if (m.vertices.empty()) return;
+  struct Box { size_t count = 0; glm::vec3 lo{0}, hi{0}; };
+  static std::unordered_map<const MeshData*, Box> cache;
+  Box& b = cache[&m];
+  if (b.count != m.vertices.size()) {
+    b.count = m.vertices.size();
+    b.lo = b.hi = glm::vec3(m.vertices[0].px, m.vertices[0].py, m.vertices[0].pz);
+    for (const Vertex3D& v : m.vertices) {
+      b.lo = glm::min(b.lo, glm::vec3(v.px, v.py, v.pz));
+      b.hi = glm::max(b.hi, glm::vec3(v.px, v.py, v.pz));
+    }
+  }
+  for (int c = 0; c < 8; ++c) {
+    const glm::vec3 p = glm::vec3(world * glm::vec4((c & 1) ? b.hi.x : b.lo.x, (c & 2) ? b.hi.y : b.lo.y, (c & 4) ? b.hi.z : b.lo.z, 1.f));
     lo = any ? glm::min(lo, p) : p;
     hi = any ? glm::max(hi, p) : p;
     any = true;
@@ -270,6 +286,7 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
   light_.shadows = true;
   light_.background.draw = true; // default sky until a Sky component says otherwise
   bool sun = false, skySet = false, worldSet = false;
+  const Sky* atmosphereSky = nullptr; // GFX-1: a Sky with `atmosphere` on, applied after the whole scene was read
   postVolumes_.clear();
   hasGrading_ = false;
   const Scene& scene = model.scene;
@@ -309,6 +326,7 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
           light_.color = l.color;
           light_.intensity = l.intensity;
           light_.shadows = l.castShadows;
+          light_.contactShadows = l.contactShadows;
           light_.shafts = l.lightShafts ? std::max(l.lightShaftIntensity, 0.f) : 0.f;
         } else if (!directional) {
           LocalLight3D local;
@@ -321,6 +339,22 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
           local.outerAngle = l.spotAngle;
           local.innerAngle = l.innerSpotAngle;
           local.castShadows = l.castShadows; // point / spot shadows (3-4b), limited per quality tier
+          local.contactShadows = l.contactShadows;
+          if (l.type == LightType::Rect || l.type == LightType::Tube) { // GFX-4
+            const float sx = glm::length(glm::vec3(world[0])), sy = glm::length(glm::vec3(world[1]));
+            local.area = l.type == LightType::Rect ? 1 : 2;
+            local.right = glm::vec3(world[0]) / std::max(sx, 1e-6f);
+            local.width = std::max(l.width * sx, 0.01f);
+            local.height = std::max(l.height * sy, 0.01f);
+            local.length = std::max(l.length * sx, 0.01f);
+            local.radius = std::max(l.radius, 0.001f);
+            if (local.area == 1) { // what bakes, fog and per-vertex lighting see: a wide spot
+              local.spot = true;
+              local.outerAngle = 170.f;
+              local.innerAngle = 90.f;
+            } else
+              local.castShadows = false;
+          }
           light_.locals.push_back(local);
         }
         if (icons_.empty() || icons_.back().id != id) {
@@ -330,6 +364,8 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
           ic.world = world;
           ic.a = l.range;
           ic.b = l.spotAngle;
+          if (l.type == LightType::Rect) ic.kind = 5, ic.a = l.width, ic.b = l.height;
+          if (l.type == LightType::Tube) ic.kind = 6, ic.a = l.length;
           icons_.push_back(ic);
         }
       }
@@ -467,6 +503,7 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
         light_.background.ground = sky.ground;
         light_.background.intensity = sky.intensity;
         light_.background.sunSize = sky.sunSize;
+        if (sky.atmosphere) atmosphereSky = &sky;
       }
     }
     if (bo) { // greybox block (3-3c)
@@ -571,6 +608,28 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
       Bounds(e->cpu, world, info_.back().lo, info_.back().hi, any);
     }
   }
+  if (atmosphereSky) { // GFX-1: the hour gives the sun, the moon and the colours of the sky; clouds drift with the wind
+    const AtmosphereSky at = EvaluateAtmosphere(atmosphereSky->timeOfDay);
+    light_.toLight = at.toLight;
+    if (at.moon) {
+      light_.color = {at.lightColor.x, at.lightColor.y, at.lightColor.z, 1};
+      light_.intensity = kMoonIntensity * at.lightScale;
+    } else {
+      light_.color = {at.lightColor.x, at.lightColor.y, at.lightColor.z, 1};
+      light_.intensity = (sun ? light_.intensity : 6.f) * at.lightScale;
+    }
+    SkyBackground3D& bg = light_.background;
+    bg.zenith = {at.zenith.x, at.zenith.y, at.zenith.z, 1};
+    bg.horizon = {at.horizon.x, at.horizon.y, at.horizon.z, 1};
+    bg.ground = {at.ground.x, at.ground.y, at.ground.z, 1};
+    bg.atmosphere = true;
+    bg.cloudCoverage = atmosphereSky->cloudCoverage;
+    bg.cloudDensity = atmosphereSky->cloudDensity;
+    const float wind = glm::radians(atmosphereSky->windDirection), travel = (float)std::fmod(waterTime * atmosphereSky->cloudSpeed, 1.0e6);
+    bg.cloudOffsetX = std::cos(wind) * travel;
+    bg.cloudOffsetZ = std::sin(wind) * travel;
+    if (!sun) light_.shadows = true; // a day without a placed sun still casts shadows
+  }
   if (skinnedThisBuild) r_->SkinBarrier(); // the posed vertices are written before any pass reads them
   for (auto it = splineMeshes_.begin(); it != splineMeshes_.end();) { // spline meshes no longer drawn (6-5c)
     if (it->second.gen + 4 < builds_) { r_->DestroyMesh(it->second.mesh); it = splineMeshes_.erase(it); }
@@ -645,6 +704,7 @@ void SceneView::Render(EditorModel& model, const AssetDatabase* assets, const Wi
   auto t0 = std::chrono::steady_clock::now();
   if (materials_) materials_->SetTextureLimits(quality); // texture groups of the tier (3-5c)
   BuildItems(model, assets);
+  const auto tBuilt = std::chrono::steady_clock::now();
   r_->SetColorGrading(hasGrading_ ? &grading_ : nullptr);
   { // GI Tier 0: probes or the volume changed (added, moved, resized) -> bake again, two bounces; the chip adds one more
     uint64_t key = 1469598103934665603ull;
@@ -744,7 +804,13 @@ void SceneView::Render(EditorModel& model, const AssetDatabase* assets, const Wi
   terrain_->Append(model.scene, assets ? assets->Root() : std::string(), *rhi_, *r_, camera.ToCamera(), pw_ / (float)std::max(ph_, 1), quality, items_);
   const size_t particleItems = items_.size(), particleLights = light_.locals.size(); // mesh and light particles
   AppendParticleScene(VfxWorld::Instance(), *r_, vfxMeshes_, items_, light_.locals);
+  const auto tRender = std::chrono::steady_clock::now();
   r_->Render(rt_, pw_, ph_, camera.ToCamera(), light_, items_, {0.17f, 0.19f, 0.22f, 1}, &extras_, &quality);
+  if (static const bool profile = std::getenv("BDG_CPU_PROFILE") != nullptr; profile && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > 16.0) {
+    const auto tEnd = std::chrono::steady_clock::now();
+    LogInfo("cpu: scene view: items {:.1f} ms, before render {:.1f} ms, Render() {:.1f} ms", std::chrono::duration<double, std::milli>(tBuilt - t0).count(),
+            std::chrono::duration<double, std::milli>(tRender - tBuilt).count(), std::chrono::duration<double, std::milli>(tEnd - tRender).count());
+  }
   items_.resize(particleItems);
   light_.locals.resize(particleLights);
   items_.resize(sceneItems);
@@ -1859,6 +1925,18 @@ void SceneView::DrawSelectionShapes(Batch2D& b, const Theme& t, const EditorMode
     const glm::vec3 fwd = glm::normalize(glm::vec3(ic.world * glm::vec4(0, 0, -1, 0)));
     const glm::vec3 up = glm::normalize(glm::vec3(ic.world * glm::vec4(0, 1, 0, 0)));
     const glm::vec3 right = glm::normalize(glm::cross(fwd, up));
+    if (ic.kind == 5) { // rect light: the panel and a short line the way it shines
+      const glm::vec3 x = glm::vec3(ic.world[0]) * (ic.a * 0.5f), y = glm::vec3(ic.world[1]) * (ic.b * 0.5f);
+      line(p - x - y, p + x - y, lightCol);
+      line(p + x - y, p + x + y, lightCol);
+      line(p + x + y, p - x + y, lightCol);
+      line(p - x + y, p - x - y, lightCol);
+      line(p, p + fwd * 0.5f, lightCol);
+    }
+    if (ic.kind == 6) { // tube light: its axis
+      const glm::vec3 x = glm::vec3(ic.world[0]) * (ic.a * 0.5f);
+      line(p - x, p + x, lightCol);
+    }
     if (ic.kind == 4) { // water: the rectangle it covers (it does not turn with the object)
       const glm::vec3 x(ic.a * 0.5f, 0, 0), z(0, 0, ic.b * 0.5f);
       const Color blue{0.45f, 0.8f, 1.f, 0.9f};
