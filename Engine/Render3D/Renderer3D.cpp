@@ -1010,10 +1010,15 @@ void main() {
   float sun = ShadowFactor(vWorld, vec3(0.0, 1.0, 0.0));
   vec3 skyLight = ProbeIrradiance(0, vec3(0.0, 1.0, 0.0));
   vec3 lit = skyLight + uLight.rgb * max(L.y, 0.0) * sun / PI;
-  // absorption: red goes first
-  vec3 keep = exp(-thick * vec3(1.6, 0.9, 0.75) / max(uWSize.z, 0.05));
+  // absorption: red goes first, on the way down to what is seen and on the way back to the eye
+  vec3 absorb = vec3(1.6, 0.9, 0.75) / max(uWSize.z, 0.05);
+  vec3 keep = exp(-thick * absorb);
+  float sunk = thick * abs(V.y); // metres the seen point lies under the surface
+  vec3 down = exp(-sunk * absorb);
   vec3 body = mix(uWShallow.rgb, uWDeep.rgb, 1.0 - keep.g) * lit * 2.0;
-  vec3 color = refracted * keep + body * (1.0 - keep);
+  // little water above scatters little: things just under the surface stay clear, deeper water keeps its full colour
+  float veil = mix(0.2, 1.0, smoothstep(0.0, uWSize.z * 0.75, sunk));
+  vec3 color = refracted * keep * down + body * (1.0 - keep) * veil;
   // light through the crests toward the sun
   float back = pow(max(dot(V, -vec3(L.x, 0.0, L.z)), 0.0), 3.0) * clamp(crest / max(height, 1e-3) * 0.5 + 0.5, 0.0, 1.0);
   color += uWShallow.rgb * uLight.rgb * back * 0.12 * sun * min(height * 4.0, 1.0);
