@@ -1270,7 +1270,7 @@ vec4 Clouds(vec3 d, float jitter) {
     float dens = smoothstep(0.0, 0.11, f) * smoothstep(1.0, 0.9, h) * uCloud2.z;
     if (dens > 0.004) {
       // the cloud between here and the sun, in growing steps
-      float od = 0.0, s0 = 0.0, len = 45.0, spread = fract(jitter * 5.31 + float(i) * 0.618); // no bands from the few steps
+      float od = 0.0, s0 = 0.0, len = 45.0, spread = CloudHash(vec3(gl_FragCoord.xy * 0.37, float(i) + jitter)); // no bands from the few steps, no pattern either
       for (int k = 0; k < 4; ++k) {
         od += CloudDensity(p + L * (s0 + spread * len), k < 2 ? 1 : 0) * len;
         s0 += len;
@@ -1306,7 +1306,7 @@ void main() {
   vec4 cl = vec4(0.0, 0.0, 0.0, 1.0);
   if (sky && uCloud.w > 0.5) { // a small tent over the half size picture: no blocks, and no pattern from the start of the march
     vec2 uv = vNdc * 0.5 + 0.5, px = 1.0 / vec2(textureSize(uClouds, 0));
-    cl = 0.25 * (texture(uClouds, uv + px * vec2(-0.75, -0.25)) + texture(uClouds, uv + px * vec2(0.25, -0.75)) + texture(uClouds, uv + px * vec2(0.75, 0.25)) + texture(uClouds, uv + px * vec2(-0.25, 0.75)));
+    cl = 0.25 * (texture(uClouds, uv + px * vec2(-1.1, -0.4)) + texture(uClouds, uv + px * vec2(0.4, -1.1)) + texture(uClouds, uv + px * vec2(1.1, 0.4)) + texture(uClouds, uv + px * vec2(-0.4, 1.1)));
   }
   if (uSun.x < 1.0 && uCounts.w < 0.5) { // sun disk with a soft rim
     float k = smoothstep(uSun.x - 0.00008, uSun.x + 0.00008, dot(d, normalize(uToLight.xyz)));
