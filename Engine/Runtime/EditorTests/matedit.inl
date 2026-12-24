@@ -124,11 +124,14 @@ void InjectMatEditTest(bdg_engine* e, int frame, float) {
       nodeDetails = in && in->text == "0.25" && e->editor->Find("insp.node.b") && e->editor->Find("insp.mp.Rough");
       g.SetInput(*m, "c1", "a", "BaseTint");
       bdg::LogInfo("matedit test: node={}", nodeDetails);
+      m->Select("g5"); // the scene's ground (a Plane or a model): the preview on the selected object's mesh
+      g.SetPreviewShape(2);
       next(7);
     }
     break;
   case 7:
-    if (since == 4) next(9);
+    if (since == 6) { float px, py, pw, ph; bdg::LogInfo("matedit test: selmesh={}", g.PreviewDrawn() || !g.PreviewRect(px, py, pw, ph)); }
+    if (since == 8) next(9);
     break;
   default: break;
   }

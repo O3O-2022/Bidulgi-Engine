@@ -12,7 +12,7 @@ namespace {
 bool In(float x, float y, float rx, float ry, float rw, float rh) { return x >= rx && y >= ry && x < rx + rw && y < ry + rh; }
 Color A(Color c, float a) { return {c.r, c.g, c.b, a}; }
 constexpr float kPvW = 184, kPvBar = 24;
-const char* const kShapes[] = {"구", "큐브"};
+const char* const kShapes[] = {"구", "큐브", "선택"}; // (the last: the mesh of the object selected in the scene)
 } // namespace
 
 bool GraphEditor::PreviewRect(float& x, float& y, float& w, float& h) const {
@@ -41,7 +41,7 @@ bool GraphEditor::PreviewEvent(const InputEvent& e) {
   if (e.type == T::MouseDown && e.button == 1) {
     if (e.y < y + kPvBar) {
       const int i = (int)((e.x - x) / 44.f);
-      if (i >= 0 && i < 2 && e.x - x < 2 * 44.f) pvShape_ = i;
+      if (i >= 0 && i < 3 && e.x - x < 3 * 44.f) pvShape_ = i;
     } else {
       pvDrag_ = true;
       pvX_ = e.x;
@@ -59,6 +59,7 @@ bool GraphEditor::PreviewWant(float scale, PreviewAsk& ask) const {
   ask.w = std::max(32, (int)((w - 8) * scale));
   ask.h = std::max(32, (int)((h - kPvBar - 4) * scale));
   ask.shape = pvShape_;
+  ask.mesh.clear();
   ask.yaw = pvYaw_;
   ask.pitch = pvPitch_;
   ask.zoom = pvZoom_;
@@ -71,7 +72,7 @@ void GraphEditor::DrawPreview(Batch2D& b, UIContext& ui, const Theme& t, float s
   if (!pvShown_) return;
   b.Rect(x, y, w, h, A(t.C("win"), 0.92f), 4, 1, t.C("line"));
   const float fs = t.FontSize("label", 12);
-  for (int i = 0; i < 2; ++i) {
+  for (int i = 0; i < 3; ++i) {
     const bool on = pvShape_ == i;
     b.Rect(x + 4 + i * 44.f, y + 3, 40, kPvBar - 6, on ? A(t.C("accent"), 0.35f) : A(t.C("fg"), 0.08f), 3);
     ui.Text(x + 4 + i * 44.f + (40 - ui.Measure(fs, kShapes[i])) * 0.5f, y + (kPvBar - fs) * 0.5f, fs, on ? t.C("fg") : t.C("fg-dim"), kShapes[i]);

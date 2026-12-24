@@ -3530,7 +3530,14 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         e->graphEditor.previewTex = {};
         bdg::GraphEditor::PreviewAsk ask;
         if (e->previewsReady && Workspace(e) == 1 && e->graphEditor.PreviewWant(scale, ask)) {
-          e->previews.SetShape(ask.shape);
+          if (ask.shape == 2) { // the mesh of the selected object, when it is a primitive
+            ask.mesh.clear();
+            if (!e->model->Selection().empty())
+              if (const bdg::SceneObject* so = e->model->scene.Find(e->model->Selection()[0]))
+                for (const bdg::Component& c : so->components)
+                  if (c.type == &bdg::MeshRenderer::StaticType()) ask.mesh = static_cast<const bdg::MeshRenderer*>(c.data)->mesh;
+          }
+          e->previews.SetShape(ask.shape, ask.mesh);
           e->graphEditor.previewTex = e->previews.Live(ask.path, ask.w, ask.h, ask.yaw, ask.pitch, ask.zoom, e->graphEditor.previewFlip);
           e->previews.SetShape(0);
           if (e->graphEditor.previewTex.Valid() && e->graphEditor.PreviewDragging()) pending = std::max(pending, 2);

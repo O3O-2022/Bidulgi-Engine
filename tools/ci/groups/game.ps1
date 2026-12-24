@@ -485,5 +485,5 @@ foreach ($meScale in '1', $narrowScale) {
   $p = Start-Process 'build/Release/BidulgiEditor.exe' -ArgumentList '--frames', 260 -WorkingDirectory $me -PassThru -Wait
   Remove-Item Env:BDG_MATEDIT_TEST, Env:BDG_UI_SCALE
   $melog = Get-Content "$me/Bidulgi.log" -Raw -Encoding utf8
-  if ($p.ExitCode -ne 0 -or $melog -notmatch 'matedit test: opened=1 red=1 node=1 link=1 saved=1 undo=1 error=1' -or $melog -notmatch 'matedit test: preview=1 details=1 follow=1' -or $melog -notmatch 'matedit test: param=1' -or $melog -notmatch 'matedit test: node=1') { $errors += "material graph editor test failed (scale $meScale)" }
+  if ($p.ExitCode -ne 0 -or $melog -notmatch 'matedit test: opened=1 red=1 node=1 link=1 saved=1 undo=1 error=1' -or $melog -notmatch 'matedit test: preview=1 details=1 follow=1' -or $melog -notmatch 'matedit test: param=1' -or $melog -notmatch 'matedit test: node=1' -or $melog -notmatch 'matedit test: selmesh=true') { $errors += "material graph editor test failed (scale $meScale)" }
 }
