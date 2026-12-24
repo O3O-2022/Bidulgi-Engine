@@ -22,8 +22,8 @@
 - [x] (d) 입력 · UI · 글꼴
 - [x] (e) Lua · Graph
 - [x] (f) Jolt
-- [ ] (g) 오디오
-- [ ] (h) `bdg build --platform web`, 페이지(진행 막대, 클릭해서 시작), 로컬 서버 명령
+- [x] (g) 오디오
+- [x] (h) `bdg build --platform web`, 페이지(진행 막대, 클릭해서 시작), 로컬 서버 명령
 
 C#·네이티브 C++ 모듈은 웹에서 돌 수 없다: (h)에서 `bdg build`가 해당 스크립트를 이름으로 말하고 멈춘다.
 
@@ -43,3 +43,19 @@ C#·네이티브 C++ 모듈은 웹에서 돌 수 없다: (h)에서 `bdg build`�
 
 ### (f) Jolt (확인된 것)
 - Jolt는 브라우저에서 그대로 돈다(스레드 없이 단일 스레드 작업 시스템). Rigidbody + 자동 Collider인 큐브가 y=4에서 떨어져 땅에 멈추고, Lua HUD의 높이 값이 데스크톱과 같다(둘 다 `y -0.00`, 180 걸음 뒤). 로그: `physics: jolt 2 bodies … 2 auto colliders`. Box2D도 같은 방식으로 소스에서 빌드되어 들어 있다(2D 장면은 아직 따로 확인하지 않음).
+
+### (g) 소리
+- 소리는 miniaudio의 웹 백엔드(Web Audio)로 나간다. 브라우저는 클릭 전에는 소리를 막으므로 페이지의 **「눌러서 시작」 버튼**을 누른 뒤에 엔진이 시작된다(오디오 장치는 그 뒤에 만들어져서 바로 소리가 난다). 헤드리스 검사에서는 `?autostart`로 이 클릭을 건너뛴다. 실제 귀로 듣는 확인은 사람이 해 봐야 한다.
+
+### (h) `bdg build --platform web` 과 `bdg serve`
+```
+bdg build --platform web [--web-player <폴더>] [--out <폴더>] [--config …]   # 출력: Builds/Web-<config>/
+bdg serve Builds/Web-Development [--port 8080]                                # http://localhost:8080/ (127.0.0.1만)
+```
+- 출력 폴더: `index.html`(제목·저장 칸 이름이 채워진 페이지: 진행 막대, 「눌러서 시작」, 창을 가득 채움), `game.bpak`, `bidulgi_player.js/.wasm/.data`, `THIRD-PARTY-NOTICES.txt`, `build-report.txt`. 게임 빌드 자체는 컴파일러가 필요 없다(미리 빌드한 웹 플레이어를 복사하고 pak만 새로 묶음, 몇 초).
+- 웹 플레이어는 `tools/web/build.ps1 -Source . -Target bidulgi_player`로 한 번 빌드한다(Emscripten **7.0.5**; `EMSDK` 환경 변수에 emsdk 폴더. 없으면 emsdk를 받아 `emsdk install 7.0.5 && emsdk activate 7.0.5`). 결과 폴더를 `bdg.exe` 옆 `WebPlayer/`로 두거나 `--web-player`/`BDG_WEB_PLAYER`로 알려 준다. 없으면 `bdg build`가 받는 법을 적고 멈춘다.
+- **C# 스크립트와 C++ 모듈은 브라우저에서 돌지 않는다**: 검사가 파일 이름을 대며 오류로 멈춘다(Lua·Graph로 다시 쓰거나 Windows 빌드를 쓰라고 안내). 깨진 게임을 만들지 않는다.
+- **저장**: 페이지가 IndexedDB(IDBFS)를 `/idb/<회사-게임이름>`에 붙이고 `BDG_SAVE_DIR`/`BDG_SETTINGS_DIR`로 알려 준다(2초마다·탭을 숨기거나 닫을 때 기록). 같은 주소의 다른 게임과 섞이지 않는다.
+- 확인(Jolt 장면, 이 PC 실제 GPU, 헤드리스 Chrome): 빌드한 폴더를 `bdg serve`로 열어 `?autostart`로 시작, 바탕 데스크톱 그림과 평균 차이 1.76 %. 크기: wasm 10.2 MB, data 1.6 MB, 게임 pak 1 KB(템플릿 장면).
+- 시험: `Tests/WebBuildTests.cpp`(C#/C++/플레이어 없음 오류, 서버의 경로 규칙: `..`·`%2e`·드라이브 문자·역슬래시 거부).
+- CI: 새 제3자 액션 없이는 Emscripten을 받을 수 없어 추가하지 않았다(허락이 필요한 일이라 허브에 알림).

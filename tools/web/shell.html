@@ -3,18 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bidulgi game</title>
+<title>__BDG_TITLE__</title>
 <style>
   html, body { margin: 0; height: 100%; background: #101418; overflow: hidden; font-family: system-ui, sans-serif; color: #cfd6df; }
   #canvas { display: block; width: 100vw !important; height: 100vh !important; outline: none; }
   #boot { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #101418; }
   #bar { width: min(320px, 60vw); height: 6px; background: #2a323c; border-radius: 3px; overflow: hidden; }
   #fill { width: 0%; height: 100%; background: #6aa7ff; transition: width .15s; }
+  #go { display: none; padding: 12px 34px; font-size: 18px; border: 0; border-radius: 8px; background: #6aa7ff; color: #101418; cursor: pointer; }
+  #title { font-size: 22px; color: #fff; }
 </style>
 </head>
 <body>
 <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
-<div id="boot"><div id="msg">불러오는 중…</div><div id="bar"><div id="fill"></div></div></div>
+<div id="boot"><div id="title">__BDG_TITLE__</div><div id="msg">불러오는 중…</div><div id="bar"><div id="fill"></div></div><button id="go">눌러서 시작</button></div>
 <script>
   (function () { // ?shot=<url>&at=<ms>: posts the drawn picture as a PNG to <url> after <ms> (automated picture checks)
     var q = new URLSearchParams(location.search), url = q.get('shot');
@@ -33,10 +35,41 @@
     canvas: document.getElementById('canvas'),
     print: function (t) { console.log(t); },
     printErr: function (t) { console.log(t); },
+    // A built game (bdg build --platform web) has a game.bpak beside this page: fetched with a progress bar, put at
+    // /Content/game.bpak. Saves and settings live in the browser (IndexedDB) under /idb/<game id>. Sound needs a click first.
+    preRun: [function () {
+      var id = '__BDG_GAME_ID__', root = '/idb/' + id, waiting = 2, fill = document.getElementById('fill'), msg = document.getElementById('msg');
+      ENV.BDG_SAVE_DIR = root + '/Saves';
+      ENV.BDG_SETTINGS_DIR = root + '/Settings';
+      FS.mkdir('/idb'); FS.mkdir(root); FS.mount(IDBFS, {}, root);
+      addRunDependency('bdg-click');
+      function one() {
+        if (--waiting > 0) return;
+        msg.textContent = '준비됐습니다'; fill.style.width = '100%';
+        var go = document.getElementById('go'); go.style.display = 'block';
+        go.onclick = function () { go.style.display = 'none'; msg.textContent = '시작하는 중…'; removeRunDependency('bdg-click'); };
+        if (new URLSearchParams(location.search).has('autostart')) go.onclick();
+      }
+      addRunDependency('bdg-save');
+      FS.syncfs(true, function () { removeRunDependency('bdg-save'); one(); });
+      setInterval(function () { FS.syncfs(false, function () {}); }, 2000);
+      addEventListener('pagehide', function () { FS.syncfs(false, function () {}); });
+      document.addEventListener('visibilitychange', function () { if (document.hidden) FS.syncfs(false, function () {}); });
+      addRunDependency('bdg-pak');
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', 'game.bpak'); xhr.responseType = 'arraybuffer';
+      xhr.onprogress = function (e) { if (e.lengthComputable) { fill.style.width = (100 * e.loaded / e.total) + '%'; msg.textContent = '게임을 받는 중… ' + (e.loaded / 1048576).toFixed(1) + ' / ' + (e.total / 1048576).toFixed(1) + ' MB'; } };
+      xhr.onload = function () {
+        if (xhr.status === 200) { try { FS.mkdir('/Content'); } catch (e) {} FS.writeFile('/Content/game.bpak', new Uint8Array(xhr.response)); }
+        removeRunDependency('bdg-pak'); one();
+      };
+      xhr.onerror = function () { msg.textContent = 'game.bpak을 받지 못했습니다 (bdg serve로 열었는지 확인하세요)'; };
+      xhr.send();
+    }],
     setStatus: function (t) {
       var m = /(\d+)\/(\d+)/.exec(t || '');
       if (m) document.getElementById('fill').style.width = (100 * m[1] / m[2]) + '%';
-      if (t) document.getElementById('msg').textContent = t; else document.getElementById('boot').style.display = 'none';
+      if (!t) document.getElementById('boot').style.display = 'none';
     },
     monitorRunDependencies: function () {}
   };

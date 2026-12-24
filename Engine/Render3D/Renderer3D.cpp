@@ -1804,7 +1804,23 @@ void main() {
 // ---- Temporal anti-aliasing (round 6) ----
 // uCurVP / uInvCurVP: this frame without jitter; uPrevVP: the previous frame's (no jitter); uJitVP: what the scene
 // pass used. uTaa = (-, -, feedback, history valid), uTaa2 = (sharpen, -, -, -)
-#define TEMPORAL_UBO "layout(std140, binding = 9) uniform Temporal3D { mat4 uCurVP; mat4 uPrevVP; mat4 uJitVP; mat4 uInvCurVP; vec4 uTaa; vec4 uTaa2; vec4 uMotion; vec4 uSize; vec4 uUp; };\n"
+#define TEMPORAL_UBO "layout(std140, binding = 9) uniform Temporal3D { mat4 uCurVP; mat4 uPrevVP; mat4 uJitVP; mat4 uInvCurVP; vec4 uTaa; vec4 uTaa2; vec4 uMotion; vec4 uSize; vec4 uUp; mat4 uReproj; };\n"
+// A pixel's motion (xy, as a UV offset), the keep-sharp flag (z) and whether it is a surface (a). Only what moved since
+// the last frame is drawn into the velocity target (alpha 1); everything else moved by the camera alone and is found
+// from the scene depth, which the target's depth holds. uReproj: from this frame's jittered clip space to the previous
+// frame's.
+#define MOTION_FN(DEPTH) "layout(binding = " #DEPTH ") uniform sampler2D uDepth;\n" \
+  "vec4 MotionAt(ivec2 px) {\n" \
+  "  ivec2 size = textureSize(uVel, 0);\n" \
+  "  px = clamp(px, ivec2(0), size - 1);\n" \
+  "  vec4 v = texelFetch(uVel, px, 0);\n" \
+  "  if (v.a > 0.5) return v;\n" \
+  "  float d = texelFetch(uDepth, px, 0).r;\n" \
+  "  vec2 ndc = (vec2(px) + 0.5) / vec2(size) * 2.0 - 1.0;\n" \
+  "  vec4 pp = uReproj * vec4(ndc, d * 2.0 - 1.0, 1.0);\n" \
+  "  vec2 cur = ndc - uUp.xy * 2.0 / vec2(size);\n" \
+  "  return vec4((cur - pp.xy / pp.w) * 0.5, 0.0, d < 1.0 ? 1.0 : 0.0);\n" \
+  "}\n"
 // Motion vectors: where each opaque surface point was on the previous frame's picture (its object's previous
 // placement, the previous camera), as a UV offset; alpha 1 marks surfaces (0: background, the camera alone).
 const char* kVelocityVS = "#version 450 core\n#OBJECTS_VS\n" TEMPORAL_UBO R"(
@@ -1841,7 +1857,7 @@ const char* kTaaFS = "#version 450 core\n" TEMPORAL_UBO R"(
 layout(binding = 0) uniform sampler2D uCur;
 layout(binding = 1) uniform sampler2D uHist;
 layout(binding = 2) uniform sampler2D uVel;
-in vec2 vUV;
+)" MOTION_FN(3) R"(in vec2 vUV;
 out vec4 oColor;
 vec3 ToYCoCg(vec3 c) { return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b); }
 vec3 FromYCoCg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
@@ -1852,22 +1868,18 @@ void main() {
   vec2 texel = 1.0 / vec2(textureSize(uCur, 0));
   vec3 cur = Fetch(vUV), lo = cur, hi = cur;
   // velocity of the nearest surface in the neighbourhood (edges keep their object's motion)
-  vec4 vel = textureLod(uVel, vUV, 0.0);
+  ivec2 here = ivec2(vUV * vec2(textureSize(uVel, 0)));
+  vec4 vel = MotionAt(here);
   for (int y = -1; y <= 1; ++y)
     for (int x = -1; x <= 1; ++x) {
       if (x == 0 && y == 0) continue;
       vec3 c = Fetch(vUV + vec2(x, y) * texel);
       lo = min(lo, c);
       hi = max(hi, c);
-      vec4 v = textureLod(uVel, vUV + vec2(x, y) * texel, 0.0);
+      vec4 v = MotionAt(here + ivec2(x, y));
       if (v.a > vel.a || (v.a > 0.5 && dot(v.xy, v.xy) > dot(vel.xy, vel.xy))) vel = v;
     }
   vec2 motion = vel.xy;
-  if (vel.a < 0.5) { // background: the camera's motion at the far plane
-    vec4 wp = uInvCurVP * vec4(vUV * 2.0 - 1.0, 1.0, 1.0);
-    vec4 pp = uPrevVP * vec4(wp.xyz / wp.w, 1.0);
-    motion = vUV - (pp.xy / pp.w * 0.5 + 0.5);
-  }
   vec2 huv = vUV - motion;
   if (uTaa.w < 0.5 || any(lessThan(huv, vec2(0.0))) || any(greaterThan(huv, vec2(1.0)))) {
     oColor = vec4(max(textureLod(uCur, vUV, 0.0).rgb, vec3(0.0)), 1.0);
@@ -1889,7 +1901,7 @@ layout(binding = 1) uniform sampler2D uHist;
 layout(binding = 2) uniform sampler2D uVel;
 layout(binding = 3) uniform sampler2D uScene;
 layout(binding = 4) uniform sampler2D uOpaque;
-in vec2 vUV;
+)" MOTION_FN(5) R"(in vec2 vUV;
 out vec4 oColor;
 vec3 ToYCoCg(vec3 c) { return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b); }
 vec3 FromYCoCg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
@@ -1927,7 +1939,7 @@ void main() {
       m2 += c * c;
       lo = min(lo, c);
       hi = max(hi, c);
-      vec4 v = texelFetch(uVel, i, 0);
+      vec4 v = MotionAt(i);
       if (v.a > vel.a || (v.a > 0.5 && dot(v.xy, v.xy) > dot(vel.xy, vel.xy))) vel = v;
       if (uUp.z > 0.5) {
         vec3 s = Squash(max(texelFetch(uScene, i, 0).rgb, vec3(0.0))), o = Squash(max(texelFetch(uOpaque, i, 0).rgb, vec3(0.0)));
@@ -1936,11 +1948,6 @@ void main() {
     }
   vec3 cur = total > 1e-4 ? sum / total : ToYCoCg(Squash(max(textureLod(uCur, vUV, 0.0).rgb, vec3(0.0))));
   vec2 motion = vel.xy;
-  if (vel.a < 0.5) {
-    vec4 wp = uInvCurVP * vec4(vUV * 2.0 - 1.0, 1.0, 1.0);
-    vec4 pp = uPrevVP * vec4(wp.xyz / wp.w, 1.0);
-    motion = vUV - (pp.xy / pp.w * 0.5 + 0.5);
-  }
   vec2 huv = vUV - motion;
   if (uTaa.w < 0.5 || any(lessThan(huv, vec2(0.0))) || any(greaterThan(huv, vec2(1.0)))) {
     oColor = vec4(Unsquash(FromYCoCg(cur)), 1.0);
@@ -1965,17 +1972,12 @@ void main() {
 const char* kBlurPrepFS = "#version 450 core\n" TEMPORAL_UBO R"(
 layout(binding = 0) uniform sampler2D uVel;
 layout(binding = 1) uniform sampler2D uGeo;
-in vec2 vUV;
+)" MOTION_FN(2) R"(in vec2 vUV;
 out vec4 oColor;
 void main() {
   ivec2 px = ivec2(vUV * vec2(textureSize(uVel, 0))); // drawn smaller than this picture when upscaling (GFX-8)
-  vec4 vel = texelFetch(uVel, px, 0);
+  vec4 vel = MotionAt(px);
   vec2 motion = vel.xy;
-  if (vel.a < 0.5) { // background: the camera's motion at the far plane
-    vec4 wp = uInvCurVP * vec4(vUV * 2.0 - 1.0, 1.0, 1.0);
-    vec4 pp = uPrevVP * vec4(wp.xyz / wp.w, 1.0);
-    motion = vUV - (pp.xy / pp.w * 0.5 + 0.5);
-  }
   vec2 h = motion * uSize.zw * uMotion.x * 0.5;
   float len = length(h);
   if (len > uMotion.z) h *= uMotion.z / len;
@@ -2121,12 +2123,12 @@ void main() {
   oColor = vec4(pow(c, vec3(2.2)), 1.0);
 }
 )";
-const char* kMotionVizFS = R"(#version 450 core
+const char* kMotionVizFS = "#version 450 core\n" TEMPORAL_UBO R"(
 layout(binding = 0) uniform sampler2D uVel;
-in vec2 vUV;
+)" MOTION_FN(1) R"(in vec2 vUV;
 out vec4 oColor;
 void main() {
-  vec4 v = texture(uVel, vUV);
+  vec4 v = MotionAt(ivec2(vUV * vec2(textureSize(uVel, 0))));
   vec2 px = v.xy * vec2(textureSize(uVel, 0)); // pixels moved since the last frame
   float len = length(px);
   vec3 c = vec3(0.12) * (v.a > 0.5 ? 1.0 : 0.5);
@@ -2218,7 +2220,7 @@ glm::mat4 FitShadow(const Camera3D& cam, float aspect, const glm::vec3& toLight,
   return glm::ortho(-radius, radius, -radius, radius, 0.f, depthRange) * view;
 }
 struct ObjectData { float model[16]; float baseColor[4], params[4], emissive[4], maps[4], extra[4], lightmap[4], kindA[4], kindB[4], kindC[4], height[4]; };
-struct TemporalData { float curVP[16], prevVP[16], jitVP[16], invCurVP[16], taa[4], taa2[4], motion[4], size[4], up[4]; };
+struct TemporalData { float curVP[16], prevVP[16], jitVP[16], invCurVP[16], taa[4], taa2[4], motion[4], size[4], up[4], reproj[16]; };
 struct FogData { float grid[4], a[4], b[4], c[4], invVP[16]; };
 float Halton(uint32_t i, uint32_t base) {
   float f = 1, r = 0;
@@ -2557,7 +2559,7 @@ bool Renderer3D::Init(RHI& rhi) {
     vd.depthTest = true;
     vd.depthWrite = true;
     vd.cull = CullMode::None;
-    vd.depthBiasConstant = vd.depthBiasSlope = 0;
+    vd.depthBiasConstant = vd.depthBiasSlope = -2.f; // drawn over the copied scene depth: its own surface passes
     vd.debugName = "taa.velocity";
     velocity_ = rhi.CreatePipeline(vd);
     std::string skinVS = velVS; // the same with the pose before (GFX-5)
@@ -3257,7 +3259,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     }
     if (velocityOn && (!t.velocity.Valid() || t.w != w || t.h != h)) { // at the size the scene is drawn
       rhi_->DestroyRenderTarget(t.velocity);
-      t.velocity = rhi_->CreateRenderTargetEx(w, h, 1, true, true);
+      t.velocity = rhi_->CreateRenderTargetEx(w, h, 1, true, true, true);
     }
     t.w = w;
     t.h = h;
@@ -4116,26 +4118,9 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     td.up[0] = jitter.x;
     td.up[1] = jitter.y;
     td.up[2] = upOn ? 1.f : 0.f;
+    const glm::mat4 reproj = glm::mat4(glm::dmat4(temporal->valid ? temporal->prevVP : vp0) * glm::inverse(glm::dmat4(vp)));
+    std::memcpy(td.reproj, glm::value_ptr(reproj), sizeof(td.reproj));
     rhi_->UpdateBuffer(temporalUbo_, &td, sizeof(td));
-    rhi_->BindUniformBuffer(9, temporalUbo_);
-    rhi_->BindStorageBuffer(6, prevModelBuffer_);
-    rhi_->BeginRenderTarget(temporal->velocity, {0, 0, 0, 0}); // motion vectors of the opaque surfaces
-    std::unordered_map<const Mesh3D*, uint64_t> poses;
-    for (size_t r = 0; r < opaqueRuns; ++r) {
-      // a skinned mesh whose pose changed since this view last drew it moves by its joints too (GFX-5)
-      const Mesh3D* m = items[runs[r].item].mesh;
-      bool posed = false;
-      if (m->poseSerial) {
-        auto it = temporal->poses.find(m);
-        posed = m->prevVertices.Valid() && temporal->valid && it != temporal->poses.end() && it->second != m->poseSerial;
-        poses[m] = m->poseSerial;
-        if (posed) rhi_->BindStorageBuffer(14, m->prevVertices);
-      }
-      drawRun(posed ? velocitySkin_ : velocity_, runs[r]);
-    }
-    temporal->poses = std::move(poses);
-    rhi_->EndRenderTarget();
-    if (timing) Mark(timer, "velocity");
   }
   const float aniso = std::min((float)std::max(q.anisotropy, 1), rhi_->MaxAnisotropy());
   auto bindGraphTex = [&](const Material3D& m) { // a graph's texture parameters: units 12 and up
@@ -4463,6 +4448,40 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   if (extras && extras->transparent) extras->transparent(cam.View(), cam.Projection(aspect)); // particles (6-VFX)
   rhi_->EndRenderTarget(); // resolves MSAA
   if (timing) Mark(timer, "scene");
+  if (temporal && velocityOn) { // motion vectors of what moved, over the scene's depth (the rest is found from depth)
+    rhi_->BindStorageBuffer(0, objectBuffer_);
+    rhi_->BindUniformBuffer(9, temporalUbo_);
+    rhi_->BindStorageBuffer(6, prevModelBuffer_);
+    rhi_->BeginRenderTarget(temporal->velocity, {0, 0, 0, 0});
+    rhi_->CopyDepth(hdrRT_, temporal->velocity);
+    std::unordered_map<const Mesh3D*, uint64_t> poses;
+    for (size_t r = 0; r < opaqueRuns; ++r) {
+      // a skinned mesh whose pose changed since this view last drew it moves by its joints too (GFX-5)
+      const Mesh3D* m = items[runs[r].item].mesh;
+      bool posed = false;
+      if (m->poseSerial) {
+        auto it = temporal->poses.find(m);
+        posed = m->prevVertices.Valid() && temporal->valid && it != temporal->poses.end() && it->second != m->poseSerial;
+        poses[m] = m->poseSerial;
+        if (posed) rhi_->BindStorageBuffer(14, m->prevVertices);
+      }
+      // the stretches of the run that moved (a sharp thing is drawn still too: its flag keeps the blur off it)
+      auto moved = [&](uint32_t k) {
+        const size_t item = (size_t)indexStream[runs[r].first + k];
+        return posed || items[item].sharp || prevModels[item] != items[item].model;
+      };
+      for (uint32_t a = 0; a < runs[r].count;) {
+        if (!moved(a)) { ++a; continue; }
+        uint32_t b = a + 1;
+        while (b < runs[r].count && moved(b)) ++b;
+        drawRun(posed ? velocitySkin_ : velocity_, {runs[r].first + a, b - a, runs[r].item});
+        a = b;
+      }
+    }
+    temporal->poses = std::move(poses);
+    rhi_->EndRenderTarget();
+    if (timing) Mark(timer, "velocity");
+  }
 
   // Bloom: blur the bright parts over a chain of half-size targets.
   TextureHandle hdr = rhi_->RenderTargetColor(hdrRT_);
@@ -4495,6 +4514,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     } else if (temporal) { // motion vectors from the velocity pass above
       rhi_->BeginRenderTarget(debugRT_, {0, 0, 0, 1});
       rhi_->BindTexture(0, rhi_->RenderTargetColor(temporal->velocity));
+      rhi_->BindTexture(1, rhi_->RenderTargetDepth(temporal->velocity));
+      rhi_->BindUniformBuffer(9, temporalUbo_);
       rhi_->Draw(motionViz_, fullscreen_, 3);
       rhi_->EndRenderTarget();
       temporal->prevModels = std::move(nextModels);
@@ -4569,6 +4590,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rhi_->BindTexture(3, rhi_->RenderTargetColor(hdrRT_));
       rhi_->BindTexture(4, rhi_->RenderTargetColor(opaqueRT_));
     }
+    rhi_->BindTexture(upOn ? 5 : 3, rhi_->RenderTargetDepth(t.velocity));
     rhi_->Draw(upOn ? taaUp_ : taa_, fullscreen_, 3);
     rhi_->EndRenderTarget();
     rhi_->BeginRenderTarget(t.out, {0, 0, 0, 1});
@@ -4611,7 +4633,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rhi_->EndRenderTarget();
       ++draws_;
     };
-    pass(0, blurPrep_, rhi_->RenderTargetColor(temporal->velocity), rhi_->RenderTargetColor(geoRT_), white_);
+    pass(0, blurPrep_, rhi_->RenderTargetColor(temporal->velocity), rhi_->RenderTargetColor(geoRT_), rhi_->RenderTargetDepth(temporal->velocity));
     pass(1, blurTile_, rhi_->RenderTargetColor(blurRT_[0]), white_, white_);
     pass(2, blurNeighbor_, rhi_->RenderTargetColor(blurRT_[1]), white_, white_);
     pass(3, blurGather_, hdr, rhi_->RenderTargetColor(blurRT_[0]), rhi_->RenderTargetColor(blurRT_[2]));

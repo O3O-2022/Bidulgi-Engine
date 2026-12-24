@@ -9,7 +9,8 @@
 // BDG_TAAU_PNG=<dir> saves native, 67%, 50% and the stretched 67%.
 namespace edtest_upscale {
 struct Out {
-  int close = 0, half = 0, steady = 0, glass = 0, dynamic = 0, off = 0, ran = 0;
+  int close = 0, half = 0, steady = 0, glass = 0, dynamic = 0, off = 0, ghost = 0, ran = 0;
+  int left[2] = {}, stopped[2] = {}; // pixels still wrong where a thing started from and where it stopped (native, 67%)
   double up67 = 0, plain67 = 0, up50 = 0, plain50 = 0, flicker = 0, flickerNative = 0, trail = 0;
   double msNative = -1, ms67 = -1, ms50 = -1, msResolve = -1;
 };
@@ -140,6 +141,47 @@ double Flicker(Stage& s) {
   return sum / 8;
 }
 
+// Pixels in the box's colour (yellow) where the reference has none, or the other way round, in a screen rectangle around a
+// world point. Only the colour is counted: the thin rails behind are rebuilt for a few frames after being uncovered.
+int Wrong(Stage& s, const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, glm::vec3 at, int hw, int hh) {
+  const glm::vec4 c = s.cam.Projection((float)kW / kH) * s.cam.View() * glm::vec4(at, 1);
+  const int cx = (int)((c.x / c.w * 0.5f + 0.5f) * kW), cy = (int)((c.y / c.w * 0.5f + 0.5f) * kH); // rows: bottom first
+  auto yellow = [](const std::vector<uint8_t>& p, size_t i) { return p[i + 1] - p[i + 2] > 70 && p[i] - p[i + 2] > 70; };
+  int n = 0;
+  for (int y = std::max(cy - hh, 0); y < std::min(cy + hh, kH); ++y)
+    for (int x = std::max(cx - hw, 0); x < std::min(cx + hw, kW); ++x) {
+      const size_t i = ((size_t)y * kW + x) * 4;
+      n += yellow(a, i) != yellow(b, i);
+    }
+  return n;
+}
+// A still box starts to move (nothing of it may stay where it was) and stops again (nothing may trail into where it
+// came from): still things have no velocity drawn, so both rest on telling the two apart.
+void Ghost(bdg::RHI& rhi, float scale, int& left, int& stopped) {
+  Stage s(rhi);
+  s.q.taa = true;
+  s.q.renderScale = scale;
+  const glm::vec3 from(-2.4f, 1.2f, 0.5f), to(2.4f, 1.2f, 0.5f);
+  const auto empty = s.Settled();
+  const size_t box = s.Add(s.meshes[0].get(), from, {0.95f, 0.8f, 0.05f, 1}, {0.7f, 0.7f, 0.7f});
+  auto place = [&](glm::vec3 p) { s.items[box].model = glm::scale(glm::translate(glm::mat4(1), p), glm::vec3(0.7f)); };
+  s.Settled();
+  for (int i = 1; i <= 16; ++i) {
+    place(glm::mix(from, to, i / 16.f));
+    s.Frame();
+  }
+  const auto gone = s.Read();
+  left = Wrong(s, gone, empty, from, 90, 90);
+  Save(gone, kW, kH, scale < 1 ? "ghost-gone-67" : "ghost-gone");
+  Save(empty, kW, kH, scale < 1 ? "ghost-empty-67" : "ghost-empty");
+  for (int i = 0; i < 3; ++i) s.Frame();
+  const auto soon = s.Read();
+  const auto settled = s.Settled();
+  Save(soon, kW, kH, scale < 1 ? "ghost-soon-67" : "ghost-soon");
+  Save(settled, kW, kH, scale < 1 ? "ghost-settled-67" : "ghost-settled");
+  stopped = Wrong(s, soon, settled, glm::mix(from, to, 0.85f), 220, 110);
+}
+
 void Checks(bdg::RHI& rhi) {
   Stage s(rhi);
   s.q.taa = true; // compare like with like: the native reference is temporally anti-aliased too
@@ -241,6 +283,9 @@ void Cost(bdg::RHI& rhi) {
 
 void Run(bdg::RHI& rhi) {
   Checks(rhi);
+  Ghost(rhi, 1.f, out.left[0], out.stopped[0]);
+  Ghost(rhi, 0.67f, out.left[1], out.stopped[1]);
+  out.ghost = std::max({out.left[0], out.left[1], out.stopped[0], out.stopped[1]}) < 400; // the box is over 10000 pixels; its edges still settle
   Cost(rhi);
   out.ran = 1;
 }
@@ -251,7 +296,8 @@ void InjectTaauTest(bdg_engine* e, int frame, float) {
 }
 void ReportTaauTest(bdg_engine*) {
   const auto& o = edtest_upscale::out;
-  bdg::LogInfo("upscale test: close={} half={} steady={} glass={} dynamic={} off={} ran={}", o.close, o.half, o.steady, o.glass, o.dynamic, o.off, o.ran);
+  bdg::LogInfo("upscale test: close={} half={} steady={} glass={} dynamic={} off={} ghost={} ran={}", o.close, o.half, o.steady, o.glass, o.dynamic, o.off, o.ghost, o.ran);
+  bdg::LogInfo("upscale test: ghost pixels, native / 67%: left behind {} / {}, after stopping {} / {}", o.left[0], o.left[1], o.stopped[0], o.stopped[1]);
   bdg::LogInfo("upscale test: mean difference from native: 67% {:.2f} (stretched {:.2f}), 50% {:.2f} (stretched {:.2f}); flicker {:.3f} (native {:.3f}), trail {:.2f}",
                o.up67, o.plain67, o.up50, o.plain50, o.flicker, o.flickerNative, o.trail);
   bdg::LogInfo("upscale test: GPU ms at 1920x1080 High: native {:.2f}, 67% {:.2f} (resolve {:.2f}), 50% {:.2f}", o.msNative, o.ms67, o.msResolve, o.ms50);
