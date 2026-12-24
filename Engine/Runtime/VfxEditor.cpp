@@ -1,4 +1,5 @@
 #include "Runtime/VfxEditor.h"
+#include "VFX/VfxGraph.h"
 #include "Anim/AnimAssets.h"
 #include "Assets/AssetDatabase.h"
 #include "Core/Command.h"
@@ -77,6 +78,7 @@ std::string Summary(const vfx::Module& m) {
     case Kind::Mesh: return m.shape == vfx::MeshShape::Cube ? "cube" : m.shape == vfx::MeshShape::Sphere ? "sphere" : "cone";
     case Kind::Ribbon: return Num(m.length) + " s";
     case Kind::Light: return Num(m.radius) + " m";
+    case Kind::Custom: return m.program ? std::format("노드 {}개", m.program->body.steps.size()) : "오류: 건너뜀";
     default: return "";
   }
 }
@@ -805,6 +807,11 @@ void VfxEditor::BuildDetails(EditorModel& model, UIContext& ui) {
       numberField("radius", "Radius", m->radius, "빛이 닿는 거리 (m); 색은 파티클 색", &vfx::Module::radius, 0.1f, 200);
       numberField("intensity", "Intensity", m->intensity, "밝기 (알파를 따라 꺼짐); 에미터당 8개까지", &vfx::Module::intensity, 0, 1000);
       break;
+    case Kind::Custom: { // the graph is edited in the .vfx file until the graph screen hosts it
+      details_->Add(MakeLabel("노드 그래프 (.vfx 파일의 nodes · out에서 고침)"));
+      for (const auto& [node, message] : m->graphErrors) details_->Add(MakeLabel((node.empty() ? "" : "노드 " + node + ": ") + message));
+      break;
+    }
   }
   button("del", "모듈 삭제", [this, md, e, mi] { RemoveModule(*md, e, mi); });
   ui.ForgetRemovedWidgets();

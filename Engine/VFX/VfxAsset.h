@@ -21,6 +21,7 @@
 #include <vector>
 
 namespace bdg::vfx {
+struct CustomProgram;
 
 // Deterministic generator: the same seed gives the same particles (replays, tests, image comparison).
 struct Rng {
@@ -49,6 +50,7 @@ enum class Kind {
   Sprite,                                                                  // render
   CurlNoise,                                                               // particle update (P-4, CPU)
   Mesh, Ribbon, Light,                                                     // render (P-4, CPU)
+  Custom,                                                                  // particle update: a node graph (P-5)
 };
 enum class Blend { Alpha, Additive };
 enum class MeshShape { Cube, Sphere, Cone };
@@ -78,6 +80,11 @@ struct Module {
   float length = 0.25f;       // Ribbon: seconds of the particle's path it keeps
   float radius = 6;           // Light: range in metres (colour x intensity x alpha; at most 8 lights per emitter)
   Blend blend = Blend::Alpha; // Sprite, Ribbon
+  // Custom: the graph's members as written ("\"nodes\":[..],\"out\":{..}"), its program (null: it has errors and is
+  // skipped) and the errors, each on its node (VfxGraph.h)
+  std::string graph;
+  std::shared_ptr<const CustomProgram> program;
+  std::vector<std::pair<std::string, std::string>> graphErrors; // node id ("" = the graph), message
   float intensity = 1;        // Sprite: brightness factor (above 1 glows with bloom)
   bool enabled = true;        // "enabled":false: kept in the file and the editor, skipped by the simulation
   std::string raw;            // the line as read: written back unchanged until the module is edited (keeps unknown keys)

@@ -1,6 +1,8 @@
 #include "VFX/VfxRender.h"
+#include "VFX/VfxGraph.h"
 #include "RHI/RHI.h"
 #include "VFX/VfxWorld.h"
+#include <format>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include "Render3D/MeshGen.h"
@@ -55,10 +57,10 @@ void main() {
 )";
 
 // ---- GPU emitters ----
-#define VFX_PARTICLE "struct P { vec4 posAge; vec4 velLife; vec4 color; float size; uint slot; float pad0; float pad1; };\n"
+#define VFX_PARTICLE "struct P { vec4 posAge; vec4 velLife; vec4 color; float size; uint slot; float seed; float pad; };\n"
 #define VFX_SIM                                                                                                          \
   "layout(std140, binding = 11) uniform VfxSim { mat4 uModel; mat4 uViewProjS; vec4 uCamPosS; vec4 uCamFwdS;\n"         \
-  "  vec4 uStep; vec4 uPlane; ivec4 uCounts; vec4 uOps[8]; vec4 uColor[64]; vec4 uSize[16]; };\n"
+  "  vec4 uStep; vec4 uPlane; ivec4 uCounts; vec4 uOps[8]; vec4 uColor[64]; vec4 uSize[16]; vec4 uClock; };\n"
 
 // New particles go to the slots the CPU chose.
 const char* kSpawnCs = "#version 450\nlayout(local_size_x = 64) in;\n" VFX_PARTICLE VFX_SIM R"(
@@ -71,7 +73,7 @@ void main() {
 )";
 // The update modules, in the CPU path's order: age and death, forces in stack order, motion, then collision.
 // uStep = (dt, local space, depth collision, has depth); uPlane = (height, bounce, friction, flags: 1 plane, 2 kill);
-// uOps[i] = (vector, kind: 0 gravity, 1 drag); uCounts = (slots to walk, spawns, ops, -).
+// uOps[i] = (vector, kind: 0 gravity, 1 drag, 2 custom module number x); uCounts = (slots to walk, spawns, ops, -).
 const char* kUpdateCs = "#version 450\nlayout(local_size_x = 64) in;\n" VFX_PARTICLE VFX_SIM R"(
 layout(std430, binding = 6) buffer Particles { P p[]; };
 layout(binding = 0) uniform sampler2D uGeo; // rgb world normal, a view depth
@@ -87,7 +89,8 @@ void main() {
   vec3 pos = p[i].posAge.xyz, vel = p[i].velLife.xyz;
   for (int k = 0; k < uCounts.z; ++k) {
     if (uOps[k].w < 0.5) vel += uOps[k].xyz * dt;
-    else vel *= max(0.0, 1.0 - uOps[k].x * dt);
+    else if (uOps[k].w < 1.5) vel *= max(0.0, 1.0 - uOps[k].x * dt);
+    else CustomModule(int(uOps[k].x), pos, vel, i, age, life, dt);
   }
   pos += vel * dt;
   int flags = int(uPlane.w);
@@ -148,6 +151,26 @@ void main() {
 }
 )";
 
+// The update shader of an emitter with custom modules (VfxGraph.h): their functions go before main(), and ops of
+// kind 2 call them. "" = no custom module, the base shader.
+std::string CustomUpdate(const vfx::EmitterDef& e) {
+  std::string functions, cases;
+  int n = 0;
+  for (const vfx::Module& m : e.modules) {
+    if (!m.enabled || m.kind != vfx::Kind::Custom || !m.program || n >= 8) continue;
+    functions += m.program->GlslFunction(std::format("custom{}", n));
+    cases += std::format("  if (c == {0}) custom{0}(pos, vel, color, size, age, life, p[i].seed, uClock.x, dt);\n", n);
+    ++n;
+  }
+  std::string source = kUpdateCs;
+  const std::string call = "void CustomModule(int c, inout vec3 pos, inout vec3 vel, uint i, float age, float life, float dt) {\n";
+  const std::string body = n ? functions + call + "  vec4 color = p[i].color;\n  float size = p[i].size;\n" + cases +
+                                   "  p[i].color = color;\n  p[i].size = size;\n}\n"
+                             : call + "}\n";
+  source.insert(source.find("void main()"), body);
+  return source;
+}
+
 struct Frame { glm::mat4 vp; glm::vec4 mode, camPos, camFwd, camRight, camUp; };
 struct Sim {
   glm::mat4 model{1}, viewProj{1};
@@ -156,6 +179,7 @@ struct Sim {
   glm::vec4 ops[8]{};
   glm::vec4 color[64]{};
   glm::vec4 size[16]{};
+  glm::vec4 clock{0}; // x: emitter time of the step
 };
 
 struct GpuBuffer {
@@ -175,6 +199,7 @@ struct State {
   size_t spawnCapacity = 0;
   bool gpuTried = false, gpuOk = false;
   std::map<const vfx::GpuEmitter*, GpuBuffer> buffers;
+  std::map<std::string, PipelineHandle> custom; // update shader source -> pipeline (effect edits make new ones)
 };
 State& S() {
   static State s;
@@ -234,7 +259,7 @@ bool InitGpu(RHI& rhi) {
   s.gpuTried = true;
   if (const char* env = std::getenv("BDG_VFX_GPU"); env && std::string(env) == "0") return false; // forces the CPU path
   s.spawnCs = rhi.CreateComputePipeline(kSpawnCs, "particles (spawn)");
-  s.updateCs = rhi.CreateComputePipeline(kUpdateCs, "particles (update)");
+  s.updateCs = rhi.CreateComputePipeline(CustomUpdate({}).c_str(), "particles (update)");
   PipelineDesc d;
   d.vertexSource = kGpuVs;
   d.fragmentSource = kFs;
@@ -282,6 +307,16 @@ size_t DrawGpu(RHI& rhi, VfxWorld& world, const glm::mat4& view, const glm::mat4
       sim.viewProj = proj * view;
       sim.camPos = frame.camPos;
       sim.camFwd = frame.camFwd;
+      PipelineHandle update = s.updateCs;
+      for (const vfx::Module& m : e.modules)
+        if (m.enabled && m.kind == vfx::Kind::Custom && m.program) {
+          const std::string source = CustomUpdate(e);
+          auto [it, fresh] = s.custom.try_emplace(source);
+          if (fresh) it->second = rhi.CreateComputePipeline(source.c_str(), "particles (custom update)");
+          if (it->second.Valid()) update = it->second;
+          break;
+        }
+      int customs = 0;
       const std::vector<std::pair<float, glm::vec4>>* gradient = nullptr;
       const std::vector<std::pair<float, float>>* curve = nullptr;
       int ops = 0;
@@ -292,6 +327,7 @@ size_t DrawGpu(RHI& rhi, VfxWorld& world, const glm::mat4& view, const glm::mat4
         if (m.kind == vfx::Kind::SizeOverLife) curve = &m.curve;
         if (m.kind == vfx::Kind::Gravity && ops < 8) sim.ops[ops++] = glm::vec4(m.vec, 0);
         if (m.kind == vfx::Kind::Drag && ops < 8) sim.ops[ops++] = glm::vec4(m.value.lo, 0, 0, 1);
+        if (m.kind == vfx::Kind::Custom && m.program && customs < 8 && ops < 8) sim.ops[ops++] = glm::vec4((float)customs++, 0, 0, 2);
         if (m.kind == vfx::Kind::Collision) {
           sim.plane = {m.plane, m.bounce, m.friction, m.kill ? 3.f : 1.f};
           depth = depth || m.depth;
@@ -306,7 +342,9 @@ size_t DrawGpu(RHI& rhi, VfxWorld& world, const glm::mat4& view, const glm::mat4
       if (geo.Valid()) rhi.BindTexture(0, geo);
       // slots walked by a step: only those handed out so far (spawned by this step or before)
       uint32_t walk = g.used;
-      for (const std::vector<vfx::GpuParticle>& spawns : g.pending) {
+      for (size_t k = 0; k < g.pending.size(); ++k) {
+        const std::vector<vfx::GpuParticle>& spawns = g.pending[k];
+        sim.clock.x = k < g.times.size() ? g.times[g.times.size() - g.pending.size() + k] : 0.f;
         sim.counts = {(int)walk, (int)spawns.size(), ops, 0};
         rhi.UpdateBuffer(s.sim, &sim, sizeof sim);
         rhi.BindUniformBuffer(11, s.sim);
@@ -321,10 +359,11 @@ size_t DrawGpu(RHI& rhi, VfxWorld& world, const glm::mat4& view, const glm::mat4
           rhi.Dispatch(s.spawnCs, (uint32_t)(spawns.size() + 63) / 64);
           rhi.ComputeBarrier();
         }
-        if (walk) rhi.Dispatch(s.updateCs, (walk + 63) / 64);
+        if (walk) rhi.Dispatch(update, (walk + 63) / 64);
         rhi.ComputeBarrier();
       }
       g.pending.clear();
+      g.times.clear();
       if (!g.alive || !g.used) continue;
       sim.step = {VfxWorld::kStep, e.local ? 1.f : 0.f, geo.Valid() ? e.soft : 0.f, e.intensity};
       rhi.UpdateBuffer(s.sim, &sim, sizeof sim);

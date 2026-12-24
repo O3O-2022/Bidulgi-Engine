@@ -1,11 +1,12 @@
 // 6-VFX P-3: GPU particles (BDG_VFX_GPU_TEST=1, --frames 12). Its own simulation, renderer and 1280x720 target:
 //   same    the same effect on the CPU and on the GPU gives the same picture (8x8 block brightness) and the same count
 //   depth   particles falling on a box stay visible on top of it with "depth":true (they vanish inside it without)
+//   custom  a "Custom" graph module (P-5) changes the picture, the same way on both paths
 //   soft    a soft sprite that reaches into the floor is dimmer than a hard one
 //   many    100,000 particles: ms per frame (one simulation step + one render), reported; 16.7 is 60 fps
 // With BDG_VFX_GPU=0 (or without compute) the GPU emitters run on the CPU: the report says compute=0 and same=1.
 namespace edtest_vfxgpu {
-struct Out { int compute = -1, same = 0, depth = 0, soft = 0, count = 0; double diff = -1, lit = 0, ms = -1; size_t many = 0, onGpu = 0; };
+struct Out { int compute = -1, same = 0, depth = 0, soft = 0, custom = 0, count = 0; double diff = -1, lit = 0, ms = -1; size_t many = 0, onGpu = 0; };
 Out out;
 
 struct Stage {
@@ -86,7 +87,9 @@ double BlockDiff(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, c
 std::shared_ptr<const bdg::vfx::EffectDef> Make(const std::string& text) {
   auto d = std::make_shared<bdg::vfx::EffectDef>();
   std::string err;
-  if (!bdg::vfx::ParseEffect(text, *d, nullptr, &err)) bdg::LogWarn("vfx gpu test: {}", err);
+  std::vector<std::string> problems;
+  if (!bdg::vfx::ParseEffect(text, *d, &problems, &err)) bdg::LogWarn("vfx gpu test: {}", err);
+  for (const std::string& p : problems) bdg::LogWarn("vfx gpu test: {}", p);
   return d;
 }
 std::string Fountain(bool gpu, int max, int rate, float size, bool depth = false, float soft = 0) {
@@ -105,6 +108,19 @@ std::string Fountain(bool gpu, int max, int rate, float size, bool depth = false
 {{"stage":"particle-update","module":"SizeOverLife","curve":[[0,1],[1,0.4]]}}
 {{"stage":"render","module":"Sprite","blend":"additive","intensity":1,"soft":{}}}
 )", max, gpu ? "gpu" : "cpu", rate, size, depth ? ",\"depth\":true" : "", soft);
+}
+// The fountain with a user module: a swirl about the vertical axis, colour and size from the age.
+std::string Swirl(bool gpu) {
+  std::string text = Fountain(gpu, 4000, 1500, 0.09f);
+  const std::string custom =
+      R"({"stage":"particle-update","module":"Custom","nodes":[{"id":"side","node":"Multiply","in":{"a":"position.zyx","b":[-1,0,1]}},)"
+      R"({"id":"pull","node":"Multiply","in":{"a":"side","b":"dt"}},{"id":"fast","node":"Multiply","in":{"a":"pull","b":8}},)"
+      R"({"id":"v","node":"Add","in":{"a":"velocity","b":"fast"}},{"id":"wave","node":"Sin","in":{"x":"seed"}},)"
+      R"({"id":"tint","node":"Lerp","in":{"a":[0.2,0.7,1,0.9],"b":[1,0.2,0.6,0.9],"t":"age01"}},)"
+      R"({"id":"big","node":"Smoothstep","in":{"x":"age","lo":0,"hi":1}},{"id":"size","node":"Lerp","in":{"a":0.05,"b":0.14,"t":"big"}}],)"
+      R"("out":{"Velocity":"v","Color":"tint","Size":"size"}})";
+  text.insert(text.find(R"({"stage":"render")"), custom + "\n");
+  return text;
 }
 // Drops falling from above the box, coming to rest where they land.
 std::string Rain(bool depth) {
@@ -158,6 +174,20 @@ void InjectVfxGpuTest(bdg_engine* e, int frame, float) {
     out.onGpu = gpu->AliveOnGpu();
     out.same = out.count && out.lit > 200 && out.diff < 3.0 && (out.compute ? out.onGpu == gpu->Alive() : out.onGpu == 0);
   }
+  {
+    auto plain = world(Make(Fountain(false, 4000, 1500, 0.09f)));
+    Run(s, *plain, 100);
+    const std::vector<uint8_t> none = s.Pixels();
+    auto cpu = world(Make(Swirl(false))), gpu = world(Make(Swirl(true)));
+    Run(s, *cpu, 100);
+    const std::vector<uint8_t> a = s.Pixels();
+    Run(s, *gpu, 100);
+    const std::vector<uint8_t> b = s.Pixels();
+    double lit = 0, changedLit = 0;
+    const double diff = BlockDiff(a, b, empty, lit), changed = BlockDiff(a, none, empty, changedLit);
+    out.custom = lit > 200 && diff < 3.0 && changed > diff * 3 + 3 && cpu->Alive() == gpu->Alive() && (gpu->AliveOnGpu() > 0) == (out.compute == 1);
+    bdg::LogInfo("vfx gpu test: custom module CPU/GPU diff {:.2f} over {:.0f} blocks, {:.2f} against no module", diff, lit, changed);
+  }
   if (out.compute) {
     s.boxOn = true;
     height = 2.4f;
@@ -193,8 +223,8 @@ void InjectVfxGpuTest(bdg_engine* e, int frame, float) {
 }
 void ReportVfxGpuTest(bdg_engine*) {
   const auto& o = edtest_vfxgpu::out;
-  bdg::LogInfo("vfx gpu test: compute={} same={} depth={} soft={} (diff {:.2f} over {:.0f} blocks, on gpu {}; {} particles {:.2f} ms/frame)",
-               o.compute, o.same, o.depth, o.soft, o.diff, o.lit, o.onGpu, o.many, o.ms);
+  bdg::LogInfo("vfx gpu test: compute={} same={} depth={} soft={} custom={} (diff {:.2f} over {:.0f} blocks, on gpu {}; {} particles {:.2f} ms/frame)",
+               o.compute, o.same, o.depth, o.soft, o.custom, o.diff, o.lit, o.onGpu, o.many, o.ms);
 }
 BDG_EDITOR_TEST("BDG_VFX_GPU_TEST", InjectVfxGpuTest, ReportVfxGpuTest)
 

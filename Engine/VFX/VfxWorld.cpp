@@ -1,4 +1,5 @@
 #include "VFX/VfxWorld.h"
+#include "VFX/VfxGraph.h"
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
 #include "Scene/Scene.h"
@@ -45,6 +46,8 @@ float Lattice(int x, int y, int z, uint32_t seed) {
   h = (h ^ (h >> 13)) * 1274126177u;
   return (float)((h ^ (h >> 16)) & 0xFFFF) / 32767.5f - 1.f;
 }
+// The "seed" input of custom modules: 0..1, fixed for a particle's life (the GPU gets the same number with the spawn).
+float SeedOf(uint32_t serial) { return (float)((serial * 2654435761u) >> 8) / 16777216.f; }
 float Noise(const glm::vec3& p, uint32_t seed) {
   const glm::vec3 f = glm::floor(p);
   glm::vec3 t = p - f;
@@ -344,6 +347,7 @@ void VfxWorld::Spawn(Effect& in, const vfx::EmitterDef& e, EmitterState& st, int
       q.velLife = glm::vec4(p.vel, p.life);
       q.color = p.color;
       q.size = p.size;
+      q.seed = SeedOf(p.serial);
       if (!g.freeSlots.empty()) q.slot = g.freeSlots.back(), g.freeSlots.pop_back();
       else q.slot = g.used++;
       // the step its age reaches its life: the same float sum the shader makes
@@ -389,6 +393,8 @@ void VfxWorld::StepInstance(Effect& in, float dt) {
       // not drawn for a while (a hidden view, a server): the oldest steps are dropped instead of piling up
       if (g.pending.size() >= 8) g.pending.erase(g.pending.begin());
       g.pending.emplace_back();
+      if (g.times.size() >= 8) g.times.erase(g.times.begin());
+      g.times.push_back(st.time);
     }
     // emitter update: spawn rate and bursts within the emitter's cycle
     const float t = st.time - e.delay;
@@ -434,6 +440,11 @@ void VfxWorld::StepInstance(Effect& in, float dt) {
           if (m.kind == vfx::Kind::Gravity) p.vel += m.vec * dt;
           else if (m.kind == vfx::Kind::Drag) p.vel *= std::max(0.f, 1.f - m.value.lo * dt);
           else if (m.kind == vfx::Kind::CurlNoise) p.vel += Curl(p.pos * m.frequency + glm::vec3(0, st.time * m.scroll, 0)) * (m.value.lo * dt);
+          else if (m.kind == vfx::Kind::Custom && m.program) {
+            vfx::ParticleValues v{p.pos, p.vel, p.color, p.size, p.age, p.life, SeedOf(p.serial), st.time, dt};
+            m.program->Run(v);
+            p.pos = v.position, p.vel = v.velocity, p.color = v.color, p.size = v.size;
+          }
         }
         p.pos += p.vel * dt;
         for (const vfx::Module& m : e.modules) {

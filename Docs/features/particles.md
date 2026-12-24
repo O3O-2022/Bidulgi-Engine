@@ -1,6 +1,6 @@
 # 파티클(VFX) 구조 설계 (2026-11-25, E-10)
 
-> 상태: **P-1(2026-11-25)·P-2~P-4(2026-12-24) 구현(아래 "구현 현황")**, P-5는 설계안. 아래 "결정이 필요한 것" 중 1(모듈 스택)·3(불꽃 먼저)은 P-1이 추천안대로 갔습니다.
+> 상태: **P-1(2026-11-25)·P-2~P-4(2026-12-24) 구현(아래 "구현 현황")**, P-5는 커스텀 모듈만 구현(시스템 파라미터 연결·그래프 편집 화면은 남음). 아래 "결정이 필요한 것" 중 1(모듈 스택)·3(불꽃 먼저)은 P-1이 추천안대로 갔습니다.
 > 참고한 공식 문서: Unreal Niagara(시스템·에미터·모듈 스택, Spawn/Update 단계, 파라미터), Unity(Shuriken 모듈, VFX Graph), Godot(GPUParticles3D·ParticleProcessMaterial).
 
 ## 목표
@@ -150,3 +150,20 @@ VfxSystem (.vfx 에셋)          ← 장면에 놓는 단위 (ParticleSystem 컴
 1. **편집 방식**: 위 **모듈 스택**(Niagara·Shuriken식, 추천 — 배우기 쉽고 AI가 텍스트로 고치기 쉬움)으로 먼저 가고 노드 그래프는 P-5의 커스텀 모듈에서만 쓸지, 처음부터 Unity VFX Graph처럼 노드 그래프로 갈지.
 2. **GPU 경로 시기**: P-3(편집기 다음, 추천)로 둘지, 대량 파티클이 급하면 P-1 직후로 당길지.
 3. **첫 예제 세트**: 불꽃·연기·불티(추천) 외에 꼭 먼저 필요한 이펙트(비·눈, 총구 화염, 마법 등)가 있는지.
+
+## 구현 현황 — P-5 커스텀 모듈 (2026-12-24)
+
+`particle-update`의 `Custom` 모듈은 작은 노드 그래프입니다. 노드·검사·노드별 오류는 머티리얼 그래프의 것(`CompileMatBody`)을 그대로 씁니다.
+
+```json
+{"stage":"particle-update","module":"Custom","nodes":[{"id":"up","node":"Multiply","in":{"a":[0,6,0],"b":"dt"}},{"id":"v","node":"Add","in":{"a":"velocity","b":"up"}}],"out":{"Velocity":"v"}}
+```
+
+- **입력**: `age` `life` `age01` `seed`(파티클마다 고정, 0~1) `time`(시작부터 초) `dt` `position` `velocity` `color` `size`
+- **출력**: `Position` `Velocity` `Color` `Size`. 값을 **바꿔 놓습니다**(`Color`에 `color * 0.9`를 연결하면 매 스텝 누적). ColorOverLife·SizeOverLife는 그 뒤에 곱해집니다.
+- **노드**: Constant Add Subtract Multiply Divide Lerp Clamp Saturate Power OneMinus Abs Sin Cos Min Max Floor Fract Smoothstep Dot Normalize Time. 텍스처·화면·노이즈 노드는 CPU에서 같은 값을 낼 수 없어 뺐습니다.
+- **양쪽 경로**: CPU는 노드별 계산(`VfxGraph.cpp`), GPU는 그 에미터용 갱신 셰이더를 만듭니다(에미터당 8개까지).
+- **오류**: 해당 노드 id와 함께 보고하고 그 모듈만 건너뜁니다. 나머지 효과는 그대로 돕니다. VFX 편집기의 모듈 요약과 "상세"에도 표시됩니다.
+- **확인**: 단위 테스트, `BDG_VFX_GPU_TEST custom=1`(CPU·GPU 그림 비교).
+- **남은 것**: 그래프 편집 화면(지금은 `.vfx`에서 고침), 시스템 파라미터 연결, 0 벡터의 `Normalize`는 GPU에서 정의되지 않음(CPU는 0).
+
