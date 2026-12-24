@@ -7,6 +7,7 @@
 #include "Core/Utf8Path.h"
 #include "Graph/GraphDoc.h"
 #include "Graph/GraphText.h"
+#include "Render3D/MaterialGraphDoc.h"
 #include "Render2D/Batch2D.h"
 #include "Runtime/EditorModel.h"
 #include "Runtime/GraphEditor.h"
@@ -33,7 +34,7 @@ std::string Lower(std::string s) {
   return s;
 }
 // a pin takes what has its type, or anything of unknown type; a text pin shows any value as text
-bool Compat(const std::string& in, const std::string& out) { return in == out || in == "any" || out == "any" || in == "text"; }
+bool Compat(const std::string& in, const std::string& out) { return in == out || in == "any" || out == "any" || in == "text" || (in == "number" && out == "vector") || (in == "vector" && out == "number"); } // (a material number widens to a vector and a vector narrows: the compiler converts)
 std::string Quote(const std::string& s) {
   std::string o = "\"";
   for (char c : s) {
@@ -141,7 +142,7 @@ std::string Cat(const std::string& op) {
   if (FindGraphApi(op)) return "쉬운 API";
   return "컴포넌트";
 }
-const char* const kCategories[] = {"이벤트", "흐름", "연산", "쉬운 API", "컴포넌트"};
+const char* const kCategories[] = {"이벤트", "흐름", "연산", "쉬운 API", "컴포넌트", "값", "UV", "텍스처", "수학"}; // (the last four: material graph nodes)
 constexpr const char* kReserved[] = {"dt", "time", "frame", "self", "pi", "true", "false"};
 } // namespace
 
@@ -149,6 +150,19 @@ constexpr const char* kReserved[] = {"dt", "time", "frame", "self", "pi", "true"
 const std::vector<GraphEditor::Entry>& GraphEditor::Catalog() {
   if (!catalog_.empty()) return catalog_;
   if (lib_.empty()) lib_ = BuildGraphNodeLibrary();
+  if (const GraphDoc* md = Doc(); md && md->material) { // a material graph: its own nodes (Render3D/MaterialGraph)
+    for (const MatNodeSpec& ms : MaterialNodeLibrary()) {
+      Entry e;
+      e.op = "Mat." + ms.name;
+      e.label = ms.korean + "  " + ms.name;
+      e.desc = ms.description;
+      e.words = ms.korean + " " + ms.name + " " + ms.category + " " + ms.description;
+      e.category = ms.category;
+      e.spec = MakeSpec(FreshNode(e.op));
+      catalog_.push_back(std::move(e));
+    }
+    return catalog_;
+  }
   auto add = [&](const std::string& op, std::string label, std::string desc, std::string words) {
     Entry e;
     e.op = op;

@@ -4,6 +4,7 @@
 #include "Graph/GraphComponents.h"
 #include "Graph/GraphRunner.h"
 #include "Graph/GraphTrace.h"
+#include "Render3D/MaterialGraphDoc.h"
 #include "Render2D/Batch2D.h"
 #include "Runtime/EditorModel.h"
 #include "Runtime/GraphEditor.h"
@@ -60,6 +61,17 @@ Color GraphEditor::TypeColor(const std::string& type) {
 
 std::string GraphEditor::PinType(const GraphNode& n, const std::string& pin, bool input) const {
   const std::string& op = n.op;
+  if (IsMaterialOp(op)) { // material graph: numbers, vectors (colours, uv), textures (a parameter's name)
+    if (op == "Mat.Output") return pin == "BaseColor" || pin == "Emissive" || pin == "Normal" ? "vector" : "number";
+    const MatNodeSpec* ms = FindMaterialNode(op.substr(4));
+    if (!ms) return "any";
+    if (input) {
+      for (const MatNodeSpec::In& i : ms->in)
+        if (i.pin == pin) return i.type == MatType::Float ? "number" : i.type == MatType::Texture ? "object" : "vector";
+      return "any";
+    }
+    return ms->out == 'f' ? "number" : ms->out == 's' ? "any" : "vector";
+  }
   if (op == "Branch") return input && pin == "cond" ? "bool" : "any";
   if (op == "For") return "number";
   if (op == "Log") return input ? "text" : "any";

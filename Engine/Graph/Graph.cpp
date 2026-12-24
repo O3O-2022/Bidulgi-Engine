@@ -967,8 +967,10 @@ void Graph::Validate() {
       problems.push_back(std::format("node {}: {}", n.id, n.error));
     };
     if (!seen.insert(n.id).second) fail("the id is used twice");
-    const GraphNodeDesc* desc = IsBuiltinGraphOp(n.op) ? nullptr : FindGraphNode(lib, n.op);
-    if (!IsBuiltinGraphOp(n.op) && !desc) fail("unknown op \"" + n.op + "\"");
+    const bool material = n.op.rfind("Mat.", 0) == 0; // a material graph node (Render3D/MaterialGraphDoc): its inputs are texts of the material language
+    const GraphNodeDesc* desc = IsBuiltinGraphOp(n.op) || material ? nullptr : FindGraphNode(lib, n.op);
+    if (!IsBuiltinGraphOp(n.op) && !desc && !material) fail("unknown op \"" + n.op + "\"");
+    if (material) continue;
     if (n.op == "Note") { // GX-1b: a box with a title that groups nodes; its inputs are text and size, not expressions
       if (!n.after.empty() || !n.next.empty()) fail("a note is not run: it has no exec pins");
       continue;
