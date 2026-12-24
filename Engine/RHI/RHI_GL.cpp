@@ -391,13 +391,16 @@ void RHI::UpdateTexture2D(TextureHandle t, int32_t x, int32_t y, int32_t w, int3
 }
 
 TextureHandle RHI::CreateCubemap(int32_t size, int32_t levels, int32_t layers) {
-#ifdef BDG_GLES
-  if (layers > 0) return {}; // no cubemap arrays in ES 3.0 (GI tier 0 is off)
-#endif
   GLuint t = 0;
+#ifdef BDG_GLES
+  // no cubemap arrays in ES 3.0: one cube stands in (the sky probe = layer 0; other layers are written to nowhere and read as black)
+  glCreateTextures(GL_TEXTURE_CUBE_MAP, 1, &t);
+  glTextureStorage2D(t, levels, GL_RGBA16F, size, size);
+#else
   glCreateTextures(layers > 0 ? GL_TEXTURE_CUBE_MAP_ARRAY : GL_TEXTURE_CUBE_MAP, 1, &t);
   if (layers > 0) glTextureStorage3D(t, levels, GL_RGBA16F, size, size, 6 * layers);
   else glTextureStorage2D(t, levels, GL_RGBA16F, size, size);
+#endif
   glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, levels > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
   glTextureParameteri(t, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   for (GLenum w : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R}) glTextureParameteri(t, w, GL_CLAMP_TO_EDGE);
@@ -415,6 +418,16 @@ void RHI::BeginTextureTarget(TextureHandle t, int32_t level, int32_t layer) {
   auto it = texInfo_.find(t.id);
   if (!t.Valid() || it == texInfo_.end()) return;
   if (!texFbo_) glCreateFramebuffers(1, &texFbo_);
+#ifdef BDG_GLES
+  if (layer >= 6) { // a probe the one-cube stand-in does not have: draw into a 1 x 1 scrap texture
+    static GLuint scrap = 0;
+    if (!scrap) {
+      glCreateTextures(GL_TEXTURE_2D, 1, &scrap);
+      glTextureStorage2D(scrap, 1, GL_RGBA16F, 1, 1);
+    }
+    glNamedFramebufferTextureLayer(texFbo_, GL_COLOR_ATTACHMENT0, scrap, 0, 0);
+  } else
+#endif
   glNamedFramebufferTextureLayer(texFbo_, GL_COLOR_ATTACHMENT0, t.id, level, layer);
   glBindFramebuffer(GL_FRAMEBUFFER, texFbo_);
   int32_t s = std::max(it->second.size >> level, 1);
@@ -440,7 +453,21 @@ void RHI::CopyToCubeFace(TextureHandle src, int32_t size, TextureHandle cube, in
 void RHI::GenerateMips(TextureHandle t) { if (t.Valid()) glGenerateTextureMipmap(t.id); }
 
 #ifdef BDG_GLES
-bool RHI::ReadTextureLevel(TextureHandle, int32_t, std::vector<float>&) { return false; } // glGetTextureImage: not in ES
+bool RHI::ReadTextureLevel(TextureHandle t, int32_t level, std::vector<float>& rgba) { // glGetTextureImage is not in ES: read each face through a framebuffer
+  auto it = texInfo_.find(t.id);
+  if (!t.Valid() || it == texInfo_.end()) return false;
+  const int32_t s = std::max(it->second.size >> level, 1), faces = 6 * std::max(it->second.layers, 1);
+  rgba.assign((size_t)s * s * faces * 4, 0.f); // the stand-in cube has only the first 6 faces; the rest stay black
+  if (!texFbo_) glCreateFramebuffers(1, &texFbo_);
+  glPixelStorei(GL_PACK_ALIGNMENT, 4);
+  for (int f = 0; f < 6; ++f) {
+    glNamedFramebufferTextureLayer(texFbo_, GL_COLOR_ATTACHMENT0, t.id, level, f);
+    glBindFramebuffer(GL_FRAMEBUFFER, texFbo_);
+    glReadPixels(0, 0, s, s, GL_RGBA, GL_FLOAT, rgba.data() + (size_t)f * s * s * 4);
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, mainFbo_);
+  return glGetError() == GL_NO_ERROR;
+}
 bool RHI::ReadTextureMean(TextureHandle, float[4], bool*) { return false; }
 void RHI::UploadCubeFaces(TextureHandle, int32_t, int32_t, int32_t, const float*) {}      // 3D sub-image on a cube map: not in ES
 #else

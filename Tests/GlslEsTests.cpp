@@ -43,7 +43,7 @@ TEST_CASE("glsl es: what has no ES form says so") {
   CHECK(!TranslateGlslToEs("#version 460\nvoid main() {}\n", 24).ok);
 }
 
-TEST_CASE("glsl es: cubemap arrays and switched-off storage read as zero") {
+TEST_CASE("glsl es: cubemap arrays become one cube, switched-off storage reads as zero") {
   const EsShader r = TranslateGlslToEs(
       "#version 450 core\n"
       "layout(binding = 5) uniform samplerCubeArray uEnv;\n"
@@ -55,10 +55,11 @@ TEST_CASE("glsl es: cubemap arrays and switched-off storage read as zero") {
       0, {"uVolSH"});
   CHECK(r.ok);
   CHECK(r.source.find("samplerCubeArray") == std::string::npos);
-  CHECK(r.source.find("vec4(0.0).rgb + uVolSH_Get(p).rgb + uKeep_Get(p).rgb") != std::string::npos);
+  CHECK(r.source.find("uniform samplerCube uEnv;") != std::string::npos);
+  CHECK(r.source.find("textureLod(uEnv, d, r * (1.0 + float(p))).rgb + uVolSH_Get(p).rgb + uKeep_Get(p).rgb") != std::string::npos);
   CHECK(r.source.find("vec4 uVolSH_Get(int) { return vec4(0.0); }") != std::string::npos);
   CHECK(r.source.find("uSB1") == std::string::npos);                 // switched off: no data texture
   CHECK(r.source.find("uniform highp usampler2D uSB3;") != std::string::npos);
   CHECK(r.storage.size() == 1 && r.storage[0].slot == 3);
-  CHECK(r.samplers.size() == 1 && r.samplers[0].first == "uTex");    // the removed sampler is not reported
+  CHECK(r.samplers.size() == 2); // uEnv (now a plain cube) and uTex
 }
