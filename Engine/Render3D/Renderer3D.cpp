@@ -1392,6 +1392,26 @@ void main() {
 
 // ---- Post-processing (queue 3-5) ----
 // SSAO (3-5b). Prepass: opaque objects' world normal and view depth (no geometry: depth 65000).
+// Occlusion culling (GFX-7): the prepass's view depth (alpha), shrunk to a small picture that keeps the FARTHEST depth of each cell
+// (a box counts as hidden only when it is behind everything in the cells it covers). uAO.xy = the small picture's size.
+const char* kOccReduceFS = R"(#version 450 core
+layout(std140, binding = 8) uniform Ssao3D { vec4 uAO; vec4 uAO2; };
+layout(binding = 0) uniform sampler2D uGeo;
+in vec2 vUV;
+out vec4 oColor;
+void main() {
+  ivec2 sz = textureSize(uGeo, 0);
+  vec2 cell = vec2(sz) / uAO.xy;
+  vec2 lo = floor(gl_FragCoord.xy) * cell;
+  float far = 0.0;
+  for (int y = 0; y < 5; ++y)
+    for (int x = 0; x < 5; ++x) {
+      ivec2 p = clamp(ivec2(lo + (vec2(x, y) + 0.5) * cell / 5.0), ivec2(0), sz - 1);
+      far = max(far, texelFetch(uGeo, p, 0).a);
+    }
+  oColor = vec4(far, 0.0, 0.0, 1.0);
+}
+)";
 const char* kPrepassFS = R"(#version 450 core
 #FRAME_UBO
 #OBJECTS_FS
@@ -2522,7 +2542,10 @@ bool Renderer3D::Init(RHI& rhi) {
   pp.fragmentSource = kAoBlurFS;
   pp.debugName = "ssao.blur";
   aoBlur_ = rhi.CreatePipeline(pp);
-  if (!ssao_.Valid() || !aoBlur_.Valid()) return false;
+  pp.fragmentSource = kOccReduceFS;
+  pp.debugName = "occlusion.reduce";
+  occReduce_ = rhi.CreatePipeline(pp);
+  if (!ssao_.Valid() || !aoBlur_.Valid() || !occReduce_.Valid()) return false;
   ssaoUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(SsaoData), true);
   { // temporal anti-aliasing (round 6)
     const std::string velVS = Src(kVelocityVS);
@@ -2692,7 +2715,12 @@ void Renderer3D::Shutdown() {
   rhi_->DestroyTexture(blobTex_);
   DestroyMesh(blobQuad_);
   rhi_->DestroyBuffer(clusterBuffer_);
-  for (PipelineHandle p : {prepass_, prepassTwo_, ssao_, aoBlur_}) rhi_->DestroyPipeline(p);
+  for (PipelineHandle p : {prepass_, prepassTwo_, ssao_, aoBlur_, occReduce_}) rhi_->DestroyPipeline(p);
+  for (auto& [id, st] : occlusion_) {
+    rhi_->DestroyRenderTarget(st.rt);
+    for (uint32_t slot : st.slots) rhi_->DestroyReadback(slot);
+  }
+  occlusion_.clear();
   for (auto& [hash, gp] : graphPipes_)
     for (PipelineHandle p : {gp.opaque, gp.twoSided, gp.blend, gp.shadow, gp.prepass, gp.prepassTwo})
       if (p.Valid()) rhi_->DestroyPipeline(p);
@@ -3761,10 +3789,61 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   };
   // camera pass: opaque runs, then blended objects back to front
   std::vector<size_t> opaqueList, blendList;
-  size_t culled = 0;
+  size_t culled = 0, occludedCount = 0;
+  // Occlusion culling: the newest depth picture that has arrived, if the camera is still close to where it was taken.
+  OcclusionState* occ = nullptr;
+  bool occTest = false;
+  if (q.occlusionCull && q.culling && view == DebugView::Lit && !(extras && extras->linearOutput)) {
+    occ = &occlusion_[rt.id];
+    ++occ->frame;
+    for (auto& pd : occ->pend) {
+      if (!pd.used) continue;
+      const uint32_t slot = occ->slots[&pd - occ->pend];
+      std::vector<float> got;
+      int32_t gw = 0, gh = 0;
+      if (rhi_->FetchReadback(slot, got, gw, gh)) {
+        pd.used = false;
+        if (pd.frame > occ->depthFrame) {
+          occ->depth.swap(got);
+          occ->depthW = gw;
+          occ->depthH = gh;
+          occ->depthVP = pd.vp;
+          occ->depthPos = pd.pos;
+          occ->depthFwd = pd.fwd;
+          occ->depthFrame = pd.frame;
+        }
+      }
+    }
+    const float moved = glm::distance(cam.position, occ->depthPos);
+    const glm::vec3 fwdNow = glm::normalize(cam.target - cam.position);
+    // a camera cut or a jump: nothing is culled until a picture from the new place has arrived
+    occTest = occ->depthFrame > 0 && occ->frame - occ->depthFrame <= 8 && moved < 4.f && glm::dot(fwdNow, occ->depthFwd) > 0.94f;
+  }
+  const float occGrow = occTest ? glm::distance(cam.position, occ->depthPos) * 1.5f + 0.15f : 0.f; // parallax: what the camera could now see behind an edge
+  auto occludedBox = [&](size_t i) {
+    const glm::vec3 lo = worldLo[i] - glm::vec3(occGrow), hi = worldHi[i] + glm::vec3(occGrow);
+    float nearZ = 1e30f, minX = 1e30f, minY = 1e30f, maxX = -1e30f, maxY = -1e30f;
+    for (int k = 0; k < 8; ++k) {
+      const glm::vec4 c = occ->depthVP * glm::vec4((k & 1) ? hi.x : lo.x, (k & 2) ? hi.y : lo.y, (k & 4) ? hi.z : lo.z, 1.f);
+      if (c.w <= 0.1f) return false; // reaches behind the camera
+      nearZ = std::min(nearZ, c.w);
+      minX = std::min(minX, c.x / c.w); maxX = std::max(maxX, c.x / c.w);
+      minY = std::min(minY, c.y / c.w); maxY = std::max(maxY, c.y / c.w);
+    }
+    if (maxX < -1.f || minX > 1.f || maxY < -1.f || minY > 1.f) return false; // off screen in that picture: not decided here
+    const int x0 = std::clamp((int)std::floor((minX * 0.5f + 0.5f) * occ->depthW) - 1, 0, occ->depthW - 1);
+    const int x1 = std::clamp((int)std::ceil((maxX * 0.5f + 0.5f) * occ->depthW) + 1, 0, occ->depthW - 1);
+    const int y0 = std::clamp((int)std::floor((minY * 0.5f + 0.5f) * occ->depthH) - 1, 0, occ->depthH - 1);
+    const int y1 = std::clamp((int)std::ceil((maxY * 0.5f + 0.5f) * occ->depthH) + 1, 0, occ->depthH - 1);
+    float farthest = 0.f;
+    for (int y = y0; y <= y1; ++y)
+      for (int x = x0; x <= x1; ++x) farthest = std::max(farthest, occ->depth[((size_t)y * occ->depthW + x) * 4]);
+    return nearZ > farthest * 1.03f + 0.5f;
+  };
   for (size_t i = 0; i < items.size(); ++i) {
     if (!drawable[i]) continue;
     if (!inside(camFrustum, i)) { ++culled; continue; }
+    if (occTest && items[i].material.alpha != Material3D::Alpha::Blend && items[i].mesh->boundsMin != items[i].mesh->boundsMax && occludedBox(i)) { ++occludedCount; continue; }
     (items[i].material.alpha == Material3D::Alpha::Blend ? blendList : opaqueList).push_back(i);
   }
   std::stable_sort(opaqueList.begin(), opaqueList.end(), [&](size_t x, size_t y) { return runKey(x) < runKey(y); });
@@ -4107,6 +4186,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
                        q.toneMap, q.fxaa, q.bloom, view, stats_.passes};
   stats_.graphMaterials = graphCount;
   stats_.graphPending = graphWaiting;
+  stats_.occluded = occludedCount;
   stats_.shafts = shaftsOn; // light shafts (E-7)
   stats_.sunU = sunU;
   stats_.sunV = sunV;
@@ -4168,6 +4248,37 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->EndRenderTarget();
     ++draws_;
     geoDrawn_ = true;
+    if (occ && occReduce_.Valid()) { // shrink the depth to the farthest-per-cell picture and start reading it back (it arrives a frame or two later)
+      const int32_t ow = 128, oh = std::max(1, (int32_t)std::lround(128.0 * h / std::max(w, 1)));
+      if (!occ->rt.Valid() || occ->w != ow || occ->h != oh) {
+        rhi_->DestroyRenderTarget(occ->rt);
+        occ->rt = rhi_->CreateRenderTargetEx(ow, oh, 1, true, false);
+        occ->w = ow;
+        occ->h = oh;
+        for (uint32_t& slot : occ->slots) if (!slot) slot = rhi_->CreateReadback();
+        for (auto& pd : occ->pend) pd.used = false;
+        occ->depthFrame = 0;
+      }
+      int free = -1;
+      for (int k = 0; k < 3; ++k) if (!occ->pend[k].used) { free = k; break; }
+      if (free >= 0) {
+        SsaoData od{{(float)ow, (float)oh, 0, 0}, {0, 0, 0, 0}};
+        rhi_->UpdateBuffer(ssaoUbo_, &od, sizeof(od));
+        rhi_->BindUniformBuffer(8, ssaoUbo_);
+        rhi_->BeginRenderTarget(occ->rt, {0, 0, 0, 1});
+        rhi_->BindTexture(0, rhi_->RenderTargetColor(geoRT_));
+        rhi_->Draw(occReduce_, fullscreen_, 3);
+        rhi_->EndRenderTarget();
+        if (rhi_->StartReadback(occ->slots[free], occ->rt)) {
+          auto& pd = occ->pend[free];
+          pd.used = true;
+          pd.vp = vp;
+          pd.pos = cam.position;
+          pd.fwd = glm::normalize(cam.target - cam.position);
+          pd.frame = occ->frame;
+        }
+      }
+    }
   }
   if (bg.draw && f.cloud[3] > 0.5f && view != DebugView::Wireframe) { // the clouds, at half size
     const int cw = std::max(w / 2, 1), ch = std::max(h / 2, 1);

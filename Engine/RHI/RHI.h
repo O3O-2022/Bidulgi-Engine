@@ -160,6 +160,11 @@ public:
   void     Timestamp(uint32_t q);
   bool     QueryNs(uint32_t q, uint64_t& ns);
 
+  // A render target's colour read back as RGBA floats without stalling: Start now, Fetch when the data has arrived (a frame or two later).
+  uint32_t CreateReadback();
+  void     DestroyReadback(uint32_t slot);
+  bool     StartReadback(uint32_t slot, RenderTargetHandle rt); // false: the slot is still busy
+  bool     FetchReadback(uint32_t slot, std::vector<float>& rgba, int32_t& w, int32_t& h);
   Color ReadPixel(int32_t x, int32_t y); // test hook (slow): reads the back buffer
   void  ReadPixels(int32_t w, int32_t h, std::vector<uint8_t>& rgba); // whole back buffer, bottom-up rows
   // Frames go to an offscreen framebuffer instead of the window's (a hidden window: automated test runs that
@@ -182,6 +187,8 @@ private:
   struct TexInfo { int32_t size = 0, layers = 0; bool cube = false; };
   std::unordered_map<uint32_t, TexInfo> texInfo_; // cubemaps (render-to-face sizes)
   uint32_t texFbo_ = 0;
+  struct ReadbackGL { uint32_t pbo = 0; void* fence = nullptr; int32_t w = 0, h = 0; bool busy = false, used = false; };
+  std::vector<ReadbackGL> readbacks_;
   bool nvxMemory_ = false;
   bool offscreenFrame_ = false;
   uint32_t mainFbo_ = 0, mainColor_ = 0, mainDepth_ = 0; // offscreen frame (0 = the window)
