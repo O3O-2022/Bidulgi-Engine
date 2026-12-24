@@ -364,17 +364,21 @@ if ($log -notmatch 'vfx shot: open=1 fits=1') { $errors += 'VFX editor layout wi
 # 5-4 Python editor tools with the installed Python (python=0: none installed, the check is skipped): the trust
 # question, menu, undo step, validator, error line, time limit, stop, and the behaviour without Python
 New-Item -ItemType Directory -Force "$ga/PyTools/Assets" | Out-Null
-$log = Invoke-Editor 'Release' @{ BDG_PYTOOLS_TEST = '1'; BDG_ASSETS = "$ga/PyTools/Assets" } 40
-if ($log -notmatch 'pytools test: python=(0|1 ask=1 menu=1 undo=1 validator=1 error=1 limit=1 stop=1 missing=1 reload=1 open=1)') { $errors += 'Python editor tools test failed' }
-if ($log -match '(pytools test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScale" })) {
+  Remove-Item -Recurse -Force "$ga/PyTools" -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force "$ga/PyTools/Assets" | Out-Null
+  $log = Invoke-Editor 'Release' @{ BDG_PYTOOLS_TEST = '1'; BDG_ASSETS = "$ga/PyTools/Assets"; BDG_UI_SCALE = $ui.v } 40
+  if ($log -notmatch 'pytools test: python=(0|1 ask=1 menu=1 undo=1 validator=1 error=1 limit=1 stop=1 missing=1 reload=1 open=1)') { $errors += "Python editor tools test failed ($($ui.n))" }
+  if ($log -match '(pytools test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+}
 # 6-VFX P-3: GPU particles: the same picture as the CPU path, depth collision, soft particles, 100,000 particles (ms per
 # frame is reported, not judged: CI draws in software), and the CPU fallback when compute is switched off
 New-Item -ItemType Directory -Force "$ga/VfxGpu/Assets" | Out-Null
 $log = Invoke-Editor 'Release' @{ BDG_VFX_GPU_TEST = '1'; BDG_ASSETS = "$ga/VfxGpu/Assets" } 12
-if ($log -notmatch 'vfx gpu test: compute=1 same=1 depth=1 soft=1') { $errors += 'GPU particle test failed' }
+if ($log -notmatch 'vfx gpu test: compute=1 same=1 depth=1 soft=1 custom=1') { $errors += 'GPU particle test failed' }
 if ($log -match '(vfx gpu test: compute=[^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 $log = Invoke-Editor 'Release' @{ BDG_VFX_GPU_TEST = '1'; BDG_VFX_GPU = '0'; BDG_ASSETS = "$ga/VfxGpu/Assets" } 12
-if ($log -notmatch 'vfx gpu test: compute=0 same=1 depth=0 soft=1') { $errors += 'particle CPU fallback test failed' }
+if ($log -notmatch 'vfx gpu test: compute=0 same=1 depth=0 soft=1 custom=1') { $errors += 'particle CPU fallback test failed' }
 # 6-VFX P-4: the three example effects (bullet trail ribbon, mesh debris with dust from its hits, explosion flash light)
 $log = Invoke-Editor 'Release' @{ BDG_VFX_P4_TEST = '1'; BDG_ASSETS = "$ga/VfxGpu/Assets" } 12
 if ($log -notmatch 'vfx p4 test: bullet=1 debris=1 explosion=1') { $errors += 'particle renderer / event example test failed' }

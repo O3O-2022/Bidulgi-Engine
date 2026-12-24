@@ -1,4 +1,5 @@
 #include "VFX/VfxAsset.h"
+#include "VFX/VfxGraph.h"
 #include "Core/Utf8Path.h"
 #include <yyjson.h>
 #include <algorithm>
@@ -19,8 +20,22 @@ constexpr KindInfo kKinds[] = {
     {"Collision", Kind::Collision, Stage::ParticleUpdate},      {"Sprite", Kind::Sprite, Stage::Render},
     {"CurlNoise", Kind::CurlNoise, Stage::ParticleUpdate},      {"Mesh", Kind::Mesh, Stage::Render},
     {"Ribbon", Kind::Ribbon, Stage::Render},                    {"Light", Kind::Light, Stage::Render},
+    {"Custom", Kind::Custom, Stage::ParticleUpdate},
 };
 const char* kShapeNames[] = {"cube", "sphere", "cone"};
+std::string Quote(const std::string& s);
+std::string Json(yyjson_val* v) {
+  char* w = yyjson_val_write(v, 0, nullptr);
+  std::string s = w ? w : "null";
+  std::free(w);
+  return s;
+}
+void Compile(Module& m, const std::string& lines) {
+  std::vector<MatCompileError> errors;
+  m.program = CompileCustom(lines, errors);
+  m.graphErrors.clear();
+  for (const MatCompileError& e : errors) m.graphErrors.push_back({e.node, e.message});
+}
 const char* kStageNames[] = {"emitter-update", "particle-spawn", "particle-update", "render"};
 
 float Num(yyjson_val* v, float def) { return yyjson_is_num(v) ? (float)yyjson_get_num(v) : def; }
@@ -263,6 +278,19 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
             m.length = std::clamp(Num(yyjson_obj_get(o, "length"), 0.25f), 0.02f, 5.f);
             break;
           }
+          case Kind::Custom: {
+            yyjson_val *nodes = yyjson_obj_get(o, "nodes"), *outs = yyjson_obj_get(o, "out");
+            std::string lines;
+            size_t i, n;
+            yyjson_val *k, *v;
+            yyjson_arr_foreach(nodes, i, n, v) lines += Json(v) + "\n";
+            yyjson_obj_foreach(outs, i, n, k, v) lines += std::format("{{\"out\":{},\"from\":{}}}\n", Quote(yyjson_get_str(k)), Json(v));
+            m.graph = std::format("\"nodes\":{},\"out\":{}", nodes ? Json(nodes) : "[]", outs ? Json(outs) : "{}");
+            Compile(m, lines);
+            for (const auto& [node, message] : m.graphErrors)
+              problem(lineNo, std::format("Custom{}{}: {} (the module is skipped)", node.empty() ? "" : " node ", node, message));
+            break;
+          }
           case Kind::Light:
             m.radius = std::clamp(Num(yyjson_obj_get(o, "radius"), 6), 0.1f, 200.f);
             m.intensity = std::max(Num(yyjson_obj_get(o, "intensity"), 10), 0.f);
@@ -349,6 +377,15 @@ Module DefaultModule(Kind k) {
     case Kind::CurlNoise: m.value = {3, 3}; break;
     case Kind::Ribbon: m.blend = Blend::Additive; m.intensity = 3; break;
     case Kind::Light: m.intensity = 10; break;
+    case Kind::Custom: // a swirl about the vertical axis
+      m.graph = R"("nodes":[{"id":"push","node":"Multiply","in":{"a":[0,6,0],"b":"dt"}},{"id":"side","node":"Multiply","in":{"a":"position.zyx","b":[-1,0,1]}},{"id":"turn","node":"Multiply","in":{"a":"side","b":"push.y"}},{"id":"v","node":"Add","in":{"a":"velocity","b":"turn"}}],"out":{"Velocity":"v"})";
+      Compile(m, R"({"id":"push","node":"Multiply","in":{"a":[0,6,0],"b":"dt"}}
+{"id":"side","node":"Multiply","in":{"a":"position.zyx","b":[-1,0,1]}}
+{"id":"turn","node":"Multiply","in":{"a":"side","b":"push.y"}}
+{"id":"v","node":"Add","in":{"a":"velocity","b":"turn"}}
+{"out":"Velocity","from":"v"}
+)");
+      break;
     default: break;
   }
   return m;
@@ -430,6 +467,7 @@ std::string ModuleLine(const Module& m) {
       add("length", F(m.length));
       break;
     case Kind::Light: add("radius", F(m.radius)); add("intensity", F(m.intensity)); break;
+    case Kind::Custom: s += "," + m.graph; break;
   }
   if (!m.enabled) add("enabled", "false");
   return s + "}";

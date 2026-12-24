@@ -3290,6 +3290,15 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           }
         }
       }
+      // The Python box floats over the panels: a press or wheel on it belongs to the UI alone, not to the view below.
+      std::vector<bdg::InputEvent> forUi; // all events, kept while the views get them without those
+      if (const bdg::Widget* box = &ui == e->editor.get() ? ui.Find("py.box") : nullptr; box && !box->hidden) {
+        auto onBox = [box](const bdg::InputEvent& ev) {
+          return (ev.type == bdg::InputEvent::Type::MouseDown || ev.type == bdg::InputEvent::Type::Wheel) && ev.x >= box->x && ev.y >= box->y &&
+                 ev.x < box->x + box->w && ev.y < box->y + box->h;
+        };
+        if (std::any_of(events.begin(), events.end(), onBox)) forUi = events, std::erase_if(events, onBox);
+      }
       bdg::Widget* sceneWidget = e->sceneView && e->model && &ui == e->editor.get() ? ui.Find("scene") : nullptr;
       if (sceneWidget && (sceneWidget->hidden || sceneWidget->w < 2 || sceneWidget->h < 2)) sceneWidget = nullptr;
       HandleDrops(e, events, &ui == e->editor.get() ? sceneWidget : nullptr);
@@ -3424,6 +3433,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           return true;
         });
       ui.SetScale(scale);
+      if (!forUi.empty()) events = std::move(forUi);
       if (&ui == e->hub.get()) e->hubScreen.HandleEvents(events, ui);
       ui.HandleEvents(events);
       if (&ui == e->editor.get() && e->model) e->model->Update(); // panels follow the scene (after edits/undo)

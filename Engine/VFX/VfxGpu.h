@@ -20,7 +20,8 @@ struct GpuParticle { // std430, 64 bytes
   glm::vec4 color{1};
   float size = 0;
   uint32_t slot = 0;    // where a new particle goes
-  float pad[2]{};
+  float seed = 0;       // custom modules' "seed"
+  float pad = 0;
 };
 
 // The CPU side of one GPU emitter.
@@ -28,6 +29,7 @@ struct GpuEmitter {
   std::vector<uint32_t> freeSlots;
   std::priority_queue<std::pair<uint64_t, uint32_t>, std::vector<std::pair<uint64_t, uint32_t>>, std::greater<>> deaths; // (step, slot)
   std::vector<std::vector<GpuParticle>> pending; // the spawns of each step the GPU has not run yet
+  std::vector<float> times;                      // the emitter's time at each of those steps
   uint64_t step = 0;
   uint32_t capacity = 0, used = 0; // used: slots ever handed out (what the shaders walk)
   size_t alive = 0;

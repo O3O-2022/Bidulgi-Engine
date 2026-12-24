@@ -307,3 +307,44 @@ TEST_CASE("vfx: sub-emitters fire on death and collision, curl noise stirs, ribb
   CHECK(w.All()[0].emitters[2].particles.size() == 20); // 5 per death
 }
 
+
+TEST_CASE("vfx custom module: a node graph moves particles; a broken one is reported on its node and skipped (P-5)") {
+  const char* text = R"({"vfx":"C"}
+{"emitter":"E","max":8,"loop":false}
+{"stage":"emitter-update","module":"SpawnBurst","count":4}
+{"stage":"particle-spawn","module":"Lifetime","value":1}
+{"stage":"particle-spawn","module":"Size","value":0.5}
+{"stage":"particle-update","module":"Custom","nodes":[{"id":"up","node":"Multiply","in":{"a":[0,60,0],"b":"dt"}},{"id":"v","node":"Add","in":{"a":"velocity","b":"up"}},{"id":"half","node":"Multiply","in":{"a":"size","b":0.5}}],"out":{"Velocity":"v","Size":"half"}}
+{"stage":"particle-update","module":"Custom","nodes":[{"id":"bad","node":"TextureSample"}],"out":{"Color":"bad"}}
+{"stage":"render","module":"Sprite"}
+)";
+  auto def = std::make_shared<vfx::EffectDef>();
+  std::vector<std::string> problems;
+  std::string error;
+  CHECK(vfx::ParseEffect(text, *def, &problems, &error));
+  bool onNode = false;
+  for (const std::string& p : problems) onNode = onNode || p.find("Custom node bad") != std::string::npos;
+  CHECK(onNode);
+  const std::vector<vfx::Module>& modules = def->emitters[0].modules;
+  CHECK(modules[3].program != nullptr);
+  CHECK(modules[4].program == nullptr && !modules[4].graphErrors.empty() && modules[4].graphErrors[0].first == "bad");
+
+  VfxWorld w;
+  w.Reset();
+  w.Play(def, {0, 0, 0}, {1, 0, 0, 0}, 3);
+  w.Step(VfxWorld::kStep);
+  const auto& particles = w.All()[0].emitters[0].particles;
+  CHECK(particles.size() == 4);
+  CHECK(std::abs(particles[0].vel.y - 1.0f) < 1e-4f); // 60 m/s² for one step
+  CHECK(std::abs(particles[0].size - 0.25f) < 1e-6f);
+  CHECK(particles[0].color == glm::vec4(1)); // the broken module did nothing
+
+  vfx::Module copy = modules[3];
+  copy.raw.clear();
+  const std::string line = vfx::ModuleLine(copy);
+  CHECK(line.find("\"nodes\":[") != std::string::npos);
+  vfx::EffectDef again;
+  CHECK(vfx::ParseEffect("{\"vfx\":\"C\"}\n{\"emitter\":\"E\"}\n" + line + "\n", again, nullptr, &error));
+  CHECK(again.emitters[0].modules[0].program != nullptr);
+  CHECK(vfx::DefaultModule(vfx::Kind::Custom).program != nullptr); // what "모듈 추가" puts in
+}
