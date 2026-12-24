@@ -3517,13 +3517,18 @@ bdg_result bdg_engine_run(bdg_engine* e) {
             e->assetsChanged = true;
           }
         } else e->matAutoKey.clear();
-        if (e->model && !e->model->assetInspectorExtra) e->model->assetInspectorExtra = e->matExtra;
+        if (e->model && !e->model->assetInspectorExtra) {
+          e->model->assetInspectorExtra = e->matExtra;
+          e->model->materialFileChanged = [e] { e->materials.Invalidate(); };
+        }
         if (!e->matAutoKey.empty()) { // Details follows the selected node (and edits made on the canvas)
           const bdg::GraphDoc* md = e->graphEditor.Doc();
           const std::string key = (e->graphEditor.Selected().size() == 1 ? *e->graphEditor.Selected().begin() : std::string()) + "#" + std::to_string(md ? md->rev : 0);
           if (key != e->matDetailKey) {
+            const bool nodeChanged = key.substr(0, key.find('#')) != e->matDetailKey.substr(0, e->matDetailKey.find('#'));
             e->matDetailKey = key;
-            if (e->model->InspectedAsset() == e->matAutoKey) e->model->InspectAsset(e->matAutoKey);
+            // the last click wins: a node click shows the node (even after an object was clicked); a graph edit only refreshes what is shown
+            if (nodeChanged || e->model->InspectedAsset() == e->matAutoKey) e->model->InspectAsset(e->matAutoKey);
           }
         }
         e->graphEditor.previewOn = e->previewsReady;

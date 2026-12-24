@@ -74,7 +74,7 @@ void GraphEditor::DrawPreview(Batch2D& b, UIContext& ui, const Theme& t, float s
   const float fs = t.FontSize("label", 12);
   for (int i = 0; i < 3; ++i) {
     const bool on = pvShape_ == i;
-    b.Rect(x + 4 + i * 44.f, y + 3, 40, kPvBar - 6, on ? A(t.C("accent"), 0.35f) : A(t.C("fg"), 0.08f), 3);
+    b.Rect(x + 4 + i * 44.f, y + 3, 40, kPvBar - 6, on ? t.C("selection") : A(t.C("fg"), 0.08f), 3);
     ui.Text(x + 4 + i * 44.f + (40 - ui.Measure(fs, kShapes[i])) * 0.5f, y + (kPvBar - fs) * 0.5f, fs, on ? t.C("fg") : t.C("fg-dim"), kShapes[i]);
   }
   const float ix = x + 4, iy = y + kPvBar, iw = w - 8, ih = h - kPvBar - 4;

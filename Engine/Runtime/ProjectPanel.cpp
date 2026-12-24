@@ -767,6 +767,7 @@ void EditorModel::BuildMaterialParams(const AssetRecord& r) {
       out << SaveMaterial(d);
       out.close();
       assets->Refresh();
+      if (materialFileChanged) materialFileChanged();
       LogInfo("material: {}: {} = {}", path, name, w.text2);
     };
   }

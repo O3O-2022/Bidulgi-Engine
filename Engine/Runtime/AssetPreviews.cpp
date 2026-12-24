@@ -272,9 +272,16 @@ bool AssetPreviews::RenderToPixels(const AssetRecord& r, int32_t size, float yaw
   light.sky = {0.32f, 0.36f, 0.42f, 1};
   light.ground = {0.12f, 0.11f, 0.10f, 1};
   light.background.draw = false;
+  if (!hasModel_) { // a material on a ball: a key light, a stronger fill from the sky (a dark material still reads), a mid-grey ground
+    light.toLight = glm::normalize(glm::vec3(-0.5f, 0.7f, 0.7f));
+    light.intensity = 3.0f;
+    light.sky = {0.62f, 0.66f, 0.72f, 1};
+    light.ground = {0.30f, 0.29f, 0.28f, 1};
+  }
   QualitySettings q = QualityPreset(QualityTier::Medium);
   q.shadows = false;
-  r3d_->Render(rt, size, size, cam, light, items, {0.16f, 0.18f, 0.21f, 1}, nullptr, &q);
+  const Color back = hasModel_ ? Color{0.16f, 0.18f, 0.21f, 1} : Color{0.36f, 0.37f, 0.39f, 1};
+  r3d_->Render(rt, size, size, cam, light, items, back, nullptr, &q);
   if (rgba) {
     int32_t w = 0, h = 0;
     rhi_->ReadRenderTarget(rt, w, h, *rgba);
