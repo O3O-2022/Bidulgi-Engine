@@ -1419,6 +1419,20 @@ void InjectGISceneTest(bdg_engine* e, int frame, float) {
     bdg::LogInfo("giscene:   without visibility {:.3f} {:.3f} {:.3f}; probes {} inside {} seeded {}", nv.x, nv.y, nv.z, gi->Probes(), gi->InsideProbes(), gi->SeededProbes());
     ++shown;
   }
+  shown = 0; // walls: horizontal rays from the camera, shaded points (facing away from the sun or in its shadow)
+  for (int i = 0; i < 720 && shown < 6; ++i) {
+    const float a = i * 2.39996f;
+    const glm::vec3 dir(std::cos(a), 0.f, std::sin(a));
+    bdg::RayHit hit;
+    if (!ref.scene.Intersect(cam, dir, 25.f, hit) || hit.backface) continue;
+    const glm::vec3 p = cam + dir * hit.t, n = ref.normal[hit.tri];
+    if (std::abs(n.y) > 0.3f || glm::dot(n, dir) > 0.f) continue;
+    if (glm::dot(n, ref.L) > 0.f && !ref.scene.Occluded(p + n * 0.02f, ref.L, 1e30f)) continue; // lit by the sun: not a shade point
+    const glm::vec3 g = gi->Irradiance(p, n), rr = ref.Ambient(p + n * 0.02f, n, 4000);
+    bdg::LogInfo("giscene: wall at {:.1f} {:.1f} {:.1f}: reference {:.3f} {:.3f} {:.3f} traced {:.3f} {:.3f} {:.3f} ({:+.0f} %), albedo {:.2f}", p.x, p.y, p.z, rr.x, rr.y, rr.z,
+                 g.x, g.y, g.z, 100.0 * ((g.x + g.y + g.z) / std::max(rr.x + rr.y + rr.z, 1e-3f) - 1.0), (ref.albedo[hit.tri].x + ref.albedo[hit.tri].y + ref.albedo[hit.tri].z) / 3.f);
+    ++shown;
+  }
 }
 void ReportGISceneTest(bdg_engine*) {}
 BDG_EDITOR_TEST("BDG_GISCENE_TEST", InjectGISceneTest, ReportGISceneTest)
