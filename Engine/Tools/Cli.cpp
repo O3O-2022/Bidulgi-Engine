@@ -1,5 +1,8 @@
 #include "Tools/Cli.h"
+#include "Project/EngineVersions.h"
+#include "Project/Projects.h"
 #include "Tools/Mcp.h"
+#include <sstream>
 #include <bdg/bdg_api.h>
 #include <cstdio>
 #include "Assets/AssetDatabase.h"
@@ -9,13 +12,16 @@
 #include "Core/Log.h"
 #include "Core/Reflection.h"
 #include "Core/Utf8Path.h"
+#include "Graph/Graph.h"
 #include "Scene/DefaultScene.h"
 #include "Scene/GraphLibrary.h"
 #include "Scene/SceneFile.h"
 #include "Scripting/CSharpBindings.h"
 #include "Scripting/DataTable.h"
+#include "Scripting/NativeBuild.h"
 #include "Build/Build.h"
 #include "Build/Templates.h"
+#include "Packages/Packages.h"
 #include <yyjson.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -23,6 +29,7 @@
 #include <windows.h>
 #endif
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -458,7 +465,41 @@ int CmdSimple(Ctx& c, const char* name) { // del <id>... / addcomp <id> <Type> /
   return ok && Save(c, pr, bus, before) ? 0 : 1;
 }
 
+// bdg validate <file.graph> [--fix] (5-1b): what is wrong with a graph file, without opening the editor
+int CmdValidateGraph(Ctx& c) {
+  const fs::path file = fs::path(c.pos[0]).is_absolute() ? fs::path(c.pos[0]) : c.cwd / c.pos[0];
+  std::string text;
+  if (!ReadTextU8(Utf8(file), text)) { c.err += std::format("오류: {} 을(를) 읽을 수 없습니다\n", Utf8(file)); return 1; }
+  auto g = Graph::Parse(text);
+  const std::string name = Utf8(file.filename());
+  int errors = 0;
+  for (const std::string& p : g->problems) {
+    c.out += std::format("오류 {}: {}\n", name, p);
+    ++errors;
+  }
+  if (c.Has("fix") && errors) {
+    const std::vector<std::string> log = g->Repair();
+    for (const std::string& l : log) c.out += std::format("고침 {}: {}\n", name, l);
+    if (!log.empty()) {
+      std::error_code ec;
+      const fs::path bak = fs::path(Utf8(file) + ".bak");
+      if (!fs::exists(bak, ec)) fs::copy_file(file, bak, ec);
+      std::ofstream o(file, std::ios::binary | std::ios::trunc);
+      const std::string out = g->Write();
+      o.write(out.data(), (std::streamsize)out.size());
+      c.out += std::format("{}: {}곳을 고쳤고 원본은 {}로 남겼습니다\n", name, log.size(), Utf8(bak.filename()));
+    }
+    int left = 0;
+    for (const GraphNode& n : g->nodes) left += !n.error.empty();
+    if (left) c.out += std::format("{}: 자동으로 못 고치는 노드 {}개가 남았습니다 (읽을 수 없는 줄·잘못된 식은 에디터에서 빨갛게 보입니다)\n", name, left);
+    return left ? 1 : 0;
+  }
+  if (!errors) c.out += std::format("{}: 문제 없음 (노드 {}개)\n", name, g->nodes.size());
+  return errors ? 1 : 0;
+}
+
 int CmdValidate(Ctx& c) {
+  if (!c.pos.empty() && c.pos[0].size() > 6 && c.pos[0].ends_with(".graph")) return CmdValidateGraph(c);
   Project pr;
   if (!Load(c, pr, c.pos.empty() ? "" : c.pos[0])) return 1;
   int errors = 0, warnings = 0;
@@ -476,7 +517,9 @@ int CmdValidate(Ctx& c) {
       }
     }
   }
+  const std::set<std::string> scripts = ProjectScriptNames(Utf8(pr.root)); // the project's own behaviours load at Play: not unknown
   for (const std::string& w : pr.warnings) {
+    if (const std::string type = UnknownComponentName(w); !type.empty() && scripts.count(type)) continue;
     c.out += std::format("경고 {}: {}\n", scene, w);
     ++warnings;
   }
@@ -552,6 +595,53 @@ int CmdRefs(Ctx& c, bool unused) {
   for (const AssetRef& r : refs) c.out += std::format("{}\t{}\t{}\n", r.from, r.where, r.token);
   c.out += std::format("{}곳\n", refs.size());
   return 0;
+}
+
+// bdg doctor [scene]: the project's health on one screen (convenience tools). Runs the scene / asset checks of
+// `validate`, counts assets nothing refers to, and says what to do for each group. Exit code 1 only for errors.
+int CmdDoctor(Ctx& c) {
+  std::string vout, verr;
+  Ctx sub{c.pos, c.opt, c.flags, vout, verr, c.cwd};
+  const int rc = CmdValidate(sub);
+  if (!verr.empty()) { c.err += verr; return rc ? rc : 1; }
+  std::vector<std::string> sceneLines, assetLines;
+  int errors = 0, warnings = 0;
+  std::istringstream in(vout);
+  for (std::string l; std::getline(in, l);) {
+    const bool err = l.rfind("오류 ", 0) == 0, warn = l.rfind("경고 ", 0) == 0;
+    if (!err && !warn) continue;
+    (err ? errors : warnings)++;
+    (l.find(" Assets/") != std::string::npos || l.rfind("경고 Assets/", 0) == 0 ? assetLines : sceneLines).push_back(l);
+  }
+  int unused = 0;
+  {
+    const fs::path root = ProjectRoot(c), assetsDir = root / "Assets";
+    AssetDatabase db;
+    if (fs::exists(assetsDir) && db.Open(Utf8(assetsDir), nullptr, Utf8(root / ".cache" / "assetdb.jsonl"))) {
+      std::vector<std::pair<std::string, std::string>> extra;
+      std::error_code ec;
+      for (auto& e : fs::directory_iterator(root / "Scenes", ec))
+        if (e.path().extension() == ".scene") {
+          std::ifstream sin(e.path(), std::ios::binary);
+          extra.emplace_back("Scenes/" + Utf8(e.path().filename()), std::string((std::istreambuf_iterator<char>(sin)), std::istreambuf_iterator<char>()));
+        }
+      AssetRefIndex index;
+      index.Build(db, extra);
+      unused = (int)index.Unused().size();
+    }
+  }
+  auto section = [&](const char* title, const std::vector<std::string>& lines, const char* todo) {
+    c.out += std::format("[{}] {}\n", title, lines.empty() ? "이상 없음" : std::format("{}건 → {}", lines.size(), todo));
+    const size_t shown = c.Has("all") ? lines.size() : 5; // --all: every line (the editor's Problems tab reads them)
+    for (size_t i = 0; i < lines.size() && i < shown; ++i) c.out += "  " + lines[i] + "\n";
+    if (lines.size() > shown) c.out += std::format("  … 그 밖에 {}건 (bdg validate로 모두 보기)\n", lines.size() - 5);
+  };
+  c.out += "프로젝트 상태 점검\n";
+  section("장면과 참조", sceneLines, "에셋 경로를 고치거나 빠진 에셋을 넣으세요 (Problems 탭의 고치기 버튼도 됩니다)");
+  section("에셋 규칙·라이선스·큰 텍스처", assetLines, "Project 패널의 '규칙' 보기에서 확인하고 고치세요");
+  c.out += std::format("[안 쓰는 에셋] {}\n", unused == 0 ? "이상 없음" : std::format("{}개 → bdg unused로 목록을 보고 지우세요", unused));
+  c.out += std::format("결과: {} (오류 {}, 경고 {}, 안 쓰는 에셋 {})\n", errors ? "고칠 것 있음" : warnings || unused ? "주의" : "양호", errors, warnings, unused);
+  return errors ? 1 : 0;
 }
 
 // Graph nodes from reflection (E-8): bdg nodes [filter]
@@ -666,9 +756,231 @@ int CmdBuild(Ctx& c) {
   return 0;
 }
 
+// bdg sdk <folder> (4-6): the game C++ module SDK. Headers only: a module talks to the engine through the function
+// table it is handed at load (bdg/bdg_module.h), so there is no engine library to link and nothing of the engine
+// is rebuilt. Also a CMakeLists.txt for IDEs and an example module.
+int CmdSdk(Ctx& c) {
+  if (c.pos.empty()) {
+    c.err += "사용법: bdg sdk <폴더>  (게임 C++ 모듈용 SDK: include/bdg, CMakeLists.txt, 예제)\n";
+    return 2;
+  }
+  const std::string inc = NativeSdkInclude();
+  if (inc.empty()) {
+    c.err += "오류: SDK 헤더(bdg/game.h)를 찾지 못했습니다 → 엔진 폴더에서 실행하거나 BDG_SDK를 지정하세요\n";
+    return 1;
+  }
+  const fs::path out = U8(c.pos[0]).is_absolute() ? U8(c.pos[0]) : c.cwd / U8(c.pos[0]);
+  std::error_code ec;
+  fs::create_directories(out / "include" / "bdg", ec);
+  int files = 0;
+  for (const char* h : {"bdg_module.h", "game.h"})
+    if (fs::copy_file(U8(inc) / "bdg" / h, out / "include" / "bdg" / h, fs::copy_options::overwrite_existing, ec)) ++files;
+  std::ofstream(out / "CMakeLists.txt", std::ios::binary)
+      << "# Bidulgi Engine game C++ module SDK (bdg sdk). The editor builds <project>/Native/<Module>/ by itself;\n"
+         "# this file is for IDEs: cmake -S . -B build -DBDG_PROJECT=<project folder>\n"
+         "cmake_minimum_required(VERSION 3.20)\nproject(BidulgiModules CXX)\n"
+         "set(BDG_PROJECT \"${CMAKE_CURRENT_LIST_DIR}/Example\" CACHE PATH \"the game project folder\")\n"
+         "file(GLOB modules LIST_DIRECTORIES true \"${BDG_PROJECT}/Native/*\")\n"
+         "foreach(dir ${modules})\n  if(IS_DIRECTORY ${dir})\n    get_filename_component(name ${dir} NAME)\n"
+         "    file(GLOB_RECURSE src CONFIGURE_DEPENDS \"${dir}/*.cpp\")\n    add_library(${name} SHARED ${src})\n"
+         "    target_include_directories(${name} PRIVATE \"${CMAKE_CURRENT_LIST_DIR}/include\" ${dir})\n"
+         "    target_compile_features(${name} PRIVATE cxx_std_20)\n    if(MSVC)\n      target_compile_options(${name} PRIVATE /W4 /utf-8)\n    endif()\n"
+         "  endif()\nendforeach()\n";
+  CreateNativeModule(Utf8(out / "Example"), "Spinner");
+  c.out += std::format("SDK: {} (헤더 {}개, 엔진 라이브러리 없음: 모듈은 로드될 때 받는 함수 표로 엔진을 부릅니다)\n"
+                       "예제 모듈: {}\n프로젝트의 Native/<이름>/ 폴더에 .cpp를 두면 에디터가 저장할 때마다 빌드해 실행 중에 바꿉니다\n",
+                       Utf8(out), files, Utf8(out / "Example" / "Native" / "Spinner"));
+  return files == 2 ? 0 : 1;
+}
+
+// bdg native build [--clean] (4-6): builds every module in <project>/Native like the editor does, with times.
+int CmdNative(Ctx& c) {
+  const std::string sub = c.pos.empty() ? "build" : c.pos[0];
+  if (sub != "build") {
+    c.err += "사용법: bdg native build [--project <폴더>] [--clean]\n";
+    return 2;
+  }
+  const fs::path root = ProjectRoot(c), cache = root / ".cache" / "Native";
+  std::error_code ec;
+  if (c.Has("clean")) fs::remove_all(cache / "obj", ec);
+  std::vector<fs::path> mods;
+  for (const auto& d : fs::directory_iterator(root / "Native", ec))
+    if (d.is_directory(ec)) mods.push_back(d.path());
+  if (mods.empty()) {
+    c.out += std::format("C++ 모듈 없음: {}\n", Utf8(root / "Native"));
+    return 0;
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  std::vector<std::string> env;
+  std::string why;
+  const std::string inc = NativeSdkInclude();
+  if (inc.empty() || !NativeToolchain(Utf8(cache), env, &why)) {
+    c.err += std::format("오류: C++ 모듈을 빌드할 수 없습니다: {}\n", inc.empty() ? std::string("SDK 헤더 없음") : why);
+    return 1;
+  }
+  const double toolMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  int failed = 0;
+  std::sort(mods.begin(), mods.end());
+  for (const fs::path& m : mods) {
+    const NativeBuildResult r = BuildNativeModule(Utf8(m), Utf8(cache), inc, env);
+    c.out += std::format("{} {}: {:.2f}초, 파일 {}개 컴파일\n", r.ok ? "빌드됨" : "실패", Utf8(m.filename()), r.ms / 1000.0, r.compiled);
+    if (!r.ok) {
+      ++failed;
+      for (const std::string& e : r.errors) c.err += e + "\n";
+      if (r.errors.empty()) c.err += r.output.substr(0, 400) + "\n";
+    }
+  }
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  c.out += std::format("C++ 모듈 {}개{}: 전체 {:.2f}초 (컴파일러 준비 {:.2f}초)\n", mods.size(), c.Has("clean") ? " 클린 빌드" : "", ms / 1000.0, toolMs / 1000.0);
+  return failed ? 1 : 0;
+}
+
+// bdg pkg add|remove|update|install|list|embed|why|pack (packages, Docs/features/packages.md)
+int CmdPkg(Ctx& c) {
+  const std::string sub = c.pos.empty() ? "" : c.pos[0];
+  std::vector<std::string> rest(c.pos.size() > 1 ? c.pos.begin() + 1 : c.pos.end(), c.pos.end());
+  PackageOptions o;
+  o.offline = c.Has("offline");
+  PackageManager pm(Utf8(ProjectRoot(c)), o);
+  PackageResult r;
+  if (sub == "add" && !rest.empty()) {
+    std::string spec = rest[0];
+    std::error_code ec; // a path given relative to where bdg runs
+    if (spec.find("://") == std::string::npos && spec.rfind("git+", 0) != 0 && fs::exists(c.cwd / U8(spec), ec)) spec = Utf8(c.cwd / U8(spec));
+    r = pm.Add(spec, c.Opt("registry"));
+  } else if (sub == "remove" && rest.size() == 1) r = pm.Remove(rest[0]);
+  else if (sub == "update") r = pm.Update(rest);
+  else if (sub == "install") r = pm.Install();
+  else if (sub == "list") r = pm.List();
+  else if (sub == "embed" && rest.size() == 1) r = pm.Embed(rest[0]);
+  else if (sub == "why" && rest.size() == 1) {
+    r = pm.List();
+    bool found = false;
+    for (const ResolvedPackage& p : r.packages)
+      if (p.name == rest[0]) {
+        found = true;
+        r.lines = {std::format("{} {} ({}) — 필요로 하는 곳: {}", p.name, p.version, p.spec, p.requiredBy.empty() ? std::string("없음") : [&] {
+                     std::string s;
+                     for (const std::string& b : p.requiredBy) s += (s.empty() ? "" : ", ") + b;
+                     return s;
+                   }())};
+      }
+    if (!found) {
+      r.ok = false;
+      r.error = rest[0] + "은(는) lock.json에 없음";
+    }
+  } else if (sub == "pack") {
+    const fs::path dir = rest.empty() ? c.cwd : (U8(rest[0]).is_absolute() ? U8(rest[0]) : c.cwd / U8(rest[0]));
+    const std::string out = c.Opt("out");
+    r = PackageManager::Pack(Utf8(dir), out.empty() ? out : Utf8(U8(out).is_absolute() ? U8(out) : c.cwd / U8(out)));
+  } else {
+    c.err += "사용법: bdg pkg add <폴더|.bdgpkg|git URL#태그|이름@범위> [--registry <index.json>] | remove <이름> | update [이름...] | install | list | "
+             "embed <이름> | why <이름> | pack [폴더] [--out 파일]   (--offline: 캐시만)\n";
+    return 2;
+  }
+  for (const std::string& l : r.lines) c.out += l + "\n";
+  if (!r.ok) {
+    c.err += "오류: " + r.error + (r.hint.empty() ? "" : " " + r.hint) + "\n";
+    return 1;
+  }
+  return 0;
+}
+
+fs::path SelfDir();
+
+// The folder of the project that holds `from`: that folder or a parent with a .bdgproject (like rustup finds a toolchain file).
+fs::path ProjectFolderFor(const fs::path& from) {
+  std::error_code ec;
+  fs::path p = fs::absolute(from, ec);
+  if (fs::is_regular_file(p, ec) && p.extension() == ".bdgproject") return p.parent_path();
+  for (; !p.empty(); p = p.parent_path()) {
+    ProjectFile pf;
+    if (ReadProjectFile(Utf8(p), pf)) return p;
+    if (p == p.parent_path()) break;
+  }
+  return {};
+}
+
+// bdg engine ...: the engines installed side by side (local only: downloading one needs a server).
+int CmdEngine(Ctx& c) {
+  EngineRegistry reg;
+  const std::string sub = c.pos.empty() ? "list" : c.pos[0];
+  if (sub == "list") {
+    for (const InstalledEngine& e : reg.List()) c.out += std::format("{}{}  {}\n", e.version, e.current ? " (이 엔진)" : e.registered ? " (등록)" : "", e.folder);
+    c.out += std::format("엔진 폴더: {}   (내려받기는 서버가 필요해 아직 지원하지 않습니다 — 가진 엔진은 bdg engine add <폴더>)\n", reg.Root());
+    return 0;
+  }
+  if (sub == "add") {
+    if (c.pos.size() < 2) { c.err += "사용법: bdg engine add <BidulgiEditor.exe가 있는 폴더> [--version 1.2.3]\n"; return 2; }
+    std::string err;
+    const fs::path dir = U8(c.pos[1]).is_absolute() ? U8(c.pos[1]) : c.cwd / U8(c.pos[1]);
+    if (!reg.Add(Utf8(dir), c.Opt("version"), &err)) { c.err += "오류: " + err + "\n"; return 1; }
+    c.out += std::format("등록했습니다: {}\n", Utf8(dir));
+    return 0;
+  }
+  if (sub == "remove") {
+    if (c.pos.size() < 2) { c.err += "사용법: bdg engine remove <버전>\n"; return 2; }
+    std::string err;
+    if (!reg.Remove(c.pos[1], &err)) { c.err += "오류: " + err + "\n"; return 1; }
+    c.out += "등록을 뺐습니다 (파일은 그대로)\n";
+    return 0;
+  }
+  if (sub == "which" || sub == "install") {
+    const bool install = sub == "install";
+    if (install && !c.Has("from-project")) { c.err += "사용법: bdg engine install --from-project [프로젝트 폴더]   (버전을 내려받으려면 서버가 필요해 아직 지원하지 않습니다)\n"; return 2; }
+    const fs::path from = c.pos.size() > 1 ? (U8(c.pos[1]).is_absolute() ? U8(c.pos[1]) : c.cwd / U8(c.pos[1])) : c.cwd;
+    const fs::path dir = ProjectFolderFor(from);
+    ProjectFile pf;
+    if (dir.empty() || !ReadProjectFile(Utf8(dir), pf)) { c.out += "프로젝트 파일(.bdgproject)이 없습니다: 이 엔진으로 엽니다\n"; return 0; }
+    if (pf.engine.empty()) { c.out += std::format("{}: 엔진 버전이 기록되어 있지 않습니다: 이 엔진({})으로 엽니다\n", pf.name, CurrentEngineVersion()); return 0; }
+    const OpenDecision d = DecideOpen(pf.engine, CurrentEngineVersion(), reg.List());
+    c.out += std::format("{}: 엔진 {} — {}\n", pf.name, pf.engine, d.kind == OpenDecision::Kind::Launch ? d.editor : d.kind == OpenDecision::Kind::Open ? "이 엔진으로 엽니다" : d.message);
+    if (install && (d.kind == OpenDecision::Kind::Choose || d.kind == OpenDecision::Kind::Blocked)) {
+      c.err += std::format("오류: 엔진 {}가 설치되어 있지 않습니다 → 엔진을 내려받으려면 서버가 필요해 아직 지원하지 않습니다. 가진 엔진은 bdg engine add <폴더>\n", pf.engine);
+      return 1;
+    }
+    return 0;
+  }
+  c.err += "사용법: bdg engine list | add <폴더> | remove <버전> | which [프로젝트] | install --from-project [프로젝트]\n";
+  return 2;
+}
+
+// bdg open [folder | file.bdgproject]: the project's own engine opens it.
+int CmdOpen(Ctx& c) {
+  const fs::path from = c.pos.empty() ? c.cwd : (U8(c.pos[0]).is_absolute() ? U8(c.pos[0]) : c.cwd / U8(c.pos[0]));
+  fs::path dir = ProjectFolderFor(from);
+  std::error_code ec;
+  if (dir.empty()) dir = fs::is_directory(from, ec) ? from : from.parent_path(); // no project file: as before
+  if (!fs::is_directory(dir / "Assets", ec)) { c.err += std::format("오류: Assets 폴더가 있는 프로젝트가 아닙니다: {}\n", Utf8(dir)); return 1; }
+  ProjectFile pf;
+  EngineRegistry reg;
+  OpenDecision d;
+  if (ReadProjectFile(Utf8(dir), pf) && !pf.engine.empty()) d = DecideOpen(pf.engine, CurrentEngineVersion(), reg.List());
+  fs::path editor = SelfDir() / "BidulgiEditor.exe";
+  if (d.kind == OpenDecision::Kind::Launch) editor = U8(d.editor);
+  if (d.kind == OpenDecision::Kind::Blocked) { c.err += "오류: " + d.message + "\n"; return 1; }
+  if (d.kind == OpenDecision::Kind::Choose && !c.Has("force")) {
+    c.err += "오류: " + d.message + " → 그래도 이 엔진으로 열려면 --force\n";
+    return 1;
+  }
+  c.out += std::format("{} — 엔진 {}\n", Utf8(dir), d.kind == OpenDecision::Kind::Launch ? d.version : CurrentEngineVersion());
+  if (c.Has("dry-run")) { c.out += "(--dry-run: 편집기를 시작하지 않았습니다) " + Utf8(editor) + "\n"; return 0; }
+  if (!fs::exists(editor, ec)) { c.err += std::format("오류: 편집기를 찾지 못함: {}\n", Utf8(editor)); return 1; }
+  std::wstring cmdline = L"\"" + editor.wstring() + L"\" --project \"" + dir.wstring() + L"\"";
+  STARTUPINFOW si{};
+  si.cb = sizeof si;
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(editor.c_str(), cmdline.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) { c.err += "오류: 편집기를 시작하지 못함\n"; return 1; }
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return 0;
+}
+
 int CmdNew(Ctx& c) {
-  if (c.pos.empty()) { c.err += "사용법: bdg new <dir> [--template basic3d|empty|fps|platformer2d|thirdperson|arena] [--name 게임 이름]\n"; return 2; }
+  if (c.pos.empty()) { c.err += "사용법: bdg new <dir> [--template basic3d|basic2d|empty|fps|platformer2d|thirdperson|arena] [--name 게임 이름] [--multiplayer]\n"; return 2; }
+  const bool multiplayer = c.Has("multiplayer"); // N-5 "멀티플레이 기본"
   if (const std::string game = c.Opt("template"); IsGameTemplate(game)) { // a playable game (templates, §4)
+    if (multiplayer) { c.err += "오류: --multiplayer는 basic3d, basic2d, empty 템플릿에서 씁니다 (멀티플레이 게임은 --template arena)\n"; return 2; }
     TemplateResult r;
     std::string error;
     const fs::path at = U8(c.pos[0]).is_absolute() ? U8(c.pos[0]) : c.cwd / U8(c.pos[0]);
@@ -682,7 +994,7 @@ int CmdNew(Ctx& c) {
   if (!ParseSceneTemplate(c.Opt("template", "basic3d"), t)) {
     std::string games;
     for (const GameTemplateInfo& g : GameTemplates()) games += ", " + g.name;
-    c.err += "오류: 템플릿은 basic3d, empty" + games + "\n";
+    c.err += "오류: 템플릿은 basic3d, basic2d, empty" + games + "\n";
     return 2;
   }
   const fs::path dir = U8(c.pos[0]).is_absolute() ? U8(c.pos[0]) : c.cwd / U8(c.pos[0]);
@@ -691,8 +1003,15 @@ int CmdNew(Ctx& c) {
   for (const char* sub : {"Assets", "ProjectSettings", "Scenes"}) fs::create_directories(dir / sub, ec);
   std::string error;
   if (!WriteDefaultScene(Utf8(dir / "Scenes" / "Main.scene"), t, "Main", &error)) { c.err += "오류: " + error + "\n"; return 1; }
-  if (!fs::exists(dir / ".gitignore")) std::ofstream(dir / ".gitignore", std::ios::binary) << ".cache/\n";
+  if (!fs::exists(dir / ".gitignore")) std::ofstream(dir / ".gitignore", std::ios::binary) << ".cache/\nCaptures/\n";
   c.out += std::format("새 프로젝트 ({}): {}\n", SceneTemplateName(t), Utf8(dir));
+  if (multiplayer) {
+    TemplateResult r;
+    if (!AddMultiplayerBasics(Utf8(dir), c.Opt("name"), r, &error)) { c.err += "오류: " + error + "\n"; return 1; }
+    c.out += "멀티플레이 기본: Play가 리슨 서버 + 클라이언트 창 1개로 시작 (프로젝트 설정 → 멀티플레이)\n";
+    if (r.scriptsBuilt) c.out += "C# 스크립트 빌드됨 (.cache/Scripts).\n";
+    else c.out += "C# 스크립트를 빌드하지 못함 — 이 폴더에서 dotnet build Game.csproj\n" + r.scriptLog + "\n";
+  }
   return 0;
 }
 
@@ -838,13 +1157,19 @@ int CmdCheck(Ctx& c) {
 
 const char* kHelp =
     "bdg — 비둘기 엔진 명령줄 (에디터와 같은 명령 버스)\n"
-    "  new <dir> [--template basic3d|empty|fps|platformer2d|thirdperson|arena] [--name 게임 이름]   (fps, platformer2d, thirdperson, arena = 바로 할 수 있는 게임 템플릿; arena = 멀티플레이)\n"
+    "  new <dir> [--template basic3d|empty|fps|platformer2d|thirdperson|arena] [--name 게임 이름] [--multiplayer]   (fps, platformer2d, thirdperson, arena = 바로 할 수 있는 게임 템플릿; arena = 멀티플레이; --multiplayer = 기본 장면에 멀티플레이 기본)\n"
     "  view [scene] | outline [scene] | query <pattern> [-f pos,Health.hp] | schema [Type]\n"
     "  set <target> path=value ... [--dry-run] | add <id> [--name N] [--parent P] [--pos x,y,z] [--comp Type]\n"
     "  del <id>... | addcomp <id> <Type> | rmcomp <id> <Type>\n"
-    "  validate [scene] | refs <asset> | unused\n"
+    "  doctor [scene] [--all]   (프로젝트 상태 점검: 깨진 참조, 에셋 규칙, 안 쓰는 에셋을 한 화면에; --all: 모든 줄)\n"
+    "  validate [scene | 파일.graph [--fix]] | refs <asset> | unused   (--fix: 깨진 연결·겹친 id·순환 \"after\"를 고치고 원본은 .bak으로 남김)\n"
     "  csharp-bindings [file]  (C# 클래스 생성)\n"
     "  table import <csv> [out] | export <table.jsonl> [out] | check <file>  (데이터 테이블)\n"
+    "  pkg add <폴더|.bdgpkg|git URL#태그|이름@범위> | remove | update | install | list | embed | why | pack  (패키지, --offline)\n"
+    "  engine list | add <폴더> [--version 1.2.3] | remove <버전> | which [프로젝트] | install --from-project [프로젝트]   (엔진 버전 여러 개: 로컬만, 내려받기는 서버가 필요해 아직 없음)\n"
+    "  open [폴더 | 파일.bdgproject] [--dry-run] [--force]   (프로젝트가 기록한 엔진 버전으로 편집기를 엶)\n"
+    "  sdk <폴더>                       게임 C++ 모듈 SDK (헤더, CMakeLists.txt, 예제)\n"
+    "  native build [--clean]           Native/의 C++ 모듈을 에디터처럼 빌드 (걸린 시간)\n"
     "  build [--check] [--out <dir>] [--config Debug|Development|Shipping] [--zip] [--scripts a.dll;b.dll]  (게임 빌드)\n"
     "  nodes [filter] | call <target> <Component.Function | Component.Get x | Component.Set x> [인자...]\n"
     "  check <BDG_..._TEST> [--frames N] [--env 이름=값]...  (에디터 자동 검사 하나, 결과 줄 출력)\n"
@@ -864,7 +1189,8 @@ int RunCli(const std::vector<std::string>& args, std::string& out, std::string& 
   }
   for (size_t i = 1; i < args.size(); ++i) {
     const std::string& a = args[i];
-    if (a == "--dry-run" || a == "--check" || a == "--zip" || a == "--bookmarks" || a == "--json") c.flags.insert(a.substr(2));
+    if (a == "--dry-run" || a == "--check" || a == "--zip" || a == "--bookmarks" || a == "--json" || a == "--offline" || a == "--fix" || a == "--clean" ||
+        a == "--multiplayer" || a == "--all" || a == "--force" || a == "--from-project") c.flags.insert(a.substr(2));
     else if ((a.rfind("--", 0) == 0 || a == "-f") && i + 1 < args.size()) c.opt[a.substr(a[1] == '-' ? 2 : 1)].push_back(args[++i]);
     else c.pos.push_back(a);
   }
@@ -940,14 +1266,27 @@ static int Dispatch(Ctx& c, const std::string& cmd) {
   if (cmd == "add") return CmdAdd(c);
   if (cmd == "del" || cmd == "addcomp" || cmd == "rmcomp") return CmdSimple(c, cmd.c_str());
   if (cmd == "validate") return CmdValidate(c);
+  if (cmd == "doctor") return CmdDoctor(c);
   if (cmd == "refs") return CmdRefs(c, false);
   if (cmd == "unused") return CmdRefs(c, true);
-  if (cmd == "new") return CmdNew(c);
+  if (cmd == "new") {
+    const int r = CmdNew(c);
+    if (r == 0 && !c.pos.empty()) { // the project records the engine that made it (§2)
+      const fs::path dir = U8(c.pos[0]).is_absolute() ? U8(c.pos[0]) : c.cwd / U8(c.pos[0]);
+      WriteProjectFile(Utf8(dir), c.Opt("name"), CurrentEngineVersion());
+    }
+    return r;
+  }
+  if (cmd == "engine") return CmdEngine(c);
+  if (cmd == "open") return CmdOpen(c);
   if (cmd == "nodes") return CmdNodes(c);
   if (cmd == "call") return CmdCall(c);
   if (cmd == "csharp-bindings") return CmdCSharpBindings(c);
   if (cmd == "table") return CmdTable(c);
   if (cmd == "build") return CmdBuild(c);
+  if (cmd == "pkg") return CmdPkg(c);
+  if (cmd == "sdk") return CmdSdk(c);
+  if (cmd == "native") return CmdNative(c);
   if (cmd == "shot") return CmdShot(c);
   if (cmd == "check") return CmdCheck(c);
   err += std::format("오류: 모르는 명령 '{}'\n", cmd);

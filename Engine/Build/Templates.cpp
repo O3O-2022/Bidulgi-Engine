@@ -3,6 +3,7 @@
 #include "Core/Image.h"
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
+#include "Project/ProjectSettings.h"
 #include "Scripting/DotNetHost.h"
 #include <yyjson.h>
 #include <algorithm>
@@ -77,6 +78,51 @@ std::string Identifier(const std::string& s) { // "My Game 2" -> "MyGame2" (an a
 }
 } // namespace
 
+namespace {
+// Copies a template folder (all but template.json), filling in {{GAME_NAME}}, {{GAME_ASSEMBLY}}, {{BDG_MANAGED}}.
+bool CopyTemplateFiles(const fs::path& src, const fs::path& dst, const std::string& gameName, TemplateResult& out, std::string* error) {
+  std::error_code ec;
+  std::string managed = DotNetHost::DefaultManagedDir();
+  std::replace(managed.begin(), managed.end(), '\\', '/');
+  static const std::set<std::string> text = {".cs", ".md", ".json", ".jsonl", ".scene", ".csproj", ".props", ".txt", ".gitignore"};
+  for (const auto& f : fs::recursive_directory_iterator(src, ec)) {
+    if (!f.is_regular_file()) continue;
+    const fs::path rel = fs::relative(f.path(), src);
+    if (rel == "template.json") continue;
+    std::vector<uint8_t> bytes;
+    if (!ReadFileBytes(f.path(), bytes)) return Fail(error, "cannot read " + U(f.path()));
+    std::string ext = U(rel.extension());
+    if (ext.empty()) ext = U(rel.filename()); // .gitignore
+    if (text.count(ext)) {
+      std::string s(bytes.begin(), bytes.end());
+      s = Replace(s, "{{GAME_NAME}}", gameName);
+      s = Replace(s, "{{GAME_ASSEMBLY}}", Identifier(gameName));
+      s = Replace(s, "{{BDG_MANAGED}}", managed);
+      bytes.assign(s.begin(), s.end());
+    }
+    if (!WriteBytes(dst / rel, bytes.data(), bytes.size())) return Fail(error, "cannot write " + U(dst / rel));
+    out.files.push_back(U(rel));
+  }
+  return true;
+}
+
+// dotnet build Game.csproj into .cache/Scripts; out.scriptsBuilt / scriptLog say how it went.
+void BuildTemplateScripts(const fs::path& dst, const std::string& gameName, TemplateResult& out) {
+  std::error_code ec;
+  if (!fs::exists(dst / "Game.csproj", ec)) return;
+  const std::wstring cmd = L"dotnet build \"" + (dst / "Game.csproj").wstring() + L"\" -c Debug --nologo -v:q 2>&1";
+  std::string log;
+  const int code = RunCapture(cmd, log);
+  out.scriptsBuilt = code == 0 && fs::exists(dst / ".cache" / "Scripts" / PathU8(Identifier(gameName) + ".dll"), ec);
+  if (!out.scriptsBuilt) {
+    // keep the last lines: the errors
+    size_t cut = log.size();
+    for (int lines = 0; lines < 15 && cut > 0; ++lines) cut = log.rfind('\n', cut - 1);
+    out.scriptLog = code < 0 ? std::string("dotnet was not found (install the .NET 8 SDK, then: dotnet build Game.csproj)") : log.substr(cut == std::string::npos ? 0 : cut);
+  }
+}
+} // namespace
+
 std::string GameTemplatesDir() {
   std::error_code ec;
   const fs::path beside = ProgramDir() / "Templates";
@@ -122,27 +168,7 @@ bool CreateFromTemplate(const std::string& name, const std::string& dir, const s
   if (fs::exists(dst / "Scenes" / "Main.scene", ec) || fs::exists(dst / "ProjectSettings" / "Project.json", ec))
     return Fail(error, "a project is already there: " + dir);
   const std::string gameName = gameNameIn.empty() ? U(fs::absolute(dst, ec).filename()) : gameNameIn;
-  std::string managed = DotNetHost::DefaultManagedDir();
-  std::replace(managed.begin(), managed.end(), '\\', '/');
-  static const std::set<std::string> text = {".cs", ".md", ".json", ".jsonl", ".scene", ".csproj", ".props", ".txt", ".gitignore"};
-  for (const auto& f : fs::recursive_directory_iterator(src, ec)) {
-    if (!f.is_regular_file()) continue;
-    const fs::path rel = fs::relative(f.path(), src);
-    if (rel == "template.json") continue;
-    std::vector<uint8_t> bytes;
-    if (!ReadFileBytes(f.path(), bytes)) return Fail(error, "cannot read " + U(f.path()));
-    std::string ext = U(rel.extension());
-    if (ext.empty()) ext = U(rel.filename()); // .gitignore
-    if (text.count(ext)) {
-      std::string s(bytes.begin(), bytes.end());
-      s = Replace(s, "{{GAME_NAME}}", gameName);
-      s = Replace(s, "{{GAME_ASSEMBLY}}", Identifier(gameName));
-      s = Replace(s, "{{BDG_MANAGED}}", managed);
-      bytes.assign(s.begin(), s.end());
-    }
-    if (!WriteBytes(dst / rel, bytes.data(), bytes.size())) return Fail(error, "cannot write " + U(dst / rel));
-    out.files.push_back(U(rel));
-  }
+  if (!CopyTemplateFiles(src, dst, gameName, out, error)) return false;
   // generated sounds (CC0)
   std::string meta;
   ReadTextU8(U(src / "template.json"), meta);
@@ -172,19 +198,45 @@ bool CreateFromTemplate(const std::string& name, const std::string& dir, const s
     yyjson_doc_free(doc);
   }
   for (const char* sub : {"Assets", "Scenes", "ProjectSettings"}) fs::create_directories(dst / sub, ec);
-  // the C# scripts, once (the editor reloads them when they are rebuilt)
-  if (buildScripts && fs::exists(dst / "Game.csproj", ec)) {
-    const std::wstring cmd = L"dotnet build \"" + (dst / "Game.csproj").wstring() + L"\" -c Debug --nologo -v:q 2>&1";
-    std::string log;
-    const int code = RunCapture(cmd, log);
-    out.scriptsBuilt = code == 0 && fs::exists(dst / ".cache" / "Scripts" / PathU8(Identifier(gameName) + ".dll"), ec);
-    if (!out.scriptsBuilt) {
-      // keep the last lines: the errors
-      size_t cut = log.size();
-      for (int lines = 0; lines < 15 && cut > 0; ++lines) cut = log.rfind('\n', cut - 1);
-      out.scriptLog = code < 0 ? std::string("dotnet was not found (install the .NET 8 SDK, then: dotnet build Game.csproj)") : log.substr(cut == std::string::npos ? 0 : cut);
-    }
+  if (buildScripts) BuildTemplateScripts(dst, gameName, out); // the C# scripts, once (the editor reloads them when rebuilt)
+  return true;
+}
+
+bool AddMultiplayerBasics(const std::string& dir, const std::string& gameNameIn, TemplateResult& out, std::string* error, bool buildScripts) {
+  const fs::path src = PathU8(GameTemplatesDir()) / "_multiplayer", dst = PathU8(dir);
+  std::error_code ec;
+  const fs::path scene = dst / "Scenes" / "Main.scene", settings = dst / "ProjectSettings" / "Project.json";
+  if (!fs::exists(src / "Game.csproj", ec)) return Fail(error, "no multiplayer files in " + U(src));
+  if (!fs::exists(scene, ec)) return Fail(error, "no Scenes/Main.scene in " + dir);
+  if (fs::exists(dst / "Game.csproj", ec)) return Fail(error, "the project already has C# scripts (Game.csproj): " + dir);
+  std::string projectName;
+  if (fs::exists(settings, ec)) { // the game name the project already has, for the script assembly
+    ProjectSettings ps;
+    if (LoadProjectSettings(U(settings), ps)) projectName = ps.description.name;
   }
+  const bool hadSettings = fs::exists(settings, ec);
+  const std::string gameName = !gameNameIn.empty() ? gameNameIn : !projectName.empty() ? projectName : U(fs::absolute(dst, ec).filename());
+  if (!CopyTemplateFiles(src, dst, gameName, out, error)) return false;
+  // the scene: rules (server only), two starts, the player every joiner gets a copy of
+  std::string text;
+  if (!ReadTextU8(U(scene), text)) return Fail(error, "cannot read " + U(scene));
+  if (!text.empty() && text.back() != '\n') text += '\n';
+  text += R"({"id":"mp_rules","name":"Game Rules","NetworkObject":{},"GameMode":{"playerPrefab":"PlayerProto","maxPlayers":4},"GameRules":{}}
+{"id":"mp_start1","name":"PlayerStart A","pos":[-2,0.5,0],"PlayerStart":{"order":0}}
+{"id":"mp_start2","name":"PlayerStart B","pos":[2,0.5,0],"PlayerStart":{"order":1}}
+{"id":"mp_proto","name":"PlayerProto","pos":[0,-40,0],"MeshRenderer":{"mesh":"Cylinder"},"NetworkObject":{},"NetworkTransform":{"maxSpeed":8},"NetPlayer":{},"PlayerView":{}}
+)";
+  if (!WriteBytes(scene, text.data(), text.size())) return Fail(error, "cannot write " + U(scene));
+  // the option itself: Play hosts a listen server with a client window
+  ProjectSettings ps;
+  std::string err;
+  if (fs::exists(settings, ec) && !LoadProjectSettings(U(settings), ps, &err)) return Fail(error, err);
+  if (!hadSettings) ps.description.name = gameName;
+  ps.multiplayer.enabled = true;
+  ps.multiplayer.players = 2;
+  if (!SaveProjectSettings(U(settings), ps, &err)) return Fail(error, err);
+  out.files.push_back("ProjectSettings/Project.json");
+  if (buildScripts) BuildTemplateScripts(dst, gameName, out);
   return true;
 }
 

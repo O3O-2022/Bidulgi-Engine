@@ -231,8 +231,19 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - **새 자동 검사는 등록식**(`BDG_EDITOR_TEST`)으로 자기 레인의 `.inl`에 — `Engine.cpp`의 `bdg_engine` 구조체·검사 분기에 줄을 더하지 않습니다.
 - `Engine.cpp`·`EditorModel.cpp`·`UI.*`처럼 공용 파일은 꼭 필요할 때만, 작게 고치고 커밋 메시지에 적습니다.
 - CI(`ci.yml`)에는 자기 검사 줄을 **같은 분야 검사들 옆**에 넣습니다(서로 다른 곳에 넣어야 합칠 때 충돌이 적음).
+- **CI 검사 줄은 이제 `tools/ci/groups/*.ps1`에 있습니다** (`ci.yml`이 아님). 그룹은 core / ui / project / game / unit / perf, 같은 파일을 로컬에서 `tools/ci/run.ps1 -Group <이름>`으로 돌립니다 (CI와 같은 1280x720 화면 크기로). 설명은 [tools/ci/README.md](../tools/ci/README.md).
 - 이 파일(`QUEUE.md`)은 **자기 항목의 `[ ]`→`[x]`와, 완료 표의 자기 행**만 고칩니다. 완료 표 행은 표 맨 끝이 아니라 **같은 분야 행 바로 아래**에 넣습니다.
 - 커밋은 자기 브랜치에. 푸시·main 합치기는 허브가 합니다.
+
+## ★ 레인 C — 애니메이션 편집 (사용자 요청 2026-12-02)
+
+목표: 언리얼 애니메이션 에디터처럼 에디터 안에서 키 추가·몽타주·노티파이를 다룸. 브랜치 `lane-c-anim`, 문서 [animation](features/animation.md). 검사 파일 `EditorTests/animation_edit.inl`. 항목마다 검사를 통과하면 커밋.
+
+- [x] **C-1. 가산 키 레이어** — Animation 워크스페이스의 애니메이션 에디터: 뼈 선택(뷰포트·스켈레톤 트리) → 기즈모로 돌리기·옮기기 → 키 버튼으로 현재 시간에 키. 원본 클립 키는 그대로, **원본 위의 가산 덮어쓰기 레이어**(`.animedit`)에 저장, 키 사이 보간, 레이어 가중치·뮤트·"새 클립으로 굽기". 명령 버스로 Undo. 타임라인(스크럽·재생) — `31bb0f6`
+- [x] **C-2. 애니메이션 몽타주** — `.montage`: 섹션(섹션 사이 점프·반복), 슬롯(상체 슬롯을 이동 위에), 블렌드 인/아웃, 재생 속도, C# `PlayMontage`·`StopMontage`·`JumpToSection`, 끝·블렌드 아웃 이벤트 — `31bb0f6`
+- [x] **C-3. 애님 노티파이** — 클립·몽타주 타임라인의 점 노티파이: 소리(오디오), 파티클(VFX), 이름으로 C# 메서드를 부르는 사용자 노티파이 — `31bb0f6`
+- [x] **C-4. 애님 노티파이 스테이트** — 시작·끝이 있는 노티파이(Begin/Tick/End): 무기 궤적·타격 창, 반복 소리, 뼈에 붙은 파티클. 몽타주가 끊기거나 블렌드 아웃·정지·반복될 때도 End가 반드시 불림. C# 사용자 노티파이 스테이트 기반 클래스 — `31bb0f6`
+- [x] **C-5. 문서·검사** — `animation.md`에 언리얼 이름 대응표, `gen_llms.py`, 단위 테스트(레이어 평가·몽타주 섹션·노티파이 타이밍·끊김), `BDG_ANIMEDIT_TEST`(에디터에서 키 추가, 노티파이 스테이트가 있는 몽타주 재생, Begin/End·소리·이펙트 확인) → CI — `31bb0f6` + 문서 커밋. 확인: `tests: 150 cases, 0 failures`, `animedit test: select=1 gizmo=1 key=1 undo=1 notifies=1 montage=1 begin=1 end=1 sound=1 effect=1 interrupted=1 csharp=1`, `anim test`·`ik test` 그대로 통과, Release 경고 0
 
 ## ★ 7라운드 — 멀티플레이 (사용자 요청 2026-11-25, 레인 B)
 
@@ -352,6 +363,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 | 7-1 애니메이션 (둘째 부분) | **블렌드 스페이스**를 상태로: 1D(`x`, 이웃 두 샘플)와 2D(`x`·`y`, 유니티 freeform cartesian의 그래디언트 밴드: 샘플에서 정확, 사이는 부드럽게), 섞인 클립은 정규화 시간으로 발맞춤(블렌드 상태의 events·exitTime은 0..1). **여러 상태 머신 + 레이어**(`"layers"`: 머신·`fromBone`/`bones` 본 마스크·`weight` 숫자 또는 변수·`"mode":"override"|"additive"`, 가산은 클립 첫 프레임 기준). C# API는 그대로 `SetFloat`/`SetTrigger`(+`SetLayerWeight`), Inspector 상태 행에 블렌드 가중치. 코드로 만든 **휴머노이드**(`Anim/TestRig.*`, CC0: 17관절, Idle·Walk·Run·WalkBack·Strafe×2·Jump·Wave·LeanAdd)와 그 그래프. 단위 테스트(1D/2D 가중치, 정규화 시간, 그래프 왕복, 오버라이드·가산 레이어), `BDG_IK_TEST`의 blend(C# `SetFloat("Speed",3)` → Walk 0.59 · Run 0.41) → CI. **남은 것**: 블렌드 스페이스 파일(.blend1d/2d), 그래프 편집기, `pipeline`·`update` 섹션, 그래프 함수, 몽타주·싱크 그룹 [animation](features/animation.md#구현-현황--7-1-둘째-부분과-7-1b-첫-부분-2026-11-25) | (이 커밋) |
 | 7-1b IK·래그돌 (첫 부분) | 새 `Anim/IK.*`: **Two-Bone IK**(해석적, 극 벡터, 끝 관절 방향 유지), **Look-At/에임 오프셋**(체인별 몫, 최대 각도), **FABRIK** 체인. 컴포넌트 **`AnimatorIK`**: **발 IK**(물리 레이캐스트로 발밑 지면, 클립의 발 높이는 지형 위에 그대로, 낮은 발 쪽으로 골반 내림, 부드럽게), 머리 look-at(+척추 몫), 손 뻗기(two-bone), FABRIK 체인. 컴포넌트 **`Ragdoll`**: `Activate()`(C#, 죽을 때) → 본마다 캡슐 + 스윙/트위스트 조인트(같은 래그돌 뼈끼리는 충돌 안 함), 현재 포즈·속도에서 시작, 끄면 애니메이터로. PHI에 **레이캐스트**(Jolt; 트리거·무시 목록)·**스윙트위스트 조인트**·충돌 그룹 추가, `PhysicsWorld::Raycast`/`AddRagdoll`, C# **`Physics.Raycast`**(새 요청 `raycast`). 단위 테스트(솔버 3종, 레이캐스트, 계단 위 발 IK, 래그돌 낙하), `BDG_IK_TEST`(발 IK 0.2 m 계단, look-at, C#으로 죽어 래그돌 낙하) → CI. **남은 것**: 스프링 본·옷, 래그돌 자기 충돌·편집기·부분 래그돌(히트 반응), 발 회전을 경사에 맞추기, Box2D 레이캐스트, CCD | (이 커밋) |
 | 템플릿: 3인칭 (7-1b) | **`bdg new <dir> --template thirdperson`**: 생성 휴머노이드(Hero.gltf, CC0, `template.json`의 `models`)와 그래프(Move 1D 블렌드·Strafe 2D·Jump·UpperBody Wave 레이어·Lean 가산), C# `ThirdPersonController`(카메라 기준 이동·달리기·회전·낮은 턱 오르기·점프·손 흔들기, Animator 변수, 가까우면 표지를 봄, HUD 속도·상태), `FollowCamera`(시점 입력으로 공전, 벽 앞에서 당김: `Physics.Raycast`), 계단·경사로에서 발 IK, 레인 B의 HUD. `BDG_THIRDPERSON_TEST`(주입 입력: 걷기 블렌드·점프·달리기·계단 발 IK·HUD·벽 충돌 카메라·마우스 시점) + 빌드한 게임 실행 → CI. **남은 것**: 앉기·구르기, 공격, 적, 실제 캐릭터 에셋(사용자가 glTF/FBX로 교체) [projects-and-templates](features/projects-and-templates.md) | (이 커밋) |
+| 7-1b IK·래그돌·스프링 본 (둘째 부분) | 그래프 포즈 노드 **`Fabrik`**·**`FootPlacement`**(레이캐스트, 골반 보정, 발을 경사 법선에 맞춤, 부드럽게), IK `alpha` = 숫자·변수·**`curve:이름`**(`.animedit`의 새 `curves`), `AnimatorIK.alignFeet`·`maxFootTilt`. 새 `Anim/RagdollSetup.*`(자동 캡슐·관절, 뼈별 `Ragdoll.bones`: 켬/끔·반지름·한계·가중치, `GenerateRagdollSetup`), `Ragdoll` **섞기**(`Enable`/`Disable`/`BlendTo`, `blendTime`)·**히트 반응**(`Hit`: `hitRoot` 아래만 물리, 나머지 키네마틱 바디가 포즈를 따라감 — `PhysicsWorld::DriveRagdollBone`/`PushRagdollBone`), API **`Ragdoll.Enable/Disable/BlendTo/Hit`** (C#·Lua·그래프 `Api.Ragdoll.*`). 새 `Anim/SpringBones.*` + 컴포넌트 **`SpringBones`**(고정 1/120 s Verlet, 강성·감쇠·중력·캡슐 충돌·뼈 길이, 프레임률 무관). 애니메이션 편집기 뼈 Details에 Ragdoll 칸. 3인칭 템플릿: Hero `Ragdoll` + K로 쓰러짐. 단위 테스트 `PhysAnimTests`(IK 닿지 않는 목표, 래그돌 설정, 가변 dt 스프링, 커브·노드), `BDG_PHYSANIM_TEST`(경사 발, 뼈별 설정, Lua 래그돌 쓰러져 멈춤, 스프링 흔들림·멈춤) → CI 배율 1·좁은 배율, `BDG_THIRDPERSON_TEST` `die=1`. [animation](features/animation.md#ik래그돌스프링-본-7-1b-둘째-부분-2026-12-11) | (이 커밋) |
 | 6라운드 1. TAA | 품질 설정 `taa`(초고사양 기본, MSAA·FXAA 대신; `BDG_QUALITY_SET taa=1,sharpen=0.2`): 투영을 매 프레임 서브픽셀만큼 **지터**(Halton 2,3, 8개), **모션 벡터** 패스(불투명 물체의 이전 배치 — 렌더러가 메시·순서로 추적 — 와 이전 카메라; 배경은 카메라만), 출력 타깃마다 **히스토리**(HDR, 재투영 + 3x3 이웃 YCoCg 클램프, 빠를수록 히스토리 덜), **선명화** 패스, 카메라 컷(점프·급회전·크기)은 처음부터. `BDG_TAA_TEST`: 하늘 앞 가는 막대, 4x4 슈퍼샘플 기준 대비 가장자리 오차 — AA 없음 8.45 · FXAA 6.53 · **TAA 3.36** — + 히스토리·선명화·컷·작은 이동 → CI. **남은 것**: 스키닝 변형의 모션 벡터(지금은 물체 변환만, 클램프가 잔상 처리), 업스케일(FSR 계열) 자리, 반투명의 모션 | (이 커밋) |
 | 6라운드 2. SSR | 품질 설정 `ssr`(고사양·초고사양, `ssrsteps`·`ssrdistance`): 포워드 셰이더 안에서 반사 광선을 월드 공간으로 진행하며 **이번 프레임의 깊이 프리패스**에 투영(선형 탐색 + 이분 정밀화, 거리에 따라 두께), 맞은 점의 색은 **이전 프레임 그림**(TAA 히스토리, TAA가 없으면 복사본)에서 이전 카메라로 재투영. **거칠기**(0.25~0.6), 화면 가장자리, 거리, 카메라를 향하는 광선으로 약해지고 나머지는 **반사 프로브·하늘**(기존 IBL)로. 컷 직후 한 프레임은 프로브만. `BDG_SSR_TEST`(기준 장면 북마크 1에 거울 바닥·빨간 상자: 상자의 거울상, 화면 밖으로 나가는 반사는 하늘 그대로, 거친 바닥은 SSR 없음) → CI. gpu-nvidia 기준 그림 Cloister 9(초고사양)를 새로 찍음. **남은 것**: Hi-Z 탐색, 거칠기에 따른 흐림(밉 체인), 반투명 표면, 반 해상도 + 업샘플 | (이 커밋) |
 | 6라운드 3. 볼류메트릭 안개 | 품질 설정 `volumetricFog`(고사양 64×36×48, 초고사양 96×54×64 프록시; `volfog`·`fogslices`), **포스트 프로세스 볼륨**의 새 값(fogDensity·fogHeight·fogHeightFalloff·fogAlbedo·fogAnisotropy·fogDistance·fogLightScattering, 볼륨끼리 섞임)이 켤 때만. 컴퓨트 1: 프록시마다 밀도(높이 안개)와 산란광 — 해는 **캐스케이드 그림자 맵**을 거쳐(Henyey-Greenstein), 하늘, 점·스폿광(그림자 없음); 컴퓨트 2: 앞에서 뒤로 투과율·산란 적분; 합성 패스: 픽셀 깊이로 삼선형 읽기, TAA 앞(슬라이스 지터를 TAA가 부드럽게). `BDG_FOG_TEST`(지붕 그늘 쪽 공기가 덜 밝음, 빨간 점광이 안개 속에 번짐, 높이에 따라 옅어짐, 중사양은 안 함) → CI. **남은 것**: 점·스폿 그림자를 안개에, 시간 재투영(프록시 히스토리), 화면 공간 갓레이(E-7)와 합치기, 반투명 물체에 안개, 안개 볼륨 모양(상자·구) | (이 커밋) |
@@ -418,22 +430,22 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **4-2. `Behaviour` 기본 클래스 + 생명주기** — `Awake/Start/Update/FixedUpdate/LateUpdate/OnEnable/OnDisable/OnDestroy`, 프레임 순서는 [interop](architecture/interop.md).
 - [x] **4-3. `[Edit]` 노출** — C# 리플렉션 → 엔진 리플렉션 등록 → Inspector 자동 표시 ([code-syntax](features/code-syntax.md) 속성 표).
 - [x] **4-4. 핫 리로드** — 수집 가능한 AssemblyLoadContext, 상태 직렬화 후 재적용. 목표: 변경 → 반영 2초.
-- [ ] **4-6. 빠른 C++ 반복** — 엔진 SDK(헤더+라이브러리) 배포 형태, 얇은 게임용 헤더, 헤더 도구 증분, 작은 모듈·PCH·유니티 빌드 자동, 모듈 DLL 라이브 리로드(실패 시 이전 DLL 복귀), sccache 옵션. 목표: `.cpp` 수정 반영 5초, 클린 빌드 60초, CI 측정 [pain-points](planning/pain-points.md)
-- [ ] **4-6b. 기다리기(코루틴) — C++20 `BTask`·C# `async`·Lua `wait`** — `Wait`/`WaitUntil`/`NextFrame`/`WaitForEvent`/`RunOnWorker`, 오브젝트·씬·플레이 모드에 묶여 자동 취소, 시간 배율 반영. 완료 조건: 오브젝트를 지운 뒤 대기 중 코루틴이 크래시 없이 취소되는 테스트 [pain-points](planning/pain-points.md)
-- [ ] **4-6c. 멀티스레드 게임 코드** — `RunOnWorker`, `Jobs.ParallelFor`, `[Parallel] Update`, 잡 의존성, 워커에서 게임 스레드 전용 API 호출 시 오류(스레드 검사), 순서 섞기 디버그 모드, 프로파일러 스레드 타임라인. 완료 조건: 총알 1만 개 `[Parallel]` Update가 단일 스레드보다 코어 수에 비례해 빨라지고, 워커에서 Transform 쓰기를 하면 크래시 없이 오류 [scripting](architecture/scripting.md#멀티스레드-2026-11-23)
-- [ ] **4-4b. 디버그 그리기 API + 콘솔 개선** — `Debug.Draw*`(모든 언어), 오류 클릭 → 코드 줄·Graph 노드로 이동, 같은 메시지 묶기, 필터·검색 [convenience-features](planning/convenience-features.md)
+- [x] **4-6. 빠른 C++ 반복** — 게임 C++ 모듈 `<프로젝트>/Native/<이름>/`: SDK는 헤더만(`bdg/bdg_module.h` C ABI + 얇은 `bdg/game.h`, 엔진은 로드 때 함수 표를 넘겨 링크할 라이브러리 없음, `bdg sdk`), 에디터가 저장을 감지해 그 모듈만 MSVC로 증분 빌드(바뀐 .cpp만, `cl /MP`, vcvars 환경 캐시, `BDG_CPP_LAUNCHER`=sccache)하고 Play 중 교체(`State` 이어짐·장면 그대로, 빌드·로드 실패나 크래시 때 이전 모듈 유지 + 컴파일러 오류 줄), "새 C++ 모듈" 메뉴, `bdg native build [--clean]`. 측정: `.cpp` 수정→실행 1.2~1.6초, 헤더 1.1~1.6초, 클린 빌드 0.7초. 단위 테스트 + `BDG_CPPRELOAD_TEST`(배율 1·좁은 창, 5초 넘으면 실패) → CI. **남은 것**: PDB(디버거), clang/Linux, 헤더 도구 증분·PCH·유니티 빌드(지금은 이득 없음) (레인 C). 빌드한 게임: `bdg build`가 모듈을 Release로 컴파일해 `Native/`+`modules.txt`로 넣고 플레이어가 로드, 컴파일 오류는 빌드 실패, 없거나 맞지 않는 DLL은 플레이어가 알림 (2026-12-23) [native-modules](features/native-modules.md)
+- [x] **4-6b. 기다리기(코루틴) — C++20 `BTask`·C# `async`·Lua `wait`** — `Wait`/`WaitUntil`/`NextFrame`/`WaitForEvent`를 C#·Lua(`wait`·`waitUntil`·`nextFrame`·`waitForEvent`, Start·이벤트는 자동 코루틴, Update에서는 `self:StartCoroutine`)·그래프(Game.Wait=Delay·WaitUntil·NextFrame·WaitForEvent 노드, Events.Emit)·C++(`co_await`, `StartTask(주인, ...)`)에서 같은 이름·규칙: 게임 시간(일시정지·배율·한 프레임 진행), 주인 오브젝트 삭제·Behaviour 끄기·핫 리로드·Stop 때 자동 취소(C++은 RAII만 실행). 이벤트 목록은 모든 언어 공용. 단위 테스트 + `BDG_TASKS_TEST`(오브젝트를 지운 뒤 세 언어의 대기가 크래시 없이 취소) → CI (레인 C) [scripting](architecture/scripting.md#기다리기--모든-언어-4-6b-나머지-2026-12-11)
+- [x] **4-6c. 멀티스레드 게임 코드** — 워커 풀(코어 − 1)·`Jobs.ParallelFor`·`Jobs.Run(fn, after)` 의존성·`RunOnWorker`(결과는 게임 스레드로) C#·C++, 스레드 검사(명령 버스·스크립트 API를 워커에서 부르면 바뀌는 것 없이 "game-thread-only" 오류), 순서 섞기 모드(`BDG_JOBS_SHUFFLE=시드`, CI에서도). Lua는 `RunOnWorker` 없음(상태 하나). **남은 것**: `[Parallel] Update`, 프로파일러 스레드 타임라인, 총알 1만 개 속도 측정 (레인 C) [scripting](architecture/scripting.md#구현-현황-4-6c-2026-12-11)
+- [x] **4-4b. 디버그 그리기 API + 콘솔 개선** — `Debug.Draw*`(모든 언어), 오류 클릭 → 코드 줄·Graph 노드로 이동, 같은 메시지 묶기, 필터·검색 [convenience-features](planning/convenience-features.md)
 - [x] **4-4c. 쉬운 API (C#)** — `Get`/`Find`/`Spawn`/`Destroy`/`After`/`Every`/`await Wait`/`Tween`/`Random`, `[Auto]`, 태그·액션·씬 상수 자동 생성 [easy-api](features/easy-api.md)
 - [x] **4-4d. 데이터 테이블** — `.table.jsonl`, 스프레드시트 편집, CSV, `Data.Get<T>` [convenience-features](planning/convenience-features.md)
 - [x] **4-5. 디버깅** — DAP 연결 문서화 (VS Code / Rider).
 
 ## M5 — Graph·Lua·Python
 
-- [ ] **5-1. Graph 텍스트 형식 + VM** — [visual-scripting](features/visual-scripting.md), JSONL 저장, 식 노드(`"in":{"y":"speed*dt"}`).
-- [ ] **5-1b. 열다가 튕기지 않는 Graph** — 불러오기 전 구조 검사(깨진 노드는 빨갛게 표시하고 나머지는 열기), VM 명령 수·호출 깊이·메모리 제한, `bdg validate --fix`, 에셋을 열다 크래시 나면 다음 실행에서 그 에셋 격리(안전 모드). 완료 조건: 무한 루프·재귀·순환 참조·깨진 연결 그래프를 열어도 에디터가 살아 있음 [pain-points](planning/pain-points.md)
+- [x] **5-1. Graph 텍스트 형식 + VM** — [visual-scripting](features/visual-scripting.md), JSONL 저장, 식 노드(`"in":{"y":"speed*dt"}`).
+- [x] **5-1b. 열다가 튕기지 않는 Graph** — 불러오기 전 구조 검사(깨진 노드는 빨갛게 표시하고 나머지는 열기), VM 명령 수·호출 깊이·메모리 제한, `bdg validate --fix`, 에셋을 열다 크래시 나면 다음 실행에서 그 에셋 격리(안전 모드). 완료 조건: 무한 루프·재귀·순환 참조·깨진 연결 그래프를 열어도 에디터가 살아 있음 [pain-points](planning/pain-points.md)
 - [ ] **5-2b. 머티리얼 그래프 에디터** — 그래프 에디터 공통 화면 재사용, 출력 노드·파라미터 노드·미리보기, 셰이더 캐시, 순열 수 표시
-- [ ] **5-2. 그래프 에디터** — 노드 그래프 위젯(줌·팬·박스 선택·와이어·미니맵), 목표: 노드 5천 개 60fps.
-- [ ] **5-3. Lua(Luau)** — 샌드박스, `Behaviour{}` 선언, 핫 리로드, 타입 정의 자동 생성.
-- [ ] **5-3b. 쉬운 API를 Lua·Graph·Python에 노출** — 생성 코드, 언어 간 이름 일치 검사 CI [easy-api](features/easy-api.md)
+- [x] **5-2. 그래프 에디터** — 노드 그래프 위젯(줌·팬·박스 선택·와이어·미니맵), 목표: 노드 5천 개 60fps.
+- [x] **5-3. Lua(Luau)** — 샌드박스, `Behaviour{}` 선언, 핫 리로드, 타입 정의 자동 생성.
+- [x] **5-3b. 쉬운 API를 Lua·Graph·Python에 노출** — 생성 코드, 언어 간 이름 일치 검사 CI [easy-api](features/easy-api.md)
 - [ ] **5-4. Python 에디터 도구** — CPython 임베드, `@bdg.menu`, `@bdg.validator`, `bdg.undo()`가 명령 버스와 연결.
 
 ## M6 — 게임 기능
@@ -442,41 +454,49 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **6-2. 물리** (2026-11-25) — PHI 추상 계층 + Jolt(3D) + Box2D(2D), `Rigidbody`·`Collider`·`PhysicsMaterial`, "물리 추가" 원클릭, Rigidbody별 Simulation 백엔드 선택, Collider Auto(정적 메시·볼록 분해·뼈 캡슐) + 충돌 오차 표시 ([physics](architecture/physics.md#컴포넌트와-사용법-2026-11-23-확정))
 - [x] **6-3. 오디오** (2026-11-25) — miniaudio, 3D 소리, 믹서.
 - [x] **6-4. 입력 액션** (2026-11-25) — [input](features/input.md): `Input/Actions.jsonl`, 매핑 컨텍스트, 패드.
-- [ ] **6-5. MCP 서버 + AGENTS.md 자동 생성** — [agent-integration](features/agent-integration.md).
+- [x] **6-5. MCP 서버 + AGENTS.md 자동 생성** — [agent-integration](features/agent-integration.md).
 - [x] **6-5b. 세이브·로드, 이벤트, Raycast·Overlap·Audio·Vfx 쉬운 API** [easy-api](features/easy-api.md)
 - [ ] **6-VFX. 파티클 P-1~P-5** — CPU 시뮬·모듈 스택·`.vfx` → 편집기 → GPU 경로 → 메시·리본·라이트·이벤트 → Graph 커스텀 모듈 ([particles](features/particles.md), 설계 검토 후 시작)
-- [ ] **6-5c. 스플라인 도구** [convenience-features](planning/convenience-features.md)
-- [ ] **6-6. 에디터 안 AI 패널** — 요청 → diff 미리 보기 → 승인 시 명령 버스로 적용, 콘솔 오류 "AI에게 설명", AI 끄기·사용 기록 [convenience-features](planning/convenience-features.md)
+- [x] **6-5c. 스플라인 도구** — `Spline`(점: Auto·Bezier·Linear 탄젠트, roll·scale, 닫힌 곡선), Scene 뷰 **Spline 도구(N)**: 클릭 추가·Alt+드래그 끼워 넣기·점/핸들 드래그·땅/지형에 붙이기, 도구줄 아래 점 줄(»), 명령 버스로 실행 취소. `SplineMesh`(Road·Pipe·Mesh 늘이기/반복, Jolt 정적 메시 충돌), `SplineScatter`(간격·무작위·시드), `SplineFollower`(Once·Loop·PingPong), 시퀀서 `path` 트랙(카메라 경로), C#·Lua·그래프 `Spline.Evaluate/ClosestPoint/Length`(월드 좌표). 단위 테스트 8개 + Lua 1개, `BDG_SPLINE_TEST`(배율 1·2.5) → CI. 확인: `spline test: draw=1 shortcut=1 insert=1 undo=1 drag=1 road=1 scatter=1 panel=1 collider=1 follow=1 crate=1`, `tests: 200 cases, 0 failures`, 경고 0 (레인 C) [spline](features/spline.md)
+- [x] **6-6. 에디터 안 AI 패널** — 요청 → diff 미리 보기 → 승인 시 명령 버스로 적용, 콘솔 오류 "AI에게 설명", AI 끄기·사용 기록 [convenience-features](planning/convenience-features.md) — 완료(가짜 에이전트로 검사 `BDG_AI_TEST`; 진짜 `claude` 첫 호출은 사용자 몫, 미검증) [agent-integration](features/agent-integration.md#에디터-안-ai-패널-66)
 
 ## M7 — 애니메이션·UI 디자이너·빌드
 
-- [ ] **7-1. 애니메이션 그래프** — Graph 상위호환 ([animation](features/animation.md)): 포즈 그래프, 상태 머신, 노티파이, 워커 스레드 평가.
-- [ ] **7-1b. IK·래그돌·스프링 본** — Two-Bone IK, Look-At/Aim Offset, 발 IK(경사·계단), FABRIK/CCD, 래그돌 자동 생성·편집·죽을 때 전환, 머리카락·옷자락 스프링 본, 디버그 겹쳐 보기 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)
-- [ ] **7-2. 타임라인 (블렌더식)** — 키프레임·커브 편집.
-- [ ] **7-3. UI 위젯 디자이너** — 런타임 게임 UI(월드·카메라 공간) ([ui-widgets](features/ui-widgets.md)).
-- [ ] **7-3b. 실행 중 상태 디버거·메모리 프로파일러** [convenience-features](planning/convenience-features.md)
+- [x] **7-1. 애니메이션 그래프** — Graph 상위호환 ([animation](features/animation.md)): 포즈 그래프, 상태 머신, 노티파이, 워커 스레드 평가. 언리얼 AnimBP식 **Anim Graph** 탭: 포즈 그래프(StateMachine·BlendBool·BlendInt·LayeredBlend·Slot·TwoBoneIK·LookAt·Output, 직각 선), 상태 머신(클립·블렌드 스페이스·하위 머신·컨듀잇·진입, 전환 규칙·남은 시간·자동·섞는 곡선), 파라미터(실수·정수·참거짓·트리거; C#·Lua·그래프), 플레이 중 실시간 강조, 프레임당 할당 0(테스트로 확인), 3인칭 템플릿을 JumpStart→Loop→Land 상태 머신 + UpperBody 슬롯으로. 단위 테스트 4개, `BDG_ANIMGRAPH_TEST`(배율 1·2.5) → CI. 확인: `animgraph test: create=1 open=1 states=1 link=1 fit=1 walk=1 blend=1 run=1 trigger=1 debug=1`, `tests: 178 cases, 0 failures`, 3인칭·IK·animedit 검사 그대로. **남은 것**: 워커 스레드 평가, 블렌드 스페이스 편집 화면, 동기 그룹
+- [x] **7-1b. IK·래그돌·스프링 본** — Two-Bone IK, Look-At/Aim Offset, 발 IK(경사·계단), FABRIK/CCD, 래그돌 자동 생성·편집·죽을 때 전환, 머리카락·옷자락 스프링 본, 디버그 겹쳐 보기 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)
+- [x] **7-2. 타임라인 (시퀀서)** — 키프레임·커브 편집. 언리얼 Level Sequencer식: `.sequence`(JSONL) 트랙 — transform·필드(숫자·색·참거짓)·애니메이션/몽타주·소리·이펙트·카메라 컷(블렌드)·이벤트(C#·그래프)·하위 시퀀스. Level의 **Sequencer** 패널(아이콘 도구줄 한 줄 + »·도프시트·커브 편집기(자동·선형·상수·베지어 탄젠트)·레인 오른쪽 클릭 메뉴·Details), 오브젝트를 고르고 K, 미리보기는 닫기·플레이·저장 때 원래 값으로(restore state), 카메라 컷은 Game 뷰 카메라만. `SequencePlayer` 컴포넌트(playOnStart·loop·speed) + C# `Sequence.Play/Stop/Pause/SetTime`, `OnSequenceFinished`. 단위 테스트 6개, `BDG_SEQUENCER_TEST`(배율 1·2.5) → CI. 확인: `sequencer test: new=1 key=1 tracks=1 menu=1 scrub=1 camera=1 fit=1 play=1 event=1 restored=1`, `tests: 165 cases, 0 failures`, 경고 0 [sequencer](features/sequencer.md)
+- [x] **7-3. UI 위젯 디자이너** — 런타임 게임 UI(월드·카메라 공간) ([ui-widgets](features/ui-widgets.md)).
+- [x] **7-3b. 실행 중 상태 디버거·메모리 프로파일러** [convenience-features](planning/convenience-features.md)
 - [x] **7-4b. 빌드 실패를 설명하는 빌드** — `bdg build --check` 사전 검사, 단계·에셋·원인·고치는 법을 한 줄로, 오류를 끝까지 모아 한 번에 표시. 완료 조건: 일부러 깨뜨린 에셋 10종이 모두 원인과 함께 보고됨 [pain-points](planning/pain-points.md)
 - [x] **7-4. 빌드·패키징** — `bdg build`, 쿠킹, `.bpak`, `build-report.txt` ([libraries-and-packaging](architecture/libraries-and-packaging.md)).
 
 ## 1.0 준비
 
-- [ ] **허브·시작 화면·엔진 버전 관리** ([projects-and-templates](features/projects-and-templates.md))
-- [ ] **템플릿**: 빈, 기본 3D·2D, 1인칭 슈팅, 3인칭, 2D 플랫포머
+- [x] **허브·시작 화면** — 프로젝트 없이 켜면 허브: 최근 프로젝트(그림·폴더·마지막으로 연 때, 열기·빼기), 열기…, 새 프로젝트(템플릿 카드 7개·이름·위치), 엔진 버전 표시, `--project`, File > 프로젝트 허브, 첫 실행 튜토리얼 6단계. `BDG_HUB_TEST` + 단위 테스트 6개 → CI (레인 C) [projects-and-templates](features/projects-and-templates.md#구현-현황--허브시작-화면-2026-12-11-10-레인-c)
+- [x] **엔진 버전 관리** (로컬만: 내려받기·변환 도구·런처 exe는 아직 없음) — 여러 버전 나란히, `.bdgproject`, 허브·`bdg open`이 프로젝트의 엔진으로 엶, `bdg engine` ([projects-and-templates](features/projects-and-templates.md#2-엔진-버전))
+- [x] **템플릿**: 빈, 기본 3D·2D, 1인칭 슈팅, 3인칭, 2D 플랫포머(+ 멀티플레이 아레나), 템플릿마다 그림 `Templates/thumbnails/` (레인 C, 2026-12-11)
 - [ ] **Android·Web** (GLES 3.0 / WebGL2 백엔드, Emscripten)
 - [ ] **Halo GI Tier 0** — 라이트맵 + 프로브 + 반사 프로브 ([global-illumination](features/global-illumination.md))
-- [ ] **애니메이션 보강** — 손 IK·IK 리그 편집기, 부분 래그돌·히트 리액션 블렌드 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)
-- [ ] **패키지 시스템** — `bdgpkg.json`, `Packages/manifest.json`·`lock.json`, git 출처
-- [ ] **디자인 일치 검사 CI**, 성능 회귀 CI
-- [ ] **게임 기본 기능** — 설정 메뉴(품질·해상도·키 재설정·음량·언어·자막), 게임 접근성(자막·색각 필터·글자 크기), 원클릭 빌드 프로필, CI 템플릿 [convenience-features](planning/convenience-features.md)
-- [ ] **편의 도구 묶음** — git 상태 표시, 모바일 기기 미리보기, 녹화·캡처(필름크래프트 내보내기), `bdg doctor` 상태 점검 화면, 첫 실행 튜토리얼·"?" 문서 버튼 [convenience-features](planning/convenience-features.md)
+- [x] **애니메이션 보강** — 손 IK(손잡이·벽, 팔꿈치·무릎 한계), 리그 보기(IK 체인·목표·래그돌 몸체 겹쳐 그리기); 부분 래그돌·히트 리액션 블렌드는 7-1b가 이미 함 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)
+- [x] **패키지 시스템** — `bdgpkg.json`, `Packages/manifest.json`·`lock.json`, 출처(폴더·.bdgpkg·git·정적 레지스트리), semver resolver, 사용자 캐시·해시 확인, `bdg pkg`, Package Manager 패널, 읽기 전용 패키지 에셋·embed, 모드용 겹치는 폴더 층 ([packages](features/packages.md)) (레인 C, 2026-12-11)
+- [x] **디자인 일치 검사 CI**, 성능 회귀 CI — 디자인 일치는 이미 CI에 있었고(`compare.py`: 토큰 + 부품 8개 레이아웃) 이제 `unit` 그룹으로 분리. 성능은 `perf` 그룹(고정 장면의 프레임 시간·시작 시간·메모리·그래프 속도를 `tools/ci/perf-baseline.json`과 비교, 1.5배 경고·2배 실패). CI는 빌드 1회(Debug·Release 병렬) 뒤 검사 6그룹 병렬 [tools/ci/README.md](../tools/ci/README.md)
+- [x] **게임 기본 기능** — 설정 메뉴(품질·해상도·키 재설정·음량·언어·자막), 게임 접근성(자막·색각 필터·글자 크기), 원클릭 빌드 프로필, CI 템플릿 [convenience-features](planning/convenience-features.md)
+- [x] **UX-2. 가이드와 문제 고치기** — 단계별 첫 게임 안내, 플레이 전 문제 목록과 고치기 버튼 [ux-upgrades](planning/ux-upgrades-2026-12.md)
+- [x] **GX-1. 실행이 보이는 그래프** — 지나간 선, 실제 값, 중단점, 실행 기록 [ux-upgrades](planning/ux-upgrades-2026-12.md)
+- [x] **UX-1. 빠른 실행** — 선택 도구 모음, 선택에 맞는 명령 팔레트 [ux-upgrades](planning/ux-upgrades-2026-12.md)
+- [x] **GX-P. 그래프 실행 속도** — 함수 호출 32,000ns → 약 150ns, 식 하나 약 90ns, 오브젝트 100개×10노드 약 0.1ms/프레임 (예전 실행기와 무작위 그래프 400개 비교) [ux-upgrades](planning/ux-upgrades-2026-12.md#gx-p-그래프-실행-속도)
+- [x] **GX-2. 빠르게 만들기** — 선을 놓으면 맞는 노드만(점선 미리 보기·한 줄 설명·한국어 검색), 값 직접 쓰기, 새 변수로 만들기, 왼쪽 노드 목록(즐겨찾기·자주 쓴 것·전체, 끌어다 놓기) [ux-upgrades](planning/ux-upgrades-2026-12.md)
+- [x] **UX-3. 에셋 서랍** — 넓은 장면, 큰 미리 보기, 놓기 안내, 바꾼 값 보기 [ux-upgrades](planning/ux-upgrades-2026-12.md)
+- [x] **GX-3. 문장으로 보기** — 그래프를 문장으로 읽고 고치기(값·변수·비교 종류), 못 읽는 노드는 "그래프에서 보기" 링크, 개요 탭, 작은 지도 [ux-upgrades](planning/ux-upgrades-2026-12.md)
+- [x] **편의 도구 묶음** — git 상태 표시, 모바일 기기 미리보기, 녹화·캡처(필름크래프트 내보내기), `bdg doctor` 상태 점검 화면, "?" 문서 버튼(첫 실행 튜토리얼은 허브와 함께 완료) — 완료: git 상태·캡처(Ctrl+Alt+S)·녹화(Ctrl+Alt+R)·`bdg doctor`(에디터 점검 화면은 남음)·"?" 버튼·기기 크기 미리보기(실기기 배포는 Android 항목) [convenience-features](planning/convenience-features.md)
 
 ## 1.0 이후 — 멀티플레이와 공동 편집 (로블록스 스튜디오식)
 
-- [ ] **N-1. 전송 계층** — GameNetworkingSockets(BSD). 리슨 서버·전용 서버(`bdg build --server`, 렌더링 없음).
-- [ ] **N-2. 복제·RPC** — `[Replicated]` 필드(리플렉션 변경 추적 사용), `[Server]`/`[Client]`/`[Multicast]` RPC, 관심 영역.
-- [ ] **N-3. 캐릭터 이동 예측 + 서버 보정**, 슈팅용 지연 보상.
-- [ ] **N-4. 멀티 클라이언트 Play** — 에디터에서 클라이언트 2~4개 동시 실행, `bdg net simulate --lag --loss`, `bdg net stats`.
-- [ ] **N-5. "멀티플레이 기본" 프로젝트 옵션** — 스크립트 실행 위치 `[ServerOnly]`/`[ClientOnly]`.
+- [x] **N-1. 전송 계층** — GameNetworkingSockets(BSD). 리슨 서버·전용 서버(`bdg build --server`, 렌더링 없음).
+- [x] **N-2. 복제·RPC** — `[Replicated]` 필드(리플렉션 변경 추적 사용), `[Server]`/`[Client]`/`[Multicast]` RPC, 관심 영역.
+- [x] **N-3. 캐릭터 이동 예측 + 서버 보정**, 슈팅용 지연 보상.
+- [x] **N-4. 멀티 클라이언트 Play** — 에디터에서 클라이언트 2~4개 동시 실행, `bdg net simulate --lag --loss`, `bdg net stats`.
+- [x] **N-5. "멀티플레이 기본" 프로젝트 옵션** — 스크립트 실행 위치 `[ServerOnly]`/`[ClientOnly]`. `bdg new --multiplayer`·허브 켜기 → 네트워크 장면 + C# 셋 + Play가 리슨 서버·2명으로 시작 (`BDG_MPPROJECT_TEST`, Docs/features/multiplayer.md).
 - [ ] **C-1. 공동 편집 세션 서버** — `bdg collab host`. 명령 버스의 명령을 세션 서버로 중계해 모든 에디터에 같은 순서로 적용.
 - [ ] **C-2. 충돌 처리** — 오브젝트·속성 단위 잠금 또는 나중 값 우선, 스크립트 파일은 편집 중 잠금.
 - [ ] **C-3. 다른 사람 커서·선택·이름표 표시**, AI 에이전트도 참여자로 접속.

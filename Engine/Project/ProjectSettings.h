@@ -116,6 +116,16 @@ public:
   BPROPERTY(Edit, Tooltip = "Keep playing sound while the window is in the background") bool playInBackground = false;
 };
 
+// N-5 "멀티플레이 기본": a project made for multiplayer. Play in the editor starts as a listen server with this many
+// players (the editor hosts, the rest are client windows); off (the default, and every older project) = unchanged.
+BSTRUCT()
+struct ProjectMultiplayer {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "Play starts as a listen server with client windows (N-4 multi-client Play)") bool enabled = false;
+  BPROPERTY(Edit, Range = "1,4", Tooltip = "Players in Play (the editor is one of them)") int32_t players = 2;
+};
+
 BSTRUCT()
 struct ProjectScripting {
   GENERATED_BODY()
@@ -149,6 +159,7 @@ public:
   BPROPERTY(Edit) ProjectLocalization localization;
   BPROPERTY(Edit) ProjectAudio audio;
   BPROPERTY(Edit) ProjectScripting scripting;
+  BPROPERTY(Edit) ProjectMultiplayer multiplayer;
   BPROPERTY(Edit) ProjectSavesPrivacy saves;
 };
 

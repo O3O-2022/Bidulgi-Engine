@@ -22,6 +22,7 @@
 // file stem: Plane (1 x 1), Cube, Sphere, Cylinder, Cone (1 m). Anything else shows a placeholder cube.
 // Materials: a project .material / .matinst asset (path, guid: or file stem); without one, temporary rules by name
 // (M_Ground, M_Gold, M_Steel, M_Copper, M_Glass; others a stable colour from the name).
+#include "Runtime/GameDevice.h"
 #include "Platform/Window.h"
 #include "Render3D/Renderer3D.h"
 #include "Scene/CameraShake.h"
@@ -41,6 +42,7 @@ class AssetDatabase;
 class EditorModel;
 class TerrainView;
 class TerrainTool;
+class SplineTool;
 class UIContext;
 struct Widget;
 
@@ -95,6 +97,7 @@ public:
   bool SpeedPopupOpen() const { return speedPopup_; }
   float frameEaseSeconds = 0.25f; // FrameSmooth's ease (0 = jump at once; scripted checks)
   bool flyEasing = true;           // fly speeds up / glides to a stop (false = instant; scripted checks)
+  std::string PickAtHover(const EditorModel& model) const { return Pick(model, hoverX_, hoverY_); } // the object under the pointer (a drop)
   std::string Pick(const EditorModel& model, float x, float y) const; // UI point -> object id ("" = nothing)
   bool ProjectUI(const glm::vec3& world, float& x, float& y) const;   // world -> UI point in the last view
   bool ObjectCenter(const EditorModel& model, const std::string& id, glm::vec3& center, float& radius) const;
@@ -134,11 +137,33 @@ public:
   static float IconPixels(int size) { return size <= 0 ? 0.f : size == 1 ? 16.f : size == 2 ? 22.f : 30.f; }
   std::vector<std::pair<std::string, std::string>> IconList() const; // test hook: (object id, icon name)
   int GizmoLines() const { return gizmoLines_; }
+  // The camera and target size of the last Game view render (false: there was none): the debug draw overlay uses them.
+  bool GameCameraView(Camera3D& cam, int32_t& pw, int32_t& ph) const {
+    if (!gameCamera_ || gamePw_ <= 0) return false;
+    cam = gameCam_;
+    pw = gamePw_;
+    ph = gamePh_;
+    return true;
+  }
   bool localSpace = false; // gizmo axes: the object's own (true) or the world's; scale always uses the object's
   SnapSettings snap;       // grid, rotate and scale steps; `always` = snap without Ctrl (3-3b)
   // Lines up the selected objects' bounds on an axis (0 x, 1 y, 2 z), or gives them equal gaps: one undo step.
   // false: too few objects (2, or 3 to distribute) or nothing to move.
   bool AlignSelection(EditorModel& model, int axis, AlignMode mode);
+  // UX-1 quick actions (Runtime/SceneViewQuickBar.cpp): a row over the selection (복제, 바닥에, 프리팹, 물리,
+  // 스크립트, …). It stays clear of the gizmo and the view's edges, hides while a drag or the camera moves, and can
+  // be switched off (kept with the toolbar settings). 바닥에 runs here; the others go to onQuick
+  // ("dup", "prefab", "physics", "script", "more").
+  bool quickBar = true;
+  std::function<void(const std::string&)> onQuick;
+  // Rests the selected objects on what is under them: the meshes below (no collider needed), else the ground
+  // (y = 0). alignSlope also turns each one to the surface's slope. One undo step; returns how many moved.
+  int DropToGround(EditorModel& model, bool alignSlope, std::string* note = nullptr);
+  bool QuickBarRect(LegendRect& out) const { out = quickRect_; return quickShown_; } // where it was drawn (tests)
+  Color QuickMainFill() const { return quickMainFill_; } // the fill of the main button (바닥에), for tests
+  // The nearest surface along a world ray, skipping the objects in `skip` and their children.
+  bool RaycastWorld(const EditorModel& model, const glm::vec3& origin, const glm::vec3& dir, const std::set<std::string>& skip, glm::vec3& hit,
+                    glm::vec3& normal, std::string* owner = nullptr) const;
   // The nearest surface under a UI point, skipping the objects in `skip` and their children.
   bool RaycastUI(const EditorModel& model, float x, float y, const std::set<std::string>& skip, glm::vec3& hit, glm::vec3& normal,
                  std::string* owner = nullptr) const;
@@ -163,6 +188,8 @@ public:
   // Game view (queue 3-6): the scene seen by its first Camera component, no editor overlays. `playTime` < 0: not
   // playing (the corner badge says so).
   void RenderGame(EditorModel& model, const AssetDatabase* assets, const Widget& view, float scale);
+  bool hideGameOverlays = false; // "Game 화면만" capture: no badge / safe-area marks over the picture
+  GameFrame gameFrame; // convenience tools: the picked device's picture and safe area inside the Game view (set by Engine each frame)
   void DrawGame(Widget& w, UIContext& ui, double playTime);
   uint64_t GameFrames() const { return gameFrames_; } // test hook: game views rendered
   void ReadGamePixels(int32_t& w, int32_t& h, std::vector<uint8_t>& rgba);
@@ -179,6 +206,9 @@ public:
   // 6-1: a .prefab from the Project panel dropped on the view: an instance where the mouse is (surface, else ground).
   std::string PlacePrefab(EditorModel& model, const std::string& prefabPath);
   std::string PlacePrefabAt(EditorModel& model, const std::string& prefabPath, float x, float y);
+  bool DropPoint(const EditorModel& model, float x, float y, glm::vec3& at) const; // where a prefab dropped at the view point (x, y) lands (UX-3)
+  float HoverX() const { return hoverX_; }
+  float HoverY() const { return hoverY_; }
   // Face handle of the selected block: 0 +X, 1 -X, 2 +Y, 3 -Y, 4 +Z, 5 -Z (test hook; false: none there).
   bool FaceHandlePoint(const EditorModel& model, int face, float& x, float& y) const;
   // Gizmo of the current tool and selection in the last view (false: no gizmo).
@@ -187,6 +217,12 @@ public:
   // Test hooks: the last rendered picture (bottom-up RGBA8 rows) and what it contained.
   void ReadPixels(int32_t& w, int32_t& h, std::vector<uint8_t>& rgba);
   int32_t PixelW() const { return pw_; }
+  // The editor camera and the view rect of the last render (the Animation editor's bone gizmo, lane C).
+  bool LastView(GizmoView& v) const {
+    v.camera = camera.ToCamera();
+    v.x = vx_, v.y = vy_, v.w = vw_, v.h = vh_;
+    return pw_ > 0;
+  }
   int32_t PixelH() const { return ph_; }
   size_t ItemCount() const { return items_.size(); }
   size_t OutlinedCount() const { return extras_.outlined.size(); }
@@ -196,6 +232,8 @@ public:
   // Terrains and foliage (round 6, Terrain/): drawn in both renders; the Terrain tool (T) sculpts and paints.
   TerrainView& Terrains() const { return *terrain_; }
   TerrainTool& TerrainBrushTool() const { return *terrainTool_; }
+  SplineTool& SplineEditTool() const { return *splineTool_; } // 6-5c
+  std::function<bool(float, float, const std::string&, glm::vec3&)> SplineSurface(const EditorModel& model, const Widget& v) const;
 
 private:
   struct MeshEntry {
@@ -233,12 +271,14 @@ private:
   Renderer3D* r_ = nullptr;
   std::shared_ptr<TerrainView> terrain_; // round 6
   std::shared_ptr<TerrainTool> terrainTool_;
+  std::shared_ptr<SplineTool> splineTool_; // 6-5c
   MaterialLibrary* materials_ = nullptr;
   RenderTargetHandle rt_;
   int32_t pw_ = 0, ph_ = 0;
   float vx_ = 0, vy_ = 0, vw_ = 1, vh_ = 1; // last view rect (UI units)
   std::unordered_map<std::string, MeshEntry> meshes_;
   std::unordered_map<std::string, MeshEntry> builtins_;
+  std::unordered_map<std::string, MeshEntry> splineMeshes_; // 6-5c: by object id (gen = last build that used it)
   std::unordered_map<std::string, MeshEntry> blocks_; // greybox meshes by shape and size (unused ones are dropped)
   TextureHandle gridTex_;                             // the greybox 1 m grid
   RenderTargetHandle gameRT_;                         // Game view (3-6)
@@ -247,7 +287,11 @@ private:
   int32_t gameW_ = 0, gameH_ = 0;
   uint64_t gameFrames_ = 0;
   bool gameCamera_ = false;
+  Camera3D gameCam_;               // the Game view's camera of the last RenderGame (debug draw overlay)
+  int32_t gamePw_ = 0, gamePh_ = 0;
   const MeshEntry* BlockMesh(int shape, const glm::vec3& size, int steps);
+  // 6-5c: the mesh a SplineMesh draws (rebuilt when the spline or its settings change); null: nothing to draw.
+  const MeshEntry* SplineMeshFor(const std::string& id, const struct Spline& spline, const struct SplineMesh& sm, const AssetDatabase* assets);
   struct FaceHandle { int face; glm::vec3 center, normal; };
   std::vector<FaceHandle> FaceHandles(const EditorModel& model) const; // of the primary selection's block
   struct FaceStart { std::string id; int face = 0; Vec3 size, position; glm::mat4 world{1.f}, parentWorld{1.f}; } face_;
@@ -281,6 +325,13 @@ private:
   std::vector<Icon> icons_;
   int gizmoLines_ = 0; // segments of the selected objects' shapes drawn last frame (test hook)
   void DrawSelectionShapes(Batch2D& b, const Theme& t, const EditorModel& model);
+  void DrawQuickBar(Batch2D& b, const Theme& t, UIContext& ui, const Widget& w, const EditorModel& model, float topLimit); // UX-1
+  bool LowestAlong(const EditorModel& model, const std::string& id, const glm::vec3& dir, float& out) const; // min dot(vertex, dir)
+  LegendRect quickRect_{0, 0, 0, 0};
+  Color quickMainFill_{0, 0, 0, 0};
+  bool quickShown_ = false, quickDrag_ = false;
+  glm::vec2 quickOffset_{0}, quickDragFrom_{0}; // the row moved by its grip (until the selection changes)
+  std::vector<std::string> quickFor_;
   struct Chip { std::string name; float x, y, w, h; bool toolbar = false; };
   LegendRect legendRect_{0, 0, 0, 0};
   std::vector<Chip> chips_; // clickable chips of the last Draw

@@ -4,7 +4,9 @@
 #include "GameUI/GameUIComponents.h"
 #include "Render2D/Batch2D.h"
 #include "Runtime/EditorModel.h"
+#include "Scene/Prefab.h"
 #include "Scene/Scene.h"
+#include "Assets/AssetDatabase.h"
 #include "UI/Theme.h"
 #include "UI/UI.h"
 #include <algorithm>
@@ -55,12 +57,12 @@ const std::vector<UIDesigner::Preset>& UIDesigner::Presets() {
 }
 
 const std::vector<std::string>& UIDesigner::PaletteKinds() {
-  static const std::vector<std::string> k = {"Panel", "Text", "Image", "Button", "ProgressBar", "Toggle", "Slider", "InputField", "ScrollView", "Dropdown"};
+  static const std::vector<std::string> k = {"Panel", "Text", "Image", "Button", "ProgressBar", "Toggle", "Slider", "InputField", "ScrollView", "Dropdown", "HBox", "VBox", "Grid"};
   return k;
 }
 
 std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, float x, float y) {
-  struct Look { const char* kind; float w, h; const char* extra; };
+  struct Look { const char* kind; float w, h; const char* extra; const char* uik = nullptr; }; // uik: the UIKind when it is not the name (layout boxes are Panels)
   static const Look looks[] = {
       {"Panel", 400, 300, R"(,"color":[0.15,0.17,0.22,0.9])"},
       {"Text", 320, 60, R"(,"text":"Text")"},
@@ -71,7 +73,10 @@ std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, 
       {"Slider", 400, 40, R"(,"value":0.5)"},
       {"InputField", 400, 64, R"(,"text":"","placeholder":"Enter text...","align":"Left")"},
       {"ScrollView", 500, 400, R"(,"color":[0.1,0.11,0.14,0.85])"},
-      {"Dropdown", 320, 64, R"(,"options":"Option A|Option B|Option C","value":0)"}};
+      {"Dropdown", 320, 64, R"(,"options":"Option A|Option B|Option C","value":0)"},
+      {"HBox", 560, 90, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Horizontal","spacing":16,"padding":12)", "Panel"},
+      {"VBox", 320, 380, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Vertical","spacing":16,"padding":12)", "Panel"},
+      {"Grid", 440, 320, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Grid","spacing":12,"padding":12,"cellSize":[120,120])", "Panel"}};
   const Look* look = nullptr;
   for (const Look& l : looks)
     if (kind == l.kind) look = &l;
@@ -129,7 +134,7 @@ std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, 
   const float w = look->w, h = look->h;
   const float px = (x - parentRect.x) / s - w * 0.5f, py = (y - parentRect.y) / s - h * 0.5f; // top-left anchor
   run("add", "", std::format(R"({{"id":"{}","name":"{}","parent":"{}"}})", id, kind, parent));
-  run("addcomp", id, std::format(R"({{"type":"UIElement","value":{{"kind":"{}","anchor":"TopLeft","position":[{},{}],"size":[{},{}]{}}}}})", kind,
+  run("addcomp", id, std::format(R"({{"type":"UIElement","value":{{"kind":"{}","anchor":"TopLeft","position":[{},{}],"size":[{},{}]{}}}}})", look->uik ? look->uik : kind.c_str(),
                                  Num(px), Num(py), Num(w), Num(h), look->extra));
   model.bus.EndGroup();
   model.Select(id);
@@ -379,6 +384,50 @@ void UIDesigner::OpenAnchorMenu(EditorModel& model, float x, float y) {
   ui_->OpenMenu(x, y, std::move(items));
 }
 
+// The screen files (.ui assets, UI prefabs): a new screen, open one, save the open one, save a canvas as a new .ui.
+// A screen being edited is an instance in the scene: "저장" applies it to its file (every use follows).
+void UIDesigner::OpenScreenMenu(EditorModel& model, float x, float y) {
+  if (!ui_) return;
+  std::vector<UIContext::MenuItem> items;
+  std::string canvas; // the canvas of the selection
+  for (std::string id = model.Selected(); !id.empty();) {
+    SceneObject* o = model.scene.Find(id);
+    if (!o) break;
+    if (o->Find("UICanvas")) { canvas = id; break; }
+    id = o->parent;
+  }
+  const std::string root = canvas.empty() ? std::string() : InstanceRootOf(model.scene, canvas);
+  const bool editing = !root.empty() && model.scene.Find(root) && model.scene.Find(root)->prefabRef.size() > 0;
+  items.push_back({"새 화면", [this, &model] { NewScreen(model); }});
+  if (model.assets)
+    for (const AssetRecord* r : model.assets->All()) {
+      const std::string p = r->path;
+      if (p.size() > 3 && p.compare(p.size() - 3, 3, ".ui") == 0) items.push_back({"열기: " + p, [&model, p] { model.AddPrefabInstance(p, "", nullptr); }});
+    }
+  items.push_back({"저장 (이 화면의 파일에 적용)", [&model, canvas] { model.ApplyPrefab(canvas); }, editing});
+  items.push_back({"선택한 캔버스를 .ui 파일로 저장", [&model, canvas] { model.CreatePrefab(canvas, "UI", ".ui"); }, !canvas.empty() && !editing});
+  ui_->OpenMenu(x, y, std::move(items));
+}
+
+void UIDesigner::NewScreen(EditorModel& model) { // an empty canvas at the preview's size
+  const Preset& p = Presets()[(size_t)std::clamp(preset, 0, (int)Presets().size() - 1)];
+  std::string id = "screen";
+  for (int n = 2; model.scene.Find(id); ++n) id = std::format("screen{}", n);
+  model.bus.BeginGroup("새 UI 화면", "ui");
+  Command c;
+  c.name = "add";
+  c.args = std::format(R"({{"id":"{}","name":"Screen"}})", id);
+  std::string err;
+  model.bus.Execute(c, &err);
+  Command u;
+  u.name = "addcomp";
+  u.target = id;
+  u.args = std::format(R"({{"type":"UICanvas","value":{{"referenceSize":[{},{}]}}}})", p.w, p.h);
+  model.bus.Execute(u, &err);
+  model.bus.EndGroup();
+  model.Select(id);
+}
+
 void UIDesigner::OpenMoreMenu(EditorModel& model, float x, float y) { // the toolbar controls that did not fit (D4)
   if (!ui_) return;
   std::vector<UIContext::MenuItem> items;
@@ -386,6 +435,7 @@ void UIDesigner::OpenMoreMenu(EditorModel& model, float x, float y) { // the too
     if (n == "preset") items.push_back({"화면 크기 ▸", [this, x, y] { OpenPresetMenu(x, y); }});
     else if (n == "zoom") items.push_back({"확대 ▸", [this, x, y] { OpenZoomMenu(x, y); }});
     else if (n == "preview") items.push_back({"미리보기", [this] { preview = !preview; }, true, preview});
+    else if (n == "screen") items.push_back({"화면 파일 ▸", [this, &model, x, y] { OpenScreenMenu(model, x, y); }});
     else if (n == "anchor") items.push_back({"앵커 ▸", [this, &model, x, y] { OpenAnchorMenu(model, x, y); }});
     else if (n == "align") items.push_back({"정렬 ▸", [this, &model, x, y] { OpenAlignMenu(model, x, y); }});
   }
@@ -417,7 +467,7 @@ void UIDesigner::OpenElementMenu(EditorModel& model, const std::string& id, floa
     items[0].keys = model.shortcuts->KeysOf("edit.duplicate");
     items[1].keys = model.shortcuts->KeysOf("edit.delete");
   }
-  ui_->OpenMenu(x, y, std::move(items));
+  ui_->OpenGroupedMenu(x, y, std::move(items), {"삭제", "맨 앞으로", "맨 뒤로", "앵커 ▸"});
 }
 
 bool UIDesigner::Animating() const { return !tipName_.empty() && Now() - tipSince_ < 0.6; }
@@ -426,6 +476,7 @@ std::string UIDesigner::Tooltip(const std::string& name) {
   if (name == "preset") return "화면 크기 (기기 프리셋)";
   if (name == "zoom") return "확대 (휠: 포인터 기준, 가운데 끌기: 이동)";
   if (name == "preview") return "미리보기: 게임처럼 눌러 봅니다 (끝나면 값이 되돌아감)";
+  if (name == "screen") return "화면 파일(.ui): 새 화면, 열기, 저장";
   if (name == "anchor") return "앵커: 부모의 어느 점에 붙을지";
   if (name == "align") return "정렬 (둘 이상 선택)";
   if (name == "more") return "더 보기";
@@ -524,6 +575,12 @@ void UIDesigner::HandleEvents(std::vector<InputEvent>& events, const Widget& vie
               selected_ = {top->object};
             }
             OpenElementMenu(model, top->object, e.x, e.y);
+          } else if (Inside(screen_, e.x, e.y)) { // empty screen: the same search popup as the Graph's (type to narrow, Enter adds)
+            std::vector<UIContext::MenuItem> items;
+            const float px = e.x, py = e.y;
+            for (const std::string& k : PaletteKinds()) items.push_back({Spaced(k), [this, &model, k, px, py] { AddElement(model, k, px, py); }});
+            items.push_back({"화면에 맞추기", [this] { zoom = 1; panX = panY = 0; }, true, false, "F"});
+            ui.OpenGroupedMenu(e.x, e.y, std::move(items), {}, {"화면에 맞추기"});
           }
           break;
         }
@@ -537,7 +594,9 @@ void UIDesigner::HandleEvents(std::vector<InputEvent>& events, const Widget& vie
           if (n.starts_with("pal.")) { drag_ = Drag::Place; placeKind_ = n.substr(4); break; } // dragged onto the screen
           if (n == "preset") OpenPresetMenu(hit->x, hit->y + hit->h + 3);
           else if (n == "zoom") OpenZoomMenu(hit->x, hit->y + hit->h + 3);
+          else if (n == "empty.canvas") AddElement(model, "Panel", screen_.x + screen_.w * 0.5f, screen_.y + screen_.h * 0.5f);
           else if (n == "preview") preview = !preview;
+          else if (n == "screen") OpenScreenMenu(model, hit->x, hit->y + hit->h + 3);
           else if (n == "anchor") anchorOpen_ = !anchorOpen_;
           else if (n == "align") OpenAlignMenu(model, hit->x, hit->y + hit->h + 3);
           else if (n == "more") OpenMoreMenu(model, hit->x, hit->y + hit->h + 3);
@@ -612,6 +671,7 @@ void UIDesigner::HandleEvents(std::vector<InputEvent>& events, const Widget& vie
         break;
       case T::KeyDown:
         if (e.key == Key::Space) { spaceHeld_ = true; used = true; break; }
+        if (e.key == Key::F && !e.ctrl && !e.alt && drag_ == Drag::None) { zoom = 1; panX = panY = 0; used = true; break; } // fit (F fits in every editor)
         if (e.key == Key::Escape && (drag_ == Drag::Move || drag_ == Drag::Resize)) {
           std::string err;
           model.bus.CancelGroup(&err);
@@ -702,8 +762,16 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     const char* msg = "UICanvas가 없습니다: 왼쪽 팔레트에서 끌어다 놓으면 만들어집니다";
     const float fs = t.FontSize("label", 12);
     ui.Text(screen_.x + (screen_.w - ui.Measure(fs, msg)) * 0.5f, screen_.y + screen_.h * 0.5f - 8, fs, t.C("fg-dim"), msg);
+    const char* label = "Panel로 첫 화면 만들기"; // the next step as a button (UI polish: empty states say what to do)
+    const float bw = ui.Measure(fs, label) + 28, bh = 26, bx = screen_.x + (screen_.w - bw) * 0.5f, by = screen_.y + screen_.h * 0.5f + 16;
+    const bool hot = mouseX_ >= bx && mouseY_ >= by && mouseX_ < bx + bw && mouseY_ < by + bh;
+    b.Rect(bx, by, bw, bh, t.C("focus"), 4, hot ? 1.5f : 1.f, hot ? t.C("fg") : t.C("focus"));
+    ui.Text(bx + 14, by + (bh - fs) * 0.5f - 1, fs, t.C("on-accent"), label);
+    emptyBtn_[0] = bx, emptyBtn_[1] = by, emptyBtn_[2] = bw, emptyBtn_[3] = bh;
+  } else {
+    emptyBtn_[2] = 0;
   }
-  if (preview) b.Rect(screen_.x - 2, screen_.y - 2, screen_.w + 4, screen_.h + 4, {0, 0, 0, 0}, 0, 2, t.C("accent")); // running (D3)
+  if (preview) b.Rect(screen_.x - 2, screen_.y - 2, screen_.w + 4, screen_.h + 4, {0, 0, 0, 0}, 0, 2, t.C("focus")); // running (D3)
   if (!preview) {
     for (const GameUI::Placed& p : placed_) { // every element's outline, faint (cut by scroll views as drawn)
       if (p.clipped) b.PushClip(p.clip.x, p.clip.y, p.clip.w, p.clip.h);
@@ -713,13 +781,13 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     for (const std::string& id : selected_) {
       const GameUI::Placed* p = Find(id);
       if (!p) continue;
-      b.Rect(p->r.x - 1, p->r.y - 1, p->r.w + 2, p->r.h + 2, {0, 0, 0, 0}, 0, 2, t.C("accent"));
+      b.Rect(p->r.x - 1, p->r.y - 1, p->r.w + 2, p->r.h + 2, {0, 0, 0, 0}, 0, 2, t.C("focus"));
       if (UIElement* e = ElementOf(model, id); e && e->anchor != UIAnchor::Stretch) { // the anchor point on the parent
         const int a = (int)e->anchor;
         const float ax = p->parentRect.x + (a % 3) * 0.5f * p->parentRect.w, ay = p->parentRect.y + (a / 3) * 0.5f * p->parentRect.h;
         const float q[4][2] = {{ax, ay - 6}, {ax + 6, ay}, {ax, ay + 6}, {ax - 6, ay}};
         b.Quad(q, WithAlpha(t.C("fg"), 0.9f));
-        b.Line(ax, ay, p->r.x + (a % 3) * 0.5f * p->r.w, p->r.y + (a / 3) * 0.5f * p->r.h, 1, WithAlpha(t.C("accent"), 0.6f));
+        b.Line(ax, ay, p->r.x + (a % 3) * 0.5f * p->r.w, p->r.y + (a / 3) * 0.5f * p->r.h, 1, WithAlpha(t.C("focus"), 0.6f));
       } else if (e) {
         b.Rect(p->parentRect.x, p->parentRect.y, p->parentRect.w, p->parentRect.h, {0, 0, 0, 0}, 0, 1, WithAlpha(t.C("fg"), 0.45f));
       }
@@ -727,7 +795,7 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     if (selected_.size() == 1)
       for (int h = 0; h < 8; ++h) {
         float x, y;
-        if (HandlePoint(h, x, y)) b.Rect(x - kHandle * 0.5f, y - kHandle * 0.5f, kHandle, kHandle, t.C("fg"), t.N("radius-xs", 2), 1, t.C("accent"));
+        if (HandlePoint(h, x, y)) b.Rect(x - kHandle * 0.5f, y - kHandle * 0.5f, kHandle, kHandle, t.C("fg"), t.N("radius-xs", 2), 1, t.C("focus"));
       }
     for (const Guide& g : guides_) // snap guides
       if (g.vertical) b.Line(g.at, g.from, g.at, g.to, 1.f, t.C("guide"));
@@ -741,6 +809,7 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
       }
   }
   controls_.clear();
+  if (emptyBtn_[2] > 0) controls_.push_back({"empty.canvas", emptyBtn_[0], emptyBtn_[1], emptyBtn_[2], emptyBtn_[3]});
   const float fsChip = t.FontSize("caption", 11);
   const bool idle = drag_ == Drag::None && !ui.MenuOpen();
   auto hover = [&](float x, float y, float cw, float ch) { return idle && mouseX_ >= x && mouseY_ >= y && mouseX_ < x + cw && mouseY_ < y + ch; };
@@ -757,7 +826,7 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     for (const std::string& k : PaletteKinds()) {
       const bool hot = drag_ == Drag::Place && placeKind_ == k, over = hover(ix, py, iw, 24) && py >= top && py + 24 <= top + clipH;
       b.Rect(ix, py, iw, 24, hot ? t.C("selection") : over ? t.C("raise-hover") : WithAlpha(t.C("win"), 0.9f), t.N("radius-md", 4), 1,
-             hot ? t.C("accent") : t.C("line"));
+             hot ? t.C("focus") : t.C("line"));
       DrawKindIcon(ui, k, narrow ? ix + (iw - 14) * 0.5f : ix + 6, py + 5, t.C(hot || over ? "fg" : "fg-dim"));
       if (!narrow) ui.Text(ix + 26, py + (24 - fsChip) * 0.5f - 1, fsChip, t.C("fg"), Spaced(k));
       if (py + 24 > top && py < top + clipH) controls_.push_back({"pal." + k, ix, std::max(py, top), iw, std::min(py + 24, top + clipH) - std::max(py, top)});
@@ -767,7 +836,7 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     paletteScroll_ = std::min(paletteScroll_, paletteMax_);
     b.PopClip();
     if (drag_ == Drag::Place && Inside(screen_, mouseX_, mouseY_)) // where it will land
-      b.Rect(mouseX_ - 40, mouseY_ - 16, 80, 32, WithAlpha(t.C("accent"), 0.35f), 4, 1.5f, t.C("accent"));
+      b.Rect(mouseX_ - 40, mouseY_ - 16, 80, 32, WithAlpha(t.C("focus"), 0.35f), 4, 1.5f, t.C("focus"));
   }
   // toolbar: preset, zoom, preview, anchor, align; what does not fit folds into "»" (D4)
   float x = w.x + 8 + paletteW_;
@@ -777,8 +846,9 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     const float cw = chipW(label, menu);
     const bool over = hover(x, y, cw, kChipH);
     // on: the selection colour with an accent edge and normal text (D3: no white on accent)
-    b.Rect(x, y, cw, kChipH, on ? t.C("selection") : over ? t.C("raise-hover") : WithAlpha(t.C("win"), 0.9f), t.N("radius-pill", 12), 1,
-           on ? t.C("accent") : t.C("line"));
+    // one flat group (design A): a shared soft bar, the lit chip a selection surface, no pills
+    b.Rect(x - 3, y - 2, cw + 6, kChipH + 4, WithAlpha(t.C("win"), 0.9f), 0);
+    if (on || over) b.Rect(x, y, cw, kChipH, on ? t.C("selection") : t.C("raise"), t.N("radius-md", 3));
     ui.Text(x + 10, y + (kChipH - fsChip) * 0.5f - 1, fsChip, t.C("fg"), label);
     if (menu) {
       const float cx = x + cw - 12, cy = y + kChipH * 0.5f;
@@ -791,7 +861,8 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
   struct Spec { std::string name, label; bool on, menu; };
   std::vector<Spec> specs = {{"preset", Presets()[(size_t)std::clamp(preset, 0, (int)Presets().size() - 1)].name, false, true},
                              {"zoom", zoom == 1 && panX == 0 && panY == 0 ? std::string("맞춤") : std::format("{}%", (int)std::lround(zoom * 100)), false, true},
-                             {"preview", "미리보기", preview, false}};
+                             {"preview", "미리보기", preview, false},
+                             {"screen", "화면", false, true}};
   if (!selected_.empty()) {
     UIElement* e = ElementOf(model, selected_.back());
     specs.push_back({"anchor", std::string("앵커: ") + (e ? kAnchorKo[(int)e->anchor] : "-"), anchorOpen_, true});
@@ -832,13 +903,13 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
       for (int k = 0; k < 9; ++k) {
         const float cx = px + 8 + (k % 3) * cell, cy = py + 8 + (k / 3) * cell;
         b.Rect(cx, cy, cell - 4, cell - 4, k == cur ? t.C("selection") : hover(cx, cy, cell - 4, cell - 4) ? t.C("raise-hover") : WithAlpha(t.C("sunk"), 0.9f),
-               t.N("radius-md", 4), 1, k == cur ? t.C("accent") : t.C("line"));
+               t.N("radius-md", 4), 1, k == cur ? t.C("focus") : t.C("line"));
         const float dx = cx + 4 + (k % 3) * 0.5f * (cell - 12), dy = cy + 4 + (k / 3) * 0.5f * (cell - 12);
-        b.Rect(dx, dy, 4, 4, k == cur ? t.C("accent") : t.C("fg"), 1);
+        b.Rect(dx, dy, 4, 4, k == cur ? t.C("focus") : t.C("fg"), 1);
         controls_.push_back({std::format("anc.{}", k), cx, cy, cell - 4, cell - 4});
       }
       const float sy = py + 8 + 3 * cell;
-      b.Rect(px + 8, sy, cell * 3 - 4, 26, cur == 9 ? t.C("selection") : WithAlpha(t.C("sunk"), 0.9f), t.N("radius-md", 4), 1, cur == 9 ? t.C("accent") : t.C("line"));
+      b.Rect(px + 8, sy, cell * 3 - 4, 26, cur == 9 ? t.C("selection") : WithAlpha(t.C("sunk"), 0.9f), t.N("radius-md", 4), 1, cur == 9 ? t.C("focus") : t.C("line"));
       ui.Text(px + 8 + (cell * 3 - 4 - ui.Measure(fsChip, kAnchorKo[9])) * 0.5f, sy + (26 - fsChip) * 0.5f - 1, fsChip, t.C("fg"), kAnchorKo[9]);
       controls_.push_back({"anc.9", px + 8, sy, cell * 3 - 4, 26});
     }

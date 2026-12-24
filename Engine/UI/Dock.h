@@ -2,6 +2,7 @@
 #include "UI/UI.h"
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace bdg {
@@ -30,7 +31,13 @@ struct DockState {
   std::vector<DockNode> nodes;
   int root = -1;
   std::unordered_map<std::string, std::string> titles; // panel id -> tab label
-  std::unordered_map<std::string, DockRect> tabRects;  // computed each layout
+  // Panels opened only from a menu (Package Manager): Load keeps them when the saved layout has them, but never adds
+  // them to a layout saved without them (other known panels missing from a saved layout are added to its first leaf).
+  std::unordered_set<std::string> menuOnly;
+  std::unordered_map<std::string, DockRect> tabRects;  // computed each layout (only the tabs that fit)
+  std::function<void(const std::string& panel)> onHelp; // the "?" at the right end of a wide tab bar (convenience tools): opens the panel's page
+  DockRect HelpRect(int leaf) const;                     // where that "?" is (w = 0: this leaf shows none)
+  std::unordered_map<int, DockRect> overflowRects;     // leaf -> its "»" button when some tabs do not fit (computed each layout)
   std::unordered_map<std::string, DockRect> bodyRects; // visible content area of each shown panel
   std::string layoutPath;                              // changes are saved here ("" = not saved)
   // Narrowest a panel may get (UI units, by panel id; others kMinPane). Side-by-side panes keep these while the
@@ -51,6 +58,11 @@ struct DockState {
   int AddLeaf(std::vector<std::string> tabs, int sel = 0);
   int AddSplit(Axis axis, float ratio, int a, int b);
   int FindLeaf(const std::string& panel) const;
+  // The asset drawer (Ctrl+Space, UX-3): the bottom row that holds `panel` folds down to its tab bar and comes back to the
+  // ratio it had; when it is open but another tab is in front, the first press brings the panel forward. Returns true when open.
+  bool ToggleDrawer(const std::string& panel, float tabBarPx);
+  bool DrawerFolded() const { return drawerRatio > 0.f; }
+  float drawerRatio = 0.f; // the split ratio to restore while folded
   bool SelectPanel(const std::string& panel);           // shows the panel's tab in its leaf
   void MovePanel(const std::string& panel, int targetLeaf, DockZone zone);
   DockRect ZoneRect(int leaf, DockZone zone) const;     // drop preview area

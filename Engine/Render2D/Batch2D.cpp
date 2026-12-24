@@ -57,9 +57,24 @@ void main() {
   vec4 ico = texture(uIcons, vUVMode.xy);
   if (vPos.x < vClip.x || vPos.y < vClip.y || vPos.x >= vClip.z || vPos.y >= vClip.w) discard; // clip rect
   if (vUVMode.z > 0.5 && vUVMode.z < 1.5) {               // SDF glyph
-    oColor = vec4(vFill.rgb, vFill.a * clamp(sd / aa + 0.5, 0.0, 1.0));
+    // Small text: a 1px Hangul stroke falls between pixel centres, so a single threshold drops pieces of it. Take
+    // four sub-pixel samples (a rotated grid), threshold each against a half-pixel edge and average: area coverage.
+    vec2 du = dFdx(vUVMode.xy) * 0.25, dv = dFdy(vUVMode.xy) * 0.25;
+    float small0 = clamp((aa - 0.08) / 0.08, 0.0, 1.0);
+    float s0 = texture(uAtlas, vUVMode.xy + du + dv * 0.5).r - 0.5;
+    float s1 = texture(uAtlas, vUVMode.xy - du - dv * 0.5).r - 0.5;
+    float s2 = texture(uAtlas, vUVMode.xy - du * 0.5 + dv).r - 0.5;
+    float s3 = texture(uAtlas, vUVMode.xy + du * 0.5 - dv).r - 0.5;
+    float e = aa * 0.5;
+    float grow = 0.2 * aa * small0; // stem darkening: strokes under a pixel thick (the dash of 추) keep their weight
+    float cov = (clamp((s0 + grow) / e + 0.5, 0.0, 1.0) + clamp((s1 + grow) / e + 0.5, 0.0, 1.0) +
+                 clamp((s2 + grow) / e + 0.5, 0.0, 1.0) + clamp((s3 + grow) / e + 0.5, 0.0, 1.0)) * 0.25;
+    float plain = clamp(sd / aa + 0.5, 0.0, 1.0);
+    float small = clamp((aa - 0.08) / 0.08, 0.0, 1.0); // large text keeps the exact single sample
+    oColor = vec4(vFill.rgb, vFill.a * mix(plain, cov, small));
     return;
   }
+  if (vUVMode.z > 4.5) { oColor = vec4(vFill.rgb, vFill.a * texture(uAtlas, vUVMode.xy).r); return; } // hinted bitmap glyph
   if (vUVMode.z > 3.5) { oColor = ico * vFill; return; }  // icon
   if (vUVMode.z > 2.5) { oColor = img * vFill; return; }  // image
   if (vUVMode.z > 1.5) {                                  // triangle (+ optional outline)
@@ -211,6 +226,16 @@ void Batch2D::Glyph(float x, float y, float w, float h, float u0, float v0, floa
   for (int i = 0; i < 4; ++i)
     vertices_.push_back({px[i][0], px[i][1], 0, 0, 0, 0, 0, 0, c.r, c.g, c.b, c.a, 0, 0, 0, 0,
                          uv[i][0], uv[i][1], 1, 0, clip_.x0, clip_.y0, clip_.x1, clip_.y1});
+  ++quadsFrame_;
+}
+
+void Batch2D::GlyphBitmap(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color c) {
+  if (vertices_.size() >= kMaxQuads * 4) Flush();
+  const float px[4][2] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
+  const float uv[4][2] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
+  for (int i = 0; i < 4; ++i)
+    vertices_.push_back({px[i][0], px[i][1], 0, 0, 0, 0, 0, 0, c.r, c.g, c.b, c.a, 0, 0, 0, 0,
+                         uv[i][0], uv[i][1], 5, 0, clip_.x0, clip_.y0, clip_.x1, clip_.y1});
   ++quadsFrame_;
 }
 

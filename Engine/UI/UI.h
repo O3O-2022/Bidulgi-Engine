@@ -31,6 +31,8 @@ struct Length {
 
 struct Widget {
   WidgetKind kind = WidgetKind::Box;
+  std::string icon;                   // ListRow: an icon name (Assets/Icons) used in place of the type-based one
+  std::string full;                   // Field: the exact value when text2 shows it rounded; typing starts from this one
   std::string id, text, text2;        // text2: secondary text (type column, node subtitle, cover subtitle)
   std::vector<std::string> items;     // Tabs / Panel header tabs; Node: pins "in|exec|Exec" / "out|float|Value"
   int selectedIndex = 0, indent = 0;
@@ -47,6 +49,9 @@ struct Widget {
   bool disabled = false;              // greyed: no click, no keyboard, not in the Tab order (hover still shows its tooltip: why)
   bool collapsed = false;             // Card: body hidden, header still shown
   bool hidden = false;                // not laid out, drawn or hit (e.g. unselected dock tab)
+  bool floating = false;              // not part of the parent's flow: placed floatR / floatB from its bottom-right corner (notification cards)
+  float floatR = 0, floatB = 0;
+  bool pinBottom = false;             // with floating: a child of a dock panel stays at the body's bottom edge while the content scrolls (Project footer)
   float scrollY = 0;                  // dock panel content: scrolled distance (wheel, ScrollIntoView)
   std::shared_ptr<DockState> dock;    // Dock: split tree of tabbed panels (children = panel contents)
 
@@ -77,6 +82,7 @@ struct Widget {
   std::string placeholder;                    // Field: shown dimmed while empty ("검색…"); a Field without a label uses its whole width
   // Field as a slider (BPROPERTY Range): drag inside the box sets the value; typing still works.
   bool slider = false, sliderInteger = false;
+  bool track = false; // with slider: drawn as a thin track and a round handle, no number (Project size); arrow keys / Home / End step it
   bool marked = false; // Field: changed while playing (3-6b): accent label and a dot
   bool overridden = false; // Field: differs from its prefab (6-1): a blue bar at the left edge (Unity's)
   double sliderMin = 0, sliderMax = 1;
@@ -112,6 +118,8 @@ std::unique_ptr<Widget> MakePanel(std::string id, std::string title);
 std::unique_ptr<Widget> MakeTabs(std::string id, std::vector<std::string> tabs, int selected = 0);
 std::unique_ptr<Widget> MakeButton(std::string id, std::string text, bool primary = false);
 std::unique_ptr<Widget> MakeField(std::string id, std::string label, std::string value);
+// "0.65908194, 2" -> "0.659, 2" style: every number shows at most `decimals` decimals (zeros trimmed); the data keeps all digits.
+std::string RoundNumbers(const std::string& text, int decimals = 4);
 std::unique_ptr<Widget> MakeListRow(std::string id, std::string text, std::string type = {}, int indent = 0);
 std::unique_ptr<Widget> MakeBadge(std::string text, int variant = 0); // 1 = ok
 std::unique_ptr<Widget> MakeNode(std::string id, std::string title, std::string subtitle, int variant,
@@ -138,17 +146,37 @@ public:
   Window* GetWindow() const { return window_; }
   bool ClickCtrl() const { return clickCtrl_; }        // modifiers of the click being handled (multi-select)
   bool ClickShift() const { return clickShift_; }
+  void SetPanelHelp(std::function<void(const std::string&)> fn) { panelHelp_ = std::move(fn); } // the "?" on wide panels (convenience tools)
+  const Widget* DraggedWidget() const { return dragging_ ? dragSource_ : nullptr; } // the widget being dragged (UX-3: a prefab tile over the Scene)
+  float DragX() const { return dragX_; } // where the dragged widget is now
+  float DragY() const { return dragY_; }
+  bool DropShift() const { return dropShift_; }                                    // Shift was held at the last drop
   bool ClickAlt() const { return clickAlt_; }
   float ClickX() const { return clickX_; }               // UI units, of the click being handled
   bool OnTreeArrow(const Widget& row, float x) const;    // x is on a tree row's fold arrow (E-2)
   // Popup menu (E-4): drawn above everything at (x, y); a click on an item runs it, a click elsewhere or Esc closes.
   // keys: the item's shortcut, shown dimmed at the right ("Ctrl+S"); "" = none. header: a group title row (caption
   // style, not an item; hidden while a search filter is typed).
-  struct MenuItem { std::string label; std::function<void()> run; bool enabled = true; bool checked = false; std::string keys = {}; bool header = false; };
+  // detail: a line about the item, shown under the list while it is the hot one (a menu with any detail gets that box);
+  // words: more text the search box finds it by (another language, what it does)
+  struct MenuItem { std::string label; std::function<void()> run; bool enabled = true; bool checked = false; std::string keys = {}; bool header = false; std::string detail = {}, words = {}; };
+  // minWidth / maxRows: a palette is wide and shows a fixed number of rows (the rest scroll); 0 rows = as many as fit
   // search: a filter box on top (type to narrow the list; Up/Down/Enter pick). Long combo lists use it.
-  void OpenMenu(float x, float y, std::vector<MenuItem> items, bool search = false);
+  void OpenMenu(float x, float y, std::vector<MenuItem> items, bool search = false, float minWidth = 160, int maxRows = 0);
+  // The one right-click menu of every editor (design A): the same search popup and group order - 만들기 (create), 편집 (edit),
+  // 보기 (view). An empty group is left out; headers inside `create` (sub-groups) are kept.
+  struct MenuGroups { std::vector<MenuItem> create, edit, view; };
+  void OpenGroupedMenu(float x, float y, MenuGroups g, float minWidth = 160);
+  // Sorts a flat list into the groups by label: the ones named in `edit` / `view`, everything else is 만들기.
+  void OpenGroupedMenu(float x, float y, std::vector<MenuItem> items, std::initializer_list<const char*> edit, std::initializer_list<const char*> view = {});
   void CloseMenu() { menu_.clear(); menuAll_.clear(); menuFilter_.clear(); }
   bool MenuOpen() const { return !menu_.empty(); }
+  void SetMenuHint(std::string hint) { menuHint_ = std::move(hint); } // dim text at the right of the search box ("speed에 맞는 것만")
+  const std::string& MenuHint() const { return menuHint_; }
+  int MenuHot() const { return menuHot_; }                            // the item the keyboard or the pointer is on (-1 none)
+  size_t MenuCount() const { return menu_.size(); }                                   // test hooks: the shown (filtered) list
+  std::string MenuLabel(size_t i) const { return i < menu_.size() ? menu_[i].label : std::string(); }
+  std::string MenuKeys(size_t i) const { return i < menu_.size() ? menu_[i].keys : std::string(); }
   bool MenuItemRect(size_t i, float& x, float& y, float& w, float& h) const; // test hook
   // Modal dialog: a box in the middle over a dimmed window; nothing else takes input until a button closes it.
   // Enter = the primary button, Esc = the cancel button. check: an optional checkbox ("다시 묻지 않기").
@@ -188,6 +216,7 @@ public:
   bool SwatchBox(const Widget& f, float& x, float& y, float& w, float& h) const;
   bool Scrubbing() const { return scrub_ != nullptr; }
   const std::vector<MenuItem>& Menu() const { return menu_; }
+  bool MenuSearch() const { return menuSearch_; } // test hook: the open list has its search box
   void SetClipboard(const std::string& text);
   std::string Clipboard() const;
   void SetScale(float scale) { scale_ = scale; }       // UI units -> drawable pixels (display scale)
@@ -260,7 +289,8 @@ private:
   Widget* dragSource_ = nullptr; // pressed draggable widget
   Widget* dropTarget_ = nullptr; // widget under the mouse that accepts the drop
   bool dragging_ = false;
-  bool clickCtrl_ = false, clickShift_ = false, clickAlt_ = false;
+  bool clickCtrl_ = false, clickShift_ = false, clickAlt_ = false, dropShift_ = false, hitDrop_ = false;
+  std::function<void(const std::string&)> panelHelp_;
   std::vector<MenuItem> menu_;
   std::string focusedId_;  // id of focused_ (a rebuild may reuse its address)
   Widget* scrub_ = nullptr; // label drag in progress (E-4b)
@@ -288,6 +318,8 @@ private:
   bool ChoiceKey(Widget& w, const InputEvent& e);
   std::vector<MenuItem> menuAll_;  // unfiltered items of a search menu
   std::string menuFilter_;
+  std::string menuHint_;
+  float menuFoot_ = 0; // the detail box under the rows (0 = none)
   bool menuSearch_ = false;
   long long hoverSince_ = 0;       // steady ms when hovered_ last changed
   float clickX_ = 0;

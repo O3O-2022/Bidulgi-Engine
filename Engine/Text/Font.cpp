@@ -27,6 +27,7 @@ uint32_t NextCodepoint(std::string_view s, size_t& i) {
 bool Font::Load(RHI& rhi, const char* path, int basePixelSize) {
   rhi_ = &rhi;
   basePx_ = basePixelSize;
+  path_ = path;
   FT_Library lib = nullptr;
   if (FT_Init_FreeType(&lib)) { LogError("FreeType init failed"); return false; }
   library_ = lib;
@@ -61,6 +62,9 @@ bool Font::LoadMono(const char* path) {
 }
 
 void Font::Shutdown() {
+  if (smallFace_) FT_Done_Face((FT_Face)smallFace_);
+  smallFace_ = nullptr;
+  small_.clear();
   if (monoFace_) FT_Done_Face((FT_Face)monoFace_);
   monoFace_ = nullptr;
   if (face_) FT_Done_Face((FT_Face)face_);
@@ -106,7 +110,63 @@ const Font::Glyph& Font::Get(uint32_t cp, bool mono) {
   return glyphs_.emplace(key, g).first->second;
 }
 
+bool Font::PlaceBitmap(const unsigned char* buf, int w, int h, int pitch, Glyph& g) {
+  if (penX_ + w + 1 >= kAtlasSize) { penX_ = 1; penY_ += rowH_ + 1; rowH_ = 0; }
+  if (w <= 0 || h <= 0 || penY_ + h + 1 >= kAtlasSize) return false;
+  std::vector<uint8_t> pixels((size_t)w * h);
+  for (int row = 0; row < h; ++row) std::memcpy(&pixels[(size_t)row * w], buf + (ptrdiff_t)row * pitch, (size_t)w);
+  rhi_->UpdateTexture2D(atlas_, penX_, penY_, w, h, TextureFormat::R8, pixels.data());
+  g.w = w; g.h = h;
+  g.u0 = penX_ / (float)kAtlasSize; g.v0 = penY_ / (float)kAtlasSize;
+  g.u1 = (penX_ + w) / (float)kAtlasSize; g.v1 = (penY_ + h) / (float)kAtlasSize;
+  penX_ += w + 1;
+  if (h > rowH_) rowH_ = h;
+  return true;
+}
+
+const Font::Glyph& Font::GetSmall(uint32_t cp, int devPx) {
+  const uint64_t key = ((uint64_t)devPx << 32) | cp;
+  auto it = small_.find(key);
+  if (it != small_.end()) return it->second;
+  Glyph g;
+  if (!smallFace_ && !path_.empty()) {
+    FT_Face f = nullptr;
+    if (!FT_New_Face((FT_Library)library_, path_.c_str(), 0, &f)) smallFace_ = f;
+  }
+  if (FT_Face f = (FT_Face)smallFace_) {
+    if (smallPx_ != devPx) { FT_Set_Pixel_Sizes(f, 0, (FT_UInt)devPx); smallPx_ = devPx; }
+    if (!FT_Load_Char(f, cp, FT_LOAD_TARGET_LIGHT | FT_LOAD_FORCE_AUTOHINT | FT_LOAD_RENDER)) {
+      const FT_Bitmap& bm = f->glyph->bitmap;
+      g.left = f->glyph->bitmap_left;
+      g.top = f->glyph->bitmap_top;
+      if (bm.width > 0 && bm.rows > 0 && !PlaceBitmap(bm.buffer, (int)bm.width, (int)bm.rows, bm.pitch, g)) {
+        g.w = g.h = 0;
+        LogWarn("font atlas full (U+{:04X}, small)", cp);
+      }
+    }
+  }
+  return small_.emplace(key, g).first->second;
+}
+
+float Font::DrawSmall(Batch2D& batch, float x, float y, float sizePx, int devPx, Color color, std::string_view s) {
+  const float dev = deviceScale_, scale = sizePx / (float)basePx_;
+  float pen = x * dev; // device pixels
+  const float baseline = std::round((y + ascender_ * scale) * dev);
+  for (size_t i = 0; i < s.size();) {
+    const uint32_t cp = NextCodepoint(s, i);
+    const Glyph& g = GetSmall(cp, devPx);
+    if (g.w > 0)
+      batch.GlyphBitmap((std::round(pen) + g.left) / dev, (baseline - g.top) / dev, g.w / dev, g.h / dev, g.u0, g.v0, g.u1, g.v1, color);
+    pen += Get(cp, false).advance * scale * dev; // the unhinted advance: Measure() stays exact
+  }
+  return pen / dev - x;
+}
+
 float Font::DrawText(Batch2D& batch, float x, float y, float sizePx, Color color, std::string_view s, bool mono) {
+  if (!mono) {
+    const int devPx = (int)std::lround(sizePx * deviceScale_);
+    if (devPx >= 6 && devPx <= 20) return DrawSmall(batch, x, y, sizePx, devPx, color, s);
+  }
   float scale = sizePx / (float)basePx_, pen = x, baseline = y + ascender_ * scale;
   for (size_t i = 0; i < s.size();) {
     const Glyph& g = Get(NextCodepoint(s, i), mono);

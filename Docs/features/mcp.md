@@ -1,5 +1,12 @@
 # MCP 서버 — `bdg mcp` (AI-4, 2026-11-26)
 
+> **한눈에 보기** — `bdg mcp`는 AI 에이전트가 프로젝트를 직접 다루게 하는 MCP 서버입니다. 에디터와 같은 명령 버스를 쓰므로 Undo와 dry run이 그대로 됩니다.
+>
+> 따라 하기: [AI와 bdg CLI·MCP 안내서](../guide/10-ai-cli-mcp.md)
+
+<img src="../../docs-media/svg/how-it-works.svg" width="100%" alt="에디터 UI, bdg CLI, AI 에이전트가 같은 명령 버스로 JSONL 씬을 고칩니다">
+
+
 AI 에이전트(Claude Code, Claude Desktop, 그 밖의 MCP 클라이언트)가 비둘기 엔진 프로젝트를 **직접** 다루게 하는 서버입니다. 장면을 보고, 명령 버스로 고치고(되돌리기 가능, dry run), 검사하고, 사진을 찍고, 자동 검사를 돌리고, 빌드하고, 로그와 엔진 문서를 읽습니다. 코드: `Engine/Tools/Mcp.*`.
 
 ## 연결
@@ -73,3 +80,7 @@ Claude Code(프로젝트의 `.mcp.json`) 또는 Claude Desktop(`claude_desktop_c
 - 단위 테스트 `Tests/McpTests.cpp`: 줄 나누기(CRLF, 마지막 줄), initialize·버전 협상, 알림 무응답, 오류 코드, 배치, Base64, 모든 도구의 `bdg` 인자(가짜 `bdg`), dry_run, 라이브 전달과 되돌아감, 리소스.
 - `BDG_MCP_LIVE_TEST`(CI): 에디터 안의 클라이언트 스레드가 `bdg mcp`처럼 `editor.json`을 읽고 이름 바꾸기·dry run·view를 보냄 → `mcp live test: file=1 set=1 dry=1 view=1 undo=1`, 끝나면 `editor.json` 없음.
 - CI: 한글 폴더의 새 프로젝트에 `initialize` → `tools/list` → `scene_view` → `set`(dry_run) → `shot`을 파이프로 넣고 답 5줄·장면 불변·PNG 이미지 블록 확인.
+
+## 제안 모드 `--propose <파일>` (6-6)
+
+`bdg mcp --project <폴더> --propose <파일.jsonl>`: 고치는 도구(`set add del addcomp rmcomp`)가 일을 하지 않고 하려던 명령을 파일에 한 줄씩 기록만 합니다(`{"cli":[...]}`). `write_file`(스크립트 등 텍스트 파일, `Assets/`·`ProjectSettings/` 아래만, `..`·드라이브·`.meta` 거부)이 더해지고 `shot` `run_check` `build`는 빠집니다. 에디터의 AI 패널이 이 모드로 에이전트를 띄웁니다: [agent-integration](agent-integration.md#에디터-안-ai-패널-66).

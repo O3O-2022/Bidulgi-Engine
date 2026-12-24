@@ -39,6 +39,27 @@ int DockState::FindLeaf(const std::string& panel) const {
   return -1;
 }
 
+bool DockState::ToggleDrawer(const std::string& panel, float tabBarPx) {
+  const int leaf = FindLeaf(panel);
+  if (leaf < 0) return false;
+  int parent = -1;
+  for (size_t i = 0; i < nodes.size(); ++i)
+    if (nodes[i].split && nodes[i].axis == Axis::Column && nodes[i].b == leaf) parent = (int)i;
+  if (parent < 0) { SelectPanel(panel); return true; }
+  DockNode& split = nodes[(size_t)parent];
+  if (drawerRatio > 0.f) { // folded: open it on the panel
+    split.ratio = drawerRatio;
+    drawerRatio = 0.f;
+    SelectPanel(panel);
+    return true;
+  }
+  const DockNode& l = nodes[(size_t)leaf];
+  if (l.tabs[(size_t)std::clamp(l.sel, 0, (int)l.tabs.size() - 1)] != panel) { SelectPanel(panel); return true; }
+  drawerRatio = split.ratio;
+  split.ratio = std::clamp(1.f - (tabBarPx + kGap) / std::max(split.rect.h, 1.f), 0.5f, 0.98f);
+  return false;
+}
+
 bool DockState::SelectPanel(const std::string& panel) {
   int leaf = FindLeaf(panel);
   if (leaf < 0) return false;
@@ -186,6 +207,7 @@ bool DockState::Load(const std::string& path) {
   // Build into a fresh state; keep only panels this editor knows, each once.
   DockState next;
   next.titles = titles;
+  next.menuOnly = menuOnly;
   std::unordered_map<std::string, int> index;
   std::unordered_map<std::string, bool> seen;
   for (auto& l : lines) {
@@ -211,7 +233,7 @@ bool DockState::Load(const std::string& path) {
   int firstLeaf = -1;
   for (int i = 0; i < (int)next.nodes.size(); ++i) if (!next.nodes[i].split) { firstLeaf = i; break; }
   if (firstLeaf < 0) return false;
-  for (auto& [id, title] : titles) if (!seen[id]) next.nodes[firstLeaf].tabs.push_back(id);
+  for (auto& [id, title] : titles) if (!seen[id] && !menuOnly.count(id)) next.nodes[firstLeaf].tabs.push_back(id);
   for (int i = 0; i < (int)next.nodes.size(); ++i) {
     DockNode& n = next.nodes[i];
     if (n.split || !n.tabs.empty() || n.parent < 0) continue;
@@ -295,17 +317,41 @@ void UIContext::ArrangeDock(Widget& w) {
   docks_.push_back(&w);
   if (d.root < 0) return;
   LayoutNode(d, d.root, {w.x, w.y, w.w, w.h});
-  const float head = theme_.N("size-panel-header", 30), fs = theme_.FontSize("label", 12), s6 = theme_.N("space-6", 12);
+  const float head = theme_.N("size-panel-header", 32), fs = theme_.FontSize("label", 12), s6 = theme_.N("space-6", 12);
   d.tabRects.clear();
+  d.overflowRects.clear();
   d.bodyRects.clear();
-  for (auto& n : d.nodes) {
+  for (int ni = 0; ni < (int)d.nodes.size(); ++ni) {
+    const DockNode& n = d.nodes[ni];
     if (!n.alive || n.split) continue;
-    float x = n.rect.x + 1;
+    std::vector<float> widths;
+    float total = 0;
     for (auto& t : n.tabs) {
       auto it = d.titles.find(t);
-      float tw = Measure(fs, it != d.titles.end() ? it->second : t) + s6 * 2;
-      d.tabRects[t] = {x, n.rect.y + 1, tw, head - 1};
-      x += tw;
+      widths.push_back(Measure(fs, it != d.titles.end() ? it->second : t) + s6 * 2);
+      total += widths.back();
+    }
+    // tabs that do not fit are not shown: a "»" button lists them (the selected tab always stays visible)
+    const float room = n.rect.w - 2, btnW = 28;
+    size_t first = 0, last = n.tabs.size(); // shown: [first, last)
+    if (total > room) {
+      const float avail = room - btnW;
+      float used = 0;
+      last = 0;
+      while (last < n.tabs.size() && used + widths[last] <= avail) used += widths[last++];
+      const size_t sel = (size_t)std::clamp(n.sel, 0, (int)n.tabs.size() - 1);
+      if (sel >= last) { // the selected tab is hidden: show it as the last one, dropping tabs from the left
+        last = sel + 1;
+        used = 0;
+        first = last;
+        while (first > 0 && used + widths[first - 1] <= avail) used += widths[--first];
+      }
+      d.overflowRects[ni] = {n.rect.x + n.rect.w - btnW - 1, n.rect.y + 1, btnW, head - 1};
+    }
+    float x = n.rect.x + 1;
+    for (size_t k = first; k < last; ++k) {
+      d.tabRects[n.tabs[k]] = {x, n.rect.y + 1, widths[k], head - 1};
+      x += widths[k];
     }
   }
   for (auto& c : w.children) {
@@ -319,22 +365,39 @@ void UIContext::ArrangeDock(Widget& w) {
     float contentH = std::max(bh, c->prefH);            // taller content scrolls inside the body
     c->scrollY = std::clamp(c->scrollY, 0.f, contentH - bh);
     Arrange(*c, r.x + 1, r.y + head - c->scrollY, bw, contentH);
+    for (auto& pinned : c->children) // floating + pinBottom: fixed to the body's bottom-right, not scrolled
+      if (pinned->floating && pinned->pinBottom && !pinned->hidden) {
+        const float pw = pinned->width.mode == Length::Mode::Fill ? bw : pinned->width.mode == Length::Mode::Px ? pinned->width.value : pinned->prefW;
+        const float ph = pinned->height.mode == Length::Mode::Px ? pinned->height.value : pinned->prefH;
+        Arrange(*pinned, r.x + 1 + bw - pw - pinned->floatR, r.y + head + bh - ph - pinned->floatB, pw, ph);
+      }
   }
 }
 
+DockRect DockState::HelpRect(int leaf) const {
+  const DockNode& n = nodes[(size_t)leaf];
+  if (!onHelp || n.split || !n.alive || n.rect.w < 300 || overflowRects.count(leaf) || n.tabs.empty()) return {};
+  DockRect r;
+  r.w = 20, r.h = 20;
+  r.x = n.rect.x + n.rect.w - 26;
+  r.y = n.rect.y + 6;
+  return r;
+}
+
 void UIContext::DrawDock(Widget& w) {
+  w.dock->onHelp = panelHelp_;
   const DockState& d = *w.dock;
   const Theme& t = theme_;
   Batch2D& b = batch_;
-  const float head = t.N("size-panel-header", 30), fs = t.FontSize("label", 12), s6 = t.N("space-6", 12);
+  const float head = t.N("size-panel-header", 32), fs = t.FontSize("label", 12), s6 = t.N("space-6", 12);
   for (int i = 0; i < (int)d.nodes.size(); ++i) {
     const DockNode& n = d.nodes[i];
     if (!n.alive) continue;
     if (n.split) {
       if (i == d.hoverSplit || i == d.dragSplit) { // highlight the splitter being dragged / hovered
         DockRect s = SplitterRect(d, i);
-        if (n.axis == Axis::Row) b.Rect(s.x + s.w * 0.5f - 1, s.y, 2, s.h, t.C("accent"));
-        else b.Rect(s.x, s.y + s.h * 0.5f - 1, s.w, 2, t.C("accent"));
+        if (n.axis == Axis::Row) b.Rect(s.x + s.w * 0.5f - 1, s.y, 2, s.h, t.C("focus"));
+        else b.Rect(s.x, s.y + s.h * 0.5f - 1, s.w, 2, t.C("focus"));
       }
       continue;
     }
@@ -342,12 +405,21 @@ void UIContext::DrawDock(Widget& w) {
     b.Rect(r.x, r.y, r.w, r.h, t.C("panel"), t.N("radius-sm", 3), 1, t.C("line"));
     b.Rect(r.x + 1, r.y + 1, r.w - 2, head - 1, t.C("win"));
     b.Rect(r.x + 1, r.y + head - 1, r.w - 2, 1, t.C("line"));
+    if (auto ov = d.overflowRects.find(i); ov != d.overflowRects.end()) { // "»": the hidden tabs
+      const DockRect& o = ov->second;
+      Text(o.x + (o.w - Measure(fs, "»")) * 0.5f, o.y + (o.h - fs) * 0.5f - 1, fs, t.C("fg-dim"), "»");
+    }
+    if (const DockRect h = d.HelpRect(i); h.w > 0) { // "?": this panel's documentation
+      const bool hot = h.Contains(d.mouseX, d.mouseY);
+      b.Rect(h.x, h.y, h.w, h.h, hot ? t.C("raise-hover") : t.C("raise"), 10, 1, t.C("line"));
+      Text(h.x + (h.w - Measure(fs, "?")) * 0.5f, h.y + (h.h - fs) * 0.5f - 1, fs, hot ? t.C("fg") : t.C("fg-dim"), "?");
+    }
     for (int k = 0; k < (int)n.tabs.size(); ++k) {
       auto rt = d.tabRects.find(n.tabs[k]);
       if (rt == d.tabRects.end()) continue;
       const DockRect& tr = rt->second;
       bool on = k == n.sel;
-      if (on) { b.Rect(tr.x, tr.y, tr.w, tr.h, t.C("panel")); b.Rect(tr.x, tr.y, tr.w, 2, t.C("accent")); }
+      if (on) b.Rect(tr.x, tr.y, tr.w, tr.h, t.C("panel")); // the active tab is a panel-coloured surface, no coloured line
       auto title = d.titles.find(n.tabs[k]);
       Text(tr.x + s6, tr.y + (tr.h - fs) * 0.5f - 1, fs, on ? t.C("fg") : t.C("fg-dim"),
            title != d.titles.end() ? title->second : n.tabs[k]);
@@ -361,20 +433,21 @@ void UIContext::DrawDockOverlay(Widget& w) {
   const Theme& t = theme_;
   if (d.dropLeaf >= 0 && d.dropZone != DockZone::None) { // where the tab will land
     DockRect z = d.ZoneRect(d.dropLeaf, d.dropZone);
-    Color soft = t.C("accent");
+    Color soft = t.C("focus");
     soft.a = 0.18f;
-    batch_.Rect(z.x + 2, z.y + 2, z.w - 4, z.h - 4, soft, t.N("radius-md", 4), 2, t.C("accent"));
+    batch_.Rect(z.x + 2, z.y + 2, z.w - 4, z.h - 4, soft, t.N("radius-md", 3), 2, t.C("focus"));
   }
   auto title = d.titles.find(d.pressTab); // ghost tab under the mouse
   std::string label = title != d.titles.end() ? title->second : d.pressTab;
   float fs = t.FontSize("label", 12), tw = Measure(fs, label) + 24;
-  batch_.Rect(d.mouseX - tw * 0.5f, d.mouseY - 14, tw, 26, t.C("raise"), t.N("radius-sm", 3), 1, t.C("accent"));
+  batch_.Rect(d.mouseX - tw * 0.5f, d.mouseY - 14, tw, 26, t.C("raise"), t.N("radius-sm", 3), 1, t.C("focus"));
   Text(d.mouseX - tw * 0.5f + 12, d.mouseY - 14 + (26 - fs) * 0.5f - 1, fs, t.C("fg"), label);
 }
 
 bool UIContext::DockMouse(const InputEvent& e) {
   for (Widget* w : docks_) {
     DockState& d = *w->dock;
+    d.onHelp = panelHelp_;
     if (w->hidden || d.root < 0) continue;
     bool inside = e.x >= w->x && e.y >= w->y && e.x < w->x + w->w && e.y < w->y + w->h;
     auto save = [&] {
@@ -386,7 +459,7 @@ bool UIContext::DockMouse(const InputEvent& e) {
         if (d.dragSplit >= 0) {
           DockNode& n = d.nodes[d.dragSplit];
           bool row = n.axis == Axis::Row;
-          float size = (row ? n.rect.w : n.rect.h) - DockState::kGap, pos = (row ? e.x - n.rect.x : e.y - n.rect.y);
+          float size = (row ? n.rect.w : n.rect.h) - DockState::kGap, pos = (row ? e.x - n.rect.x : e.y - n.rect.y) - DockState::kGap * 0.5f; // the mouse holds the middle of the gap
           float lo = std::min(0.5f, DockState::kMinPane / std::max(size, 1.f));
           n.ratio = std::clamp(pos / std::max(size, 1.f), lo, 1.f - lo);
           return true;
@@ -399,7 +472,7 @@ bool UIContext::DockMouse(const InputEvent& e) {
             if (d.dropLeaf >= 0) {
               const DockRect& r = d.nodes[d.dropLeaf].rect;
               float fx = (e.x - r.x) / r.w, fy = (e.y - r.y) / r.h;
-              bool header = e.y < r.y + theme_.N("size-panel-header", 30);
+              bool header = e.y < r.y + theme_.N("size-panel-header", 32);
               d.dropZone = header ? DockZone::Center : fx < 0.25f ? DockZone::Left : fx > 0.75f ? DockZone::Right
                          : fy < 0.25f ? DockZone::Top : fy > 0.75f ? DockZone::Bottom : DockZone::Center;
             }
@@ -421,6 +494,27 @@ bool UIContext::DockMouse(const InputEvent& e) {
           if (window_) window_->SetMouseCapture(true); // keep tracking outside the window
           return true;
         }
+        for (int i = 0; i < (int)d.nodes.size(); ++i)
+          if (const DockRect h = d.HelpRect(i); h.w > 0 && h.Contains(e.x, e.y)) { // "?"
+            const DockNode& n = d.nodes[(size_t)i];
+            if (n.sel >= 0 && n.sel < (int)n.tabs.size()) d.onHelp(n.tabs[(size_t)n.sel]);
+            return true;
+          }
+        for (auto& [leaf, r] : d.overflowRects)
+          if (r.Contains(e.x, e.y)) { // the hidden tabs as a list
+            std::vector<MenuItem> items;
+            for (const std::string& t : d.nodes[leaf].tabs) {
+              auto title = d.titles.find(t);
+              items.push_back({title != d.titles.end() ? title->second : t, [pd = &d, t] { pd->SelectPanel(t); }, true,
+                               d.nodes[leaf].tabs[(size_t)d.nodes[leaf].sel] == t});
+            }
+            if (d.onHelp && !d.nodes[leaf].tabs.empty()) { // no "?" here (the tabs overflow): the help is the last item
+              const std::string front = d.nodes[leaf].tabs[(size_t)std::clamp(d.nodes[leaf].sel, 0, (int)d.nodes[leaf].tabs.size() - 1)];
+              items.push_back({"? 이 패널의 도움말", [pd = &d, front] { pd->onHelp(front); }});
+            }
+            OpenMenu(r.x, r.y + r.h + 2, std::move(items));
+            return true;
+          }
         for (auto& [panel, r] : d.tabRects)
           if (r.Contains(e.x, e.y)) {
             d.SelectPanel(panel);
@@ -429,7 +523,7 @@ bool UIContext::DockMouse(const InputEvent& e) {
             return true;
           }
         int leaf = LeafAt(d, e.x, e.y); // header background: swallow so nothing behind reacts
-        if (leaf >= 0 && e.y < d.nodes[leaf].rect.y + theme_.N("size-panel-header", 30)) return true;
+        if (leaf >= 0 && e.y < d.nodes[leaf].rect.y + theme_.N("size-panel-header", 32)) return true;
         break;
       }
       case InputEvent::Type::MouseUp: {

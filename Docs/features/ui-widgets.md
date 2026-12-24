@@ -1,5 +1,14 @@
 # UI 위젯 시스템
 
+> **한눈에 보기** — 게임 UI는 `.ui` 위젯 에셋으로 만들고 **UI Designer** 작업 공간에서 배치합니다. 어디에 띄울지(화면·월드)는 컴포넌트에서 고릅니다.
+>
+> 따라 하기: [UI 디자이너 안내서](../guide/06-ui-designer.md)
+
+| | |
+|---|---|
+| <img src="../images/ui-designer.jpg" alt="UI Designer 작업 공간"> | <img src="../../docs-media/readme/settings.jpg" alt="UI 디자이너로 만든 게임 설정 메뉴"> |
+
+
 **언리얼 UMG 방식**의 위젯 에셋을 만들고, 어디에 띄울지는 컴포넌트에서 고릅니다.
 
 ## 위젯 에셋 (`.ui`)
@@ -136,3 +145,28 @@ UI Designer에서 저장할 때(그리고 `bdg validate`에서) 위젯을 검사
 - 결과는 경고이고 저장을 막지 않습니다. 빌드에서 실패로 다룰지는 프로젝트 설정에서 고릅니다.
 - 텍스트 결과: `bdg validate ui/hud.ui` → `ui/hud.ui ammo: 글자 대비 2.9:1 (기준 4.5:1) → 색을 #FFFFFF로 바꾸거나 그림자 추가`
 - 미리보기 언어 전환: Designer 상단에서 언어를 바꾸거나 "가장 긴 번역" 모드로 볼 수 있습니다.
+
+## 화면 파일, 바인딩, 이벤트, 키보드·패드 이동 (7-3, 2026-12)
+
+게임 메뉴와 HUD를 코드 없이 만듭니다(언리얼 UMG처럼). **UI 디자이너** 탭에서 만들고, 코드·Lua·그래프가 이름으로 부릅니다.
+
+- **`.ui` 파일**은 UI 프리팹입니다(캔버스 + UIElement 물체, 한 줄에 하나). 디자이너 위쪽 `화면` 칩: `새 화면`(빈 캔버스), `열기: …`(프로젝트의 .ui), `선택한 캔버스를 .ui 파일로 저장`, `저장 (이 화면의 파일에 적용)`. 열린 화면은 장면 안의 인스턴스라 Undo·Hierarchy·Inspector가 그대로 쓰이고, 저장하면 그 화면을 쓰는 곳 모두가 따라옵니다.
+- **팔레트**: Panel, Text, Image, Button, Progress Bar, Toggle, Slider, Input Field, Scroll View, Dropdown, 그리고 레이아웃 상자 **HBox / VBox / Grid**(자식을 줄·칸으로 배치). 앵커 프리셋, 핸들 크기 조절, 화면 크기(기기 프리셋) 미리보기는 기존 그대로입니다. 9-slice는 Image의 `slice`.
+- **열고 닫기**: `UIScreen` 컴포넌트(`screen`, `openOnStart`)가 플레이 시작에 열고, `UI.Open("MainMenu")` / `UI.Close("MainMenu")` / `UI.IsOpen(...)`가 C#, Lua, Graph(`Api.UI.Open/Close`)에서 같은 이름으로 열고 닫습니다.
+- **바인딩**: Details(Inspector)의 `bind`에 `Player.Health.current`(물체.컴포넌트.필드). Text는 값을 보이고(`bindFormat` `HP {}`), ProgressBar·Slider는 0..1(`bindMax`로 나눔), Toggle은 bool, InputField는 글자. 매 프레임 따라갑니다.
+- **이벤트**: `onClick`, `onChanged`에 `Player.Health.Revive`(그 컴포넌트의 함수; onChanged는 새 값을 인자로) 또는 `Menus:OnPlay`(그 물체의 C#·Lua·Graph 동작에게 이벤트: C# 메서드, Lua 함수, Graph `Event.OnPlay`).
+- **키보드·패드 이동**: 방향키·Tab·D-패드·왼쪽 스틱으로 포커스 이동(가까운 컨트롤), Enter·Space·A로 누름, 포커스된 슬라이더는 좌우로 값 변경. 포커스는 노란 테두리, `navigable`로 끌 수 있습니다.
+- **FPS 템플릿**에 `Assets/UI/MainMenu.ui`, `PauseMenu.ui`와 `Assets/Game/Menus.lua`가 들어 있습니다(P / Start = 일시정지 메뉴).
+
+## 게임 기본 기능: 설정, 키 바꾸기, 저장 슬롯, 자막 (1.0)
+
+출시하는 게임에 늘 필요한 것들입니다. 메뉴는 UI 디자이너로 만든 `.ui` 파일이라 코드 없이 고칠 수 있고, FPS·3인칭 템플릿의 일시정지 메뉴(P / Start)에 들어 있습니다(`tools/gen_menus.py`가 만들고, 그 뒤로는 디자이너에서 자유롭게 고침).
+
+- **설정 메뉴**(`SettingsMenu.ui`): 그래픽(화질 단계, 해상도, 화면 모드, 수직 동기화, 프레임 제한), 오디오(전체·음악·효과음·음성 = 오디오 믹서 그룹), 조작(키·패드 바꾸기, 마우스 감도, 위아래 반전), 언어, 접근성(자막 크기, 색약 필터, 화면 글자 크기).
+- **저장 위치**: 사용자마다·게임마다 `%APPDATA%/<회사>/<게임>/Settings/settings.json`(`BDG_SETTINGS_DIR`로 바꿈). 게임이 시작할 때 읽어 적용하고(에디터 Play도), 망가진 파일이면 기본값으로 시작합니다.
+- **키 바꾸기**: 버튼 액션(`Input/Actions.jsonl`의 button)의 키를 바꾸면 프로젝트의 원래 키 위에 덮어씁니다(`controls.bindings`). 다음에 누른 키·마우스 버튼·패드 버튼이 새 키가 되고(Esc는 취소), 다른 액션이 이미 쓰는 키면 그 이름을 알려 줍니다(`rebind.commit`의 `conflicts`).
+- **API** (C#, Lua, Graph 같은 이름): `Settings.Get / Set / Apply / Save / Reset / Resolutions / Choices`, 키 바꾸기 `Settings.Rebind / RebindState / RebindCommit / Keys / ResetKeys`, `Subtitle.Show / Hide`, `Game.Quit()`(빌드된 게임은 닫히고 에디터는 Play를 멈춤). Lua에는 C#과 같은 `Save`(Set / Get / Write / WriteAs / Load / Exists / Delete / Slots / Info)도 있습니다. Graph: `Api.Settings.*`, `Api.Subtitle.*`, `Api.Game.Quit`.
+- **저장 슬롯 메뉴**(`SaveMenu.ui`): 슬롯 5개의 목록(저장 시각), 저장·불러오기·삭제. 템플릿은 플레이어 위치를 저장하니 `Menus.lua`에서 자기 게임의 값으로 바꾸면 됩니다(`Save.Set / Get`).
+- **자막**: `SubtitleText` 컴포넌트를 Text 요소에 붙이면 `Show(text, seconds)`(Callable: 시퀀서의 호출 트랙, 애니메이션 이벤트, 오디오 스크립트가 부름)로 한 줄을 시간 동안 보이고, 크기는 플레이어의 자막 크기 설정을 따릅니다. `Subtitle.Show("대사", 3)`는 모든 SubtitleText에 보냅니다.
+- 색약 필터와 언어는 값을 저장해 두며, 게임이 `Settings.Get("access.colorBlind")` / `("language")`로 읽어 씁니다.
+

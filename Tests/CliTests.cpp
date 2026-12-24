@@ -1,5 +1,6 @@
 // `bdg` command line (queue 2-7) and UTF-8 paths.
 #include "Core/Utf8Path.h"
+#include "Project/Projects.h"
 #include "Scene/Components.h"
 #include "Scene/SceneFile.h"
 #include "Tools/Cli.h"
@@ -94,6 +95,12 @@ TEST_CASE("cli: set, add, del through the command bus; dry run; validate (queue 
   CHECK(Cli(p, {"set", "crate", "MeshRenderer.mesh=Cube"}).code == 0);
   r = Cli(p, {"validate"});
   CHECK(r.code == 0 && Has(r.out, "통과: 오류 0"));
+  r = Cli(p, {"doctor"}); // convenience tools: the project's health on one screen
+  CHECK(r.code == 0 && Has(r.out, "프로젝트 상태 점검") && Has(r.out, "[장면과 참조] 이상 없음") && Has(r.out, "[안 쓰는 에셋]") && Has(r.out, "결과:"));
+  CHECK(Cli(p, {"set", "crate", "MeshRenderer.mesh=Rock.glb"}).code == 0);
+  r = Cli(p, {"doctor"});
+  CHECK(r.code == 1 && Has(r.out, "[장면과 참조] 1건") && Has(r.out, "고칠 것 있음") && Has(r.out, "'Rock.glb'가 프로젝트에 없음"));
+  CHECK(Cli(p, {"set", "crate", "MeshRenderer.mesh=Cube"}).code == 0);
   CHECK(Cli(p, {"rmcomp", "crate", "Blockout"}).code == 0 && !Has(text(), "Blockout"));
   CHECK(Cli(p, {"del", "crate"}).code == 0 && !Has(text(), "crate"));
   std::string logText;
@@ -151,5 +158,26 @@ TEST_CASE("cli: --json gives one object with ok, output and a structured error (
         Has(r.out, "\"hint\":") && r.err.empty());
   r = Cli(p, {"frob", "--json"});
   CHECK(r.code == 2 && Has(r.out, "\"code\":\"usage\""));
+  fs::remove_all(base);
+}
+
+TEST_CASE("cli: doctor on a fresh project of every template has no warnings; a deleted script still warns") {
+  const fs::path base = Fresh(u8"bdg_doctor_templates");
+  const auto templates = HubTemplates();
+  CHECK(templates.size() >= 3);
+  for (const HubTemplate& t : templates) {
+    const fs::path p = base / t.name;
+    std::string err;
+    CHECK(CreateProject(t.name, PathToU8(p), "T", false, &err));
+    const Run r = Cli(p, {"doctor"});
+    if (Has(r.out, "unknown component") || Has(r.out, "  경고 ")) std::fprintf(stderr, "%s: %s\n", t.name.c_str(), r.out.c_str());
+    CHECK(!Has(r.out, "unknown component") && !Has(r.out, "  경고 "));
+  }
+  const fs::path fps = base / "fps";
+  if (fs::exists(fps / "Assets" / "Game" / "ScoreKeeper.cs")) { // a scene that uses a script that is gone
+    fs::remove(fps / "Assets" / "Game" / "ScoreKeeper.cs");
+    const Run r = Cli(fps, {"doctor"});
+    CHECK(Has(r.out, "unknown component \"ScoreKeeper\""));
+  }
   fs::remove_all(base);
 }

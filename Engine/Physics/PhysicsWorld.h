@@ -66,10 +66,14 @@ public:
     int parent = -1;            // index in the list
     glm::vec3 anchor{0}, twistAxis{0, 1, 0}; // joint to the parent bone (world)
     float swing = 45, twist = 20;
+    bool kinematic = false;     // moved by the animation (DriveRagdollBone), not by physics: a hit reaction's upper bones
   };
   int AddRagdoll(const std::string& object, const std::vector<RagdollBone>& bones, const glm::vec3& velocity);
   bool RagdollState(int ragdoll, std::vector<phys::BodyState>& bones) const;
   void RemoveRagdoll(int ragdoll);
+  // A kinematic bone follows the animated pose over the next step; an impulse pushes a dynamic bone (hit reactions).
+  void DriveRagdollBone(int ragdoll, int bone, const glm::vec3& position, const glm::quat& rotation, float dt);
+  void PushRagdollBone(int ragdoll, int bone, const glm::vec3& impulse);
   size_t Ragdolls() const;
   // The world of the running game (set by Begin, cleared by End): script raycasts go through it. Null when stopped.
   static const PhysicsWorld* Current();
@@ -87,6 +91,7 @@ private:
   };
   bool MakeBody(Scene& scene, const std::string& id, bool is2D);
   bool MakeTerrainBody(Scene& scene, const std::string& id); // Terrain/TerrainPhysics.cpp: a static height field (round 6)
+  bool MakeSplineBody(Scene& scene, const std::string& id);  // a SplineMesh's static mesh collider (6-5c)
   std::string ObjectOfUser(uint64_t user) const; // a body's object id from its BodyDesc::user ("" = none)
   void WriteBack(Scene& scene, Body& b);
   std::unique_ptr<phys::Backend> jolt_, box2d_;

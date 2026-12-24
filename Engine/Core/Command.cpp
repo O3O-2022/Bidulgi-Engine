@@ -1,4 +1,6 @@
+#include "Tasks/GameTasks.h"
 #include "Core/Command.h"
+#include "Spline/SplineCurve.h"
 #include "Scene/Prefab.h"
 #include "Core/Utf8Path.h"
 #include "Scene/Components.h"
@@ -133,6 +135,9 @@ bool CommandBus::Apply(Command& cmd, Command& inv, std::string* error) {
     return true;
   }
 
+  // a registered command with no target works on something that is not a scene object (graph documents 5-2, animation assets lane C)
+  if (cmd.target.empty())
+    if (auto h = Handlers().find(n); h != Handlers().end()) return h->second.apply(scene_, cmd, inv, error);
   SceneObject* o = scene_.Find(cmd.target);
   if (!o) return Fail(error, std::format("{}: no object \"{}\" (ids look like \"g1\")", n, cmd.target));
 
@@ -230,6 +235,7 @@ bool CommandBus::Apply(Command& cmd, Command& inv, std::string* error) {
         }
       }
       lastResult_.clear();
+      CallWorldScope world(scene_.WorldMatrix(o->id)); // splines answer in world space (6-5c)
       if (!Registry::Call(c->data, *c->type, a.Str("function"), args, &lastResult_, error)) return false;
       if (Registry::ToJson(c->data, vt) == before) { /* nothing changed: still a command (it ran) */ }
     }
@@ -319,6 +325,8 @@ bool CommandBus::JumpTo(size_t depth, std::string* error) {
 }
 
 bool CommandBus::Execute(Command cmd, std::string* error) {
+  if (!CheckGameThread("CommandBus.Execute (scene edits: set, add, del ...)")) // 4-6c: a worker must not edit the scene
+    return Fail(error, "game-thread-only: the scene is edited on the game thread (not from a worker)");
   if (cmd.time < 0) cmd.time = Now();
   std::string label = Label(cmd); // before applying: a deleted object still has its name
   Command inv;
@@ -400,7 +408,8 @@ void CommandBus::BeginGroup(std::string label, std::string source) {
 void CommandBus::EndGroup() {
   if (groupDepth_ == 0) return;
   log_.push_back("{\"cmd\":\"end\"}");
-  if (--groupDepth_ == 0 && !group_.forward.empty()) {
+  if (--groupDepth_ > 0) return; // a nested group belongs to the outer one: only the outermost End closes it
+  if (!group_.forward.empty()) {
     redo_.clear();
     undo_.push_back(std::move(group_));
   }

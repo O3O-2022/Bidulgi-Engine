@@ -1,6 +1,8 @@
 #include "UI/EditorNames.h"
 #include "Runtime/EditorModel.h"
+#include <chrono>
 #include "Core/Utf8Path.h"
+#include "UI/Dock.h"
 #include "Core/Expr.h"
 #include "UI/Theme.h"
 #include <fstream>
@@ -151,6 +153,9 @@ void EditorModel::Attach(UIContext& ui, Widget& hierarchy, Widget& inspector, Wi
   ui_ = &ui;
   hierarchy_ = &hierarchy;
   inspector_ = &inspector;
+  inspector_->onDrop = [this](Widget& w) { // a script from the Project panel dropped on the Inspector: a component on the selected object
+    if (w.id.starts_with("p.item.") && (w.id.ends_with(".lua") || w.id.ends_with(".cs")) && !selected_.empty()) DropScript(w.id.substr(7), selected_);
+  };
   history_ = history;
   Rebuild();
 }
@@ -212,7 +217,10 @@ int EditorModel::RetargetAssetPath(const std::string& from, const std::string& t
 bool EditorModel::SaveScene() {
   std::string err;
   if (scenePath.empty()) { LogWarn("save: no scene file path"); return false; }
-  if (!SaveSceneFile(scene, sceneName, scenePath, &err)) { LogError("save: {}", err); return false; }
+  if (beforeSave) beforeSave(); // 7-2: no Sequencer preview values in the file
+  const bool saved = SaveSceneFile(scene, sceneName, scenePath, &err);
+  if (afterSave) afterSave();
+  if (!saved) { LogError("save: {}", err); return false; }
   LogInfo("scene: saved {} ({} objects)", scenePath, scene.ObjectCount());
   savedRevision_ = bus.Revision();
   DeleteBackup(); // the file has everything now
@@ -557,7 +565,13 @@ bool EditorModel::DeleteSelected() {
   return true;
 }
 
+void EditorModel::RefreshGit() {
+  gitAt_ = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  if (assets && git.Refresh(assets->Root())) needProject_ = true;
+}
+
 void EditorModel::Update() {
+  if (assets && std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - gitAt_ > 8.0) RefreshGit();
   // Field-level change records (Registry::Set) are the replication feed later (queue N-2); until a network
   // layer consumes them, drain them every frame so they do not pile up for the whole session.
   fieldChanges += Registry::Instance().TakeChanges().size();
@@ -576,6 +590,41 @@ void EditorModel::Update() {
   selection_.erase(std::remove_if(selection_.begin(), selection_.end(), [&](const std::string& id) { return !scene.Find(id); }), selection_.end());
   if (!selected_.empty() && !scene.Find(selected_)) selected_ = selection_.empty() ? "" : selection_.back();
   if (selection_.size() != before) needRebuild_ = true;
+  if (!pendingLua_.first.empty()) { // a Lua script dropped on an object: add a LuaBehaviour that runs it (one undo step)
+    const auto drop = std::move(pendingLua_);
+    pendingLua_ = {};
+    if (scene.Find(drop.second)) {
+      const bool cs = drop.first.ends_with(".cs");
+      const size_t slash = drop.first.find_last_of('/'), dot = drop.first.find_last_of('.');
+      const std::string stem = drop.first.substr(slash == std::string::npos ? 0 : slash + 1, dot - (slash == std::string::npos ? 0 : slash + 1));
+      if (cs && !Registry::Instance().Find(stem)) { // a C# script is a component named like its class: it exists once the scripts are built
+        LogWarn("attach script: no component {} yet (is the class named like the file? build the scripts first)", stem);
+      } else {
+        bus.BeginGroup("Attach " + drop.first, "ui");
+        Command add;
+        add.name = "addcomp";
+        add.target = drop.second;
+        add.args = cs ? "{\"type\":" + Q(stem) + "}" : R"({"type":"LuaBehaviour"})";
+        std::string err;
+        bool ok = bus.Execute(add, &err);
+        if (ok && !cs) {
+          Command set;
+          set.name = "set";
+          set.target = drop.second;
+          set.args = "{\"path\":\"LuaBehaviour.script\",\"value\":" + Q(drop.first) + "}";
+          ok = bus.Execute(set, &err);
+        }
+        if (!ok) LogWarn("attach script: {}", err);
+        bus.EndGroup();
+        Select(drop.second);
+      }
+    }
+  }
+  if (!pendingPrefab_.first.empty()) { // a prefab dropped on the Hierarchy (never inside the drop itself: it rebuilds the rows)
+    const auto drop = std::move(pendingPrefab_);
+    pendingPrefab_ = {};
+    AddPrefabInstance(drop.first, drop.second);
+  }
   if (pendingMove_) { // Hierarchy drop: reparent and keep the object where it is in the world (Unity's default)
     pendingMove_ = false;
     Command mv;
@@ -597,6 +646,20 @@ void EditorModel::Update() {
   if (!pendingFold_.empty()) {
     SetFolded(pendingFold_, !folded_.count(pendingFold_), pendingFoldAll_);
     pendingFold_.clear();
+  }
+  if (project_ && projectTiles && projectFirstRow_ >= 0) { // a tile grid built for the visible rows: scrolled to others -> rebuild
+    const float baseW = 56.f + (float)std::max(1, projectThumb) * 1.12f;
+    const float rowH = ((projectBig ? std::max(128.f, baseW) : baseW) - 20.f) + 32.f + (projectBig ? 4.f : 0.f) + 6.f;
+    if ((int)(project_->scrollY / rowH) != projectFirstRow_) needProject_ = true;
+  }
+  if (project_ && !projectTiles && projectListFrom_ >= 0) { // the list built for the rows in view: scrolled out of them -> rebuild
+    const float listRowH = ui_ ? ui_->Tokens().N("size-row", 22) : 22.f;
+    float viewH = 600;
+    if (Widget* dw = ui_ ? ui_->Find("dock") : nullptr)
+      if (dw->dock) viewH = std::max(200.f, dw->dock->bodyRects["project"].h);
+    const int firstShown = (int)(project_->scrollY / listRowH), lastShown = (int)((project_->scrollY + viewH) / listRowH);
+    if (firstShown < projectListFrom_ + 1 && projectListFrom_ > 0) needProject_ = true;
+    else if (lastShown + 1 > projectListTo_ && projectListTo_ < projectListCount_) needProject_ = true;
   }
   if (needProject_) RebuildProject();
   bool historyChanged = needRebuild_ || needRefresh_;
@@ -804,8 +867,10 @@ void EditorModel::Rebuild() {
   });
   hs.tooltip = "이름으로 찾기, t:Light 처럼 컴포넌트로 찾기 (여러 낱말은 모두 맞아야 함)";
   auto& sceneRow = hierarchy_->Add(MakeListRow("h.scene", "Main", "Scene"));
+  sceneRow.tooltip = "Scene"; // the type is the icon (design A: no type column), spelled out in the tooltip
   sceneRow.onDrop = [this](Widget& w) { // drop on the scene row: back to the top level
     if (w.id.rfind("h.", 0) == 0) { moveSource_ = w.id.substr(2); moveTarget_.clear(); pendingMove_ = true; }
+    else if (w.id.starts_with("p.item.") && w.id.ends_with(".prefab")) pendingPrefab_ = {w.id.substr(7), {}}; // a prefab from the Project panel
   };
   std::function<void(const std::string&, int, const std::vector<uint8_t>&, bool)> addRow = [&](const std::string& id, int depth,
                                                                                               const std::vector<uint8_t>& lines, bool last) {
@@ -818,6 +883,7 @@ void EditorModel::Rebuild() {
         else if (c.type->name == "MeshRenderer" && kind.empty()) kind = "Mesh";
       }
     auto& row = hierarchy_->Add(MakeListRow("h." + id, o->name, kind, depth));
+    if (!kind.empty()) row.tooltip = kind;
     row.selected = std::find(selection_.begin(), selection_.end(), id) != selection_.end();
     row.tree = lines;
     row.tree.push_back(last ? 3 : 2);
@@ -834,6 +900,8 @@ void EditorModel::Rebuild() {
     row.draggable = true;
     row.onDrop = [this, id](Widget& w) {
       if (w.id.rfind("h.", 0) == 0) { moveSource_ = w.id.substr(2); moveTarget_ = id; pendingMove_ = true; }
+      else if (w.id.starts_with("p.item.") && w.id.ends_with(".prefab")) pendingPrefab_ = {w.id.substr(7), id}; // dropped on an object: its child
+      else if (w.id.starts_with("p.item.") && (w.id.ends_with(".lua") || w.id.ends_with(".cs"))) pendingLua_ = {w.id.substr(7), id}; // a script: becomes a component
     };
     row.onContext = [this, id](Widget&, float x, float y) { OpenHierarchyMenu(id, x, y); };
     if (folded_.count(id)) return;
@@ -843,6 +911,13 @@ void EditorModel::Rebuild() {
   };
   if (Trim(hierarchySearch).empty()) {
     for (size_t i = 0; i < scene.Roots().size(); ++i) addRow(scene.Roots()[i], 1, {}, i + 1 == scene.Roots().size());
+    if (scene.Roots().empty()) { // an empty scene: say what to do next (UI polish)
+      hierarchy_->Add(MakeLabel("장면이 비어 있습니다")).variant = 1;
+      auto& next = hierarchy_->Add(MakeBox(Axis::Row, 8));
+      next.padT = 6; next.padL = 8;
+      next.Add(MakeButton("h.empty.object", "빈 오브젝트")).onClick = [this](Widget&) { CreateObject("empty"); };
+      next.Add(MakeButton("h.empty.cube", "큐브")).onClick = [this](Widget&) { CreateObject("cube"); };
+    }
   } else { // searching: every matching object as one flat row (its parent path at the right), in tree order
     std::vector<std::string> words, comps; // "t:Light" asks for a component
     std::istringstream in(hierarchySearch);
@@ -882,6 +957,11 @@ void EditorModel::Rebuild() {
     BuildAssetInspector();
   } else if (!o || targets.empty()) {
     inspector_->Add(MakeLabel("선택한 것이 없습니다")).variant = 1;
+    inspector_->Add(MakeLabel("Hierarchy나 Scene에서 오브젝트를 누르면 속성이 여기에 보입니다")).variant = 1;
+    auto& next = inspector_->Add(MakeBox(Axis::Row, 8)); // the next step as buttons (UI polish: empty states say what to do)
+    next.padT = 8; next.padL = 2;
+    next.Add(MakeButton("insp.empty.object", "빈 오브젝트 만들기")).onClick = [this](Widget&) { CreateObject("empty"); };
+    next.Add(MakeButton("insp.empty.cube", "큐브 만들기")).onClick = [this](Widget&) { CreateObject("cube"); };
   } else {
     bool multi = targets.size() > 1;
     auto& searchRow = inspector_->Add(MakeBox(Axis::Row, 8));
@@ -930,6 +1010,61 @@ void EditorModel::Rebuild() {
         pr.Add(MakeButton("insp.prefab.apply", "프리팹에 적용")).onClick = [this, root](Widget&) { ApplyPrefab(root); };
       }
     }
+    // ---- Details views (UX-3): 자주 쓰는 값 / 바꾼 값 N / 전체 ----
+    const std::vector<ChangedField> changed = ComputeChanged(const_cast<SceneObject*>(o));
+    changedKey_.clear();
+    for (const ChangedField& c : changed) changedKey_ += c.path + "=" + c.after + ";";
+    std::set<std::string> frequent; // the fields edited most; the Transform's three until the user has edited a few
+    {
+      std::vector<std::pair<int, std::string>> byUse;
+      for (auto& [p, n] : fieldUse_) byUse.push_back({-n, p});
+      std::sort(byUse.begin(), byUse.end());
+      for (size_t i = 0; i < byUse.size() && i < 8; ++i) frequent.insert(byUse[i].second);
+      if (frequent.size() < 4)
+        for (const char* p : {"Transform.position", "Transform.rotation", "Transform.scale"}) frequent.insert(p);
+    }
+    {
+      auto& views = inspector_->Add(MakeBox(Axis::Row, 4));
+      views.id = "insp.views";
+      views.padL = 8; views.padR = 10; views.padT = 2; views.padB = 4;
+      const std::pair<int, std::string> tabs[] = {{0, "자주 쓰는 값"}, {1, changed.empty() ? std::string("바꾼 값") : std::format("바꾼 값 {}", changed.size())}, {2, "전체"}};
+      for (auto& [v, label] : tabs) {
+        auto& b = views.Add(MakeButton(v == 0 ? "insp.view.frequent" : v == 1 ? "insp.view.changed" : "insp.view.all", label));
+        b.variant = 4;
+        b.selected = inspectorView == v;
+        b.onClick = [this, v](Widget&) { inspectorView = v; needRebuild_ = true; };
+      }
+    }
+    if (inspectorView == 1 && !multi) {
+      if (changed.empty()) inspector_->Add(MakeLabel("기본값에서 바꾼 값이 없습니다")).variant = 1;
+      int n = 0;
+      for (const ChangedField& ch : changed) {
+        auto& row = inspector_->Add(MakeBox(Axis::Row, 8));
+        row.id = std::format("insp.chg.{}", n);
+        row.padL = 10; row.padR = 10; row.padT = 2; row.padB = 2;
+        row.crossAlign = Align::Center;
+        auto& label = row.Add(MakeLabel(ch.label));
+        label.width = Length::Px(110);
+        auto& value = row.Add(MakeLabel(ch.before + "  →  " + ch.after));
+        value.width = Length::Fill();
+        value.variant = 1;
+        row.Add(MakeButton(std::format("insp.chg.revert.{}", n), "되돌리기")).onClick = [fn = ch.revert](Widget&) { fn(); };
+        ++n;
+      }
+      if (!changed.empty()) {
+        auto& all = inspector_->Add(MakeBox(Axis::Row));
+        all.padL = 10; all.padT = 8;
+        std::vector<std::function<void()>> fns;
+        for (const ChangedField& ch : changed) fns.push_back(ch.revert);
+        all.Add(MakeButton("insp.chg.all", "모두 되돌리기")).onClick = [this, fns](Widget&) {
+          bus.BeginGroup("바꾼 값 모두 되돌리기", "ui");
+          for (const auto& fn : fns) fn();
+          bus.EndGroup();
+          needRebuild_ = true;
+        };
+      }
+    }
+    if (inspectorView == 0 && !multi) inspector_->Add(MakeLabel("자주 고치는 값이 여기에 모입니다")).variant = 1;
     // Runs one command per target; several targets = one undo group.
     auto runAll = [this, targets](const std::string& label, const std::function<Command(const std::string&)>& make) {
       if (targets.size() > 1) bus.BeginGroup(label + std::format(" ({}개)", targets.size()), "ui");
@@ -943,6 +1078,7 @@ void EditorModel::Rebuild() {
       needRefresh_ = true;
     };
     for (const Component& c : o->components) {
+      if (inspectorView == 1 && !multi) break; // the changed-values list replaces the cards
       const TypeInfo& t = *c.type;
       bool everywhere = true;
       for (auto& id : targets) everywhere = everywhere && scene.Find(id)->Find(t.name);
@@ -955,6 +1091,12 @@ void EditorModel::Rebuild() {
         for (const TypeInfo* x = &t; x && !any; x = x->base)
           for (const FieldInfo& f : x->fields)
             any = any || ((f.flags & kEdit) && SearchMatches(inspectorSearch, {f.name, Pretty(f.name), KoreanName(t.name + "." + f.name)}));
+        if (!any) continue;
+      }
+      if (inspectorView == 0 && !multi) { // 자주 쓰는 값: a card shows up only when one of its fields is a busy one
+        bool any = false;
+        for (const TypeInfo* x = &t; x && !any; x = x->base)
+          for (const FieldInfo& f : x->fields) any = any || ((f.flags & kEdit) && frequent.count(t.name + "." + f.name));
         if (!any) continue;
       }
       auto& card = inspector_->Add(MakeCard("c." + t.name, Pretty(t.name), LanguageBadge(t)));
@@ -970,6 +1112,7 @@ void EditorModel::Rebuild() {
           if (!f.meta.header.empty() && wholeCard) card.Add(MakeLabel(f.meta.header)).variant = 3; // section caption
           if (!ShowIfPasses(c, f.meta.showIf)) continue;                                // hidden until its condition holds
           std::string path = t.name + "." + f.name;
+          if (inspectorView == 0 && !multi && !frequent.count(path)) continue;           // 자주 쓰는 값: only the busy fields
           FieldType type = f.value.type;
           // Pick instead of type: an enum becomes segmented buttons (few short names) or a combo box, a bool a switch
           const std::string shown = DisplayFor(targets, path, type);
@@ -983,6 +1126,10 @@ void EditorModel::Rebuild() {
             if (shown != "true" && shown != "false") made->text2 = shown; // several objects disagree: "—"
           } else {
             made = MakeField("f." + path, Pretty(f.name), shown);
+            if (type == FieldType::Int32 || type == FieldType::Float || type == FieldType::Double || IsVectorLike(type)) {
+              const std::string shortText = RoundNumbers(shown); // at most 4 decimals while nobody types; the full value stays in `full`
+              if (shortText != shown) made->full = shown, made->text2 = shortText;
+            }
           }
           auto& field = card.Add(std::move(made));
           field.tooltip = TermTooltip(t.name + "." + f.name, f.meta.tooltip); // first line: the Korean name (U12)
@@ -1009,7 +1156,10 @@ void EditorModel::Rebuild() {
             });
           };
           field.onChange = set;
-          field.onCommit = set;
+          field.onCommit = [this, set, path](Widget& w) {
+            if (w.text2 != kMixed) ++fieldUse_[path];
+            set(w);
+          };
           if (type == FieldType::Color && !multi) { // colour box + HSV picker under the field (E-4b)
             field.swatch = true;
             double rgba[4] = {0, 0, 0, 1};
@@ -1286,7 +1436,7 @@ std::string EditorModel::ComponentGroup(const std::string& type) {
       {"렌더링", {"MeshRenderer", "Light", "Camera", "Sky", "PostProcessVolume", "ColorGrading", "ReflectionProbe", "LightProbeVolume", "Blockout",
                   "CameraBookmark", "CameraShakeSource"}},
       {"물리", {"Rigidbody", "Collider", "PhysicsMaterial", "Rigidbody2D", "Collider2D", "Ragdoll"}},
-      {"애니메이션", {"Animator", "AnimatorIK"}},
+      {"애니메이션", {"Animator", "AnimatorIK", "SpringBones"}},
       {"오디오", {"AudioSource", "AudioListener"}},
       {"UI", {"UICanvas", "UIElement"}},
       {"효과", {"ParticleSystem"}},
@@ -1453,7 +1603,7 @@ void EditorModel::OpenHierarchyMenu(const std::string& id, float x, float y) {
     items.push_back({"프리팹 만들기", [this, id] { CreatePrefab(id, projectFolder_.empty() ? std::string("Prefabs") : projectFolder_); }});
   if (!o->parent.empty())
     items.push_back({"부모에서 빼기", [this, id] { moveSource_ = id; moveTarget_.clear(); pendingMove_ = true; }});
-  ui_->OpenMenu(x, y, std::move(items));
+  ui_->OpenGroupedMenu(x, y, std::move(items), {"복제", "이름 바꾸기", "삭제", "부모에서 빼기"});
 }
 
 // ---- Prefabs (6-1) ----------------------------------------------------------------------------------------------
@@ -1466,7 +1616,7 @@ void EditorModel::UpdateOverrides() {
     for (const PrefabOverride& ov : PrefabOverrides(scene, r)) overridden_.insert(ov.object + "|" + ov.path);
 }
 
-std::string EditorModel::CreatePrefab(const std::string& id, const std::string& folder) {
+std::string EditorModel::CreatePrefab(const std::string& id, const std::string& folder, const std::string& ext) {
   SceneObject* o = scene.Find(id);
   if (!o || !assets) { LogWarn("prefab: {}", !o ? "no object " + id : std::string("no project is open")); return ""; }
   if (!InstanceRootOf(scene, id).empty()) { LogWarn("prefab: {} is already part of a prefab instance", o->name); return ""; }
@@ -1474,8 +1624,8 @@ std::string EditorModel::CreatePrefab(const std::string& id, const std::string& 
   for (char ch : o->name) base += (std::isalnum((unsigned char)ch) || ch == ' ' || ch == '_' || ch == '-' || (unsigned char)ch >= 0x80) ? ch : '_';
   if (base.empty()) base = "Prefab";
   const std::string dir = folder.empty() ? "" : folder + "/";
-  std::string path = dir + base + ".prefab";
-  for (int k = 1; assets->ByPath(path); ++k) path = std::format("{}{} {}.prefab", dir, base, k);
+  std::string path = dir + base + ext;
+  for (int k = 1; assets->ByPath(path); ++k) path = std::format("{}{} {}{}", dir, base, k, ext);
   const std::filesystem::path full = PathU8(assets->Root()) / PathU8(path);
   const std::u8string fu = full.u8string();
   std::string err;
@@ -1550,14 +1700,92 @@ void EditorModel::PrefabFilesChanged(const std::vector<std::string>& paths) {
   if (!assets) return;
   int rebuilt = 0;
   for (const std::string& p : paths)
-    if (p.ends_with(".prefab"))
+    if (p.ends_with(".prefab") || p.ends_with(".ui"))
       if (const AssetRecord* r = assets->ByPath(p)) rebuilt += ReloadPrefab(scene, "guid:" + r->guid);
   if (rebuilt > 0) needRebuild_ = true;
+}
+
+// UX-3: the fields of `o` that differ from the default (a plain object) or from the prefab (an instance), with the
+// action that puts the old value back.
+std::vector<EditorModel::ChangedField> EditorModel::ComputeChanged(SceneObject* op) {
+  SceneObject* o = op;
+  std::vector<ChangedField> changed;
+    {
+      const std::string root = InstanceRootOf(scene, o->id);
+      if (!root.empty()) { // a prefab instance: what differs from the prefab, back to the prefab's value
+        Scene ref; // the prefab as it is, to show the value the revert brings back
+        const bool haveRef = InstantiatePrefab(ref, scene.Find(root)->prefabRef, root, "", -1);
+        for (const PrefabOverride& ov : PrefabOverrides(scene, root)) {
+          if (ov.object != o->id) continue;
+          const std::string path = ov.path, id = o->id;
+          const std::string type = path.substr(0, path.find('.')), field = path.substr(path.find('.') + 1);
+          std::string cur;
+          const FieldInfo* fi = nullptr;
+          if (const Component* c = const_cast<SceneObject*>(o)->Find(type)) {
+            Registry::Get(c->data, *c->type, field, cur);
+            fi = c->type->FindField(field);
+          }
+          std::string was = "프리팹";
+          if (haveRef && fi)
+            if (const SceneObject* ro = ref.Find(ov.object))
+              if (const Component* rc = const_cast<SceneObject*>(ro)->Find(type)) {
+                std::string pv;
+                if (Registry::Get(rc->data, *rc->type, field, pv)) was = ToDisplay(pv, fi->value.type);
+              }
+          changed.push_back({path, Pretty(field), was, fi ? ToDisplay(cur, fi->value.type) : cur, [this, id, path] {
+            bus.BeginGroup("프리팹 값으로 되돌리기: " + path, "ui");
+            RevertPrefab(id, path);
+            bus.EndGroup();
+          }});
+        }
+      } else { // a plain object: what differs from a fresh component's defaults
+        for (const Component& c : o->components) {
+          const TypeInfo& t = *c.type;
+          if (!t.create) continue;
+          void* fresh = t.create();
+          for (const TypeInfo* x = &t; x; x = x->base)
+            for (const FieldInfo& f : x->fields) {
+              if (!(f.flags & kEdit) || !UIFieldShown(c, f.name)) continue;
+              std::string cur, def;
+              Registry::Get(c.data, t, f.name, cur);
+              Registry::Get(fresh, t, f.name, def);
+              if (cur == def) continue;
+              const std::string path = t.name + "." + f.name, id = o->id;
+              const FieldType ft = f.value.type;
+              const std::string defText = ToDisplay(def, ft);
+              changed.push_back({path, Pretty(f.name), defText, ToDisplay(cur, ft), [this, id, path, ft, defText] {
+                                   Command cmd;
+                                   cmd.name = "set";
+                                   cmd.target = id;
+                                   cmd.args = std::format("{{\"path\":{},\"value\":{}}}", Q(path), FromDisplay(defText, ft));
+                                   std::string err;
+                                   bus.BeginGroup("값 되돌리기: " + path, "ui"); // its own undo step, never merged into the edit before it
+                                   if (!bus.Execute(cmd, &err)) LogWarn("revert {}: {}", path, err);
+                                   bus.EndGroup();
+                                 }});
+            }
+          if (t.destroy) t.destroy(fresh);
+        }
+      }
+    }
+  return changed;
 }
 
 void EditorModel::Refresh() {
   needRefresh_ = false;
   if (ShowIfState() != showIfState_) { Rebuild(); return; } // a ShowIf condition flipped: fields appear or go away
+  if (inspector_ && selection_.size() == 1 && inspectAsset_.empty() && scene.Find(selection_[0])) { // UX-3: the 바꾼 값 count follows edits
+    const std::vector<ChangedField> now = ComputeChanged(scene.Find(selection_[0]));
+    std::string key;
+    for (const ChangedField& c : now) key += c.path + "=" + c.after + ";";
+    if (key != changedKey_) {
+      changedKey_ = key;
+      if (Widget* tab = ui_ ? ui_->Find("insp.view.changed") : nullptr) tab->text = now.empty() ? std::string("바꾼 값") : std::format("바꾼 값 {}", now.size()); // in place: no rebuild while typing
+      bool typing = false;
+      for (const Binding& b : bindings_) typing = typing || b.field->edited;
+      if (inspectorView == 1 && !typing) { Rebuild(); return; }
+    }
+  }
   if (inspector_) { // 7-1: a playing Animator shows its state and variables (rows appear with play, follow each frame)
     SceneObject* so = playing && selection_.size() == 1 ? scene.Find(selection_[0]) : nullptr;
     Component* ac = so ? so->Find("Animator") : nullptr;

@@ -90,6 +90,8 @@ public static class Save {
     return false;
   }
   public static bool Exists(string slot) => Slots.Contains(slot);
+  /// <summary>When the slot was written (ISO 8601 UTC, "" = no such slot).</summary>
+  public static string Info(string slot) => Engine.Request(new JsonObject { ["op"] = "save.info", ["slot"] = slot })?.GetValue<string>() ?? "";
   public static void Delete(string slot) {
     Engine.Request(new JsonObject { ["op"] = "save.delete", ["slot"] = slot });
     if (slot == s_slot) { s_data = new JsonObject(); s_dirty = false; }

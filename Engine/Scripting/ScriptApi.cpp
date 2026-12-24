@@ -1,10 +1,18 @@
+#include "Tasks/GameTasks.h"
 #include "Scripting/ScriptApi.h"
+#include "Spline/SplineCurve.h"
+#include "GameUI/UIRuntime.h"
+#include "Debug/DebugDraw.h"
+#include "Input/InputActions.h"
+#include "Scripting/GameSettings.h"
+#include "Core/Utf8Path.h"
 #include "Input/InputActions.h"
 #include "Core/Log.h"
 #include "Core/Reflection.h"
 #include "Scripting/DataTable.h"
 #include "Audio/Audio.h"
 #include "Physics/PhysicsWorld.h"
+#include "Scene/Components.h"
 #include "Project/ProjectSettings.h"
 #include "Scripting/SaveGame.h"
 #include "VFX/VfxWorld.h"
@@ -111,11 +119,26 @@ void PutTransform(yyjson_mut_doc* d, yyjson_mut_val* o, const char* field, yyjso
 }
 } // namespace
 
+namespace { bool g_quit = false; }
+void RequestGameQuit() { g_quit = true; }
+bool ConsumeGameQuit() {
+  const bool q = g_quit;
+  g_quit = false;
+  return q;
+}
+
 std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view requestJson) {
   std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> doc(yyjson_read(requestJson.data(), requestJson.size(), 0), yyjson_doc_free);
   yyjson_val* r = doc ? yyjson_doc_get_root(doc.get()) : nullptr;
   if (!yyjson_is_obj(r)) return Fail("the request is not a JSON object");
   const std::string op = Str(r, "op"), target = Str(r, "target");
+  if (!CheckGameThread("the script API (Game, Transform, Find, Spawn ...)")) // 4-6c: from Task.Run / a worker
+    return Fail("game-thread-only API '" + op + "' called from a worker thread: use the result of RunOnWorker on the game thread");
+  if (op == "events.emit") { // 4-6b: one event list for every language (WaitForEvent)
+    GameTasks::Get().Emit(Str(r, "name"));
+    return Ok();
+  }
+  if (op == "events.count") return Ok(std::to_string(GameTasks::Get().EventCount(Str(r, "name"))));
   auto run = [&](const char* name, std::string args) {
     Command c;
     c.name = name;
@@ -203,6 +226,15 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     if (op == "save.folder") return Ok(Q(folder));
     if (op == "save.list") return Ok(IdList(ListSaveSlots(folder)));
     if (op == "save.delete") return Ok(DeleteSaveSlot(folder, slot) ? "true" : "false");
+    if (op == "save.info") { // when a slot was written ("saved" time, ISO 8601), "" = no such slot
+      std::string text;
+      if (!ReadTextU8(SaveSlotPath(folder, slot), text)) return Ok(Q(""));
+      yyjson_doc* d = yyjson_read(text.data(), text.size(), 0);
+      const char* saved = d ? yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(d), "saved")) : nullptr;
+      const std::string when = saved ? saved : "";
+      if (d) yyjson_doc_free(d);
+      return Ok(Q(when));
+    }
     if (op == "save.read") {
       std::string data, err;
       if (ReadSaveSlot(folder, slot, data, &err)) return Ok(data);
@@ -311,6 +343,79 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     if (op == "vfx.alive") return Ok(std::to_string(yyjson_obj_get(r, "id") ? vfx.Alive(id) : vfx.Alive()));
     return Fail(std::format("unknown op \"{}\"", op));
   }
+  if (op.rfind("settings.", 0) == 0 || op.rfind("rebind.", 0) == 0 || op == "game.quit" || op.rfind("subtitle.", 0) == 0) { // 1.0 game basics
+    GameSettings& gs = GameSettings::Instance();
+    InputSystem& in = InputSystem::Instance();
+    auto list = [](const std::vector<std::string>& v) {
+      std::string o = "[";
+      for (size_t i = 0; i < v.size(); ++i) o += (i ? "," : "") + Q(v[i]);
+      return o + "]";
+    };
+    if (op == "game.quit") { RequestGameQuit(); return Ok(); }
+    if (op == "subtitle.show") { UIRuntime::ShowSubtitle(scene, Str(r, "text"), (float)yyjson_get_num(yyjson_obj_get(r, "seconds"))); return Ok(); }
+    if (op == "subtitle.hide") { UIRuntime::HideSubtitle(scene); return Ok(); }
+    if (op == "settings.get") {
+      const std::string v = gs.GetJson(Str(r, "key"));
+      return v.empty() ? Fail("unknown setting \"" + Str(r, "key") + "\"") : Ok(v);
+    }
+    if (op == "settings.set") {
+      std::string err;
+      return gs.SetJson(Str(r, "key"), Json(yyjson_obj_get(r, "value")), &err) ? Ok() : Fail(err);
+    }
+    if (op == "settings.apply") { gs.Apply(); return Ok(); }
+    if (op == "settings.save") { std::string err; return gs.Save(&err) ? Ok("true") : Fail(err); }
+    if (op == "settings.reset") { gs.Reset(); return Ok(); }
+    if (op == "settings.keys") return Ok(list(gs.Keys()));
+    if (op == "settings.choices") return Ok(list(gs.Choices(Str(r, "key"))));
+    if (op == "settings.resolutions") return Ok(list(GameSettings::Resolutions()));
+    if (op == "rebind.keys") return Ok(list(gs.Bindings(Str(r, "action"))));
+    if (op == "rebind.begin") { in.BeginCapture(); return Ok(); }
+    if (op == "rebind.cancel") { in.CancelCapture(); return Ok(); }
+    if (op == "rebind.state") return Ok(std::format(R"({{"waiting":{},"key":{}}})", in.Capturing() ? "true" : "false", Q(in.Captured())));
+    if (op == "rebind.reset") { gs.ResetBindings(Str(r, "action")); return Ok(); }
+    if (op == "rebind.conflicts") return Ok(list(gs.Conflicts(Str(r, "action"), Str(r, "key"))));
+    if (op == "rebind.commit") { // the captured key becomes the action's key; the answer names the actions that had it
+      const std::string action = Str(r, "action"), key = in.Captured();
+      if (key.empty()) return Fail("no key was captured");
+      const std::vector<std::string> conflicts = gs.Conflicts(action, key);
+      std::string err;
+      if (!gs.SetBindings(action, {key}, &err)) return Fail(err);
+      return Ok(std::format(R"({{"key":{},"conflicts":{}}})", Q(key), list(conflicts)));
+    }
+    return Fail("unknown settings request " + op);
+  }
+  if (op.rfind("debug.", 0) == 0) { // 4-4b: Debug.DrawLine ... (a shape for `duration` seconds, 0 = this frame)
+    DebugDraw& dd = DebugDraw::Instance();
+    auto vec = [&](const char* key, glm::vec3 def) {
+      yyjson_val* v = yyjson_obj_get(r, key);
+      if (!yyjson_is_arr(v) || yyjson_arr_size(v) < 3) return def;
+      return glm::vec3((float)yyjson_get_num(yyjson_arr_get(v, 0)), (float)yyjson_get_num(yyjson_arr_get(v, 1)), (float)yyjson_get_num(yyjson_arr_get(v, 2)));
+    };
+    auto num = [&](const char* key, float def) { yyjson_val* v = yyjson_obj_get(r, key); return yyjson_is_num(v) ? (float)yyjson_get_num(v) : def; };
+    Color col{1, 0.85f, 0.2f, 1};
+    if (yyjson_val* c = yyjson_obj_get(r, "color"); yyjson_is_arr(c) && yyjson_arr_size(c) >= 3) {
+      col = {(float)yyjson_get_num(yyjson_arr_get(c, 0)), (float)yyjson_get_num(yyjson_arr_get(c, 1)), (float)yyjson_get_num(yyjson_arr_get(c, 2)),
+             yyjson_arr_size(c) > 3 ? (float)yyjson_get_num(yyjson_arr_get(c, 3)) : 1.f};
+    }
+    const float duration = num("duration", 0);
+    if (op == "debug.line") dd.Line(vec("from", {0, 0, 0}), vec("to", {0, 1, 0}), col, duration);
+    else if (op == "debug.ray") dd.Ray(vec("origin", {0, 0, 0}), vec("dir", {0, 0, -1}), num("length", 10), col, duration);
+    else if (op == "debug.arrow") dd.Arrow(vec("from", {0, 0, 0}), vec("to", {0, 1, 0}), col, duration);
+    else if (op == "debug.box") dd.Box(vec("center", {0, 0, 0}), vec("size", {1, 1, 1}), col, duration);
+    else if (op == "debug.sphere") dd.Sphere(vec("center", {0, 0, 0}), num("radius", 0.5f), col, duration);
+    else if (op == "debug.capsule") dd.Capsule(vec("from", {0, 0, 0}), vec("to", {0, 1, 0}), num("radius", 0.3f), col, duration);
+    else if (op == "debug.text") dd.Text(vec("at", {0, 0, 0}), Str(r, "text"), col, duration);
+    else return Fail("unknown debug request " + op);
+    return Ok();
+  }
+  if (op == "ui.open" || op == "ui.close" || op == "ui.isopen") { // 7-3: UI screens (.ui assets) by name
+    const std::string name = Str(r, "name");
+    if (op == "ui.isopen") return Ok(UIRuntime::IsOpen(scene, name) ? "true" : "false");
+    if (op == "ui.close") return Ok(UIRuntime::Close(scene, bus, name) ? "true" : "false");
+    std::string err;
+    const std::string id = UIRuntime::Open(scene, bus, name, &err);
+    return id.empty() ? Fail(err) : Ok(Q(id));
+  }
   if (op == "table") { // a data table, whole (the script caches it until play stops)
     DataTable t;
     std::string err;
@@ -405,7 +510,8 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     if (!bus.Execute(c, &err)) return Fail("spawn: " + (err.empty() ? std::string("could not create the object") : err));
     return Ok(Q(id));
   }
-  if (op != "name" && op != "rename" && op != "children" && op != "destroy" && op != "has" && op != "get" && op != "set" && op != "call")
+  if (op != "name" && op != "rename" && op != "children" && op != "destroy" && op != "has" && op != "get" && op != "set" && op != "call" &&
+      op.rfind("ragdoll.", 0) != 0)
     return Fail(std::format("unknown op \"{}\"", op));
   SceneObject* o = scene.Find(target);
   if (!o) return Fail(std::format("no object \"{}\"", target));
@@ -418,6 +524,24 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     std::vector<std::string> ids;
     ChildIds(scene, *o, yyjson_get_bool(yyjson_obj_get(r, "deep")), ids);
     return Ok(IdList(ids));
+  }
+  if (op.rfind("ragdoll.", 0) == 0) { // 7-1b: Ragdoll.Enable / Disable / BlendTo / Hit (C#, Lua, graph)
+    Component* c = o->Find("Ragdoll");
+    if (!c) return Fail(std::format("\"{}\" has no Ragdoll component", o->name));
+    Ragdoll& rag = *static_cast<Ragdoll*>(c->data);
+    if (op == "ragdoll.enable") rag.Enable();
+    else if (op == "ragdoll.disable") rag.Disable();
+    else if (op == "ragdoll.blend") {
+      yyjson_val* w = yyjson_obj_get(r, "weight");
+      yyjson_val* sec = yyjson_obj_get(r, "seconds");
+      rag.BlendTo(yyjson_is_num(w) ? (float)yyjson_get_num(w) : 1.f, yyjson_is_num(sec) ? (float)yyjson_get_num(sec) : rag.blendTime);
+    } else if (op == "ragdoll.hit") {
+      yyjson_val* v = yyjson_obj_get(r, "impulse");
+      Vec3 imp;
+      if (yyjson_arr_size(v) == 3) imp = {(float)yyjson_get_num(yyjson_arr_get(v, 0)), (float)yyjson_get_num(yyjson_arr_get(v, 1)), (float)yyjson_get_num(yyjson_arr_get(v, 2))};
+      rag.Hit(Str(r, "bone"), imp);
+    } else return Fail("unknown ragdoll request " + op);
+    return Ok();
   }
   if (op == "destroy") { // answers the ids that went away, so the script ends their behaviours right away
     std::vector<std::string> ids{o->id};
@@ -455,6 +579,7 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
       return Fail(std::format("{}.{} takes {} argument(s), got {}", type, function, fn->params.size(), list.size()));
     if (fn->flags & kPure) { // a value: read only, no command
       std::string v, err;
+      CallWorldScope world(scene.WorldMatrix(o->id)); // splines answer in world space (6-5c)
       if (!Registry::Call(c->data, *c->type, function, list, &v, &err)) return Fail(err);
       return Ok(v.empty() ? "null" : v);
     }

@@ -15,10 +15,10 @@
 
 namespace bdg {
 
-enum class SceneTemplate { Empty, Basic3D };
+enum class SceneTemplate { Empty, Basic3D, Basic2D }; // Basic2D: a side view on the XY plane (1.0 hub)
 
-bool ParseSceneTemplate(std::string_view name, SceneTemplate& out); // "empty", "basic3d" / "3d" (any case)
-const char* SceneTemplateName(SceneTemplate t);                     // "empty", "basic3d"
+bool ParseSceneTemplate(std::string_view name, SceneTemplate& out); // "empty", "basic3d" / "3d", "basic2d" / "2d" (any case)
+const char* SceneTemplateName(SceneTemplate t);                     // "empty", "basic3d", "basic2d"
 // Clears `scene` and builds the template (directly: building a scene is not an edit).
 void BuildDefaultScene(Scene& scene, SceneTemplate t);
 // Builds the template and saves it as a scene file (folders are created). false + err on failure.

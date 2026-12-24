@@ -1,5 +1,7 @@
 #pragma once
 #include "RHI/RHI.h"
+#include <algorithm>
+#include <cmath>
 #include <set>
 #include <string>
 #include <string_view>
@@ -7,6 +9,41 @@
 #include <vector>
 
 namespace bdg {
+// Text on a coloured fill (labels on bars and state boxes): WCAG contrast of two opaque colours, a translucent fill
+// composited on what is under it, and the text colour that stays >= 4.5:1 on that fill (the preferred one when it does,
+// else whichever of light/dark reads better).
+inline double RelLuminance(const Color& c) {
+  auto ch = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+  return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b);
+}
+inline double ContrastRatio(const Color& a, const Color& b) {
+  const double la = RelLuminance(a), lb = RelLuminance(b);
+  return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+inline Color Composite(const Color& top, const Color& under) {
+  return {top.r * top.a + under.r * (1 - top.a), top.g * top.a + under.g * (1 - top.a), top.b * top.a + under.b * (1 - top.a), 1};
+}
+inline Color ReadableOn(const Color& fill, const Color& under, const Color& preferred, const Color& light, const Color& dark) {
+  const Color solid = Composite(fill, under);
+  if (ContrastRatio(preferred, solid) >= 4.5) return preferred;
+  return ContrastRatio(light, solid) >= ContrastRatio(dark, solid) ? light : dark;
+}
+
+// A fill whose label always reads: `fill` as asked when light or dark text reaches 4.5:1 on it, else the same colour made
+// more transparent step by step (toward `under`, whose contrast with the text is the highest) until one does. `text` gets the label colour.
+inline Color ReadableFill(Color fill, const Color& under, const Color& preferred, const Color& light, const Color& dark, Color* text) {
+  for (int i = 0; i < 20; ++i) {
+    const Color solid = Composite(fill, under);
+    if (ContrastRatio(preferred, solid) >= 4.5) { *text = preferred; return fill; }
+    if (ContrastRatio(light, solid) >= 4.5) { *text = light; return fill; }
+    if (ContrastRatio(dark, solid) >= 4.5) { *text = dark; return fill; }
+    fill.a -= 0.05f;
+    if (fill.a < 0.05f) break;
+  }
+  *text = ReadableOn(fill, under, preferred, light, dark);
+  return fill;
+}
+
 // Design tokens read from design-system/project/tokens.json (the single source of truth).
 // Colors ("#rrggbb", "rgba(r,g,b,a)"), px numbers (spacing, radius, size) and type style font sizes.
 // Reload() is cheap; ReloadIfChanged() polls the file time so token edits show up live.

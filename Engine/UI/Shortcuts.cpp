@@ -24,12 +24,20 @@ const PresetRow kTable[] = {
     {"file.new", "Ctrl+N", "Ctrl+N"},
     {"file.quit", "Ctrl+Q", "Ctrl+Q"},
     {"file.saveAll", "Ctrl+Shift+S", "Ctrl+Shift+S"},
+    {"view.drawer", "Ctrl+Space", "Ctrl+Space"}, // UX-3: the asset drawer
+    {"view.record", "Ctrl+Alt+R", "Ctrl+Alt+R"}, // convenience tools: start / stop recording the screen
+    {"view.capture.game", "Ctrl+Alt+Shift+S", "Ctrl+Alt+Shift+S"}, // convenience tools: only the Game view's picture
+    {"view.capture", "Ctrl+Alt+S", "Ctrl+Alt+S"}, // convenience tools: save the screen as a PNG
     {"view.zoomIn", "Ctrl+=", "Ctrl+="},
     {"view.zoomOut", "Ctrl+-", "Ctrl+-"},
     {"view.zoomReset", "Ctrl+0", "Ctrl+0"},
     {"play.toggle", "Ctrl+P", "Alt+P"},
     {"play.pause", "Ctrl+Shift+P", "Ctrl+Shift+P"},
     {"play.step", "Ctrl+Alt+P", "Ctrl+Alt+P"},
+    {"graph.stepNode", "F10", "F10"}, // GX-1: at a graph breakpoint
+    {"graph.continue", "F5", "F5"},
+    {"scene.dropToGround", "End", "End"},
+    {"scene.alignToSlope", "Shift+End", "Shift+End"},
     {"tool.view", "Q", ""},
     {"tool.select", "", "Q"},
     {"tool.move", "W", "W"},
@@ -38,10 +46,16 @@ const PresetRow kTable[] = {
     {"tool.measure", "M", "M"},
     {"tool.blockout", "B", "B"},
     {"tool.terrain", "T", "T"}, // round 6: sculpt / paint terrains
+    {"tool.spline", "N", "N"},  // 6-5c: draw / edit splines
     {"view.focus", "F", "F"},
     {"view.gallery", "F1", "F1"},
     {"view.nextPanel", "Ctrl+F6", "Ctrl+F6"},
     {"help.bug", "Ctrl+Shift+B", "Ctrl+Shift+B"},
+    // UI polish round: the command palette (every command, menu item, asset and scene object) and the shortcut cheat sheet.
+    // Unity's Ctrl+P / Ctrl+Shift+P are Play / Pause, so there the palette is Ctrl+K; Unreal's play is Alt+P, which frees both.
+    {"palette.open", "Ctrl+K", "Ctrl+P, Ctrl+K"},
+    {"palette.commands", "Ctrl+Shift+K", "Ctrl+Shift+K"}, // (Unreal's Ctrl+Shift+P stays Pause)
+    {"help.shortcuts", "Shift+/, Ctrl+/", "Shift+/, Ctrl+/"},
 };
 
 std::string Trim(std::string_view s) {

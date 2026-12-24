@@ -58,6 +58,34 @@ FetchContent_Declare(zstd
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(zstd)
 
+# ---- External: Luau (MIT) ??Lua scripts, sandboxed (queue 5-3) ----
+set(LUAU_BUILD_CLI OFF CACHE BOOL "" FORCE)
+set(LUAU_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LUAU_BUILD_WEB OFF CACHE BOOL "" FORCE)
+set(LUAU_BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(luau
+  URL https://github.com/luau-lang/luau/archive/refs/tags/0.680.tar.gz
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(luau)
+if(MSVC) # third-party code: read as UTF-8, its own warnings are not ours
+  foreach(t Luau.VM Luau.Compiler Luau.Ast Luau.Analysis Luau.EqSat Luau.CodeGen Luau.Config Luau.VM.Internals isocline)
+    if(TARGET ${t})
+      get_target_property(_ty ${t} TYPE)
+      if(NOT _ty STREQUAL "INTERFACE_LIBRARY")
+        target_compile_options(${t} PRIVATE /utf-8)
+        if(BDG_ASAN) # Luau uses the STL: its containers must match the engine's ASan annotations (LNK2038)
+          target_compile_options(${t} PRIVATE /fsanitize=address)
+        endif()
+      endif()
+    endif()
+  endforeach()
+  foreach(t Luau.Analysis Luau.EqSat Luau.CodeGen Luau.Config isocline) # not used: kept out of the default build
+    if(TARGET ${t})
+      set_target_properties(${t} PROPERTIES EXCLUDE_FROM_ALL ON)
+    endif()
+  endforeach()
+endif()
+
 find_package(OpenGL REQUIRED)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
@@ -71,6 +99,13 @@ if(BDG_ASAN AND MSVC)
   add_compile_options(/fsanitize=address /Zi)
   add_link_options(/INCREMENTAL:NO /DEBUG)
   add_compile_definitions(BDG_ASAN=1)
+endif()
+
+# A PDB next to the Release executables: the freeze watchdog (Core/FreezeWatchdog) names functions from it, and a crash dump opens
+# with symbols. The code is the same (the PDB is a separate file; /OPT:REF is the linker's default for Release anyway).
+if(MSVC AND NOT BDG_ASAN)
+  add_compile_options($<$<CONFIG:Release>:/Zi> $<$<CONFIG:Release>:/FS>)
+  add_link_options($<$<CONFIG:Release>:/DEBUG> $<$<CONFIG:Release>:/OPT:REF>)
 endif()
 
 # ---- Reflection: Bidulgi Header Tool (queue 1-2) ----
@@ -203,7 +238,7 @@ add_library(BidulgiEngine STATIC
   Engine/Core/Log.h        Engine/Core/Log.cpp
   Engine/Core/Math.h       Engine/Core/Handle.h
   Engine/Core/Space.h      Engine/Core/Space.cpp
-  Engine/Core/Crash.h      Engine/Core/Crash.cpp
+  Engine/Core/Crash.h      Engine/Core/Crash.cpp Engine/Core/FreezeWatchdog.h Engine/Core/FreezeWatchdog.cpp
   Engine/Core/Guard.h      Engine/Core/Guard.cpp
   Engine/Core/Reflection.h Engine/Core/Reflection.cpp
   Engine/Core/Command.h    Engine/Core/Command.cpp
@@ -211,16 +246,21 @@ add_library(BidulgiEngine STATIC
   Engine/Scene/SceneFile.h Engine/Scene/SceneFile.cpp Engine/Scene/Prefab.h Engine/Scene/Prefab.cpp Engine/Render3D/PostVolume.h Engine/Render3D/PostVolume.cpp Engine/Tools/Cli.h Engine/Tools/Cli.cpp Engine/Tools/Mcp.h Engine/Tools/Mcp.cpp Engine/Tools/LiveLink.h Engine/Tools/LiveLink.cpp Engine/Core/Expr.h Engine/Core/Expr.cpp Engine/Core/Utf8Path.h Engine/Core/Utf8Path.cpp Engine/Scene/DefaultScene.h Engine/Scene/DefaultScene.cpp Engine/Scene/GraphLibrary.h Engine/Scene/GraphLibrary.cpp Engine/Scene/CameraShake.h Engine/Scene/CameraShake.cpp
   Engine/Scripting/DotNetHost.h Engine/Scripting/DotNetHost.cpp Engine/Scripting/ScriptApi.h Engine/Scripting/ScriptApi.cpp Engine/Scripting/CSharpBindings.h Engine/Scripting/CSharpBindings.cpp Engine/Scripting/BehaviourRunner.h Engine/Scripting/BehaviourRunner.cpp Engine/Scripting/DataTable.h Engine/Scripting/DataTable.cpp Engine/Scripting/SaveGame.h Engine/Scripting/SaveGame.cpp
   Engine/Audio/Audio.h Engine/Audio/Audio.cpp Engine/Audio/AudioComponents.h Engine/Audio/AudioRunner.h Engine/Audio/AudioRunner.cpp
-  Engine/GameUI/GameUI.h Engine/GameUI/GameUI.cpp Engine/GameUI/GameUIComponents.h
+  Engine/GameUI/GameUI.h Engine/GameUI/GameUI.cpp Engine/GameUI/GameUIComponents.h Engine/GameUI/UIRuntime.h Engine/GameUI/UIRuntime.cpp
+  Engine/Graph/Graph.h Engine/Graph/Graph.cpp Engine/Graph/GraphRunner.h Engine/Graph/GraphRunner.cpp Engine/Graph/GraphTrace.h Engine/Graph/GraphTrace.cpp Engine/Graph/GraphText.h Engine/Graph/GraphText.cpp Engine/Debug/DebugDraw.h Engine/Debug/DebugDraw.cpp Engine/Runtime/RuntimeDebug.h Engine/Runtime/RuntimeDebug.cpp Engine/Runtime/RuntimeStatePanel.h Engine/Runtime/PackagesPanel.h Engine/Runtime/PackagesPanel.cpp Engine/Runtime/RuntimeStatePanel.cpp Engine/Runtime/ProfilerStats.h Engine/Runtime/ProfilerStats.cpp Engine/Scripting/GameSettings.h Engine/Scripting/GameSettings.cpp Engine/Scripting/LuaRunner.h Engine/Scripting/LuaRunner.cpp Engine/Scripting/LuaPrelude.cpp Engine/Scripting/LuaComponents.h Engine/Scripting/NativeModule.h Engine/Scripting/NativeModule.cpp Engine/Scripting/NativeBuild.h Engine/Scripting/NativeBuild.cpp Engine/include/bdg/bdg_module.h Engine/include/bdg/game.h
+  Engine/Graph/GraphComponents.h Engine/Graph/GraphDoc.h Engine/Graph/GraphDoc.cpp Engine/Graph/GraphRoute.h Engine/Graph/GraphRoute.cpp
   Engine/Net/Transport.h Engine/Net/Transport.cpp Engine/Net/NetCodec.h Engine/Net/NetCodec.cpp Engine/Net/NetWorld.h Engine/Net/NetWorld.cpp Engine/Net/NetComponents.h Engine/Net/PlaySession.h Engine/Net/PlaySession.cpp
+  Engine/Packages/Semver.h Engine/Packages/Semver.cpp Engine/Packages/ContentHash.h Engine/Packages/ContentHash.cpp Engine/Packages/LayeredFs.h Engine/Packages/LayeredFs.cpp Engine/Packages/Packages.h Engine/Packages/Packages.cpp
+  Engine/Tasks/GameTasks.h Engine/Tasks/GameTasks.cpp Engine/Tasks/Jobs.h Engine/Tasks/Jobs.cpp Engine/Tasks/BTask.h
+  Engine/Spline/SplineComponents.h Engine/Spline/SplineCurve.h Engine/Spline/SplineCurve.cpp Engine/Spline/SplineTool.h Engine/Spline/SplineTool.cpp
   Engine/Terrain/TerrainData.h Engine/Terrain/TerrainData.cpp Engine/Terrain/TerrainComponents.h Engine/Terrain/TerrainView.h Engine/Terrain/TerrainView.cpp Engine/Terrain/TerrainTool.h Engine/Terrain/TerrainTool.cpp Engine/Terrain/TerrainPhysics.cpp
   Engine/VFX/VfxAsset.h Engine/VFX/VfxAsset.cpp Engine/VFX/VfxWorld.h Engine/VFX/VfxWorld.cpp Engine/VFX/VfxRender.h Engine/VFX/VfxRender.cpp Engine/VFX/VfxComponents.h
-  Engine/Build/Pak.h Engine/Build/Pak.cpp Engine/Build/Templates.h Engine/Build/Templates.cpp Engine/Build/Build.h Engine/Build/Build.cpp Engine/Build/Player.cpp
+  Engine/Build/Pak.h Engine/Build/Pak.cpp Engine/Build/Templates.h Engine/Build/Templates.cpp Engine/Project/EngineVersions.h Engine/Project/EngineVersions.cpp Engine/Project/Projects.h Engine/Project/Projects.cpp Engine/Build/Build.h Engine/Build/Build.cpp Engine/Build/Player.cpp
   Engine/Project/ProjectSettings.h Engine/Project/ProjectSettings.cpp Engine/Runtime/ProjectSettingsPanel.h Engine/Runtime/ProjectSettingsPanel.cpp
   Engine/Assets/AssetDatabase.h Engine/Assets/AssetDatabase.cpp
   Engine/Assets/Thumbnails.h Engine/Assets/Thumbnails.cpp
   Engine/Assets/GltfImport.h Engine/Assets/GltfImport.cpp Engine/Assets/ModelImport.h Engine/Assets/ModelImport.cpp
-  Engine/Anim/Skeleton.h Engine/Anim/Skeleton.cpp Engine/Anim/AnimGraph.h Engine/Anim/AnimGraph.cpp Engine/Anim/AnimationSystem.h Engine/Anim/AnimationSystem.cpp Engine/Anim/TestRig.h Engine/Anim/TestRig.cpp Engine/Anim/IK.h Engine/Anim/IK.cpp
+  Engine/Anim/Skeleton.h Engine/Anim/Skeleton.cpp Engine/Anim/AnimGraph.h Engine/Anim/AnimGraph.cpp Engine/Anim/AnimationSystem.h Engine/Anim/AnimationSystem.cpp Engine/Anim/TestRig.h Engine/Anim/TestRig.cpp Engine/Anim/IK.h Engine/Anim/IK.cpp Engine/Anim/RagdollSetup.h Engine/Anim/RagdollSetup.cpp Engine/Anim/SpringBones.h Engine/Anim/SpringBones.cpp Engine/Anim/AnimEdit.h Engine/Anim/AnimEdit.cpp Engine/Anim/Montage.h Engine/Anim/Montage.cpp Engine/Anim/AnimAssets.h Engine/Anim/AnimAssets.cpp Engine/Anim/NotifyRunner.h Engine/Anim/NotifyRunner.cpp Engine/Sequencer/Sequence.h Engine/Sequencer/Sequence.cpp Engine/Sequencer/SequencePlayback.h Engine/Sequencer/SequencePlayback.cpp Engine/Sequencer/SequenceComponents.h
   Engine/Assets/TextureCooker.h Engine/Assets/TextureCooker.cpp
   Engine/Assets/AssetRefs.h Engine/Assets/AssetRefs.cpp Engine/Assets/AssetImport.h Engine/Assets/AssetImport.cpp Engine/Runtime/AssetPreviews.h Engine/Runtime/AssetPreviews.cpp Engine/Assets/MaterialFile.h Engine/Assets/MaterialFile.cpp
   Engine/Scene/Components.h Engine/Scene/SampleComponents.h
@@ -249,33 +289,34 @@ add_library(BidulgiEngine STATIC
   Engine/UI/Shortcuts.h    Engine/UI/Shortcuts.cpp
   Engine/Runtime/Screens.h Engine/Runtime/Screens.cpp
   Engine/Runtime/EditorModel.h Engine/Runtime/EditorModel.cpp Engine/Runtime/ProjectPanel.cpp
-  Engine/Runtime/SceneView.h Engine/Runtime/SceneView.cpp Engine/Runtime/SceneViewToolbar.cpp
-  Engine/Runtime/UIDesigner.h Engine/Runtime/UIDesigner.cpp
+  Engine/Runtime/SceneView.h Engine/Runtime/SceneView.cpp Engine/Runtime/SceneViewToolbar.cpp Engine/Runtime/SceneViewQuickBar.cpp Engine/Runtime/DropGuide.h Engine/Runtime/DropGuide.cpp Engine/Runtime/GitStatus.h Engine/Runtime/GitStatus.cpp Engine/Runtime/VideoWriter.h Engine/Runtime/VideoWriter.cpp
+  Engine/Runtime/UIDesigner.h Engine/Runtime/UIDesigner.cpp Engine/Runtime/GraphEditor.h Engine/Runtime/GraphEditor.cpp Engine/Runtime/GraphEditorLive.cpp Engine/Runtime/GraphEditorBuild.cpp Engine/Runtime/GraphSentencePanel.h Engine/Runtime/GraphSentencePanel.cpp Engine/Runtime/AnimEditor.h Engine/Runtime/AnimEditor.cpp Engine/Runtime/SequencerEditor.h Engine/Runtime/SequencerEditor.cpp Engine/Runtime/AnimGraphEditor.h Engine/Runtime/AnimGraphEditor.cpp
   Engine/Runtime/ConsoleView.h Engine/Runtime/ConsoleView.cpp
   Engine/Runtime/Gizmo.h Engine/Runtime/Gizmo.cpp Engine/Runtime/Snapping.h Engine/Runtime/Snapping.cpp Engine/Runtime/PlayMode.h Engine/Runtime/PlayMode.cpp Engine/Runtime/Budget.h Engine/Runtime/Budget.cpp
   Engine/Runtime/MaterialLibrary.h Engine/Runtime/MaterialLibrary.cpp
   Engine/Input/InputActions.h Engine/Input/InputActions.cpp Engine/Input/GameInput.h Engine/Input/GameInput.cpp Engine/Platform/Gamepad.h Engine/Platform/Gamepad.cpp
   Engine/Physics/Physics.h Engine/Physics/PhysicsJolt.cpp Engine/Physics/PhysicsBox2D.cpp Engine/Physics/PhysicsWorld.h Engine/Physics/PhysicsWorld.cpp
+  Engine/Runtime/HubScreen.h Engine/Runtime/HubScreen.cpp Engine/Runtime/Tutorial.h Engine/Runtime/Tutorial.cpp Engine/Runtime/Problems.h Engine/Runtime/Problems.cpp Engine/Runtime/AiPanel.h Engine/Runtime/AiPanel.cpp Engine/Runtime/ProblemsPanel.h Engine/Runtime/ProblemsPanel.cpp Engine/Runtime/GuidePanel.h Engine/Runtime/GuidePanel.cpp Engine/Runtime/GraphHistoryPanel.h Engine/Runtime/GraphHistoryPanel.cpp
   Engine/Runtime/Engine.cpp)
 target_include_directories(BidulgiEngine PUBLIC Engine/include PRIVATE Engine ${CMAKE_SOURCE_DIR})
-bdg_reflect(BidulgiEngine Engine/Scene/Components.h Engine/Scene/SampleComponents.h Engine/Project/ProjectSettings.h Engine/Audio/AudioComponents.h Engine/GameUI/GameUIComponents.h Engine/VFX/VfxComponents.h Engine/Terrain/TerrainComponents.h Engine/Net/NetComponents.h)
-target_link_libraries(BidulgiEngine PRIVATE libzstd_static miniaudio SDL3::SDL3-static glad stb cgltf meshoptimizer bc7enc xatlas ufbx Jolt box2d enet glm::glm freetype yyjson OpenGL::GL $<$<PLATFORM_ID:Windows>:psapi> $<$<PLATFORM_ID:Windows>:dbghelp> $<$<PLATFORM_ID:Windows>:uiautomationcore> $<$<PLATFORM_ID:Windows>:comctl32>)
+bdg_reflect(BidulgiEngine Engine/Scene/Components.h Engine/Scene/SampleComponents.h Engine/Project/ProjectSettings.h Engine/Audio/AudioComponents.h Engine/GameUI/GameUIComponents.h Engine/VFX/VfxComponents.h Engine/Terrain/TerrainComponents.h Engine/Net/NetComponents.h Engine/Graph/GraphComponents.h Engine/Sequencer/SequenceComponents.h Engine/Scripting/LuaComponents.h Engine/Spline/SplineComponents.h)
+target_link_libraries(BidulgiEngine PRIVATE libzstd_static miniaudio SDL3::SDL3-static glad stb cgltf meshoptimizer bc7enc xatlas ufbx Jolt box2d enet glm::glm freetype yyjson Luau.VM Luau.Compiler OpenGL::GL $<$<PLATFORM_ID:Windows>:psapi> $<$<PLATFORM_ID:Windows>:dbghelp> $<$<PLATFORM_ID:Windows>:uiautomationcore> $<$<PLATFORM_ID:Windows>:comctl32> $<$<PLATFORM_ID:Windows>:mfplat> $<$<PLATFORM_ID:Windows>:mfreadwrite> $<$<PLATFORM_ID:Windows>:mfuuid>)
 target_compile_definitions(BidulgiEngine PRIVATE $<$<CONFIG:Debug>:BDG_DEBUG=1> $<$<C_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS>)
 
 # ---- Editor executable (empty window for now) ----
 configure_file(Editor/app.rc.in ${CMAKE_BINARY_DIR}/app.rc @ONLY)
-add_executable(BidulgiEditor Editor/main.cpp ${CMAKE_BINARY_DIR}/app.rc $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/Editor/utf8.manifest>)
+add_executable(BidulgiEditor Editor/main.cpp Editor/alloc_hook.cpp ${CMAKE_BINARY_DIR}/app.rc $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/Editor/utf8.manifest>)
 target_link_libraries(BidulgiEditor PRIVATE BidulgiEngine)
 # `bdg` command line (queue 2-7): console tool over the same engine library
 add_executable(bdg tools/bdg/main.cpp $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/Editor/utf8.manifest>)
 target_link_libraries(bdg PRIVATE BidulgiEngine)
 # Game player (queue 7-4): runs a built game (no editor UI); `bdg build` copies it into the build folder
-add_executable(BidulgiPlayer Player/main.cpp ${CMAKE_BINARY_DIR}/app.rc $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/Editor/utf8.manifest>)
+add_executable(BidulgiPlayer Player/main.cpp Editor/alloc_hook.cpp ${CMAKE_BINARY_DIR}/app.rc $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/Editor/utf8.manifest>)
 target_link_libraries(BidulgiPlayer PRIVATE BidulgiEngine)
 add_dependencies(bdg BidulgiPlayer)
 
 if(MSVC)
-  target_compile_options(BidulgiEngine PRIVATE /W4 /utf-8)
+  target_compile_options(BidulgiEngine PRIVATE /W4 /utf-8 /bigobj) # Engine.cpp with ASan has more sections than a normal .obj holds (C1128)
   target_compile_options(BidulgiEditor PRIVATE /W4 /utf-8)
   target_compile_options(bdg PRIVATE /W4 /utf-8)
   target_compile_options(BidulgiPlayer PRIVATE /W4 /utf-8)
@@ -350,11 +391,23 @@ endif()
 
 # ---- Unit tests (console): build/<Config>/BidulgiTests.exe, also `ctest -C Release` ----
 enable_testing()
-add_executable(BidulgiTests Tests/TestMain.cpp Tests/ReflectionTests.cpp Tests/CommandTests.cpp Tests/HandleTests.cpp Tests/FaultTests.cpp Tests/FuzzTests.cpp Tests/ShortcutTests.cpp Tests/DeterminismTests.cpp Tests/SpaceTests.cpp Tests/SceneTests.cpp Tests/SceneFileTests.cpp Tests/AssetTests.cpp Tests/InspectorTests.cpp Tests/RenderTests.cpp Tests/MaterialTests.cpp Tests/ThemeTests.cpp Tests/ExprTests.cpp Tests/PostVolumeTests.cpp Tests/CliTests.cpp Tests/GraphLibraryTests.cpp Tests/CameraShakeTests.cpp Tests/ScriptingTests.cpp Tests/PhysicsTests.cpp Tests/InputTests.cpp Tests/BuildTests.cpp Tests/AudioTests.cpp Tests/PrefabTests.cpp Tests/GameUITests.cpp Tests/AnimationTests.cpp Tests/IKTests.cpp Tests/GameApiTests.cpp Tests/GITier1Tests.cpp Tests/DDSTests.cpp Tests/VfxTests.cpp Tests/TerrainTests.cpp Tests/NetTests.cpp Tests/NetWorldTests.cpp Tests/McpTests.cpp Tests/ThemeContrastTests.cpp Tests/bdg_test.h Tests/BTestComponent.h $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/Editor/utf8.manifest>)
+add_executable(BidulgiTests Tests/TestMain.cpp Tests/ProjectHubTests.cpp Tests/SplineTests.cpp Tests/TaskTests.cpp Tests/PackageTests.cpp Tests/ReflectionTests.cpp Tests/CommandTests.cpp Tests/HandleTests.cpp Tests/FaultTests.cpp Tests/FuzzTests.cpp Tests/ShortcutTests.cpp Tests/DeterminismTests.cpp Tests/SpaceTests.cpp Tests/SceneTests.cpp Tests/SceneFileTests.cpp Tests/AssetTests.cpp Tests/InspectorTests.cpp Tests/RenderTests.cpp Tests/MaterialTests.cpp Tests/ThemeTests.cpp Tests/ExprTests.cpp Tests/PostVolumeTests.cpp Tests/CliTests.cpp Tests/GraphLibraryTests.cpp Tests/GraphTests.cpp Tests/UIRuntimeTests.cpp Tests/SettingsTests.cpp Tests/DebugDrawTests.cpp Tests/RuntimeDebugTests.cpp Tests/LuaTests.cpp Tests/AnimEditTests.cpp Tests/SequencerTests.cpp Tests/AnimGraphTests.cpp Tests/CameraShakeTests.cpp Tests/ScriptingTests.cpp Tests/PhysicsTests.cpp Tests/InputTests.cpp Tests/BuildTests.cpp Tests/AudioTests.cpp Tests/PrefabTests.cpp Tests/GameUITests.cpp Tests/AnimationTests.cpp Tests/IKTests.cpp Tests/PhysAnimTests.cpp Tests/GameApiTests.cpp Tests/GITier1Tests.cpp Tests/DDSTests.cpp Tests/VfxTests.cpp Tests/TerrainTests.cpp Tests/NetTests.cpp Tests/NetWorldTests.cpp Tests/McpTests.cpp Tests/ThemeContrastTests.cpp Tests/NativeModuleTests.cpp Tests/ProblemTests.cpp Tests/GuideTests.cpp Tests/GraphTraceTests.cpp Tests/GraphRunnerOld.cpp Tests/GraphPerfTests.cpp Tests/GraphBuildTests.cpp Tests/GraphTextTests.cpp Tests/EngineVersionTests.cpp Tests/bdg_test.h Tests/BTestComponent.h $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/Editor/utf8.manifest>)
+# 4-6: game C++ modules the tests load (only the SDK headers, no engine library), one DLL per test version
+foreach(v 1 2 3 4 5)
+  add_library(BdgTestModule${v} SHARED Tests/NativeTestModule.cpp)
+  target_include_directories(BdgTestModule${v} PRIVATE Engine/include)
+  target_compile_definitions(BdgTestModule${v} PRIVATE BDG_TEST_VERSION=${v})
+  if(MSVC)
+    target_compile_options(BdgTestModule${v} PRIVATE /W4 /utf-8)
+  endif()
+  set_target_properties(BdgTestModule${v} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/TestModules")
+  add_dependencies(BidulgiTests BdgTestModule${v})
+endforeach()
+target_compile_definitions(BidulgiTests PRIVATE BDG_TEST_MODULE_DIR="${CMAKE_BINARY_DIR}/TestModules/$<CONFIG>")
 add_dependencies(BidulgiTests BidulgiPlayer) # the 7-4 build test packs the player exe found next to the tests
 bdg_reflect(BidulgiTests Tests/BTestComponent.h)
 target_include_directories(BidulgiTests PRIVATE ${CMAKE_SOURCE_DIR} Engine)
-target_link_libraries(BidulgiTests PRIVATE BidulgiEngine glm::glm)
+target_link_libraries(BidulgiTests PRIVATE BidulgiEngine glm::glm yyjson) # yyjson: GX-P reference runner (Tests/GraphRunnerOld.cpp)
 if(MSVC)
   target_compile_options(BidulgiTests PRIVATE /W4 /utf-8)
   target_compile_definitions(BidulgiTests PRIVATE _CRT_SECURE_NO_WARNINGS)

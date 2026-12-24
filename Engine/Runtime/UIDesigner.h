@@ -68,6 +68,7 @@ private:
   std::vector<GameUI::Placed> placed_;
   std::vector<std::string> selected_; // the model's selection, UI elements only
   std::vector<Control> controls_;
+  float emptyBtn_[4] = {0, 0, 0, 0}; // the "첫 화면 만들기" button of an empty screen (x, y, w, h; w = 0: none)
   std::vector<Guide> guides_;
   Drag drag_ = Drag::None;
   int handle_ = -1;
@@ -91,6 +92,8 @@ private:
   GameUI::Rect Snap(EditorModel& model, const GameUI::Rect& r, bool moving, bool snapX0, bool snapX1, bool snapY0, bool snapY1);
   void Align(EditorModel& model, const std::string& how);
   void OpenPresetMenu(float x, float y);
+  void OpenScreenMenu(EditorModel& model, float x, float y);
+  void NewScreen(EditorModel& model);
   void OpenZoomMenu(float x, float y);
   void OpenAlignMenu(EditorModel& model, float x, float y);
   void OpenAnchorMenu(EditorModel& model, float x, float y);

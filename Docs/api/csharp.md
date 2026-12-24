@@ -3,6 +3,18 @@
 게임 스크립트(`Behaviour`를 상속한 클래스)에서 쓰는 공개 API입니다. 이름은 유니티와 비슷하게 맞췄습니다.
 이 파일은 `tools/gen_llms.py`가 `Scripting/Bidulgi.Scripting/*.cs`에서 만듭니다(주석 = 설명).
 
+## AnimNotify.cs
+
+
+### `public abstract class AnimNotifyState`
+
+- `public GameObject gameObject`
+- `public string Name`
+- `public float Duration` — seconds on the timeline
+- `public virtual void NotifyBegin()`
+- `public virtual void NotifyTick(float dt)`
+- `public virtual void NotifyEnd()`
+
 ## Audio.cs
 
 
@@ -62,6 +74,7 @@ Inspector attributes (4-3), Unity style. [Edit] shows a field in the Inspector a
 - `public static float time` — game seconds since Play
 - `public static int frameCount`
 - `public Action<Behaviour>? Awake, OnEnable, Start, Update, FixedUpdate, LateUpdate, OnDisable, OnDestroy`
+- `public int Place` — NetPlace: [ServerOnly] / [ClientOnly] (N-5)
 - `public required Behaviour B`
 - `public required Events E`
 - `public bool Enabled, Started`
@@ -145,7 +158,8 @@ The easy functions, usable from any code (Behaviour has the same ones as members
 
 ### `public static T? GetInChildren<T>(GameObject go) where T : class`
 
-- `public static GameObject Find(string nameOrId)` — By name or id; a warning and GameObject.None when there is none.
+- `public static void Quit()` — By name or id; a warning and GameObject.None when there is none. <summary>Ends the game: a built game closes, the editor stops Play.</summary>
+- `public static GameObject Find(string nameOrId)`
 - `public static List<GameObject> FindAll(string name)` — Every object with this name ("" = every object), in hierarchy order.
 - `public static GameObject FindNearest(string? name, Vector3 from, float radius = float.PositiveInfinity, GameObject? except = null)` — The nearest object named `name` ("" or null = any) within `radius` of `from`; GameObject.None when none.
 - `public static GameObject Spawn(GameObject original, Vector3? position = null, Vector3? rotation = null, GameObject? parent = null, string? name = null)` — ---- making and removing ---- A copy of `original` (with its children and C# behaviours, which wake up at the start of the next frame). Any object of the scene can be the template; for a prefab asset use Spawn("Prefabs/Enemy.prefab") below (6-1).
@@ -156,6 +170,9 @@ The easy functions, usable from any code (Behaviour has the same ones as members
 - `public static Waiting Wait(float seconds)` — await Wait(2): resumes 2 seconds of game time later (pause and time scale apply), never in the same frame.
 - `public static Waiting NextFrame()` — await NextFrame(): resumes after Update of the next frame.
 - `public static Waiting WaitUntil(Func<bool> condition)` — await WaitUntil(() => door.Open): checked once per frame after Update.
+- `public static Waiting WaitForEvent(string name)` — await WaitForEvent("DoorOpened"): resumes after Update once the event is emitted from any language (C# Events.Emit, Lua Events.Emit, the graph's Events.Emit node, C++ bdg::EmitEvent) after this call.
+- `public static async System.Threading.Tasks.Task<T> RunOnWorker<T>(Func<T> work)` — var path = await RunOnWorker(() => FindPath(a, b)): `work` runs on a worker thread (it must not touch the scene: engine calls there fail with a "game-thread-only" error); the method goes on on the game thread with its result. Cancelled like any wait when the behaviour is disabled or destroyed (the result is dropped).
+- `public static async System.Threading.Tasks.Task RunOnWorker(Action work)`
 - `public static Tween Tween(float from, float to, float seconds, Action<float> set, Ease ease = Ease.OutQuad, bool pingPong = false)` — Tweens any number: set(value) every frame from `from` to `to`.
 
 ### `public readonly struct TweenValue`
@@ -227,6 +244,13 @@ Random numbers for gameplay. One generator for all scripts; Seed(n) makes a run 
 - `public static void Log(string message)`
 - `public static void LogWarning(string message)`
 - `public static void LogError(string message)`
+- `public static void DrawLine(Vector3 from, Vector3 to, Vector4? color = null, float duration = 0)`
+- `public static void DrawRay(Vector3 origin, Vector3 direction, float length = 10, Vector4? color = null, float duration = 0)`
+- `public static void DrawArrow(Vector3 from, Vector3 to, Vector4? color = null, float duration = 0)`
+- `public static void DrawBox(Vector3 center, Vector3 size, Vector4? color = null, float duration = 0)`
+- `public static void DrawSphere(Vector3 center, float radius, Vector4? color = null, float duration = 0)`
+- `public static void DrawCapsule(Vector3 from, Vector3 to, float radius, Vector4? color = null, float duration = 0)`
+- `public static void DrawText(Vector3 at, string text, Vector4? color = null, float duration = 0)`
 
 ### `public sealed partial class GameObject`
 
@@ -310,6 +334,23 @@ Entry points the engine calls (UnmanagedCallersOnly: plain C function pointers).
 - `public static T Value<T>(string action)`
 - `public static void EnableContext(string name, bool on = true)` — Turns a mapping context (Input/Contexts/<file>.jsonl, by its "context" name) on or off.
 
+## Jobs.cs
+
+
+### `public readonly struct JobHandle`
+
+A job started with Jobs.Run: pass it as `after` to start another job when it is done.
+
+- `public bool IsDone`
+
+### `public static class Jobs`
+
+- `public static int Workers` — threads besides the game thread (cores - 1, at least 1)
+- `public static ulong Shuffle` — 0 = in order; another number: ParallelFor's indices in a random order made from it (the same each run)
+- `public static void ParallelFor(int count, Action<int> body)`
+- `public static JobHandle Run(Action work, params JobHandle[] after)`
+- `public static void Wait(JobHandle job)` — Blocks until the job is done; rethrows what it threw.
+
 ## Net.cs
 
 
@@ -324,6 +365,17 @@ Entry points the engine calls (UnmanagedCallersOnly: plain C function pointers).
 
 ### `public sealed class MulticastAttribute : Attribute`
 
+
+### `public sealed class ServerOnlyAttribute : Attribute`
+
+Where a behaviour runs at all (N-5): none of its events (Awake ... OnDestroy, RPCs, physics events) are called elsewhere.
+
+
+### `public sealed class ClientOnlyAttribute : Attribute`
+
+- `public const int Everywhere = 0, Server = 1, Client = 2`
+- `public static int Of(Type t)`
+- `public static bool Here(int place)`
 
 ### `public sealed record NetPlayerInfo(int Id, string Name)`
 
@@ -378,6 +430,16 @@ Scene queries on the running game's physics (7-1b, 6-5b), the easy-API way (Docs
 - `public static bool Raycast(Vector3 origin, Vector3 direction, out RaycastHit hit, float maxDistance, Triggers triggers, params GameObject[] ignore)`
 - `public static List<GameObject> OverlapSphere(Vector3 center, float radius, string? name = null, Triggers triggers = Triggers.Ignore)` — Objects whose colliders are inside or touch the sphere; name: only objects with that name.
 
+## Ragdoll.cs
+
+
+### `public sealed partial class Ragdoll`
+
+- `public static void Enable(GameObject target)`
+- `public static void Disable(GameObject target)`
+- `public static void BlendTo(GameObject target, float weight, float seconds = 0.2f)`
+- `public static void Hit(GameObject target, string bone, Vector3 impulse)`
+
 ## Save.cs
 
 
@@ -393,6 +455,7 @@ Scene queries on the running game's physics (7-1b, 6-5b), the easy-API way (Docs
 - `public static bool WriteAs(string slot)` — Writes the current values into another slot, which becomes the current one ("save as").
 - `public static bool Load(string slot = "main")` — Switches to another slot (writing the current one first) and reads it; true when that slot had a save.
 - `public static bool Exists(string slot)`
+- `public static string Info(string slot)` — <summary>When the slot was written (ISO 8601 UTC, "" = no such slot).</summary>
 - `public static void Delete(string slot)`
 - `public static List<string> Slots`
 - `public static string Folder`
@@ -441,6 +504,42 @@ A running After / Every: Cancel() stops it. Cancelled by itself when its behavio
 - `public float Seconds`
 - `public Ease Ease`
 - `public bool PingPong`
+
+## Sequence.cs
+
+
+### `public static class Sequence`
+
+- `public static void Play(GameObject player)`
+- `public static void Stop(GameObject player)` — back to the start
+- `public static void Pause(GameObject player)`
+- `public static void SetTime(GameObject player, float seconds)`
+- `public static bool IsPlaying(GameObject player)`
+- `public static float GetTime(GameObject player)`
+
+## Settings.cs
+
+
+### `public static class Settings`
+
+- `public static T Get<T>(string key, T fallback = default!)`
+- `public static void Set<T>(string key, T value)`
+- `public static void Apply()` — <summary>Makes the values count now: volumes, key bindings, window mode / size, vsync, frame limit, quality.</summary>
+- `public static bool Save()`
+- `public static void Reset()`
+- `public static List<string> Resolutions()`
+- `public static List<string> Choices(string key)`
+- `public static void Rebind(string action)` — Rebinding: Rebind starts listening for the next key / mouse button / pad button (Escape cancels); RebindState says when it came; RebindCommit makes it the action's key and returns the actions that had it (empty = no conflict).
+- `public static void RebindCancel()`
+- `public static (bool waiting, string key) RebindState()`
+- `public static List<string> RebindCommit(string action)`
+- `public static List<string> Keys(string action)`
+- `public static void ResetKeys(string action)`
+
+### `public static class Subtitle`
+
+- `public static void Show(string text, float seconds = 3f)` — <summary>Shows a line on every SubtitleText for `seconds` (at the player's subtitle size).</summary>
+- `public static void Hide()`
 
 ## Terrain.cs
 
@@ -519,6 +618,9 @@ Controls (round 7). Each OnChanged calls `action` with the new value whenever it
 
 ### `public static class UI`
 
+- `public static GameObject Open(string screen)` — <summary>Opens a UI screen (a .ui asset made in the UI Designer) by name; returns its canvas object.</summary>
+- `public static bool Close(string screen)` — <summary>Closes a screen opened with Open (or by a UIScreen component).</summary>
+- `public static bool IsOpen(string screen)`
 - `public static UIText Text(string name)`
 - `public static UIButton Button(string name)`
 - `public static UIImage Image(string name)`

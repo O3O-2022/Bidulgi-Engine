@@ -1,5 +1,10 @@
 # 멀티플레이 (7라운드, 2026-11-26)
 
+> **한눈에 보기** — 서버가 정답을 갖고(서버 권한), 클라이언트는 보간·예측으로 부드럽게 보여 줍니다. `[Replicated]` 값과 `[Server]`·`[Client]`·`[Multicast]` RPC로 맞춥니다.
+
+<img src="../../docs-media/svg/multiplayer.svg" width="100%" alt="리슨 서버와 클라이언트 사이의 스냅샷·복제·RPC 흐름">
+
+
 목표: **언리얼만큼 쉬운 멀티플레이 게임** — 서버가 정답을 갖고(서버 권한), 클라이언트는 보간·예측으로 부드럽게 보여 줍니다. 코드: `Engine/Net/`(전송·직렬화·복제·Play 옵션), C# `Scripting/Bidulgi.Scripting/Net.cs`.
 
 ## 빠르게
@@ -24,6 +29,29 @@ public class Player : Behaviour {
 ```
 
 4. 에디터 **Play 옆 ▾**: Net Mode(Standalone / Listen Server / Client), Players(1~4), Network(Off / LAN / Internet / Bad). Play하면 나머지 플레이어가 게임 창(프로세스)으로 열리고("Client 1" …), Stop이 모두 닫습니다.
+
+## "멀티플레이 기본" 프로젝트 (N-5)
+
+`bdg new <dir> --multiplayer` (허브 "새 프로젝트"의 **멀티플레이 기본** 켜기). 기본 3D · 기본 2D · 빈 장면 템플릿에 더해지고, 게임 템플릿에는 쓰지 않습니다(멀티플레이 게임은 아레나).
+
+- **프로젝트 설정 → 멀티플레이**: `multiplayer.enabled`, `players`(1~4, 기본 2). 켜져 있으면 프로젝트를 열 때 Play 옵션이 **Listen Server · 2명**이 됩니다 — 에디터가 호스트(Player 0), 클라이언트 창 하나. 옵션이 없는 프로젝트(이전 프로젝트 전부)는 그대로 Standalone이고, 멀티플레이 프로젝트 다음에 연 보통 프로젝트도 Standalone으로 돌아갑니다.
+- 장면에 GameMode(`playerPrefab: PlayerProto`, NetworkObject) · PlayerStart 둘 · PlayerProto(NetworkObject + NetworkTransform maxSpeed 8)가 들어가고, C# 스크립트 셋(`Game.csproj`, dotnet으로 빌드)과 입력 `Move`(WASD · 화살표 · 왼쪽 스틱):
+  - `NetPlayer` — 주인만 움직임(예측).
+  - `GameRules` — `[ServerOnly]`: 입장·퇴장 기록.
+  - `PlayerView` — `[ClientOnly]`: 다른 플레이어가 움직이면 `view: Player 0 moved …` 한 번.
+
+### 스크립트 실행 위치 `[ServerOnly]` / `[ClientOnly]`
+
+Behaviour 클래스에 붙이면 그 클래스의 이벤트(Awake … OnDestroy, Update류, RPC, 물리 이벤트)가 다른 곳에서는 하나도 불리지 않습니다. 컴포넌트는 그대로 있어서 장면·복제는 같습니다.
+
+| 어디서 | `[ServerOnly]` | `[ClientOnly]` |
+|---|---|---|
+| Standalone (혼자 Play) | 돎 | 돎 |
+| Listen Server 호스트 | 돎 | 돎 |
+| Client | 안 돎 | 돎 |
+| Dedicated Server | 돎 | 안 돎 |
+
+언리얼의 `HasAuthority()` 분기·`IsNetMode(NM_DedicatedServer)` 분기를 클래스 하나로 쓰는 셈입니다. 모드는 부를 때마다 확인합니다(클라이언트가 접속한 뒤, `Net.Host`/`Join`/`Leave` 뒤에도 맞음). 표시 없는 클래스는 확인하지 않습니다.
 
 ## 아레나 템플릿
 
@@ -70,6 +98,7 @@ public class Player : Behaviour {
 
 - 단위 테스트(`Tests/NetTests.cpp`, `NetWorldTests.cpp`): 루프백 전송(손실 속 순서, 지연, 끊김, 시간 초과), 비트·양자화·변경분·보간·예측, 한 프로세스 안 서버 + 클라이언트 2(손실 10 %: 생성, 동기화, 복제 필드, 예측, 치트 잘림, 늦은 참가, relevancy, 생성·삭제, RPC 세 종류와 거절, 다른 콘텐츠 거절, 떠난 플레이어 정리).
 - `BDG_NET_TEST`(에디터 + 플레이어 프로세스 2, CI): `net test: spawn=1 sync=1 onrep=1 rpc=1 late=1 left=1`.
+- `BDG_MPPROJECT_TEST`(N-5, CI): `bdg new --multiplayer`로 만든 프로젝트 폴더에서 에디터 실행 → 설정만으로 리슨 서버 + 클라이언트 1, 에디터에서 W를 눌러 호스트 플레이어를 움직이면 클라이언트가 봄: `mp project test: option=1 spawn=1 moved=1 seen=1 serveronly=1`. `=plain`(옵션 없는 프로젝트): `plain=1`(Standalone 그대로). 단위 테스트 `Tests/ProjectHubTests.cpp`: 만든 파일·장면·설정, 옵션 없을 때 달라진 것 없음, 게임 템플릿 거절.
 - CI 아레나: `bdg new --template arena` → `bdg build` → 빌드한 게임을 전용 서버(`--server`) + 클라이언트 2(`--connect`, 손실 5 %)로 실행: 둘 다 들어오고 서버의 라운드 시간이 복제되고, 나가면 정리.
 
 ## 남은 것

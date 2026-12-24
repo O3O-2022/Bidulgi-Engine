@@ -313,10 +313,11 @@ public:
 // / .fbx); the Animator plays its clips, through a state machine when `graph` names an .animgraph. Events written in
 // the graph reach the object's Behaviours as OnAnimationEvent(string name). ----
 struct AnimatorOp { // a script call waiting for the next animation update (not saved)
-  enum Kind { Play, SetFloat, SetTrigger, LayerWeight };
+  enum Kind { Play, SetFloat, SetTrigger, LayerWeight, PlayMontage, StopMontage, JumpToSection, SetNextSection };
   Kind kind = Play;
   std::string name;
-  float value = -1.f; // Play: fade seconds (< 0 = crossFade); SetFloat: the value
+  float value = -1.f; // Play: fade seconds (< 0 = crossFade); SetFloat: the value; PlayMontage: rate; StopMontage: blend out
+  std::string arg;    // PlayMontage: start section; SetNextSection: the section after `name`
 };
 
 BCLASS(Component)
@@ -346,11 +347,29 @@ public:
   }
   BFUNCTION(Callable) bool GetBool(std::string name) const { return GetFloat(std::move(name)) != 0.f; }
   BFUNCTION(Callable) std::string CurrentState() const { return liveState; }
+  // Montages (lane C, Docs/features/animation.md): a .montage on its slot over the graph, from `section` ("" = the
+  // first) at `rate`; another montage on the same slot is interrupted. Events: OnMontageBlendingOut(string montage,
+  // bool interrupted), OnMontageEnded(string montage, bool interrupted).
+  BFUNCTION(Callable) void PlayMontage(std::string montage, float rate, std::string section) { pending.push_back({AnimatorOp::PlayMontage, std::move(montage), rate, std::move(section)}); }
+  BFUNCTION(Callable) void StopMontage(float blendOut) { pending.push_back({AnimatorOp::StopMontage, {}, blendOut, {}}); } // < 0: the montage's
+  BFUNCTION(Callable) void JumpToSection(std::string section) { pending.push_back({AnimatorOp::JumpToSection, std::move(section), 0.f, {}}); }
+  BFUNCTION(Callable) void SetNextSection(std::string section, std::string next) { pending.push_back({AnimatorOp::SetNextSection, std::move(section), 0.f, std::move(next)}); }
+  BFUNCTION(Callable) bool IsPlayingMontage() const { return !liveMontage.empty(); }
+  BFUNCTION(Callable) std::string CurrentMontage() const { return liveMontage; }
+  BFUNCTION(Callable) std::string CurrentSection() const { return liveSection; }
+  // A notify state (by name, e.g. "HitWindow") between its Begin and End right now (lane C).
+  BFUNCTION(Callable) bool IsNotifyStateActive(std::string name) const {
+    for (const std::string& n : liveNotifyStates)
+      if (n == name) return true;
+    return false;
+  }
   std::vector<AnimatorOp> pending;                         // not saved: taken by the animation update
   std::string liveState;                                   // not saved: the state playing (or faded into), while playing
   std::vector<std::pair<std::string, float>> liveParams;   // not saved: graph variables, while playing (Inspector)
   float liveFade = 0.f;                                    // not saved: cross-fade progress 0..1 (0 = not fading)
   std::string liveBlend;                                   // not saved: blend space weights ("Idle 0.25 · Walk 0.75")
+  std::string liveMontage, liveSection;                    // not saved: the montage playing (newest) and its section
+  std::vector<std::string> liveNotifyStates;               // not saved: notify states between Begin and End
 };
 
 // ---- IK (queue 7-1b): applied to the Animator's pose every frame while playing. Bones are found by name in the
@@ -378,12 +397,46 @@ public:
   BPROPERTY(Edit, Range = "2,16") int32_t chainLength = 3;
   BPROPERTY(Edit, Tooltip = "Object the chain reaches for") std::string chainTarget;
   BPROPERTY(Edit, Range = "1,40", Tooltip = "How fast the feet and hips follow the ground (per second)") float smoothing = 14.f;
+  BPROPERTY(Edit, Tooltip = "Feet turn to lie flat on slopes (the ground's normal)") bool alignFeet = true;
+  BPROPERTY(Edit, Range = "0,60", Tooltip = "Largest foot tilt towards the slope (degrees)") float maxFootTilt = 35.f;
+  // Joint limits for the limbs the IK bends: the angle between the two bones at the elbow / knee (180 = straight).
+  BPROPERTY(Edit, Range = "0,170", Tooltip = "Smallest elbow angle (degrees): the arm cannot fold flatter than this") float elbowMin = 15.f;
+  BPROPERTY(Edit, Range = "0,170", Tooltip = "Smallest knee angle (degrees)") float kneeMin = 12.f;
+  // Hand placement (hands on a wall, a door handle, a ladder rung): each hand reaches for the nearest thing in front of its
+  // shoulder (a physics raycast along the body's forward), or for a handle object; it fades in as the thing comes within reach.
+  BPROPERTY(Edit, Tooltip = "Hands reach for walls in front of them and for the handle objects below") bool handIK = false;
+  BPROPERTY(Edit) std::string leftHand = "LeftHand";
+  BPROPERTY(Edit) std::string rightHand = "RightHand";
+  BPROPERTY(Edit, Tooltip = "Object the left hand grips (empty: none)") std::string leftHandle;
+  BPROPERTY(Edit, Tooltip = "Object the right hand grips (empty: none)") std::string rightHandle;
+  BPROPERTY(Edit, Tooltip = "Hands also reach for walls found by a raycast along the body's forward") bool wallHands = true;
+  BPROPERTY(Edit, Range = "0,2", Tooltip = "How far from the shoulder a wall is looked for (m); 0 = the arm's length") float handReach = 0.f;
+  BPROPERTY(Edit, Range = "0,0.2", Tooltip = "Hand distance from the surface (m)") float handOffset = 0.03f;
+  BPROPERTY(Edit, Range = "0,1") float handWeight = 1.f;
   float liveLeftLift = 0.f, liveRightLift = 0.f, liveHipDrop = 0.f, liveLookError = 0.f; // not saved: last frame (tests)
+  float liveLeftHand = 0.f, liveRightHand = 0.f;                                          // not saved: how much each hand is placed (0..1)
+  float liveLeftTilt = 0.f, liveRightTilt = 0.f;                                         // not saved: foot tilt (degrees)
 };
 
-// Ragdoll (7-1b): when `active` turns on while playing (a script calls Activate(), e.g. on death), the skeleton goes
-// limp: one physics capsule per bone, joints with swing / twist limits, starting from the current pose and velocity;
-// the Animator stops driving it. Turning it off gives the skeleton back to the Animator.
+// One bone of a ragdoll (7-1b), edited in the Animation editor's Skeleton view (Details > Ragdoll). Missing bones get
+// the automatic values; "Generate" fills the list from the skeleton.
+BSTRUCT()
+struct RagdollBoneSetup {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "Joint name in the skeleton") std::string bone;
+  BPROPERTY(Edit, Tooltip = "Has a physics capsule (off: follows its parent)") bool enabled = true;
+  BPROPERTY(Edit, Range = "0,0.3", Tooltip = "Capsule radius (m); 0 = from the bone length") float radius = 0.f;
+  BPROPERTY(Edit, Range = "-1,120", Tooltip = "Swing limit (degrees); -1 = the ragdoll's") float swing = -1.f;
+  BPROPERTY(Edit, Range = "-1,90", Tooltip = "Twist limit (degrees); -1 = the ragdoll's") float twist = -1.f;
+  BPROPERTY(Edit, Range = "0,1", Tooltip = "How much physics moves this bone when blended (hit reactions)") float weight = 1.f;
+};
+
+// Ragdoll (7-1b): the skeleton goes limp — one physics capsule per bone, joints with swing / twist limits, starting
+// from the current pose and velocity. Enable() (death) blends from the animation into physics over blendTime;
+// Disable() blends back to the Animator; BlendTo(weight, seconds) holds any mix. Hit(bone, impulse) is a hit reaction:
+// the bones under hitRoot go limp (the rest stay animated and carry them), the bone is pushed, and the pose blends back
+// after hitTime. Per-bone setup (radius, limits, weight) in `bones`.
 BCLASS(Component)
 struct Ragdoll {
   GENERATED_BODY()
@@ -393,7 +446,60 @@ public:
   BPROPERTY(Edit, Range = "5,120", Tooltip = "Joint swing limit (degrees)") float swingLimit = 50.f;
   BPROPERTY(Edit, Range = "0,90", Tooltip = "Joint twist limit (degrees)") float twistLimit = 25.f;
   BPROPERTY(Edit, Range = "0.2,3", Tooltip = "Bone thickness scale") float thickness = 1.f;
-  BFUNCTION(Callable) void Activate() { active = true; }
-  BFUNCTION(Callable) void Deactivate() { active = false; }
+  BPROPERTY(Edit, Range = "0,2", Tooltip = "Seconds to blend between animation and physics") float blendTime = 0.2f;
+  BPROPERTY(Edit, Tooltip = "Hit reactions: this bone and the ones under it go limp") std::string hitRoot = "Spine";
+  BPROPERTY(Edit, Range = "0,1", Tooltip = "Hit reactions: how much physics shows") float hitWeight = 0.8f;
+  BPROPERTY(Edit, Range = "0.05,3", Tooltip = "Hit reactions: seconds before blending back") float hitTime = 0.35f;
+  BPROPERTY(Tooltip = "Per-bone setup (Animation editor > Skeleton > Details)") std::vector<RagdollBoneSetup> bones;
+  BFUNCTION(Callable) void Activate() { Enable(); }
+  BFUNCTION(Callable) void Deactivate() { Disable(); }
+  BFUNCTION(Callable) void Enable() { active = true; pendingWeight = 1.f; pendingSeconds = -1.f; }
+  BFUNCTION(Callable) void Disable() { active = false; pendingWeight = 0.f; pendingSeconds = -1.f; }
+  BFUNCTION(Callable) void BlendTo(float weight, float seconds) {
+    pendingWeight = weight < 0 ? 0.f : weight > 1 ? 1.f : weight;
+    pendingSeconds = seconds < 0 ? 0.f : seconds;
+    active = pendingWeight > 0;
+  }
+  BFUNCTION(Callable) void Hit(std::string bone, Vec3 impulse) { pendingHits.emplace_back(std::move(bone), impulse); }
+  float pendingWeight = -1.f, pendingSeconds = -1.f;      // not saved: taken by the animation update
+  std::vector<std::pair<std::string, Vec3>> pendingHits;  // not saved
+  float liveWeight = 0.f;                                  // not saved: physics share now (0 = animation)
+  float liveSpeed = 0.f;                                   // not saved: fastest bone (m/s)
+  int32_t liveBodies = 0;                                  // not saved
+  bool livePartial = false;                                // not saved: a hit reaction
+};
+
+// Spring bones (7-1b): tails, hair, ears, accessories. Each chain starts at `root` (which stays animated) and runs
+// down the first child of every joint; the joints after the root swing behind the motion, pulled back to the animated
+// pose by stiffness, slowed by damping, pulled down by gravity and pushed out of the colliders. Fixed 120 Hz steps, so
+// the motion is the same at any frame rate.
+BSTRUCT()
+struct SpringChain {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "First joint of the chain (stays animated)") std::string root;
+  BPROPERTY(Edit, Range = "0,400", Tooltip = "Pull back to the animated pose (per second squared)") float stiffness = 60.f;
+  BPROPERTY(Edit, Range = "0,30", Tooltip = "Slowing (per second)") float damping = 5.f;
+  BPROPERTY(Edit, Range = "0,2", Tooltip = "Share of world gravity") float gravity = 0.3f;
+  BPROPERTY(Edit, Range = "0,0.3", Tooltip = "Joint radius for collisions (m)") float radius = 0.03f;
+  BPROPERTY(Edit, Range = "2,32", Tooltip = "Joints in the chain, the root included") int32_t length = 8;
+};
+BSTRUCT()
+struct SpringCollider {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "Joint the capsule follows") std::string bone;
+  BPROPERTY(Edit, Range = "0.01,1", Tooltip = "Capsule radius (m)") float radius = 0.1f;
+  BPROPERTY(Edit, Range = "0,2", Tooltip = "Capsule length along the bone towards its child (m); 0 = a sphere") float length = 0.f;
+};
+BCLASS(Component)
+struct SpringBones {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "Chains of joints that swing") std::vector<SpringChain> chains;
+  BPROPERTY(Edit, Tooltip = "Capsules the chains stay out of (body, head, legs)") std::vector<SpringCollider> colliders;
+  BPROPERTY(Edit, Range = "0,1", Tooltip = "0 = the animated pose, 1 = full spring motion") float weight = 1.f;
+  float liveOffset = 0.f; // not saved: largest distance of a joint from its animated place (m)
+  float liveSpeed = 0.f;  // not saved: fastest joint (m/s)
 };
 }

@@ -1,7 +1,14 @@
 // `bdg mcp` (AI-4): JSON-RPC framing, the MCP handshake and tool dispatch, with a fake `bdg` behind the tools.
 #include "bdg_test.h"
+#include "Runtime/AiPanel.h"
+#include "Tools/Cli.h"
 #include "Tools/Mcp.h"
+#include <algorithm>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -123,4 +130,91 @@ TEST_CASE("mcp: tools/list and tools/call dispatch to bdg commands (AI-4)") {
   CHECK(Has(f.server.Handle(R"({"jsonrpc":"2.0","id":9,"method":"resources/read","params":{"uri":"bidulgi://schema/components"}})"), R"("contents":[{"uri":"bidulgi://schema/components")"));
   CHECK(f.calls.back()[0] == "schema");
   CHECK(Has(f.server.Handle(R"({"jsonrpc":"2.0","id":9,"method":"resources/read","params":{"uri":"bidulgi://nope"}})"), R"("error")"));
+}
+
+TEST_CASE("mcp: propose mode records edits instead of running them (AI panel, 6-6)") {
+  const std::filesystem::path file = std::filesystem::temp_directory_path() / "bdg-propose-test.jsonl";
+  std::filesystem::remove(file);
+  Fake f;
+  f.server.propose = file;
+  const std::string tools = f.server.Handle(R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})");
+  CHECK(Has(tools, R"("name":"write_file")") && Has(tools, R"("name":"set")"));
+  CHECK(!Has(tools, R"("name":"shot")") && !Has(tools, R"("name":"build")")); // nothing slow or outside the project
+  const std::string set = f.Call("set", R"({"target":"d1","values":{"name":"Renamed"}})");
+  CHECK(Has(set, "Proposed") && Has(set, R"("isError":false)"));
+  CHECK(f.calls.empty()); // the CLI never ran
+  CHECK(Has(f.Call("write_file", R"({"path":"Assets/Scripts/A.cs","content":"class A {}\n"})"), "Proposed"));
+  CHECK(Has(f.Call("write_file", R"({"path":"../outside.txt","content":"x"})"), R"("isError":true)"));
+  CHECK(Has(f.Call("write_file", R"({"path":"C:/Windows/x.txt","content":"x"})"), R"("isError":true)"));
+  CHECK(Has(f.Call("write_file", R"({"path":"Assets/a/../../b.txt","content":"x"})"), R"("isError":true)"));
+  CHECK(Has(f.Call("write_file", R"({"path":"Assets/Tex/a.png.meta","content":"x"})"), R"("isError":true)"));
+  f.Call("set", R"({"target":"d1","values":{"name":"Dry"},"dry_run":true})"); // a dry run is not recorded
+  std::string all;
+  {
+    std::ifstream in(file, std::ios::binary);
+    all.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  }
+  CHECK_EQ(std::count(all.begin(), all.end(), '\n'), 2);
+  CHECK(Has(all, R"({"cli":["set","d1","name=Renamed"]})") && Has(all, R"("file":"Assets/Scripts/A.cs")"));
+  CHECK_EQ(bdg::SafeProjectPath("Assets\\Scripts\\./A.cs"), std::string("Assets/Scripts/A.cs"));
+  CHECK_EQ(bdg::SafeProjectPath("Library/x"), std::string());
+  std::error_code ec;
+  std::filesystem::remove(file, ec);
+}
+
+TEST_CASE("mcp: propose mode changes nothing on disk, whatever the agent calls (AI panel safety)") {
+  namespace fs = std::filesystem;
+  const fs::path tmp = fs::temp_directory_path() / "bdg-propose-proj", out = fs::temp_directory_path() / "bdg-propose-out.jsonl";
+  std::error_code ec;
+  fs::remove_all(tmp, ec);
+  fs::remove(out, ec);
+  std::string o, e;
+  CHECK_EQ(bdg::RunCli({"new", tmp.generic_string()}, o, e, fs::temp_directory_path()), 0);
+  auto snapshot = [&] {
+    std::map<std::string, std::string> files;
+    for (const auto& f : fs::recursive_directory_iterator(tmp, ec))
+      if (f.is_regular_file() && f.path().generic_string().find("/.cache/") == std::string::npos) { // .cache: the asset scan's own regenerable index
+        std::ifstream in(f.path(), std::ios::binary);
+        files[f.path().generic_string()] = std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()) + std::to_string(f.file_size());
+      }
+    return files;
+  };
+  const auto before = snapshot();
+  CHECK(!before.empty());
+  bdg::McpServer server(tmp, fs::temp_directory_path());
+  server.propose = out;
+  auto call = [&](const std::string& tool, const std::string& args) {
+    return server.Handle(R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":")" + tool + R"(","arguments":)" + args + "}}");
+  };
+  // every editing tool, with and without dry_run, a path trick, and the tools that are not offered
+  for (const char* c : {R"({"target":"cam","values":{"name":"X"}})", R"({"target":"cam","values":{"name":"X"},"dry_run":true})"}) call("set", c);
+  call("add", R"({"id":"n1","name":"N"})");
+  call("add", R"({"id":"n2","name":"N","dry_run":true})");
+  call("del", R"({"ids":["cam"]})");
+  call("del", R"({"ids":["cam"],"dry_run":true})");
+  call("addcomp", R"({"id":"cam","type":"Light"})");
+  call("rmcomp", R"({"id":"cam","type":"Camera"})");
+  call("write_file", R"({"path":"Assets/Scripts/Evil.cs","content":"x"})");
+  call("write_file", R"({"path":"../Evil.cs","content":"x"})");
+  for (const char* t : {"shot", "run_check", "build"}) CHECK(Has(call(t, R"({"test":"BDG_FPS_TEST"})"), "propose mode")); // refused
+  CHECK(Has(call("scene_view", R"({"scene":"../other.scene"})"), "only a scene of this project"));
+  call("scene_view", "{}");
+  call("scene_outline", "{}");
+  call("query", R"({"pattern":"*"})");
+  call("validate", "{}");
+  call("read_log", "{}");
+  CHECK(before == snapshot()); // not one byte of the project changed
+  fs::remove_all(tmp, ec);
+  fs::remove(out, ec);
+}
+
+TEST_CASE("ai: the claude command line keeps the agent to our MCP tools only (AI panel safety)") {
+  const std::vector<std::string> args = bdg::ClaudeAgentArgs("C:/cfg.json");
+  const std::vector<std::string> expected = {"-p", "--tools", "", "--restricted", "--mcp-config", "C:/cfg.json", "--strict-mcp-config", "--allowedTools", "mcp__bidulgi",
+                                             "--permission-mode", "dontAsk", "--disable-slash-commands", "--no-session-persistence", "--output-format", "text"};
+  CHECK(args == expected); // the exact list: dropping one (e.g. --tools "") would give the agent its own shell and file tools back
+  for (const std::string& a : args) { // never a bypass or auto mode, no other tool names
+    CHECK(a.find("dangerously") == std::string::npos && a.find("bypass") == std::string::npos && a != "auto" && a != "acceptEdits" && a != "bypassPermissions");
+    CHECK(a.find("Bash") == std::string::npos && a.find("Edit") == std::string::npos && a.find("Write") == std::string::npos);
+  }
 }

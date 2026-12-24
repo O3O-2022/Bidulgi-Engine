@@ -12,6 +12,7 @@
 #include "Scene/SceneFile.h"
 #include "Scripting/DataTable.h"
 #include "Scripting/DotNetHost.h"
+#include "Scripting/NativeBuild.h"
 #include <yyjson.h>
 #include <algorithm>
 #include <array>
@@ -20,6 +21,7 @@
 #include <ctime>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <set>
@@ -68,6 +70,10 @@ struct Plan {
   bool zip = false;
   std::vector<std::string> scenes;          // project-relative, '/'
   std::vector<fs::path> scripts;            // script assemblies
+  std::vector<fs::path> natives;            // game C++ modules: <project>/Native/<Module>/ (4-6)
+  std::vector<std::string> nativeEnv;       // MSVC's environment for them
+  std::string sdkInclude;
+  std::vector<std::pair<std::string, fs::path>> nativeDlls; // (module, built dll)
   bool usesCSharp = false;
   bool haveAssets = false;
   AssetDatabase db;
@@ -191,6 +197,26 @@ void CheckTools(Plan& p) {
   if (!fs::exists(p.player, ec))
     p.Error("출력", U(p.player), "게임 실행 파일(플레이어)이 없음", "엔진을 빌드하세요: cmake --build build --config Release --target BidulgiPlayer (bdg.exe 옆에 생김)");
   p.managed = p.opt.managedDir.empty() ? P(DotNetHost::DefaultManagedDir()) : P(p.opt.managedDir);
+}
+
+// Game C++ modules (4-6): every Native/<Module>/ folder with a .cpp in it. They are compiled (Release) by the
+// build; here only the compiler and the SDK headers are looked for.
+void CheckNative(Plan& p) {
+  std::error_code ec;
+  for (const auto& d : fs::directory_iterator(p.root / "Native", ec)) {
+    if (!d.is_directory(ec)) continue;
+    for (const auto& f : fs::recursive_directory_iterator(d.path(), ec))
+      if (f.path().extension() == ".cpp") { p.natives.push_back(d.path()); break; }
+  }
+  if (p.natives.empty()) return;
+  std::sort(p.natives.begin(), p.natives.end());
+  p.sdkInclude = NativeSdkInclude();
+  if (p.sdkInclude.empty())
+    p.Error("C++", "Native/", "엔진 SDK 헤더(bdg/game.h)를 찾지 못함", "엔진을 다시 설치하거나 BDG_SDK로 SDK 폴더(bdg sdk로 만든 것)를 지정하세요");
+  std::string why;
+  if (!NativeToolchain(U(p.root / ".cache" / "Native"), p.nativeEnv, &why))
+    p.Error("C++", "Native/", "C++ 모듈을 빌드할 컴파일러가 없음: " + why,
+            "Visual Studio 또는 Build Tools에서 'C++를 사용한 데스크톱 개발'을 설치하세요 (C++ 모듈이 없으면 필요 없음)");
 }
 
 void CheckScripts(Plan& p) {
@@ -400,6 +426,7 @@ void RunChecks(Plan& p) {
   CheckOutput(p);
   CheckTools(p);
   CheckScripts(p);
+  CheckNative(p);
   CheckAssets(p);
   CheckScenes(p);
   CheckData(p);
@@ -524,6 +551,28 @@ void Build(Plan& p) {
   step("쿠킹");
   if (p.res.Errors()) return;
 
+  // game C++ modules (4-6): compiled before anything is written, so a compile error leaves the last build as it was
+  for (const fs::path& m : p.natives) {
+    const NativeBuildResult nb = BuildNativeModule(U(m), U(p.root / ".cache" / "build" / "Native"), p.sdkInclude, p.nativeEnv);
+    if (nb.ok) { p.nativeDlls.push_back({U(m.filename()), P(nb.dll)}); continue; }
+    auto back = [](std::string s, size_t upTo) { // '/' -> '\' (cl writes the path as it was given: mixed)
+      for (size_t i = 0; i < std::min(upTo, s.size()); ++i)
+        if (s[i] == '/') s[i] = '\\';
+      return s;
+    };
+    const std::string prefix = back(U(p.root.lexically_normal()), std::string::npos) + "\\";
+    auto rel = [&](std::string line) { // "C:/.../MyGame/Native\a.cpp(3): ..." -> "Native\a.cpp(3): ..."
+      line = back(line, line.find('('));
+      if (line.size() > prefix.size() && Lower(line.substr(0, prefix.size())) == Lower(prefix)) line.erase(0, prefix.size());
+      return line;
+    };
+    const std::string fix = "고친 뒤 다시 빌드하세요 (에디터에서는 저장하면 바로 다시 컴파일해 보여 줍니다)";
+    for (const std::string& e : nb.errors) fail("C++", rel(e), "모듈 " + U(m.filename()) + " 컴파일 오류", fix);
+    if (nb.errors.empty()) fail("C++", "Native/" + U(m.filename()), "빌드 실패: " + nb.output.substr(0, 300), fix);
+  }
+  step("C++");
+  if (p.res.Errors()) return;
+
   // output folder: a previous build is replaced as a whole (the check refused any other non-empty folder)
   if (fs::exists(p.out, ec)) fs::remove_all(p.out, ec);
   if (ec) { fail("출력", U(p.out), "이전 빌드를 지울 수 없음: " + SysError(ec), "그 폴더의 게임을 닫고 다시 하세요"); return; }
@@ -544,6 +593,14 @@ void Build(Plan& p) {
     }
   }
   step("스크립트");
+  if (!p.nativeDlls.empty()) { // the player loads every module named in Native/modules.txt
+    std::string list = "# game C++ modules, loaded by the player in this order (bdg build)\n";
+    for (const auto& [name, dll] : p.nativeDlls) {
+      if (!CopyFileTo(dll, p.out / "Native" / P(name + ".dll"), &err)) fail("C++", name, err, "디스크 공간과 권한을 확인하세요");
+      list += name + "\n";
+    }
+    std::ofstream(p.out / "Native" / "modules.txt", std::ios::binary) << list;
+  }
 
   // pack
   PakWriter pak;
@@ -596,6 +653,11 @@ void Build(Plan& p) {
   r += std::format("장면 {}개: ", p.scenes.size());
   for (size_t i = 0; i < p.scenes.size(); ++i) r += (i ? ", " : "") + p.scenes[i] + (i == 0 ? " (시작)" : "");
   r += std::format("\nC# 스크립트: {}\n", p.scripts.empty() ? std::string("없음") : std::to_string(p.scripts.size()) + "개 어셈블리");
+  if (!p.nativeDlls.empty()) {
+    r += std::format("C++ 모듈 {}개:", p.nativeDlls.size());
+    for (const auto& n : p.nativeDlls) r += " " + n.first;
+    r += "\n";
+  }
   r += std::format("묶은 파일 {}개, 원본 {}, game.bpak {} ({}), 쿠킹한 텍스처 {}개\n\n", rows.size(), HumanBytes(p.res.rawBytes), HumanBytes(p.res.pakBytes),
                    p.settings.packaging.compressAssets ? "zstd 압축" : "압축 안 함", cooked);
   r += "단계별 시간\n";

@@ -488,7 +488,7 @@ void InjectThemeTest(bdg_engine* e, int frame) {
   }
   if (frame == 14) {
     const std::string text = fileText();
-    v[4] = std::format("{}", !t.Overridden("accent") && same(t.C("accent"), "#f59e32") && text.find("panel") != std::string::npos &&
+    v[4] = std::format("{}", !t.Overridden("accent") && same(t.C("accent"), "#f29a2e") && text.find("panel") != std::string::npos &&
                                      text.find("accent") == std::string::npos && revertHidden() ? 1 : 0);
     bool written = false; // by hand (another program may hold the file for a moment: try again)
     for (int tries = 0; tries < 20 && !written; ++tries) {
@@ -510,7 +510,7 @@ void InjectThemeTest(bdg_engine* e, int frame) {
     resetAt = frame;
   }
   if (resetAt && frame == resetAt + 3)
-    v[6] = std::format("{}", t.OverrideCount() == 0 && !std::filesystem::exists(std::filesystem::path(e->themePath)) && same(t.C("panel"), "#1c222b") ? 1 : 0);
+    v[6] = std::format("{}", t.OverrideCount() == 0 && !std::filesystem::exists(std::filesystem::path(e->themePath)) && same(t.C("panel"), "#232323") ? 1 : 0);
 }
 
 // Scripted check (BDG_A11Y_TEST=1): focus the Add Component button, let a UI Automation client read the
@@ -563,7 +563,8 @@ void InjectShortcutTest(bdg_engine* e, int frame, float scale) {
   if (frame == 7) // the preset buttons sit below the project settings: scroll them into view
     if (bdg::Widget* b = e->editor->Find("shortcut.preset.unreal")) e->editor->ScrollIntoView(*b);
   if (frame == 8) click("shortcut.preset.unreal");
-  if (frame == 10) { key(bdg::Key::P, false, true); key(bdg::Key::P, true, false); key(bdg::Key::W, true, false); }
+  if (frame == 10) { key(bdg::Key::P, false, true); key(bdg::Key::W, true, false); key(bdg::Key::P, true, false); } // Unreal: Ctrl+P opens the command palette, not Play
+  if (frame == 11) key(bdg::Key::Escape, false, false);
   if (frame == 12) e->shortcutTestValues[1] = e->model->playing ? 1 : 0;
 }
 

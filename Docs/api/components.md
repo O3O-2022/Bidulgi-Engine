@@ -35,6 +35,19 @@
 | `chainLength` | 체인 길이 | int | `3` |
 | `chainTarget` | 체인 대상 | string | — |
 | `smoothing` | 부드러움 | float | `14` |
+| `alignFeet` |  | bool | `true` |
+| `maxFootTilt` |  | float | `35` |
+| `elbowMin` |  | float | `15` |
+| `kneeMin` |  | float | `12` |
+| `handIK` |  | bool | `false` |
+| `leftHand` |  | string | `LeftHand` |
+| `rightHand` |  | string | `RightHand` |
+| `leftHandle` |  | string | — |
+| `rightHandle` |  | string | — |
+| `wallHands` |  | bool | `true` |
+| `handReach` |  | float | `0` |
+| `handOffset` |  | float | `0.03` |
+| `handWeight` |  | float | `1` |
 
 ## AudioListener (오디오 리스너(귀))
 
@@ -139,6 +152,13 @@
 | `hostHasPlayer` | 호스트도 플레이 | bool | `true` |
 | `maxPlayers` | 최대 인원 | int | `8` |
 
+## GraphBehaviour
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `enabled` |  | bool | `true` |
+| `graph` |  | string | — |
+
 ## Health (체력)
 
 | 필드 | 한국어 | 타입 | 기본값 |
@@ -169,6 +189,13 @@
 | `countY` | Y 개수 | int | `2` |
 | `countZ` | Z 개수 | int | `4` |
 | `intensity` | 강도 | float | `1` |
+
+## LuaBehaviour
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `enabled` |  | bool | `true` |
+| `script` |  | string | — |
 
 ## MeshRenderer (메시 렌더러)
 
@@ -268,6 +295,10 @@
 | `swingLimit` | 흔들림 한계 | float | `50` |
 | `twistLimit` | 비틀림 한계 | float | `25` |
 | `thickness` | 두께 | float | `1` |
+| `blendTime` |  | float | `0.2` |
+| `hitRoot` |  | string | `Spine` |
+| `hitWeight` |  | float | `0.8` |
+| `hitTime` |  | float | `0.35` |
 
 ## ReflectionProbe (반사 프로브)
 
@@ -310,6 +341,15 @@
 |---|---|---|---|
 | `speed` | 속도 | vec3 | `0,45,0` |
 
+## SequencePlayer
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `sequence` |  | string | — |
+| `playOnStart` |  | bool | `true` |
+| `loop` |  | bool | `false` |
+| `speed` |  | float | `1` |
+
 ## Sky (하늘)
 
 | 필드 | 한국어 | 타입 | 기본값 |
@@ -319,6 +359,68 @@
 | `ground` | 땅 색 | color | `0.2,0.18,0.16,1` |
 | `intensity` | 강도 | float | `1` |
 | `sunSize` | 해 크기 | float | `1.5` |
+
+## Spline
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `closed` |  | bool | `false` |
+| `snapToGround` |  | bool | `true` |
+| `groundOffset` |  | float | `0` |
+
+## SplineFollower
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `spline` |  | string | — |
+| `speed` |  | float | `3` |
+| `mode` |  | SplineFollowMode | `Loop` |
+| `align` |  | bool | `true` |
+| `startAt` |  | float | `0` |
+| `heightOffset` |  | float | `0` |
+| `playing` |  | bool | `true` |
+
+## SplineMesh
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `shape` |  | SplineMeshShape | `Road` |
+| `mesh` |  | string | `bdg:Cube` |
+| `fit` |  | SplineMeshFit | `Repeat` |
+| `width` |  | float | `4` |
+| `thickness` |  | float | `0.2` |
+| `segmentLength` |  | float | `1` |
+| `material` |  | string | — |
+| `collider` |  | bool | `true` |
+
+## SplineScatter
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `prefab` |  | string | — |
+| `mesh` |  | string | `bdg:Cylinder` |
+| `spacing` |  | float | `3` |
+| `sideOffset` |  | float | `0` |
+| `randomOffset` |  | float | `0` |
+| `randomYaw` |  | float | `0` |
+| `align` |  | bool | `true` |
+| `scale` |  | vec3 | `1,1,1` |
+| `seed` |  | int | `1` |
+
+## SpringBones
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `chains` |  | vector | — |
+| `colliders` |  | vector | — |
+| `weight` |  | float | `1` |
+
+## SubtitleText
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `baseSize` |  | float | `40` |
+| `hideWhenEmpty` |  | bool | `true` |
 
 ## Terrain (지형)
 
@@ -378,6 +480,19 @@
 | `cellSize` | 칸 크기 | vec2 | `100,100` |
 | `visible` | 보이기 | bool | `true` |
 | `interactable` | 누를 수 있음 | bool | `true` |
+| `bind` |  | string | — |
+| `bindMax` |  | string | — |
+| `bindFormat` |  | string | — |
+| `onClick` |  | string | — |
+| `onChanged` |  | string | — |
+| `navigable` |  | bool | `true` |
+
+## UIScreen
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `screen` |  | string | — |
+| `openOnStart` |  | bool | `true` |
 
 ## WorldSettings (월드 설정)
 

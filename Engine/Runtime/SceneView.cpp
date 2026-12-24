@@ -1,6 +1,8 @@
 #include "Runtime/SceneView.h"
+#include "Debug/DebugDraw.h"
 #include "Core/Utf8Path.h"
 #include "Anim/AnimationSystem.h"
+#include "Sequencer/SequencePlayback.h"
 #include "Assets/AssetImport.h"
 #include "Assets/ModelImport.h"
 #include "Assets/AssetDatabase.h"
@@ -24,6 +26,8 @@
 #include <format>
 #include <glm/gtc/matrix_transform.hpp>
 #include "VFX/VfxRender.h"
+#include "Spline/SplineCurve.h"
+#include "Spline/SplineTool.h"
 #include "Terrain/TerrainTool.h"
 #include "Terrain/TerrainView.h"
 #include "VFX/VfxWorld.h"
@@ -90,6 +94,7 @@ bool SceneView::Init(RHI& rhi, Renderer3D& r) {
   r_ = &r;
   terrain_ = std::make_shared<TerrainView>();
   terrainTool_ = std::make_shared<TerrainTool>();
+  splineTool_ = std::make_shared<SplineTool>();
   auto add = [&](const char* name, MeshData d) {
     MeshEntry e;
     e.cpu = std::move(d);
@@ -130,6 +135,8 @@ void SceneView::Shutdown() {
   for (auto& [name, e] : meshes_) DestroyEntry(e);
   for (auto& [id, s] : skinInsts_) DestroySkinInst(s);
   skinInsts_.clear();
+  for (auto& [id, e] : splineMeshes_) r_->DestroyMesh(e.mesh);
+  splineMeshes_.clear();
   builtins_.clear();
   meshes_.clear();
   rhi_->DestroyRenderTarget(rt_);
@@ -281,9 +288,13 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
     glm::mat4 world = scene.WorldMatrix(id);
     const MeshRenderer* mr = nullptr;
     const Blockout* bo = nullptr;
+    const Spline* spl = nullptr;
+    const SplineMesh* sm = nullptr;
     for (const Component& c : o->components) {
       if (c.type == &MeshRenderer::StaticType()) mr = static_cast<const MeshRenderer*>(c.data);
       if (c.type == &Blockout::StaticType()) bo = static_cast<const Blockout*>(c.data);
+      if (c.type == &Spline::StaticType()) spl = static_cast<const Spline*>(c.data);
+      if (c.type == &SplineMesh::StaticType()) sm = static_cast<const SplineMesh*>(c.data);
       if (c.type == &Light::StaticType()) {
         const Light& l = *static_cast<const Light*>(c.data);
         bool directional = l.type == LightType::Directional;
@@ -446,6 +457,23 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
       bool any = false;
       Bounds(be->cpu, world, info_.back().lo, info_.back().hi, any);
     }
+    if (spl && sm) { // 6-5c: a road, pipe or deformed mesh along the spline
+      if (const MeshEntry* se = SplineMeshFor(id, *spl, *sm, assets)) {
+        Material3D smat;
+        if (!sm->material.empty()) smat = MaterialFor(sm->material);
+        else {
+          smat.baseColor = {0.62f, 0.63f, 0.66f, 1};
+          smat.roughness = 0.9f;
+          smat.baseMap = gridTex_;
+        }
+        if (isSelected(id)) extras_.outlined.push_back(items_.size());
+        items_.push_back({&se->mesh, world, smat});
+        info_.push_back({id, &se->cpu});
+        info_.back().ownerWorld = world;
+        bool any = false;
+        Bounds(se->cpu, world, info_.back().lo, info_.back().hi, any);
+      }
+    }
     if (!mr) continue;
     const MeshEntry* e = Resolve(mr->mesh, assets);
     if (!e) continue;
@@ -453,7 +481,7 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
     SkinInst* si = nullptr; // 7-1: pose this object's skinned primitives on the GPU
     const std::vector<glm::mat4>* skin = nullptr;
     if (e->isModel && e->skinned && !e->restSkin.empty()) {
-      const AnimationSystem::Pose* pose = anim ? anim->PoseOf(id) : nullptr;
+      const AnimationSystem::Pose* pose = anim ? anim->PoseOf(id) : PreviewPoseOf(id); // lane C: Animation editor preview
       if (pose && (pose->mesh != mr->mesh || pose->skin.size() != e->restSkin.size())) pose = nullptr;
       skin = pose ? &pose->skin : &e->restSkin;
       si = &skinInsts_[id];
@@ -516,6 +544,10 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
     }
   }
   if (skinnedThisBuild) r_->SkinBarrier(); // the posed vertices are written before any pass reads them
+  for (auto it = splineMeshes_.begin(); it != splineMeshes_.end();) { // spline meshes no longer drawn (6-5c)
+    if (it->second.gen + 4 < builds_) { r_->DestroyMesh(it->second.mesh); it = splineMeshes_.erase(it); }
+    else ++it;
+  }
   for (auto it = skinInsts_.begin(); it != skinInsts_.end();) { // objects gone or no longer skinned (kept a few builds: two views)
     if (it->second.used + 4 < builds_) { DestroySkinInst(it->second); it = skinInsts_.erase(it); }
     else ++it;
@@ -802,6 +834,13 @@ bool SceneView::RaycastUI(const EditorModel& model, float x, float y, const std:
   float nx = (x - vx_) / vw_ * 2.f - 1.f, ny = 1.f - (y - vy_) / vh_ * 2.f;
   glm::vec4 a = inv * glm::vec4(nx, ny, -1, 1), b = inv * glm::vec4(nx, ny, 1, 1);
   glm::vec3 o = glm::vec3(a) / a.w, d = glm::normalize(glm::vec3(b) / b.w - o);
+  if (!RaycastWorld(model, o, d, skip, hit, normal, owner)) return false;
+  if (glm::dot(normal, d) > 0) normal = -normal; // facing the camera
+  return true;
+}
+
+bool SceneView::RaycastWorld(const EditorModel& model, const glm::vec3& o, const glm::vec3& d, const std::set<std::string>& skip, glm::vec3& hit,
+                             glm::vec3& normal, std::string* owner) const {
   float best = 1e30f;
   for (size_t i = 0; i < items_.size(); ++i) {
     if (!info_[i].cpu || !model.scene.Find(info_[i].owner) || Owned(model, info_[i].owner, skip)) continue;
@@ -817,7 +856,7 @@ bool SceneView::RaycastUI(const EditorModel& model, float x, float y, const std:
       hit = o + d * t;
       glm::vec3 n = glm::cross(p1 - p0, p2 - p0);
       normal = glm::dot(n, n) > 1e-20f ? glm::normalize(n) : glm::vec3(0, 1, 0);
-      if (glm::dot(normal, d) > 0) normal = -normal; // facing the camera
+      if (glm::dot(normal, d) > 0) normal = -normal; // facing the ray
       if (owner) *owner = info_[i].owner;
     }
   }
@@ -870,6 +909,62 @@ const SceneView::MeshEntry* SceneView::BlockMesh(int shape, const glm::vec3& siz
   return &it->second;
 }
 
+const SceneView::MeshEntry* SceneView::SplineMeshFor(const std::string& id, const Spline& spline, const SplineMesh& sm, const AssetDatabase* assets) {
+  ValueType sv, mv;
+  sv.type = mv.type = FieldType::Struct;
+  sv.structType = &Spline::StaticType();
+  mv.structType = &SplineMesh::StaticType();
+  const MeshEntry* src = sm.shape == SplineMeshShape::Mesh ? Resolve(sm.mesh, assets) : nullptr;
+  MeshData merged; // a model: every placed primitive in model space
+  const MeshData* source = nullptr;
+  if (src && !src->isModel) source = &src->cpu;
+  else if (src) {
+    for (const Model3D::Instance& in : src->model.instances) {
+      if (in.mesh < 0 || in.mesh >= (int)src->cpuPrims.size()) continue;
+      const uint32_t base = (uint32_t)merged.vertices.size();
+      for (Vertex3D v : src->cpuPrims[in.mesh].vertices) {
+        const glm::vec3 p = glm::vec3(in.world * glm::vec4(v.px, v.py, v.pz, 1));
+        v.px = p.x; v.py = p.y; v.pz = p.z;
+        merged.vertices.push_back(v);
+      }
+      for (uint32_t i : src->cpuPrims[in.mesh].indices) merged.indices.push_back(base + i);
+    }
+    source = &merged;
+  }
+  const uint64_t hash = std::hash<std::string>{}(Registry::ToJson(&spline, sv) + Registry::ToJson(&sm, mv)) ^ (uint64_t)(uintptr_t)src ^ (src ? src->gen * 31 + src->hash : 0);
+  MeshEntry& e = splineMeshes_[id];
+  e.gen = builds_;
+  if (e.hash != hash) {
+    if (e.mesh.indexCount) r_->DestroyMesh(e.mesh);
+    e.mesh = {};
+    e.cpu = BuildSplineMesh(sm, SplineCurve::Of(spline), source);
+    e.hash = hash;
+    if (!e.cpu.indices.empty()) e.mesh = r_->CreateMesh(e.cpu);
+  }
+  return e.mesh.indexCount ? &e : nullptr;
+}
+
+// The Spline tool's snapping (6-5c): the nearest mesh or terrain surface under a UI point, skipping the spline itself.
+std::function<bool(float, float, const std::string&, glm::vec3&)> SceneView::SplineSurface(const EditorModel& model, const Widget& v) const {
+  return [this, &model, &v](float x, float y, const std::string& skip, glm::vec3& hit) {
+    const Camera3D cam = camera.ToCamera();
+    std::set<std::string> sk;
+    if (!skip.empty()) sk.insert(skip);
+    glm::vec3 h, n;
+    bool any = RaycastUI(model, x, y, sk, h, n);
+    if (any) hit = h;
+    std::string tid;
+    TerrainData* td = nullptr;
+    glm::vec3 local;
+    if (TerrainTool::Pick(model, v, cam, x, y, tid, td, local)) {
+      const glm::vec3 w = local + glm::vec3(model.scene.WorldMatrix(tid)[3]);
+      if (!any || glm::distance(cam.position, w) < glm::distance(cam.position, hit)) hit = w;
+      any = true;
+    }
+    return any;
+  };
+}
+
 std::vector<SceneView::FaceHandle> SceneView::FaceHandles(const EditorModel& model) const {
   std::vector<FaceHandle> out;
   if (model.tool != "blockout" || model.Selected().empty()) return out;
@@ -913,13 +1008,20 @@ int SceneView::Reimport(const std::vector<std::string>& changed) {
 
 std::string SceneView::PlacePrefab(EditorModel& model, const std::string& prefabPath) { return PlacePrefabAt(model, prefabPath, hoverX_, hoverY_); }
 
-std::string SceneView::PlacePrefabAt(EditorModel& model, const std::string& prefabPath, float x, float y) {
-  glm::vec3 at{0}, n;
+bool SceneView::DropPoint(const EditorModel& model, float x, float y, glm::vec3& at) const {
+  glm::vec3 n;
+  at = {0, 0, 0};
   if (!RaycastUI(model, x, y, {}, at, n) && !MeasurePoint(model, x, y, at)) at = glm::vec3(camera.pivot.x, 0, camera.pivot.z);
   if (snap.always) {
     at.x = SnapValue(at.x, snap.move);
     at.z = SnapValue(at.z, snap.move);
   }
+  return true;
+}
+
+std::string SceneView::PlacePrefabAt(EditorModel& model, const std::string& prefabPath, float x, float y) {
+  glm::vec3 at;
+  DropPoint(model, x, y, at);
   const Vec3 p{at.x, at.y, at.z};
   return model.AddPrefabInstance(prefabPath, "", &p);
 }
@@ -1214,6 +1316,18 @@ void SceneView::HandleEvents(std::vector<InputEvent>& events, const Widget& v, E
       events.erase(events.begin() + (std::ptrdiff_t)i);
       continue;
     }
+    const bool onChip = std::any_of(chips_.begin(), chips_.end(), [&](const Chip& c) { return e.x >= c.x && e.y >= c.y && e.x < c.x + c.w && e.y < c.y + c.h; });
+    if (mouseEvent && model.tool == "spline" && drag_ == Drag::None && e.type != T::Wheel && !(onChip && e.type == T::MouseDown) && // the Spline tool (6-5c)
+        splineTool_->Handle(e, v, camera.ToCamera(), model, SplineSurface(model, v), [this](const glm::vec3& p, float& x, float& y) { return ProjectUI(p, x, y); })) {
+      events.erase(events.begin() + (std::ptrdiff_t)i);
+      continue;
+    }
+    if (quickDrag_ && (e.type == T::MouseMove || e.type == T::MouseUp)) { // UX-1: moving the quick-action row by its grip
+      quickOffset_ = glm::vec2(e.x, e.y) - quickDragFrom_;
+      if (e.type == T::MouseUp) quickDrag_ = false;
+      events.erase(events.begin() + (std::ptrdiff_t)i);
+      continue;
+    }
     if (drag_ == Drag::Fly && e.type != InputEvent::Type::Text) flyBoost_ = e.shift; // x3 only while Shift is held
     switch (e.type) {
       case T::MouseDown:
@@ -1238,6 +1352,9 @@ void SceneView::HandleEvents(std::vector<InputEvent>& events, const Widget& v, E
             if (hit->toolbar) ToolbarClick(*hit, model);
             else if (hit->name.starts_with("bud.sel.")) model.Select(hit->name.substr(8)); // the heavy object
             else if (hit->name.starts_with("bo.")) CreateBlock(model, hit->name[3] - '0'); // bo.<shape>
+            else if (hit->name == "qa.grip") { quickDrag_ = true; quickDragFrom_ = glm::vec2(e.x, e.y) - quickOffset_; } // UX-1
+            else if (hit->name == "qa.ground") DropToGround(model, false); // UX-1 quick actions
+            else if (hit->name.starts_with("qa.")) { if (onQuick) onQuick(hit->name.substr(3)); }
             else if (hit->name.starts_with("al.")) { // al.<axis>.<mode>
               const int axis = hit->name[3] - 'x';
               const std::string m = hit->name.substr(5);
@@ -1765,7 +1882,8 @@ void SceneView::ReadPixels(int32_t& w, int32_t& h, std::vector<uint8_t>& rgba) {
 void SceneView::ReadGamePixels(int32_t& w, int32_t& h, std::vector<uint8_t>& rgba) { rhi_->ReadRenderTarget(gameRT_, w, h, rgba); }
 
 void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, const Widget& v, float scale) {
-  const int32_t pw = std::max(1, (int32_t)std::lround(v.w * scale)), ph = std::max(1, (int32_t)std::lround(v.h * scale));
+  const float fw = gameFrame.aspect > 0 ? gameFrame.w : v.w, fh = gameFrame.aspect > 0 ? gameFrame.h : v.h; // a picked device: its own shape
+  const int32_t pw = std::max(1, (int32_t)std::lround(fw * scale)), ph = std::max(1, (int32_t)std::lround(fh * scale));
   // The first Camera component in hierarchy order
   std::string camId;
   const Camera* cam = nullptr;
@@ -1797,6 +1915,7 @@ void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, cons
   c.fovY = std::clamp(cam->fov, 1.f, 179.f);
   c.nearZ = std::max(cam->nearClip, 0.001f);
   c.farZ = std::max(cam->farClip, c.nearZ * 2);
+  if (const SequenceCameraState& sq = SequenceCamera(); sq.on) c = sq.camera; // 7-2: a sequence's camera cut
   if (gameShake.Size() > 0) { // camera shake (E-9): offset along the camera's own axes, small turns, FOV
     glm::vec3 f = glm::normalize(c.target - c.position), u = c.up, r = glm::normalize(glm::cross(f, u));
     u = glm::normalize(glm::cross(r, f));
@@ -1809,6 +1928,9 @@ void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, cons
     c.target = c.position + f;
     c.fovY = std::clamp(c.fovY + gameShake.fov, 1.f, 179.f);
   }
+  gameCam_ = c;
+  gamePw_ = pw;
+  gamePh_ = ph;
   light_.post = PostAt(c.position);
   RenderExtras gameExtras;
   gameExtras.transparent = [this](const glm::mat4& view, const glm::mat4& proj) { // particles (6-VFX P-1)
@@ -1833,7 +1955,24 @@ void SceneView::DrawGame(Widget& w, UIContext& ui, double playTime) {
     ui.Text(w.x + (w.w - ui.Measure(t.FontSize("label", 12), msg)) * 0.5f, w.y + w.h * 0.5f - 12, t.FontSize("label", 12), t.C("fg-faint"), msg);
     return;
   }
+  if (gameFrame.aspect > 0) { // a phone or tablet: the picture in its own shape, the safe area marked over it
+    b.Rect(w.x, w.y, w.w, w.h, t.C("ground"));
+    b.Image(gameFrame.x, gameFrame.y, gameFrame.w, gameFrame.h, rhi_->RenderTargetColor(gameRT_), 0, 1, 1, 0);
+    if (!hideGameOverlays) {
+    const Color band = WithAlpha(t.C("err"), 0.16f), edge = WithAlpha(t.C("err"), 0.7f);
+    const GameFrame& g = gameFrame;
+    b.Rect(g.x, g.y, g.w, g.sy - g.y, band);                                   // top
+    b.Rect(g.x, g.sy + g.sh, g.w, g.y + g.h - (g.sy + g.sh), band);            // bottom
+    b.Rect(g.x, g.sy, g.sx - g.x, g.sh, band);                                 // left
+    b.Rect(g.sx + g.sw, g.sy, g.x + g.w - (g.sx + g.sw), g.sh, band);          // right
+    b.Rect(g.sx, g.sy, g.sw, g.sh, {0, 0, 0, 0}, 0, 1, edge);
+    const float fs = t.FontSize("overlay", 11), lw = ui.Measure(fs, g.label + " · 안전 영역") + 16;
+    b.Rect(w.x + w.w - lw - 10, w.y + 8, lw, 22, WithAlpha(t.C("win"), 0.85f), t.N("radius-pill", 12), 1, t.C("line"));
+    ui.Text(w.x + w.w - lw - 2, w.y + 12, fs, t.C("fg-dim"), g.label + " · 안전 영역");
+    }
+  } else
   b.Image(w.x, w.y, w.w, w.h, rhi_->RenderTargetColor(gameRT_), 0, 1, 1, 0);
+  if (hideGameOverlays) return; // a capture of the picture alone
   const std::string badge = playTime >= 0 ? std::format("▶ Playing  {:.1f} s", playTime) : std::string("Game view (press Play)");
   const float bw = ui.Measure(t.FontSize("overlay", 11), badge) + 18;
   b.Rect(w.x + 10, w.y + 8, bw, 22, WithAlpha(playTime >= 0 ? t.C("accent") : t.C("win"), 0.85f), t.N("radius-pill", 12), 1, t.C("line"));
@@ -1848,8 +1987,15 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
   b.Image(w.x, w.y, w.w, w.h, rhi_->RenderTargetColor(rt_), 0, 1, 1, 0);
   b.PushClip(w.x, w.y, w.w, w.h);
   if (model) DrawSelectionShapes(b, t, *model); // camera frustum, light range / cone / direction (E-3)
+  if (model && model->playing) DebugDraw::Instance().Draw(b, &ui, camera.ToCamera(), pw_, ph_, vx_, vy_, vw_, vh_); // Debug.DrawLine ... (4-4b)
   if (model && model->tool == "terrain") // the brush ring (round 6)
     terrainTool_->Draw(b, *model, [this](const glm::vec3& p, float& x, float& y) { return ProjectUI(p, x, y); });
+  if (model && model->tool == "spline") // curves, points, handles and the point panel (6-5c)
+    splineTool_->Draw(ui, w, *model, [this](const glm::vec3& p, float& x, float& y) { return ProjectUI(p, x, y); },
+                      w.x + w.w - 18 - ui.Measure(t.FontSize("overlay", 11), std::format("Draw {}  ·  Tris {}  ·  {:.2f} ms", r_->DrawsLastFrame(), r_->TrianglesLastFrame(), renderMs_)) - 18); // the stats chip
+
+  else if (model)
+    SplineTool::DrawSelected(ui, *model, [this](const glm::vec3& p, float& x, float& y) { return ProjectUI(p, x, y); });
   // Icons of objects without a surface (lights, cameras, probes, bookmarks), the same size at any distance (E-3).
   const float isz = IconPixels(iconSize), ir = isz * 0.5f;
   for (const Icon& ic : icons_) {
@@ -1890,7 +2036,7 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
     for (int s = 0; s < 4; ++s) {
       static const char* labels[] = {"+ Box", "+ Stairs", "+ Ramp", "+ Cylinder"};
       const float cw = ui.Measure(t.FontSize("overlay", 11), labels[s]) + 16;
-      b.Rect(bx2, by2, cw, 20, WithAlpha(t.C("win"), 0.85f), t.N("radius-pill", 12), 1, t.C("accent"));
+      b.Rect(bx2, by2, cw, 20, WithAlpha(t.C("win"), 0.85f), t.N("radius-pill", 12), 1, t.C("focus"));
       ui.Text(bx2 + 8, by2 + 3, t.FontSize("overlay", 11), t.C("fg"), labels[s]);
       chips_.push_back({std::format("bo.{}", s), bx2, by2, cw, 20});
       bx2 += cw + 4;
@@ -1915,6 +2061,7 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
         ax2 += cw + (m[0] == 'd' ? 12 : 4);
       }
   }
+  if (model) DrawQuickBar(b, t, ui, w, *model, rowY + 26 + (several && alignOpen_ ? 26 : 0) + (model->tool == "blockout" ? 26 : 0)); // UX-1
   { // snap target (vertex / surface) and the ruler
     float sx, sy;
     if (hasSnapTarget_ && ProjectUI(snapTarget_, sx, sy)) b.Rect(sx - 5, sy - 5, 10, 10, {0, 0, 0, 0}, t.N("radius-xs", 2), 2.f, t.C("gizmo-hot"));
@@ -1994,7 +2141,7 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
   if (noteFrames_ > 0) { // the bookmark just jumped to
     --noteFrames_;
     float nw = ui.Measure(t.FontSize("control", 12.5f), bookmarkNote_) + 24;
-    b.Rect(w.x + (w.w - nw) * 0.5f, w.y + 44, nw, 28, WithAlpha(t.C("win"), 0.9f), 14, 1, t.C("accent"));
+    b.Rect(w.x + (w.w - nw) * 0.5f, w.y + 44, nw, 28, WithAlpha(t.C("win"), 0.9f), 14, 1, t.C("focus"));
     ui.Text(w.x + (w.w - nw) * 0.5f + 12, w.y + 49, t.FontSize("control", 12.5f), t.C("fg"), bookmarkNote_);
   }
   std::string stats = std::format("Draw {}  ·  Tris {}  ·  {:.2f} ms", r_->DrawsLastFrame(), r_->TrianglesLastFrame(), renderMs_);

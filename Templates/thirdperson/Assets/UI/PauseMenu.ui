@@ -1,0 +1,9 @@
+{"v":1,"defaults":"1.0","prefab":"PauseMenu"}
+{"id":"root","name":"PauseMenu","UICanvas":{"order":11}}
+{"id":"shade","parent":"@root","name":"shade","UIElement":{"kind":"Panel","anchor":"Stretch","position":[0,0],"size":[0,0],"color":[0,0,0,0.5]}}
+{"id":"box","parent":"@root","name":"menu","UIElement":{"kind":"Panel","anchor":"Center","size":[520,564],"color":[0.12,0.14,0.2,0.96],"cornerRadius":16,"layout":"Vertical","spacing":20,"padding":32}}
+{"id":"title","parent":"@box","name":"title","UIElement":{"kind":"Text","size":[456,80],"text":"일시정지","fontSize":56,"textColor":[1,0.85,0.5,1]}}
+{"id":"resume","parent":"@box","name":"resume","UIElement":{"kind":"Button","size":[456,80],"text":"계속","fontSize":40,"color":[0.25,0.55,0.35,1],"cornerRadius":12,"onClick":"Menus:OnResume"}}
+{"id":"settings","parent":"@box","name":"settings","UIElement":{"kind":"Button","size":[456,80],"text":"설정","fontSize":40,"color":[0.3,0.3,0.38,1],"cornerRadius":12,"onClick":"Menus:OnOpenSettings"}}
+{"id":"saves","parent":"@box","name":"saves","UIElement":{"kind":"Button","size":[456,80],"text":"저장 / 불러오기","fontSize":40,"color":[0.3,0.3,0.38,1],"cornerRadius":12,"onClick":"Menus:OnOpenSaves"}}
+{"id":"quit","parent":"@box","name":"quit","UIElement":{"kind":"Button","size":[456,80],"text":"종료","fontSize":40,"color":[0.3,0.3,0.38,1],"cornerRadius":12,"onClick":"Menus:OnQuit"}}

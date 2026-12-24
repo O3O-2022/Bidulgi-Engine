@@ -8,6 +8,7 @@
 #include "Render3D/MeshGen.h"
 #include "Scene/Components.h"
 #include "Scene/Scene.h"
+#include "Spline/SplineCurve.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -42,6 +43,7 @@ std::string Lower(std::string s) {
   for (char& c : s) c = (char)std::tolower((unsigned char)c);
   return s;
 }
+Drawn DrawnMesh(const std::string& mesh, const AssetDatabase* assets);
 Drawn DrawnOf(SceneObject* o, const AssetDatabase* assets) {
   Drawn d;
   if (const Blockout* b = Comp<Blockout>(o, "Blockout")) {
@@ -52,13 +54,18 @@ Drawn DrawnOf(SceneObject* o, const AssetDatabase* assets) {
     return d;
   }
   const MeshRenderer* mr = Comp<MeshRenderer>(o, "MeshRenderer");
-  if (!mr || mr->mesh.empty()) return d;
-  const std::string ext = Lower(bdg::PathToU8(PathU8(mr->mesh).extension()));
-  const AssetRecord* rec = assets && (ext == ".gltf" || ext == ".glb" || ext == ".fbx" || ext == ".obj") ? assets->ByPath(mr->mesh) : nullptr;
+  return mr ? DrawnMesh(mr->mesh, assets) : d;
+}
+// A mesh by name: a built-in shape or a model asset (also the source of a SplineMesh's Mesh shape, 6-5c).
+Drawn DrawnMesh(const std::string& mesh, const AssetDatabase* assets) {
+  Drawn d;
+  if (mesh.empty()) return d;
+  const std::string ext = Lower(bdg::PathToU8(PathU8(mesh).extension()));
+  const AssetRecord* rec = assets && (ext == ".gltf" || ext == ".glb" || ext == ".fbx" || ext == ".obj") ? assets->ByPath(mesh) : nullptr;
   if (rec) {
     ImportedModel im;
     std::string err;
-    const fs::path full = fs::path(std::u8string((const char8_t*)assets->Root().c_str())) / fs::path(std::u8string((const char8_t*)mr->mesh.c_str()));
+    const fs::path full = fs::path(std::u8string((const char8_t*)assets->Root().c_str())) / fs::path(std::u8string((const char8_t*)mesh.c_str()));
     if (ImportModel(full, im, &err)) {
       d.kind = "model";
       for (const ImportedModel::Instance& in : im.instances) { // every placed primitive, in model space
@@ -73,10 +80,10 @@ Drawn DrawnOf(SceneObject* o, const AssetDatabase* assets) {
       }
       return d;
     }
-    LogWarn("physics: {} did not import for its collider ({})", mr->mesh, err);
+    LogWarn("physics: {} did not import for its collider ({})", mesh, err);
     return d;
   }
-  const std::string stem = Lower(bdg::PathToU8(PathU8(mr->mesh).stem()));
+  const std::string stem = Lower(bdg::PathToU8(PathU8(mesh).stem()));
   auto centred = [](MeshData m) { for (Vertex3D& v : m.vertices) v.py -= 0.5f; return m; };
   if (stem == "cube") { d.kind = "cube"; d.mesh = MakeBox(1, 1, 1); }
   else if (stem == "sphere") { d.kind = "sphere"; d.mesh = MakeSphere(0.5f); }
@@ -142,6 +149,7 @@ void PhysicsWorld::Begin(Scene& scene, const Settings& settings, const AssetData
     if (o->Find("Rigidbody") || o->Find("Collider")) MakeBody(scene, o->id, false);
     if (o->Find("Rigidbody2D") || o->Find("Collider2D")) MakeBody(scene, o->id, true);
     if (o->Find("Terrain")) MakeTerrainBody(scene, o->id); // round 6: height field
+    if (o->Find("SplineMesh") && o->Find("Spline")) MakeSplineBody(scene, o->id); // 6-5c: a road / pipe / fence mesh
   }
   LogInfo("physics: {}", Describe());
 }
@@ -471,7 +479,7 @@ int PhysicsWorld::AddRagdoll(const std::string& object, const std::vector<Ragdol
   for (const RagdollBone& b : bones) {
     phys::BodyDesc d;
     d.user = kRagdollUser + (uint64_t)index;
-    d.motion = phys::Motion::Dynamic;
+    d.motion = b.kinematic ? phys::Motion::Kinematic : phys::Motion::Dynamic;
     d.shape.kind = phys::ShapeKind::Capsule;
     d.shape.radius = std::max(b.radius, 0.01f);
     d.shape.halfHeight = std::max(b.halfHeight, 0.005f);
@@ -510,6 +518,18 @@ bool PhysicsWorld::RagdollState(int ragdoll, std::vector<phys::BodyState>& bones
   if (!jolt_ || ragdoll < 0 || (size_t)ragdoll >= ragdolls_.size() || !ragdolls_[ragdoll].alive) return false;
   for (phys::BodyId id : ragdolls_[ragdoll].bodies) bones.push_back(jolt_->Get(id));
   return true;
+}
+
+void PhysicsWorld::DriveRagdollBone(int ragdoll, int bone, const glm::vec3& position, const glm::quat& rotation, float dt) {
+  if (!jolt_ || ragdoll < 0 || (size_t)ragdoll >= ragdolls_.size() || !ragdolls_[ragdoll].alive) return;
+  const Ragdoll& r = ragdolls_[ragdoll];
+  if (bone >= 0 && (size_t)bone < r.bodies.size() && r.bodies[bone] != phys::kNoBody) jolt_->MoveKinematic(r.bodies[bone], position, rotation, std::max(dt, 1e-4f));
+}
+
+void PhysicsWorld::PushRagdollBone(int ragdoll, int bone, const glm::vec3& impulse) {
+  if (!jolt_ || ragdoll < 0 || (size_t)ragdoll >= ragdolls_.size() || !ragdolls_[ragdoll].alive) return;
+  const Ragdoll& r = ragdolls_[ragdoll];
+  if (bone >= 0 && (size_t)bone < r.bodies.size() && r.bodies[bone] != phys::kNoBody) jolt_->Push(r.bodies[bone], glm::vec3(0.f), glm::vec3(0.f), impulse);
 }
 
 void PhysicsWorld::RemoveRagdoll(int ragdoll) {
@@ -581,4 +601,48 @@ std::vector<Command> PhysicsWorld::AddPhysicsCommands(const Scene& scene, const 
   add(is2D ? "Collider2D" : "Collider", "{}");
   return out;
 }
+// A SplineMesh's collider (6-5c): the swept / deformed mesh as a static triangle mesh.
+bool PhysicsWorld::MakeSplineBody(Scene& scene, const std::string& id) {
+  SceneObject* o = scene.Find(id);
+  const SplineMesh* sm = Comp<SplineMesh>(o, "SplineMesh");
+  const Spline* sp = Comp<Spline>(o, "Spline");
+  if (!sm || !sp || !sm->collider || !jolt_) return false;
+  const SplineCurve curve = SplineCurve::Of(*sp);
+  Drawn source;
+  if (sm->shape == SplineMeshShape::Mesh) source = DrawnMesh(sm->mesh, assets_);
+  const MeshData mesh = BuildSplineMesh(*sm, curve, &source.mesh);
+  if (mesh.indices.size() < 3) return false;
+  glm::vec3 pos, scale;
+  glm::quat rot;
+  Decompose(scene.WorldMatrix(id), pos, rot, scale);
+  Body b;
+  b.object = id;
+  b.motion = phys::Motion::Static;
+  b.lastPos = pos;
+  b.lastRot = rot;
+  b.scale = scale;
+  phys::BodyDesc d;
+  d.user = bodies_.size() + 1;
+  d.motion = phys::Motion::Static;
+  d.position = pos;
+  d.rotation = rot;
+  d.friction = 0.8f;
+  if (const PhysicsMaterial* pm = Comp<PhysicsMaterial>(o, "PhysicsMaterial")) {
+    d.friction = pm->friction;
+    d.restitution = pm->bounciness;
+  }
+  d.shape.kind = phys::ShapeKind::Mesh;
+  d.shape.points.reserve(mesh.vertices.size());
+  for (const Vertex3D& v : mesh.vertices) d.shape.points.push_back(glm::vec3(v.px, v.py, v.pz) * scale);
+  d.shape.indices = mesh.indices;
+  std::string err;
+  b.id = jolt_->Add(d, &err);
+  bodies_.push_back(b);
+  if (b.id == phys::kNoBody) {
+    LogWarn("physics: {} ({}): no spline collider: {}", o->name, id, err);
+    return false;
+  }
+  LogInfo("physics: spline {} \"{}\": mesh collider, {} triangles, {:.1f} m", id, o->name, mesh.indices.size() / 3, curve.Length());
+  return true;
 }
+} // namespace bdg

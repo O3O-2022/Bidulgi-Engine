@@ -1,0 +1,4 @@
+{
+  "runner": "none recorded yet: copy perf-result.json from a CI run (artifact 'perf') here; until then the perf group only reports numbers",
+  "metrics": {}
+}

@@ -1,0 +1,32 @@
+{"v":1,"defaults":"1.0","prefab":"SaveMenu"}
+{"id":"root","name":"SaveMenu","UICanvas":{"order":12}}
+{"id":"shade","parent":"@root","name":"shade","UIElement":{"kind":"Panel","anchor":"Stretch","position":[0,0],"size":[0,0],"color":[0,0,0,0.6]}}
+{"id":"box","parent":"@root","name":"save_box","UIElement":{"kind":"Panel","anchor":"Center","size":[1200,760],"color":[0.12,0.14,0.2,0.96],"cornerRadius":18}}
+{"id":"t","parent":"@box","name":"t","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,24],"size":[700,70],"text":"저장 / 불러오기","fontSize":52,"align":"Left","textColor":[1,0.85,0.5,1]}}
+{"id":"slot1","parent":"@box","name":"save_slot_1","UIElement":{"kind":"Panel","anchor":"TopLeft","position":[40,120],"size":[1120,92],"color":[1,1,1,0.06],"cornerRadius":10}}
+{"id":"save_info_1","parent":"@slot1","name":"save_info_1","UIElement":{"kind":"Text","anchor":"TopLeft","position":[24,22],"size":[620,48],"text":"슬롯 1","fontSize":30,"align":"Left","textColor":[1,1,1,1]}}
+{"id":"savebtn1","parent":"@slot1","name":"savebtn1","UIElement":{"kind":"Button","anchor":"TopLeft","position":[660,14],"size":[140,64],"text":"저장","fontSize":28,"color":[0.25,0.55,0.35,1],"cornerRadius":10,"onClick":"Menus:OnSave1"}}
+{"id":"loadbtn1","parent":"@slot1","name":"loadbtn1","UIElement":{"kind":"Button","anchor":"TopLeft","position":[816,14],"size":[140,64],"text":"불러오기","fontSize":26,"color":[0.3,0.3,0.38,1],"cornerRadius":10,"onClick":"Menus:OnLoad1"}}
+{"id":"delbtn1","parent":"@slot1","name":"delbtn1","UIElement":{"kind":"Button","anchor":"TopLeft","position":[972,14],"size":[124,64],"text":"삭제","fontSize":28,"color":[0.5,0.25,0.25,1],"cornerRadius":10,"onClick":"Menus:OnDelete1"}}
+{"id":"slot2","parent":"@box","name":"save_slot_2","UIElement":{"kind":"Panel","anchor":"TopLeft","position":[40,224],"size":[1120,92],"color":[1,1,1,0.06],"cornerRadius":10}}
+{"id":"save_info_2","parent":"@slot2","name":"save_info_2","UIElement":{"kind":"Text","anchor":"TopLeft","position":[24,22],"size":[620,48],"text":"슬롯 2","fontSize":30,"align":"Left","textColor":[1,1,1,1]}}
+{"id":"savebtn2","parent":"@slot2","name":"savebtn2","UIElement":{"kind":"Button","anchor":"TopLeft","position":[660,14],"size":[140,64],"text":"저장","fontSize":28,"color":[0.25,0.55,0.35,1],"cornerRadius":10,"onClick":"Menus:OnSave2"}}
+{"id":"loadbtn2","parent":"@slot2","name":"loadbtn2","UIElement":{"kind":"Button","anchor":"TopLeft","position":[816,14],"size":[140,64],"text":"불러오기","fontSize":26,"color":[0.3,0.3,0.38,1],"cornerRadius":10,"onClick":"Menus:OnLoad2"}}
+{"id":"delbtn2","parent":"@slot2","name":"delbtn2","UIElement":{"kind":"Button","anchor":"TopLeft","position":[972,14],"size":[124,64],"text":"삭제","fontSize":28,"color":[0.5,0.25,0.25,1],"cornerRadius":10,"onClick":"Menus:OnDelete2"}}
+{"id":"slot3","parent":"@box","name":"save_slot_3","UIElement":{"kind":"Panel","anchor":"TopLeft","position":[40,328],"size":[1120,92],"color":[1,1,1,0.06],"cornerRadius":10}}
+{"id":"save_info_3","parent":"@slot3","name":"save_info_3","UIElement":{"kind":"Text","anchor":"TopLeft","position":[24,22],"size":[620,48],"text":"슬롯 3","fontSize":30,"align":"Left","textColor":[1,1,1,1]}}
+{"id":"savebtn3","parent":"@slot3","name":"savebtn3","UIElement":{"kind":"Button","anchor":"TopLeft","position":[660,14],"size":[140,64],"text":"저장","fontSize":28,"color":[0.25,0.55,0.35,1],"cornerRadius":10,"onClick":"Menus:OnSave3"}}
+{"id":"loadbtn3","parent":"@slot3","name":"loadbtn3","UIElement":{"kind":"Button","anchor":"TopLeft","position":[816,14],"size":[140,64],"text":"불러오기","fontSize":26,"color":[0.3,0.3,0.38,1],"cornerRadius":10,"onClick":"Menus:OnLoad3"}}
+{"id":"delbtn3","parent":"@slot3","name":"delbtn3","UIElement":{"kind":"Button","anchor":"TopLeft","position":[972,14],"size":[124,64],"text":"삭제","fontSize":28,"color":[0.5,0.25,0.25,1],"cornerRadius":10,"onClick":"Menus:OnDelete3"}}
+{"id":"slot4","parent":"@box","name":"save_slot_4","UIElement":{"kind":"Panel","anchor":"TopLeft","position":[40,432],"size":[1120,92],"color":[1,1,1,0.06],"cornerRadius":10}}
+{"id":"save_info_4","parent":"@slot4","name":"save_info_4","UIElement":{"kind":"Text","anchor":"TopLeft","position":[24,22],"size":[620,48],"text":"슬롯 4","fontSize":30,"align":"Left","textColor":[1,1,1,1]}}
+{"id":"savebtn4","parent":"@slot4","name":"savebtn4","UIElement":{"kind":"Button","anchor":"TopLeft","position":[660,14],"size":[140,64],"text":"저장","fontSize":28,"color":[0.25,0.55,0.35,1],"cornerRadius":10,"onClick":"Menus:OnSave4"}}
+{"id":"loadbtn4","parent":"@slot4","name":"loadbtn4","UIElement":{"kind":"Button","anchor":"TopLeft","position":[816,14],"size":[140,64],"text":"불러오기","fontSize":26,"color":[0.3,0.3,0.38,1],"cornerRadius":10,"onClick":"Menus:OnLoad4"}}
+{"id":"delbtn4","parent":"@slot4","name":"delbtn4","UIElement":{"kind":"Button","anchor":"TopLeft","position":[972,14],"size":[124,64],"text":"삭제","fontSize":28,"color":[0.5,0.25,0.25,1],"cornerRadius":10,"onClick":"Menus:OnDelete4"}}
+{"id":"slot5","parent":"@box","name":"save_slot_5","UIElement":{"kind":"Panel","anchor":"TopLeft","position":[40,536],"size":[1120,92],"color":[1,1,1,0.06],"cornerRadius":10}}
+{"id":"save_info_5","parent":"@slot5","name":"save_info_5","UIElement":{"kind":"Text","anchor":"TopLeft","position":[24,22],"size":[620,48],"text":"슬롯 5","fontSize":30,"align":"Left","textColor":[1,1,1,1]}}
+{"id":"savebtn5","parent":"@slot5","name":"savebtn5","UIElement":{"kind":"Button","anchor":"TopLeft","position":[660,14],"size":[140,64],"text":"저장","fontSize":28,"color":[0.25,0.55,0.35,1],"cornerRadius":10,"onClick":"Menus:OnSave5"}}
+{"id":"loadbtn5","parent":"@slot5","name":"loadbtn5","UIElement":{"kind":"Button","anchor":"TopLeft","position":[816,14],"size":[140,64],"text":"불러오기","fontSize":26,"color":[0.3,0.3,0.38,1],"cornerRadius":10,"onClick":"Menus:OnLoad5"}}
+{"id":"delbtn5","parent":"@slot5","name":"delbtn5","UIElement":{"kind":"Button","anchor":"TopLeft","position":[972,14],"size":[124,64],"text":"삭제","fontSize":28,"color":[0.5,0.25,0.25,1],"cornerRadius":10,"onClick":"Menus:OnDelete5"}}
+{"id":"save_status","parent":"@box","name":"save_status","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,650],"size":[800,48],"text":"","fontSize":28,"align":"Left","textColor":[0.8,0.9,1,1]}}
+{"id":"save_close","parent":"@box","name":"save_close","UIElement":{"kind":"Button","anchor":"TopLeft","position":[880,666],"size":[280,70],"text":"닫기","fontSize":32,"color":[0.3,0.3,0.38,1],"cornerRadius":10,"onClick":"Menus:OnCloseSaves"}}

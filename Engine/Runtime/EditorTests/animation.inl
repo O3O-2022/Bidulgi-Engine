@@ -184,7 +184,7 @@ void InjectThirdPersonTest(bdg_engine* e, int frame, float scale) {
         if (n == "Speed") maxSpeed = std::max(maxSpeed, v);
       const size_t r = anim->liveBlend.find("Run ");
       if (r != std::string::npos) maxRun = std::max(maxRun, std::strtof(anim->liveBlend.c_str() + r + 4, nullptr));
-      sawJump = sawJump || anim->liveState == "Jump";
+      sawJump = sawJump || anim->liveState.rfind("Jump", 0) == 0; // JumpStart / JumpLoop / JumpLand (7-1)
     }
     if (ik) maxLift = std::max({maxLift, std::fabs(ik->liveLeftLift), std::fabs(ik->liveRightLift)});
   }
@@ -216,9 +216,14 @@ void InjectThirdPersonTest(bdg_engine* e, int frame, float scale) {
     e->window.InjectEvent({T::MouseMove, gx * scale, gy * scale, 0});
     e->window.InjectEvent({T::MouseMove, (gx + 60) * scale, gy * scale, 0});
   }
+  if (frame == 152) key(bdg::Key::K, true); // Die (7-1b): the hero's Ragdoll blends in and the skeleton falls
+  if (frame == 154) key(bdg::Key::K, false);
   if (frame == 165) {
     const auto* cam = transform("camera");
+    const auto* rag = static_cast<const bdg::Ragdoll*>(comp("hero", "Ragdoll"));
     result += std::format(" look={}", cam && std::fabs(cam->rotation.y - yaw0) > 1.f ? 1 : 0);
+    result += std::format(" die={}", rag && rag->liveWeight > 0.9f && rag->liveBodies > 8 ? 1 : 0);
+    bdg::LogInfo("third person test: ragdoll weight {:.2f}, {} bodies", rag ? rag->liveWeight : -1.f, rag ? rag->liveBodies : -1);
     TogglePlay(e);
   }
 }

@@ -54,6 +54,7 @@ public static class Time {
 internal static class Behaviours {
   sealed class Events {
     public Action<Behaviour>? Awake, OnEnable, Start, Update, FixedUpdate, LateUpdate, OnDisable, OnDestroy;
+    public int Place; // NetPlace: [ServerOnly] / [ClientOnly] (N-5)
   }
   sealed class Instance {
     public required Behaviour B;
@@ -169,6 +170,7 @@ internal static class Behaviours {
     }
     e.Awake = Find("Awake"); e.OnEnable = Find("OnEnable"); e.Start = Find("Start"); e.Update = Find("Update");
     e.FixedUpdate = Find("FixedUpdate"); e.LateUpdate = Find("LateUpdate"); e.OnDisable = Find("OnDisable"); e.OnDestroy = Find("OnDestroy");
+    e.Place = NetPlace.Of(t);
     s_events[t] = e;
     return e;
   }
@@ -187,6 +189,7 @@ internal static class Behaviours {
       else asm = ctx.LoadFromStream(dll);
     }
     s_contexts[full] = ctx;
+    AnimNotifyStates.Register(asm); // custom notify states (lane C)
     int n = 0;
     foreach (Type t in asm.GetTypes().Where(t => t.IsClass && !t.IsAbstract && t.IsSubclassOf(typeof(Behaviour))).OrderBy(t => t.Name, StringComparer.Ordinal)) {
       if (t.GetConstructor(Type.EmptyTypes) == null) { Debug.LogWarning($"C#: {t.FullName} has no parameterless constructor (skipped)"); continue; }
@@ -217,6 +220,7 @@ internal static class Behaviours {
       s_fields.Remove(kv.Value);
     }
     s_contexts.Remove(full);
+    AnimNotifyStates.Forget(old);
     var weak = new WeakReference(old);
     old.Unload();
     old = null;
@@ -270,7 +274,7 @@ internal static class Behaviours {
   }
 
   static void Run(Instance i, Action<Behaviour>? f, string what) {
-    if (f == null) return;
+    if (f == null || !NetPlace.Here(i.E.Place)) return; // [ServerOnly] / [ClientOnly] elsewhere: nothing runs
     ScriptSyncContext.EnsureInstalled();
     Scheduler.Call(i.B, () => {
       try { f(i.B); }
@@ -383,6 +387,7 @@ internal static class Behaviours {
   // found by name like the lifecycle methods (may be private). Run in the fixed step, right after physics.
   static readonly Dictionary<(Type, string), MethodInfo?> s_named = new();
   public static void SendEvent(int h, string method, string json) {
+    if (method.StartsWith("ns:")) { AnimNotifyStates.Dispatch(method, json); return; } // C# notify states (lane C)
     if (!s_instances.TryGetValue(h, out var i) || !i.Enabled || !i.Started) return;
     Type t = i.B.GetType();
     if (method.StartsWith("rpc:")) { // a network call (round 7): the arguments are a JSON array
@@ -410,13 +415,17 @@ internal static class Behaviours {
       for (Type? x = t; x != null && x != typeof(Behaviour) && m == null; x = x.BaseType)
         m = x.GetMethod(method, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, new[] { typeof(Collision) })
             ?? x.GetMethod(method, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, new[] { typeof(string) })
+            ?? x.GetMethod(method, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, new[] { typeof(string), typeof(bool) })
             ?? x.GetMethod(method, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, Type.EmptyTypes);
       s_named[(t, method)] = m;
     }
     if (m == null) return;
     // OnCollision* / OnTrigger*(Collision), OnAnimationEvent(string name) (7-1), or no argument
     object?[]? args = null;
-    if (m.GetParameters().Length == 1)
+    if (m.GetParameters().Length == 2) { // OnMontageEnded(string montage, bool interrupted) (lane C)
+      JsonNode? jn = System.Text.Json.Nodes.JsonNode.Parse(json);
+      args = new object?[] { jn?["name"]?.GetValue<string>() ?? "", jn?["interrupted"]?.GetValue<bool>() ?? false };
+    } else if (m.GetParameters().Length == 1)
       args = m.GetParameters()[0].ParameterType == typeof(string)
           ? new object?[] { (System.Text.Json.Nodes.JsonNode.Parse(json)?["name"]?.GetValue<string>()) ?? "" }
           : new object?[] { Collision.FromJson(json) };

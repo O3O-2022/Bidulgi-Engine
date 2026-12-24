@@ -1,5 +1,12 @@
 # 프로젝트 생성 · 열기 · 엔진 버전 · 템플릿
 
+> **한눈에 보기** — 엔진을 프로젝트 없이 켜면 **프로젝트 허브**가 열립니다. 새 프로젝트에서 템플릿 카드를 고르고 이름·위치를 정해 만듭니다.
+>
+> 따라 하기: [설치와 첫 프로젝트 안내서](../guide/01-install.md)
+
+<img src="../images/hub-new.jpg" width="100%" alt="프로젝트 허브의 새 프로젝트 화면과 템플릿 카드">
+
+
 작성 2026-11-21.
 
 ## 1. 허브와 시작 화면
@@ -14,6 +21,44 @@
 | 터미널 | `bdg new`, `bdg open`. 프로젝트 폴더 안에서는 그 프로젝트의 엔진 버전으로 자동 연결 (rustup 방식) |
 
 유니티 허브의 불만은 피합니다: 로그인이 없고, 엔진과 같은 UI 프레임워크로 만든 작은 프로그램이며(1초 안에 실행), 압축 파일이나 소스로 빌드한 엔진도 등록할 수 있습니다. 허브는 선택 사항이고, 허브가 하는 일은 전부 `bdg` 명령으로도 됩니다.
+
+### 구현 현황 — 허브·시작 화면 (2026-12-11, 1.0, 레인 C)
+
+에디터를 프로젝트 없이 켜면 **프로젝트 허브**가 먼저 뜹니다(유니티 허브·언리얼 런처식, 에디터 창 안의 화면 하나 — `Runtime/HubScreen.*`).
+
+| 부분 | 동작 |
+|---|---|
+| 왼쪽 | **프로젝트** / **새 프로젝트** / 프로젝트 없이 계속(열린 프로젝트가 있으면 "편집기로 돌아가기"), 아래에 엔진 버전 |
+| 프로젝트 | 최근 프로젝트: 그림 · 이름 · 폴더 · 마지막으로 연 때("방금", "3시간 전", "어제", "4일 전", 날짜). 클릭 = 열기, 줄에 마우스를 올리면 × = 목록에서 빼기(폴더는 그대로), 폴더가 없으면 "폴더 없음". **열기…** = 폴더 고르기(Assets가 있는 폴더) |
+| 새 프로젝트 | 템플릿 카드 7개(그림 · 이름 · 두 줄 설명): 빈 프로젝트, 기본 3D, 기본 2D, 1인칭 슈팅, 3인칭 액션, 2D 플랫포머, 멀티플레이 아레나(`Templates/`에 다른 게임 템플릿이 있으면 뒤에 붙음). 이름 · 위치(기본 `문서\Bidulgi Projects`) · 찾아보기… · **만들기**("만드는 중…" 표시 후 만들고 바로 엶; 게임 템플릿은 C# 스크립트도 빌드) |
+| 열기 | 열린 프로젝트가 없으면 **이 에디터에서** 엶(작업 폴더를 프로젝트로 옮기고 프로젝트 설정 · 장면 · 스크립트 · 레이아웃 경로를 다시 잡음). 이미 다른 프로젝트가 열려 있으면 이 에디터를 닫고(저장 안 한 변경은 먼저 물음) `BidulgiEditor --project <폴더>`로 새로 엶 |
+| 최근 목록 파일 | `%LOCALAPPDATA%\Bidulgi\RecentProjects.jsonl` — 한 줄에 프로젝트 하나 `{"path","name","template","opened"}`, 최신순, 최대 20개. 프로젝트를 열 때마다(허브 · `--project` · 프로젝트 패널) 맨 위로 |
+| 프로젝트 그림 | 프로젝트를 연 지 30프레임 뒤 Scene 뷰를 16:9로 잘라 384×216 `<프로젝트>/.cache/ProjectThumb.png`. 없으면 템플릿 그림 |
+| 템플릿 그림 | `Templates/thumbnails/<이름>.png` — 한 번 만들어 커밋(아래 명령). 그 템플릿으로 만든 프로젝트를 열고 메시가 있는 물체 전체가 보이게 맞춘 Scene 뷰 |
+| 명령줄 | `BidulgiEditor --project <폴더>` = 그 프로젝트를 바로 엶(허브 없음). 프로젝트 폴더 안에서 켜도 그대로 엶 |
+| 메뉴 | **File > 프로젝트 허브** (단축키 `file.hub`, 기본 키 없음) |
+
+**첫 실행 가이드** (`Runtime/Tutorial.*`, `Runtime/GuidePanel.*`): 프로젝트를 처음 열면 왼쪽에 **가이드** 탭이 열려 첫 게임을 6단계로 안내합니다(바닥과 벽 → 플레이어 → 움직이기 → 적 → 점수 화면 → exe로 내보내기). 단계는 장면을 보고 저절로 체크되고, **위치 보기** · **대신 해 줘**가 있습니다. 한 번 닫으면 다시 안 뜨고 Help > 가이드로 다시 엽니다. 한 번만: `%LOCALAPPDATA%\Bidulgi\TutorialDone`. 자세한 것은 [guide.md](guide.md).
+
+| 환경 변수 | 뜻 |
+|---|---|
+| `BDG_HUB=1` / `0` | 허브를 꼭 띄움 / 안 띄움(기본: 프로젝트가 없고 자동 실행이 아닐 때) |
+| `BDG_RECENTS=<파일>` | 최근 목록 파일(검사용). 자동 실행은 이 변수가 없으면 사용자 목록을 쓰지 않음 |
+| `BDG_HUB_DIR=<폴더>` | 새 프로젝트의 기본 위치 |
+| `BDG_HUB_NOLAUNCH=1` | 다른 프로젝트를 새 에디터로 열지 않고 로그만(`hub: relaunch <폴더>`) |
+| `BDG_HUB_NOBUILD=1` | 게임 템플릿의 C# 빌드를 건너뜀 |
+| `BDG_TUTORIAL=1` / `0` | 가이드를 꼭 / 안 보임(이때는 "봤음" 표시를 쓰지 않음) |
+| `BDG_PROJECT_THUMB=<파일>` | 프로젝트 그림을 그 파일로(템플릿 그림 만들기) |
+
+템플릿 그림 다시 만들기 (PowerShell, 엔진 폴더에서):
+
+```powershell
+foreach ($n in 'empty','basic3d','basic2d','fps','thirdperson','platformer2d','arena') { & .\build\Release\bdg.exe new "$env:TEMP\t\$n" --template $n; $env:BDG_PROJECT_THUMB="$PWD\Templates\thumbnails\$n.png"; Start-Process build\Release\BidulgiEditor.exe -ArgumentList '--project',"$env:TEMP\t\$n",'--frames','60' -Wait }
+```
+
+검사: 단위 테스트 6개(`Tests/ProjectHubTests.cpp`: 최근 목록 순서 · 20개 · 빼기 · 저장/읽기 · BOM · "N분 전", 템플릿 그림, 빈 · 기본 3D · 기본 2D 만들기, 아레나 복사, 있는 프로젝트를 덮어쓰지 않음), `BDG_HUB_TEST`(허브 → 새 프로젝트 → FPS 카드 → 만들기 → 에디터가 엶 → 튜토리얼 건너뛰기 → 그림 → File > 프로젝트 허브 → 첫 줄 = 방금 만든 FPS → 클릭으로 돌아감 → 다른 프로젝트는 새 에디터 → × 빼기, 배율 1과 좁은 창), `--project` 열기 → CI. 화면: `BidulgiAssets/Showcase/shots/hub/1.png`.
+
+**남은 것**: 엔진 버전 여러 개(§2) · `.bdgproject` · 런처, 허브만 따로 실행하는 작은 exe, 프로젝트 이름 바꾸기 · 폴더 열기 · 고정, 목록 검색 · 정렬, 템플릿 그림을 CI에서 다시 만들어 비교.
 
 ## 2. 엔진 버전
 
@@ -31,6 +76,14 @@
 - 씬 형식 버전(`"defaults":"1.0"`)은 엔진 버전과 따로 관리합니다. 형식이 그대로면 엔진을 업데이트해도 파일이 바뀌지 않습니다.
 - CI: `bdg engine install --from-project`
 
+### 구현 현황 — 엔진 버전 (2026-12, 레인 C, 로컬만)
+
+- **설치된 엔진**: `%LOCALAPPDATA%\Bidulgi\Engines\<버전>\BidulgiEditor.exe`(`BDG_ENGINES`로 다른 폴더), `bdg engine add <폴더> [--version 1.2.3]`로 등록한 엔진(소스로 빌드했거나 압축을 푼 폴더. 파일은 건드리지 않고 `Engines\registered.jsonl`에만 적음), 지금 실행 중인 엔진. `bdg engine list | add | remove | which [프로젝트] | install --from-project`.
+- **`<이름>.bdgproject`**: `{"name","engine"}`. 새 프로젝트(허브 · `bdg new`)가 만든 엔진 버전을 적습니다. 파일이 없거나 버전이 없으면 **예전처럼** 지금 엔진으로 엽니다.
+- **열 때** (허브의 프로젝트 클릭, `bdg open [폴더|파일.bdgproject]`; 프로젝트 폴더 안에서는 위쪽 폴더의 `.bdgproject`를 찾음): 같은 버전 → 그냥 엶 · 그 버전의 엔진이 설치됨 → **그 엔진의 편집기를 시작**(허브는 닫힘) · 패치만 낮음 → 그냥 엶 · 더 낮은 마이너/메이저 또는 더 높은 패치(설치 안 됨) → **묻기**(이 엔진으로 열기 / 열고 프로젝트 버전도 바꾸기 / 취소; CLI는 `--force`) · 이 엔진보다 높은 버전(설치 안 됨) → **막음**. 허브 목록에는 프로젝트마다 "엔진 x.y.z"(없는 엔진이면 주황)가 보이고, 왼쪽 아래에 설치된 엔진 수와 목록(툴팁).
+- **하지 않은 것**: 엔진 내려받기(서버가 필요함 — 설치되지 않은 엔진은 메시지로 알리고 `bdg engine add`를 안내), 마이너/메이저 변환 도구와 `bdg upgrade`, `bdg`가 프로젝트 폴더에서 엔진을 자동으로 고르는 프록시(지금은 `bdg open`), `.bdgproject` 더블클릭용 `bdg-launcher`, 허브만 따로 도는 exe.
+- 시험: 단위 테스트 4개(`Tests/EngineVersionTests.cpp`), `BDG_ENGINEVER_TEST`(CI). 검사용 `BDG_ENGINE_VERSION`은 엔진 버전을 다르게 가장합니다.
+
 ## 3. 새 프로젝트 만들기
 
 ```
@@ -44,6 +97,8 @@ bdg new MyShooter --template fps --lang csharp --tier medium..high --platforms w
 | 품질 단계 | 최소·최대 단계 |
 | 플랫폼 | Windows, Android, Web |
 | 시작 콘텐츠 | 켜면 예제 에셋(무기, 소품, 머티리얼)을 함께 넣음 |
+
+**멀티플레이 기본** (N-5, 지금 있음): `bdg new <dir> --multiplayer` 또는 허브 새 프로젝트 화면의 켜기. 기본 3D·2D·빈 장면에 GameMode·PlayerStart·네트워크 플레이어와 C# 스크립트(`[ServerOnly]` 규칙, `[ClientOnly]` 화면)를 더하고, Play가 리슨 서버 + 클라이언트 창으로 시작합니다 — [multiplayer.md](multiplayer.md#멀티플레이-기본-프로젝트-n-5).
 
 자동으로 생기는 것: `.bdgproject`, git 초기화와 `.gitignore`, `AGENTS.md`, `Packages/manifest.json`, 입력 액션 파일, 기본 씬.
 
@@ -112,7 +167,7 @@ Assets/
 
 ### 구현 현황 — 3인칭 (2026-11-25, 7-1b)
 
-`bdg new <폴더> --template thirdperson` — `Templates/thirdperson/`. 캐릭터는 `bdg new`가 만드는 **생성 휴머노이드**(`Assets/Models/Hero.gltf`, CC0; `template.json`의 `"models"`)와 그래프 `Assets/Anim/Hero.animgraph`(Move = Speed 1D 블렌드 스페이스 Idle·Walk·Run, Strafe = 2D, Jump, UpperBody Wave 레이어, Lean 가산 레이어). 놀이터: 땅·벽, 계단 4단 + 단상, 경사로 + 데크, 상자, 금색 표지. C#(0BSD): `ThirdPersonController`(카메라 기준 걷기·달리기, 가는 쪽으로 돌기, 낮은 턱 오르기, 점프, E로 손 흔들기, Animator `Speed`·`Jump`·`Wave`, 가까우면 머리가 표지를 봄, HUD 속도·상태), `FollowCamera`(시점 입력으로 공전, 벽이 사이에 있으면 앞으로 당김 — `Physics.Raycast`). 캐릭터의 `AnimatorIK`가 계단·경사로에서 발을 땅에 맞춥니다. 입력 Move·Look·Jump·Sprint·Wave(키보드·패드), 소리 Jump(합성), HUD는 레인 B의 UICanvas. 검사 `BDG_THIRDPERSON_TEST=1`: W로 걷기(블렌드 대부분 Walk), 점프, Shift로 달리기(Run 가중치), 계단 발 IK, HUD, 남쪽 벽 앞에서 카메라가 벽 안쪽으로, 마우스 시점 → `third person test: moved=1 walk=1 run=1 jump=1 footik=1 hud=1 collide=1 look=1`, 빌드한 게임 120프레임(CI).
+`bdg new <폴더> --template thirdperson` — `Templates/thirdperson/`. 캐릭터는 `bdg new`가 만드는 **생성 휴머노이드**(`Assets/Models/Hero.gltf`, CC0; `template.json`의 `"models"`)와 그래프 `Assets/Anim/Hero.animgraph`(Move = Speed 1D 블렌드 스페이스 Idle·Walk·Run, Strafe = 2D, Jump, UpperBody Wave 레이어, Lean 가산 레이어). 놀이터: 땅·벽, 계단 4단 + 단상, 경사로 + 데크, 상자, 금색 표지. C#(0BSD): `ThirdPersonController`(카메라 기준 걷기·달리기, 가는 쪽으로 돌기, 낮은 턱 오르기, 점프, E로 손 흔들기, K로 쓰러지기·일어나기(`Ragdoll.Enable/Disable`), Animator `Speed`·`Jump`·`Wave`, 가까우면 머리가 표지를 봄, HUD 속도·상태), `FollowCamera`(시점 입력으로 공전, 벽이 사이에 있으면 앞으로 당김 — `Physics.Raycast`). 캐릭터의 `AnimatorIK`가 계단·경사로에서 발을 땅에 맞추고 경사에 맞춰 발을 기울입니다. `Ragdoll`(Hero)이 쓰러질 때 애니메이션에서 물리로 섞여 넘어갑니다. 입력 Move·Look·Jump·Sprint·Wave·Die(키보드·패드), 소리 Jump(합성), HUD는 레인 B의 UICanvas. 검사 `BDG_THIRDPERSON_TEST=1`: W로 걷기(블렌드 대부분 Walk), 점프, Shift로 달리기(Run 가중치), 계단 발 IK, HUD, 남쪽 벽 앞에서 카메라가 벽 안쪽으로, 마우스 시점, K로 래그돌 → `third person test: moved=1 walk=1 run=1 jump=1 footik=1 hud=1 collide=1 look=1 die=1`, 빌드한 게임 120프레임(CI).
 
 ### 구현 현황 — 2D 플랫포머 (2026-11-25)
 
@@ -143,6 +198,6 @@ Assets/
 
 | 시기 | 내용 |
 |---|---|
-| M7~1.0 | 허브, 시작 화면, 버전 관리, `bdg new`; 템플릿은 빈 프로젝트, 기본 3D·2D, 1인칭 슈팅, 3인칭, 2D 플랫포머 |
+| M7~1.0 | 허브, 시작 화면, 버전 관리, `bdg new`; 템플릿은 빈 프로젝트, 기본 3D·2D, 1인칭 슈팅, 3인칭, 2D 플랫포머 (허브·시작 화면·템플릿 그림·첫 실행 튜토리얼: 2026-12-11 레인 C, 버전 관리는 남음) |
 | 1.0 이후 | 탑다운, 차량 |
 | L 트랙 | 오픈월드, 멀티플레이 |

@@ -12,3 +12,5 @@
 {"action":"Fire","key":"Gamepad.RightTrigger","mods":[{"deadzone":0.2}]}
 {"action":"Reload","key":"R"}
 {"action":"Reload","key":"Gamepad.West"}
+{"action":"Pause","key":"P"}
+{"action":"Pause","key":"Gamepad.Start"}

@@ -17,8 +17,10 @@ glm::quat ModelRotation(const glm::mat4& m);                            // rotat
 void SetModelRotation(const Skeleton& sk, LocalPose& pose, std::vector<glm::mat4>& model, int j, const glm::quat& rot);
 
 // false: joints missing / degenerate. weight 0..1 blends from the current pose.
+// minBend / maxBend: the limb's joint (elbow, knee) angle between the two bones, in degrees (180 = straight); the solved angle is
+// kept inside, so a hand may stop short of a target that would need a knee bent backwards or an arm folded flat.
 bool TwoBoneIK(const Skeleton& sk, LocalPose& pose, std::vector<glm::mat4>& model, int upper, int mid, int end, const glm::vec3& target,
-               const glm::vec3& pole, float weight = 1.f);
+               const glm::vec3& pole, float weight = 1.f, float minBend = 0.f, float maxBend = 180.f);
 // chain: (joint, share of the remaining turn), root first; the last joint's forward axis is `forward` (its own space).
 float LookAt(const Skeleton& sk, LocalPose& pose, std::vector<glm::mat4>& model, const std::vector<std::pair<int, float>>& chain,
              const glm::vec3& forward, const glm::vec3& target, float weight, float maxDegrees);

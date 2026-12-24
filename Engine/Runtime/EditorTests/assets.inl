@@ -1758,6 +1758,8 @@ void InjectSearchTest(bdg_engine* e, int frame, float scale) {
   };
   if (frame == 2)
     if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("project");
+  const auto showPanel = [&](const char* id) { if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel(id); }; // a narrow window stacks the Hierarchy and Details as tabs: pick the tab first
+  if (frame == 3) showPanel("hierarchy");
   if (frame == 4) click("h.search");
   if (frame == 6) type("main cam");
   if (frame == 9) {
@@ -1779,6 +1781,7 @@ void InjectSearchTest(bdg_engine* e, int frame, float scale) {
       if (m->scene.Find(r)->name == "Sun") sun = r;
     click(("h." + sun).c_str());
   }
+  if (frame == 17) showPanel("inspector");
   if (frame == 18) click("insp.search");
   if (frame == 20) type("강도");
   if (frame == 23) {
@@ -1855,7 +1858,7 @@ void InjectStatesTest(bdg_engine* e, int frame, float scale) {
   if (frame == 5 && at("insp.add", x, y)) e->window.InjectEvent({T::MouseMove, x, y});
   if (frame == 7) {
     bdg::Widget* b = ui.Find("insp.add");
-    hover = b && b->hovered && same(ui.ButtonFill(*b), th.C("raise-hover")) ? "1" : "0";
+    hover = b && b->hovered && same(ui.ButtonFill(*b), th.C("raise")) ? "1" : "0"; // v0.4: flat until hovered, then the raise fill
     if (at("insp.add", x, y)) e->window.InjectEvent({T::MouseDown, x, y, 1});
   }
   if (frame == 9) {
@@ -1893,7 +1896,7 @@ void InjectStatesTest(bdg_engine* e, int frame, float scale) {
     bdg::Widget* f = ui.Find("f.Light.intensity");
     ring = f && ui.Focused() == f && ui.FocusRingShown(*f) ? "1" : "0";
     slider = "0(not a range)";
-    if (f && f->slider) slider = same(ui.SliderFill(*f), bdg::Color{th.C("accent").r, th.C("accent").g, th.C("accent").b, 0.22f}) ? "focused" : "0(focused)";
+    if (f && f->slider) slider = same(ui.SliderFill(*f), bdg::Color{th.C("focus").r, th.C("focus").g, th.C("focus").b, 0.22f}) ? "focused" : "0(focused)";
     bdg::Widget* t = ui.Find("f.Light.castShadows");
     toggle = t && t->text2 == "true" && same(ui.ToggleTrack(true), th.C("selection")) && !same(ui.ToggleTrack(true), th.C("accent")) ? "1" : "0";
     if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("settings"); // Tab past the greyed Save
@@ -2064,3 +2067,1166 @@ void InjectCompMenuTest(bdg_engine* e, int frame, float scale) {
   }
 }
 BDG_EDITOR_TEST("BDG_COMPMENU_TEST", InjectCompMenuTest, nullptr)
+
+// Scripted check of the graph editor (queue 5-2; BDG_GRAPH_TEST=1 with BDG_ASSETS=<a project's Assets>, --frames 130):
+// the "Graph" workspace tab, "새 그래프 만들기" from the file menu, right-click -> search "Health.Dam" -> Enter adds a
+// node, an Expr node the same way, a wire dragged from the Update event's exec dot to the node and from the Expr's
+// value dot to its "amount" pin, a typed input ("3 + 4"), undo / redo through the command bus, a box select, a drag
+// move, the wheel zoom, a bad node (shown red, the rest fine), Save, then Play: a GraphBehaviour with that file damages
+// the object's Health every frame; stopping Play brings the health back.
+#include "Graph/GraphComponents.h"
+namespace graphtest {
+std::string open = "-", add = "-", wire = "-", edit = "-", undo = "-", select = "-", move = "-", zoom = "-", bad = "-", save = "-", play = "-";
+std::string lanes = "-", hover = "-", boolmenu = "-", symbol = "-", gt = "-";
+int healthMin2 = 100;
+std::string gtId;
+float zoom0 = 1;
+double moveX0 = 0;
+int healthMin = 100;
+} // namespace graphtest
+void InjectGraphTest(bdg_engine* e, int frame, float scale) {
+  using namespace graphtest;
+  using T = bdg::InputEvent::Type;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor) return;
+  bdg::UIContext& ui = *e->editor;
+  bdg::GraphEditor& g = e->graphEditor;
+  g.SetListOpen(false); // the 5-2 check clicks fixed places on the canvas; the node list has its own check (graphbuild)
+  auto at = [&](T type, float x, float y, int button = 0) { e->window.InjectEvent({type, x * scale, y * scale, button}); };
+  auto click = [&](float x, float y, int button = 1) {
+    at(T::MouseMove, x, y);
+    at(T::MouseDown, x, y, button);
+    at(T::MouseUp, x, y, button);
+  };
+  auto drag = [&](float x0, float y0, float x1, float y1) {
+    at(T::MouseMove, x0, y0);
+    at(T::MouseDown, x0, y0, 1);
+    for (int i = 1; i <= 4; ++i) at(T::MouseMove, x0 + (x1 - x0) * (float)i / 4, y0 + (y1 - y0) * (float)i / 4);
+    at(T::MouseUp, x1, y1, 1);
+  };
+  auto key = [&](bdg::Key k) {
+    bdg::InputEvent ev{T::KeyDown};
+    ev.key = k;
+    e->window.InjectEvent(ev);
+  };
+  auto text = [&](const char* s) {
+    bdg::InputEvent ev{T::Text};
+    ev.text = s;
+    e->window.InjectEvent(ev);
+  };
+  bdg::Widget* scene = ui.Find("scene");
+  if (!scene) return;
+  const float vx = scene->x, vy = scene->y + 30; // below the graph toolbar
+  auto doc = [&]() { return g.Doc(); };
+  auto node = [&](const char* id) -> const bdg::GraphNode* { return doc() ? doc()->graph->Find(id) : nullptr; };
+  float x = 0, y = 0, w = 0, h = 0, x2 = 0, y2 = 0;
+  if (frame == 3) {
+    if (bdg::Widget* tabs = ui.Find("ws.tabs")) tabs->selectedIndex = 1;
+  }
+  if (frame == 6 && g.ControlCenter("file", x, y)) click(x, y);
+  if (frame == 8) {
+    bool found = false;
+    const auto& items = ui.Menu();
+    for (size_t i = 0; i < items.size(); ++i)
+      if (items[i].label == "새 그래프 만들기" && ui.MenuItemRect(i, x, y, w, h)) {
+        click(x + w * 0.5f, y + h * 0.5f);
+        found = true;
+      }
+    if (!found) bdg::LogError("graph test: no file menu (open {})", ui.MenuOpen() ? 1 : 0);
+  }
+  if (frame == 10) {
+    open = g.DocKey() == "NewGraph.graph" && node("update") && node("update")->hasPos ? "1" : "0";
+    zoom0 = g.zoom;
+    click(vx + 420, vy + 40, 3); // right-click the empty canvas: the node list
+  }
+  if (frame == 12) {
+    text("Health.Dam");
+    key(bdg::Key::Enter);
+  }
+  if (frame == 14) click(vx + 120, vy + 220, 3);
+  if (frame == 16) {
+    text("Expr");
+    key(bdg::Key::Enter);
+  }
+  if (frame == 19) {
+    const bdg::GraphNode* a = node("damage");
+    const bdg::GraphNode* b = node("expr");
+    add = a && a->op == "Health.Damage" && a->error.empty() && b && b->op == "Expr" && g.VisibleNodes() == 3 ? "1" : "0";
+    if (g.PinPos("update", "then", "exec-out", x, y) && g.PinPos("damage", "", "exec-in", x2, y2)) drag(x, y, x2, y2);
+    else bdg::LogError("graph test: no exec pins");
+  }
+  if (frame == 21) {
+    if (g.PinPos("expr", "v", "out", x, y) && g.PinPos("damage", "amount", "in", x2, y2)) drag(x, y, x2, y2);
+    else bdg::LogError("graph test: no value pins");
+  }
+  if (frame == 23 && g.FieldPos("expr", "v", x, y)) click(x, y);
+  if (frame == 25) {
+    key(bdg::Key::Backspace);
+    text("3 + 4");
+    key(bdg::Key::Enter);
+  }
+  if (frame == 28) {
+    const bdg::GraphNode* d2 = node("damage");
+    wire = d2 && d2->after == "update" && d2->Input("amount") && d2->Input("amount")->text == "expr" && g.WireCount() == 2 ? "1" : std::format("0(wires {})", g.WireCount());
+    edit = node("expr") && node("expr")->Input("v") && node("expr")->Input("v")->text == "3 + 4" && !g.Editing() ? "1" : "0";
+    std::string err; // the edit, then the wire, one undo step each; redo brings them back
+    bool ok = node("expr") && node("damage") && m->bus.Undo(&err) && node("expr")->Input("v")->text == "0";
+    ok = ok && m->bus.Undo(&err) && node("damage")->Input("amount") && node("damage")->Input("amount")->text == "0";
+    ok = ok && m->bus.Redo(&err) && m->bus.Redo(&err) && node("expr")->Input("v")->text == "3 + 4" && node("damage")->Input("amount")->text == "expr";
+    undo = ok ? "1" : "0(" + err + ")";
+  }
+  if (frame == 31) drag(vx + 4, vy + 4, scene->x + scene->w - 6, scene->y + scene->h - 6); // box select over everything
+  if (frame == 34) {
+    select = g.Selected().size() == 3 ? "1" : "0(" + std::to_string(g.Selected().size()) + ")";
+    click(vx + 4, vy + scene->h - 60); // an empty spot: the selection goes
+  }
+  if (frame == 36 && g.NodeRect("damage", x, y, w, h)) {
+    moveX0 = node("damage") ? node("damage")->x : 0;
+    drag(x + 40, y + 10, x + 80, y + 30);
+  }
+  if (frame == 39) {
+    const double dx = node("damage") ? node("damage")->x - moveX0 : 0;
+    move = node("damage") && dx > 30 && dx < 50 && node("damage")->hasPos ? "1" : "0(" + std::to_string(dx) + ")";
+    at(T::MouseMove, vx + 300, vy + 200);
+    bdg::InputEvent wheel{T::Wheel, (vx + 300) * scale, (vy + 200) * scale};
+    wheel.wheel = 3;
+    e->window.InjectEvent(wheel);
+  }
+  if (frame == 42) {
+    zoom = g.zoom > zoom0 * 1.2f && g.zoom < 2.5f ? "1" : std::format("0({} -> {})", zoom0, g.zoom);
+    if (!doc()) return;
+    std::string err; // a node that does not check out: red, the others are fine
+    m->bus.Execute(bdg::GraphDocs::Edit(g.DocKey(), "broken", R"({"id":"broken","op":"No.Such.Op","after":"update"})"), &err);
+  }
+  if (frame == 44) {
+    bad = g.ErrorNodes() == 1 && node("broken") && !node("broken")->error.empty() && node("damage") && node("damage")->error.empty() ? "1" : "0";
+    if (g.ControlCenter("save", x, y)) click(x, y);
+  }
+  if (frame == 48) {
+    std::string content;
+    save = !g.Dirty() && bdg::ReadTextU8(m->assets->Root() + "/NewGraph.graph", content) && content.find("\"op\":\"Health.Damage\"") != std::string::npos &&
+                   content.find("No.Such.Op") != std::string::npos
+               ? "1"
+               : "0";
+    m->scene.Create("graphhero", "GraphHero", "");
+    m->scene.AddComponent("graphhero", bdg::Health::StaticType());
+    static_cast<bdg::GraphBehaviour*>(m->scene.AddComponent("graphhero", bdg::GraphBehaviour::StaticType()))->graph = "NewGraph.graph";
+    TogglePlay(e);
+  }
+  if (frame > 48 && frame < 100) {
+    if (bdg::SceneObject* o = m->scene.Find("graphhero"))
+      if (const bdg::Component* c = o->Find("Health")) healthMin = std::min(healthMin, static_cast<const bdg::Health*>(c->data)->current);
+  }
+  if (frame == 100 && e->play.Playing()) TogglePlay(e);
+  if (frame == 104) {
+    bdg::SceneObject* o = m->scene.Find("graphhero");
+    const bdg::Component* c = o ? o->Find("Health") : nullptr;
+    const bool back = !c || static_cast<const bdg::Health*>(c->data)->current == 100; // the edited world is back
+    play = healthMin < 100 && back && !e->play.Playing() ? "1" : std::format("0(min {} back {})", healthMin, back ? 1 : 0);
+  }
+  // ---- round two: operator nodes, wire lanes, hover ----
+  if (frame == 106 && doc()) { // a Branch between the event and the damage, its condition not wired yet; the bad node goes
+    bdg::GraphNode br;
+    br.id = "br";
+    br.op = "Branch";
+    br.after = "update";
+    bdg::GraphNodeIn cond;
+    cond.pin = "cond";
+    cond.text = "true";
+    br.in.push_back(cond);
+    br.next.emplace_back("true", "damage");
+    br.x = 230;
+    br.y = 20;
+    br.hasPos = true;
+    bdg::GraphNode dmg = *node("damage");
+    dmg.after = "br.true";
+    m->bus.BeginGroup("graph test: branch", "ui");
+    std::string err;
+    m->bus.Execute(bdg::GraphDocs::Edit(g.DocKey(), "broken", ""), &err);
+    m->bus.Execute(bdg::GraphDocs::Edit(g.DocKey(), "br", bdg::Graph::NodeLine(br)), &err);
+    m->bus.Execute(bdg::GraphDocs::Edit(g.DocKey(), "damage", bdg::Graph::NodeLine(dmg)), &err);
+    m->bus.EndGroup();
+  }
+  if (frame == 108 && g.ControlCenter("fit", x, y)) click(x, y);
+  if (frame == 110) { // let go of the empty Branch.cond on the empty canvas: the list holds only things with a true / false output
+    if (g.PinPos("br", "cond", "in", x, y)) drag(x, y, scene->x + scene->w * 0.62f, scene->y + scene->h * 0.82f);
+    else bdg::LogError("graph test: no Branch.cond pin");
+  }
+  if (frame == 113) {
+    bool others = false, greater = false;
+    for (const auto& it : ui.Menu()) {
+      others |= it.label.find("Branch") != std::string::npos || it.label.find("Update") != std::string::npos || it.label.find("Log") != std::string::npos; // GX-2: labels carry the Korean name too
+      greater |= it.label.find("Greater  >") != std::string::npos;
+    }
+    boolmenu = ui.MenuOpen() && greater && !others ? "1" : std::format("0(open {} greater {} others {})", ui.MenuOpen() ? 1 : 0, greater ? 1 : 0, others ? 1 : 0);
+    const auto& items = ui.Menu();
+    for (size_t i = 0; i < items.size(); ++i)
+      if (items[i].label.find("Greater  >") != std::string::npos && items[i].label.find(">=") == std::string::npos && ui.MenuItemRect(i, x, y, w, h)) click(x + w * 0.5f, y + h * 0.5f);
+  }
+  if (frame == 116) {
+    const bdg::GraphNode* b2 = node("br");
+    const bdg::GraphNodeIn* c = b2 ? b2->Input("cond") : nullptr;
+    const bdg::GraphNode* op = c ? node(c->text.c_str()) : nullptr;
+    gtId = c ? c->text : "";
+    gt = op && op->op == "Op.>" ? "1" : "0(" + gtId + ")";
+    if (op) { // frame > 3
+      g.SetInput(*m, gtId, "a", "frame");
+      g.SetInput(*m, gtId, "b", "3");
+    }
+    click(scene->x + scene->w * 0.55f, vy + 20, 3); // the node list, searched by symbol
+  }
+  if (frame == 118) {
+    text(">=");
+    key(bdg::Key::Enter);
+  }
+  if (frame == 121) {
+    bool found = false;
+    for (const bdg::GraphNode& n : doc()->graph->nodes) found |= n.op == "Op.>=" && n.error.empty();
+    symbol = found ? "1" : "0";
+    float vxm = 0, mx = 0, my = 0, vxm2 = 0, mx2 = 0, my2 = 0;
+    const bool a = g.WireInfo("damage", "", vxm, mx, my), b2 = g.WireInfo("damage", "amount", vxm2, mx2, my2);
+    lanes = a && b2 && std::fabs(vxm - vxm2) >= 8.f ? "1" : std::format("0({} {} {})", a ? 1 : 0, b2 ? 1 : 0, std::fabs(vxm - vxm2));
+    if (b2) at(T::MouseMove, mx2, my2); // onto the value wire
+  }
+  if (frame == 124) {
+    const std::set<std::string>& hn = g.HoverNodes();
+    hover = g.HoverWire() == "expr->damage" && hn.size() == 2 && hn.count("expr") && hn.count("damage") && g.HotWires() == 1 ? "1"
+            : std::format("0(wire '{}' nodes {} hot {})", g.HoverWire(), hn.size(), g.HotWires());
+    if (g.NodeRect("br", x, y, w, h)) at(T::MouseMove, x + w * 0.5f, y + 6); // the header
+  }
+  if (frame == 127) {
+    if (g.HotWires() != 3 || !g.HoverNodes().empty()) hover += std::format("+node(hot {})", g.HotWires()); // update->br, br->damage, gt->br
+    if (g.ControlCenter("save", x, y)) click(x, y);
+  }
+  if (frame == 131) TogglePlay(e);
+  if (frame > 131 && frame < 178) {
+    if (bdg::SceneObject* o = m->scene.Find("graphhero"))
+      if (const bdg::Component* c = o->Find("Health")) healthMin2 = std::min(healthMin2, static_cast<const bdg::Health*>(c->data)->current);
+  }
+  if (frame == 178 && e->play.Playing()) TogglePlay(e);
+  if (frame == 182) {
+    if (gt == "1" && healthMin2 >= 100) gt = std::format("0(health {})", healthMin2); // the `>` node feeding the Branch must let the damage through
+    bdg::LogInfo("graph test: open={} add={} wire={} edit={} undo={} select={} move={} zoom={} bad={} save={} play={} lanes={} hover={} bool={} symbol={} gt={}", open, add, wire,
+                 edit, undo, select, move, zoom, bad, save, play, lanes, hover, boolmenu, symbol, gt);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_GRAPH_TEST", InjectGraphTest, nullptr)
+
+// BDG_GRAPH_OPEN=<graph asset path> (with BDG_ASSETS): opens the Graph workspace on that file, nothing else (a README screenshot).
+void InjectGraphOpen(bdg_engine* e, int frame, float) {
+  if (!e->model || !e->editor) return;
+  if (frame == 3)
+    if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 1;
+  if (frame == 4) {
+    const char* path = std::getenv("BDG_GRAPH_OPEN");
+    if (path) e->graphEditor.Open(*e->model, path);
+  }
+}
+BDG_EDITOR_TEST("BDG_GRAPH_OPEN", InjectGraphOpen, nullptr)
+
+// Scripted check of Lua scripts (queue 5-3; BDG_LUA_TEST=1 with BDG_ASSETS=<a project's Assets>, --frames 130): a LuaBehaviour
+// runs Mover.lua in Play and moves its object along x; the file is edited while playing (it now moves along y); the
+// running instance reloads without losing its `counter`; stopping Play brings the object back.
+#include "Scripting/LuaComponents.h"
+namespace luatest {
+std::string moves = "-", reload = "-", state = "-", restored = "-", err = "-";
+double x1 = 0;
+std::string counter1;
+void Write(bdg::EditorModel* m, const std::string& text) {
+  std::FILE* f = bdg::OpenU8(m->assets->Root() + "/Mover.lua", "wb");
+  if (f) {
+    std::fwrite(text.data(), 1, text.size(), f);
+    std::fclose(f);
+  }
+}
+} // namespace luatest
+void InjectLuaTest(bdg_engine* e, int frame, float) {
+  using namespace luatest;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor || !m->assets) return;
+  auto pos = [&]() {
+    bdg::SceneObject* o = m->scene.Find("luahero");
+    return static_cast<bdg::Transform*>(o->Find("Transform")->data)->position;
+  };
+  if (frame == 3) {
+    Write(m,
+          "return Behaviour {\n  counter = 0,\n  Update = function(self, dt)\n    self.counter = self.counter + 1\n"
+          "    self.transform.position = self.transform.position + Vector3(dt * 10, 0, 0)\n  end,\n}\n");
+    m->scene.Create("luahero", "LuaHero", "");
+    m->scene.AddComponent("luahero", bdg::Transform::StaticType());
+    static_cast<bdg::LuaBehaviour*>(m->scene.AddComponent("luahero", bdg::LuaBehaviour::StaticType()))->script = "Mover.lua";
+  }
+  if (frame == 5) {
+    e->play.Lua().reloadCheckSeconds = 0; // look at the file every frame: the headless frames are far faster than real time
+    TogglePlay(e);
+  }
+  if (frame == 35) {
+    x1 = pos().x;
+    counter1 = e->play.Lua().Field("luahero", "counter");
+    moves = x1 > 0.01 && !counter1.empty() && counter1 != "0" ? "1" : std::format("0(x {} counter {})", x1, counter1);
+    Write(m, "return Behaviour {\n  counter = 0,\n  Update = function(self, dt)\n    self.counter = self.counter + 1\n"
+             "    self.transform.position = self.transform.position + Vector3(0, dt * 10, 0)\n  end,\n}\n");
+  }
+  if (frame == 90) {
+    const bdg::Vec3 p = pos();
+    const std::string c2 = e->play.Lua().Field("luahero", "counter");
+    reload = e->play.Lua().Reloads() >= 1 && p.y > 0.01f ? "1" : std::format("0(reloads {} y {})", e->play.Lua().Reloads(), p.y);
+    state = !c2.empty() && std::stoi(c2) > std::stoi(counter1) ? "1" : "0(" + counter1 + " -> " + c2 + ")";
+    err = std::to_string(e->play.Lua().Errors());
+    TogglePlay(e);
+  }
+  if (frame == 94) {
+    const bdg::Vec3 p = pos();
+    restored = !e->play.Playing() && p.x == 0 && p.y == 0 ? "1" : std::format("0({} {})", p.x, p.y);
+    bdg::LogInfo("lua test: moves={} reload={} state={} restored={} errors={}", moves, reload, state, restored, err);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_LUA_TEST", InjectLuaTest, nullptr)
+
+// Scripted check of the UI widget designer workflow (queue 7-3; BDG_UIMENU_TEST=1 with BDG_ASSETS=<a project's Assets>,
+// --frames 160): in the UI Designer tab, "화면 > 새 화면", a Text and a Button dragged from the palette, the Text bound to
+// Hero.Health.current, the Button's onClick a component call and a second Button's onClick an event for a Lua behaviour,
+// "선택한 캔버스를 .ui 파일로 저장"; then a UIScreen opens that file in Play: the text shows "HP 50", a click on the
+// button calls Revive (HP 100, the text follows), a click on the other fires the event (a Lua function sets 7), arrow
+// keys + Enter navigate to a button and press it; stopping Play restores the scene.
+#include "GameUI/GameUIComponents.h"
+#include "Scripting/LuaComponents.h"
+namespace uimenutest {
+std::string designer = "-", palette = "-", saved = "-", bound = "-", clicked = "-", event = "-", nav = "-", restored = "-";
+std::string textId, btnId, goId;
+}
+void InjectUiMenuTest(bdg_engine* e, int frame, float scale) {
+  using namespace uimenutest;
+  using T = bdg::InputEvent::Type;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor || !m->assets) return;
+  bdg::UIContext& ui = *e->editor;
+  bdg::UIDesigner& d = e->uiDesigner;
+  auto at = [&](T type, float x, float y, int button = 0) { e->window.InjectEvent({type, x * scale, y * scale, button}); };
+  auto click = [&](float x, float y) {
+    at(T::MouseMove, x, y);
+    at(T::MouseDown, x, y, 1);
+    at(T::MouseUp, x, y, 1);
+  };
+  auto drag = [&](float x0, float y0, float x1, float y1) {
+    at(T::MouseMove, x0, y0);
+    at(T::MouseDown, x0, y0, 1);
+    for (int i = 1; i <= 4; ++i) at(T::MouseMove, x0 + (x1 - x0) * (float)i / 4, y0 + (y1 - y0) * (float)i / 4);
+    at(T::MouseUp, x1, y1, 1);
+  };
+  auto clickItem = [&](const std::string& label) {
+    const auto& items = ui.Menu();
+    for (size_t i = 0; i < items.size(); ++i)
+      if (items[i].label == label) {
+        float x, y, w, h;
+        if (ui.MenuItemRect(i, x, y, w, h)) { click(x + w * 0.5f, y + h * 0.5f); return true; }
+      }
+    return false;
+  };
+  auto byName = [&](const std::string& name) {
+    std::string found;
+    std::vector<std::string> stack(m->scene.Roots().begin(), m->scene.Roots().end());
+    while (!stack.empty()) {
+      bdg::SceneObject* o = m->scene.Find(stack.back());
+      stack.pop_back();
+      if (!o) continue;
+      if (o->name == name) found = o->id;
+      for (const std::string& c : o->children) stack.push_back(c);
+    }
+    return found;
+  };
+  auto set = [&](const std::string& id, const std::string& path, const std::string& value) {
+    bdg::Command c;
+    c.name = "set";
+    c.target = id;
+    c.args = std::format(R"({{"path":"{}","value":{}}})", path, value);
+    std::string err;
+    if (!m->bus.Execute(c, &err)) bdg::LogError("ui menu test: {}", err);
+  };
+  float x = 0, y = 0;
+  if (frame == 3) {
+    if (bdg::Widget* tabs = ui.Find("ws.tabs")) tabs->selectedIndex = 3;
+    m->scene.Create("hero", "Hero", "");
+    m->scene.AddComponent("hero", bdg::Transform::StaticType());
+    m->scene.AddComponent("hero", bdg::Health::StaticType());
+    static_cast<bdg::Health*>(m->scene.Find("hero")->Find("Health")->data)->current = 50;
+    m->scene.AddComponent("hero", bdg::LuaBehaviour::StaticType());
+    static_cast<bdg::LuaBehaviour*>(m->scene.Find("hero")->Find("LuaBehaviour")->data)->script = "Hero.lua";
+    std::FILE* f = bdg::OpenU8(m->assets->Root() + "/Hero.lua", "wb");
+    const std::string lua = "return Behaviour { OnGo = function(self) self.object:Get('Health').current = 7 end }\n";
+    if (f) { std::fwrite(lua.data(), 1, lua.size(), f); std::fclose(f); }
+  }
+  if (frame == 6 && d.ControlCenter("screen", x, y)) click(x, y);
+  if (frame == 8) {
+    if (!clickItem("새 화면")) bdg::LogError("ui menu test: no screen menu");
+  }
+  if (frame == 11) {
+    const bdg::GameUI::Rect s = d.Screen();
+    float px = 0, py = 0;
+    if (d.ControlCenter("pal.Text", px, py)) drag(px, py, s.x + s.w * 0.5f, s.y + s.h * 0.2f);
+    else bdg::LogError("ui menu test: no palette");
+  }
+  if (frame == 14) {
+    const bdg::GameUI::Rect s = d.Screen();
+    float px = 0, py = 0;
+    if (d.ControlCenter("pal.Button", px, py)) drag(px, py, s.x + s.w * 0.5f, s.y + s.h * 0.5f);
+  }
+  if (frame == 17) {
+    const bdg::GameUI::Rect s = d.Screen();
+    float px = 0, py = 0;
+    if (d.ControlCenter("pal.Button", px, py)) drag(px, py, s.x + s.w * 0.5f, s.y + s.h * 0.75f);
+  }
+  if (frame == 20) {
+    textId = byName("Text");
+    const std::string canvas = byName("Screen");
+    std::vector<std::string> buttons;
+    if (!canvas.empty())
+      for (const std::string& c : m->scene.Find(canvas)->children)
+        if (m->scene.Find(c)->name == "Button") buttons.push_back(c);
+    palette = !textId.empty() && buttons.size() == 2 ? "1" : std::format("0(text {} buttons {})", textId.empty() ? 0 : 1, buttons.size());
+    designer = !canvas.empty() && m->scene.Find(canvas)->Find("UICanvas") ? "1" : "0";
+    if (buttons.size() == 2) {
+      btnId = buttons[0];
+      goId = buttons[1];
+      set(textId, "UIElement.bind", "\"Hero.Health.current\"");
+      set(textId, "UIElement.bindFormat", "\"HP {}\"");
+      set(btnId, "UIElement.onClick", "\"Hero.Health.Revive\"");
+      set(btnId, "UIElement.text", "\"회복\"");
+      set(goId, "UIElement.onClick", "\"Hero:OnGo\"");
+      set(goId, "UIElement.text", "\"이벤트\"");
+      m->Select(canvas);
+    }
+  }
+  if (frame == 22 && d.ControlCenter("screen", x, y)) click(x, y);
+  if (frame == 24) {
+    if (!clickItem("선택한 캔버스를 .ui 파일로 저장")) bdg::LogError("ui menu test: no save item ({} items)", ui.Menu().size());
+  }
+  if (frame == 28) {
+    std::string text;
+    saved = bdg::ReadTextU8(m->assets->Root() + "/UI/Screen.ui", text) && text.find("Hero.Health.current") != std::string::npos && text.find("Hero:OnGo") != std::string::npos ? "1" : "0";
+    // the instance used for editing goes; a UIScreen opens the file when play starts
+    const std::string canvas = byName("Screen");
+    if (!canvas.empty()) {
+      bdg::Command c;
+      c.name = "del";
+      c.target = canvas;
+      std::string err;
+      m->bus.Execute(c, &err);
+    }
+    m->scene.Create("loader", "Loader", "");
+    static_cast<bdg::UIScreen*>(m->scene.AddComponent("loader", bdg::UIScreen::StaticType()))->screen = "Screen";
+    TogglePlay(e);
+    if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("game"); // the Game view shows the UI
+  }
+  const bdg::GameUI::Rect view{0, 0, 1920, 1080};
+  bdg::GameUI& gu = GameViewUI();
+  auto elementCenter = [&](const std::string& name, float& cx, float& cy) {
+    const std::string id = byName(name);
+    bdg::GameUI::Rect r;
+    gu.Layout(m->scene, view);
+    if (id.empty() || !gu.ElementRect(id, r)) return false;
+    cx = r.x + r.w * 0.5f;
+    cy = r.y + r.h * 0.5f;
+    return true;
+  };
+  auto uiText = [&](const std::string& name) {
+    const std::string id = byName(name);
+    bdg::SceneObject* o = id.empty() ? nullptr : m->scene.Find(id);
+    return o && o->Find("UIElement") ? static_cast<bdg::UIElement*>(o->Find("UIElement")->data)->text : std::string("?");
+  };
+  auto hp = [&]() { return static_cast<bdg::Health*>(m->scene.Find("hero")->Find("Health")->data)->current; };
+  if (frame == 34) {
+    bound = e->play.Playing() && uiText("Text") == "HP 50" ? "1" : "0(" + uiText("Text") + ")";
+    const std::string id = byName("Button"); // the first button, with a real click in the Game view
+    bdg::GameUI::Rect r;
+    if (!id.empty() && gu.ElementRect(id, r)) { // the game UI samples the mouse once a frame: press now, release next frame
+      at(T::MouseMove, r.x + r.w * 0.5f, r.y + r.h * 0.5f);
+      at(T::MouseDown, r.x + r.w * 0.5f, r.y + r.h * 0.5f, 1);
+    } else bdg::LogError("ui menu test: the button is not in the Game view");
+  }
+  if (frame == 36) {
+    const std::string id = byName("Button");
+    bdg::GameUI::Rect r;
+    if (!id.empty() && gu.ElementRect(id, r)) at(T::MouseUp, r.x + r.w * 0.5f, r.y + r.h * 0.5f, 1);
+  }
+  if (frame == 40) clicked = hp() == 100 && uiText("Text") == "HP 100" ? "1" : std::format("0(hp {} text {} guiClicks {} btnClicks {} elems {} focus {} game {}x{}@{},{} {})", hp(), uiText("Text"), gu.Clicks(), static_cast<bdg::UIElement*>(m->scene.Find(byName("Button"))->Find("UIElement")->data)->clicks, gu.Elements(), bdg::InputSystem::Instance().gameFocused ? 1 : 0, ui.Find("game") ? ui.Find("game")->w : -1.f, ui.Find("game") ? ui.Find("game")->h : -1.f, ui.Find("game") ? ui.Find("game")->x : -1.f, ui.Find("game") ? ui.Find("game")->y : -1.f, ui.Find("game") && ui.Find("game")->hidden ? "hidden" : "shown");
+  if (frame == 41) { // the second button, by keyboard: arrows move the focus, Enter presses
+    bdg::GameUI::Pointer p;
+    p.x = p.y = -1;
+    p.navY = 1;
+    gu.Input(m->scene, view, p); // focus the first control
+    p.navY = 1;
+    gu.Input(m->scene, view, p); // the one below
+    p.navY = 0;
+    p.activate = true;
+    gu.Input(m->scene, view, p);
+  }
+  if (frame == 46) {
+    event = hp() == 7 ? "1" : std::format("0(hp {})", hp());
+    nav = !gu.NavFocus().empty() ? "1" : "0";
+    TogglePlay(e);
+  }
+  if (frame == 50) {
+    restored = !e->play.Playing() && hp() == 50 && byName("Screen").empty() ? "1" : std::format("0(hp {} screen '{}')", hp(), byName("Screen"));
+    bdg::LogInfo("uimenu test: designer={} palette={} saved={} bound={} click={} event={} nav={} restored={}", designer, palette, saved, bound, clicked, event, nav, restored);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_UIMENU_TEST", InjectUiMenuTest, nullptr)
+
+// BDG_UI_OPEN=<.ui asset> (with BDG_ASSETS): opens the UI Designer on that screen, nothing else (a README screenshot).
+void InjectUiOpen(bdg_engine* e, int frame, float) {
+  if (!e->model || !e->editor || !e->model->assets) return;
+  if (frame == 3)
+    if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 3;
+  if (frame == 4)
+    if (const char* path = std::getenv("BDG_UI_OPEN")) e->model->AddPrefabInstance(path, "", nullptr);
+}
+BDG_EDITOR_TEST("BDG_UI_OPEN", InjectUiOpen, nullptr)
+
+// Scripted check of the settings and save menus (1.0 game basics; BDG_SETTINGS_TEST=1 with BDG_ASSETS=<a project's Assets>,
+// BDG_SETTINGS_DIR and BDG_SAVE_DIR set, --frames 160, narrow window scale in CI): the FPS template's menus are copied in;
+// in Play, P opens the pause menu, the button "설정" opens the settings, the audio slider is clicked (volume), the key
+// button of Jump is clicked and J pressed (rebound), Sprint is given J too (the conflict warning shows), "적용하고 저장" writes
+// the file; Play is stopped and started again (a restart: the settings are read back): the volume and the Jump key are
+// still there. The save menu: slot 1 saved (a timestamp), deleted.
+#include "Scripting/GameSettings.h"
+#include "Scripting/LuaComponents.h"
+namespace settest {
+std::string menus = "-", volume = "-", rebind = "-", conflict = "-", saved = "-", persisted = "-", slots = "-", quit = "-";
+}
+void InjectSettingsTest(bdg_engine* e, int frame, float scale) {
+  using namespace settest;
+  using T = bdg::InputEvent::Type;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor || !m->assets) return;
+  bdg::UIContext& ui = *e->editor;
+  bdg::GameUI& gu = GameViewUI();
+  bdg::GameSettings& gs = bdg::GameSettings::Instance();
+  bdg::InputSystem& in = bdg::InputSystem::Instance();
+  auto at = [&](T type, float x, float y, int button = 0) { e->window.InjectEvent({type, x * scale, y * scale, button}); };
+  auto key = [&](bdg::Key k) {
+    bdg::InputEvent ev{T::KeyDown};
+    ev.key = k;
+    e->window.InjectEvent(ev);
+  };
+  auto byName = [&](const std::string& name) {
+    std::string found;
+    std::vector<std::string> stack(m->scene.Roots().begin(), m->scene.Roots().end());
+    while (!stack.empty()) {
+      bdg::SceneObject* o = m->scene.Find(stack.back());
+      stack.pop_back();
+      if (!o) continue;
+      if (o->name == name) found = o->id;
+      for (const std::string& c : o->children) stack.push_back(c);
+    }
+    return found;
+  };
+  // a click in the Game view: press now, release two frames later (the game UI samples the mouse once a frame)
+  static std::string pendingUp;
+  static float upX = 0, upY = 0;
+  auto press = [&](const std::string& name, float fx = 0.5f) {
+    const std::string id = byName(name);
+    bdg::GameUI::Rect r;
+    if (id.empty() || !gu.ElementRect(id, r)) { bdg::LogError("settings test: {} is not in the Game view", name); return; }
+    upX = r.x + r.w * fx;
+    upY = r.y + r.h * 0.5f;
+    at(T::MouseMove, upX, upY);
+    at(T::MouseDown, upX, upY, 1);
+    pendingUp = name;
+  };
+  if (!pendingUp.empty() && frame % 3 == 1) { // two frames after a press (all steps below are on frames divisible by 3)
+    at(T::MouseUp, upX, upY, 1);
+    pendingUp.clear();
+  }
+  auto textOf = [&](const std::string& name) {
+    const std::string id = byName(name);
+    bdg::SceneObject* o = id.empty() ? nullptr : m->scene.Find(id);
+    return o && o->Find("UIElement") ? static_cast<bdg::UIElement*>(o->Find("UIElement")->data)->text : std::string("?");
+  };
+  namespace fs = std::filesystem;
+  if (frame == 3) {
+    const fs::path templ = fs::current_path() / "Templates" / "fps";
+    const fs::path assets = bdg::PathU8(m->assets->Root()), project = assets.parent_path();
+    std::error_code ec;
+    fs::create_directories(assets / "UI", ec);
+    fs::create_directories(assets / "Game", ec);
+    for (const char* f : {"UI/PauseMenu.ui", "UI/SettingsMenu.ui", "UI/SaveMenu.ui", "UI/MainMenu.ui", "Game/Menus.lua"})
+      fs::copy_file(templ / "Assets" / f, assets / f, fs::copy_options::overwrite_existing, ec);
+    fs::copy(templ / "Input", project / "Input", fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+    m->scene.Create("menus", "Menus", "");
+    m->scene.AddComponent("menus", bdg::Transform::StaticType());
+    static_cast<bdg::LuaBehaviour*>(m->scene.AddComponent("menus", bdg::LuaBehaviour::StaticType()))->script = "Menus.lua";
+    m->scene.Create("player", "Player", "");
+    m->scene.AddComponent("player", bdg::Transform::StaticType());
+    gs.Reset();
+    gs.Apply();
+  }
+  if (frame == 6) {
+    TogglePlay(e);
+    if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("game");
+  }
+  if (frame == 21) key(bdg::Key::P); // the pause menu
+  if (frame == 27) {
+    menus = bdg::UIRuntime::IsOpen(m->scene, "PauseMenu") ? "1" : "0";
+    press("settings");
+  }
+  if (frame == 33) {
+    menus = menus == "1" && bdg::UIRuntime::IsOpen(m->scene, "SettingsMenu") ? "1" : "0";
+    press("tabbtn_audio");
+  }
+  if (frame == 39) press("set_master", 0.3f); // the slider at 30 %
+  if (frame == 45) {
+    volume = std::fabs(gs.Num("audio.master") - 0.3) < 0.08 && std::fabs(bdg::AudioSystem::Instance().GroupVolume("Master") - gs.Num("audio.master")) < 0.01 ? "1"
+             : std::format("0(setting {} group {})", gs.Num("audio.master"), bdg::AudioSystem::Instance().GroupVolume("Master"));
+    press("tabbtn_controls");
+  }
+  if (frame == 51) press("set_key_Jump");
+  if (frame == 57) key(bdg::Key::J); // the new key for Jump
+  if (frame == 63) {
+    const std::vector<std::string> keys = in.KeysOf("Jump");
+    rebind = keys == std::vector<std::string>({"J"}) && textOf("set_key_Jump") == "J" ? "1" : "0(" + (keys.empty() ? std::string("none") : keys[0]) + " / " + textOf("set_key_Jump") + ")";
+    press("set_key_Sprint");
+  }
+  if (frame == 69) key(bdg::Key::J); // the same key for Sprint: a conflict
+  if (frame == 75) {
+    conflict = textOf("set_conflict").rfind("주의", 0) == 0 ? "1" : "0(" + textOf("set_conflict") + ")";
+    press("set_save");
+  }
+  if (frame == 81) {
+    std::string text;
+    saved = bdg::ReadTextU8(gs.Folder() + "/settings.json", text) && text.find("\"audio.master\":0.") != std::string::npos && text.find("\"audio.master\":1") == std::string::npos && text.find("\"Jump\":[\"J\"]") != std::string::npos ? "1"
+            : "0(" + text.substr(0, 120) + ")";
+    TogglePlay(e); // a restart: Play stopped, the settings forgotten, Play started again
+  }
+  if (frame == 84) {
+    gs.Reset();
+    in.SetBindingOverrides({});
+    bdg::AudioSystem::Instance().SetGroupVolume("Master", 1.f);
+    TogglePlay(e);
+    if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("game");
+  }
+  if (frame == 93) {
+    persisted = std::fabs(gs.Num("audio.master") - 0.3) < 0.08 && std::fabs(bdg::AudioSystem::Instance().GroupVolume("Master") - gs.Num("audio.master")) < 0.01 &&
+                    in.KeysOf("Jump") == std::vector<std::string>({"J"})
+                ? "1" : std::format("0(master {} jump {})", gs.Num("audio.master"), in.KeysOf("Jump").empty() ? std::string("none") : in.KeysOf("Jump")[0]);
+    key(bdg::Key::P);
+  }
+  if (frame == 99) press("saves");
+  if (frame == 105) press("savebtn1");
+  if (frame == 111) {
+    const std::string t = textOf("save_info_1"); // "슬롯 1 - 2026-12-11 09:30"
+    const bool stamped = t.find("20") != std::string::npos && t.find(':') != std::string::npos;
+    slots = stamped ? "1" : "0(" + t + ")";
+    press("delbtn1");
+  }
+  if (frame == 117) {
+    slots = slots == "1" && textOf("save_info_1").find("비어") != std::string::npos ? "1" : "0(" + textOf("save_info_1") + ")";
+    bdg::ConsumeGameQuit();
+    bdg::RequestGameQuit(); // what the 종료 button calls (Game.Quit()): the editor stops Play
+  }
+  if (frame == 123) {
+    quit = !e->play.Playing() ? "1" : "0";
+    bdg::LogInfo("settings test: menus={} volume={} rebind={} conflict={} saved={} persisted={} slots={} quit={}", menus, volume, rebind, conflict, saved, persisted, slots, quit);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_GAMESETTINGS_TEST", InjectSettingsTest, nullptr)
+
+// Scripted check of debug draw (queue 4-4b; BDG_DEBUGDRAW_TEST=1 with BDG_ASSETS=<a project's Assets>, --frames 50): a Lua
+// behaviour calls Debug.DrawLine / Box / Sphere / Capsule / Arrow / Ray / Text every frame in Play; the Scene view draws their
+// segments over the picture, the Game view (with the scene's camera) too, and stopping Play clears them.
+#include "Debug/DebugDraw.h"
+#include "Scripting/LuaComponents.h"
+namespace dbgtest {
+std::string scene = "-", game = "-", cleared = "-", live = "-";
+}
+void InjectDebugDrawTest(bdg_engine* e, int frame, float) {
+  using namespace dbgtest;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor || !m->assets) return;
+  bdg::DebugDraw& dd = bdg::DebugDraw::Instance();
+  if (frame == 3) {
+    const std::string lua =
+        "return Behaviour { Update = function(self, dt)\n"
+        "  Debug.DrawLine(Vector3(-2, 0, 0), Vector3(2, 2, 0), {1, 0, 0, 1})\n"
+        "  Debug.DrawBox(Vector3(0, 1, 0), Vector3(1, 1, 1), {0, 1, 0, 1}, 1)\n"
+        "  Debug.DrawSphere(Vector3(0, 1, 0), 0.7, {0, 0.6, 1, 1})\n"
+        "  Debug.DrawCapsule(Vector3(1, 0.3, 0), Vector3(1, 1.5, 0), 0.3)\n"
+        "  Debug.DrawArrow(Vector3(0, 0, 0), Vector3(0, 2, 0))\n"
+        "  Debug.DrawRay(Vector3(0, 0.5, 0), Vector3(1, 0, 0), 3)\n"
+        "  Debug.DrawText(Vector3(0, 2.2, 0), 'hello')\n"
+        "end }\n";
+    std::FILE* f = bdg::OpenU8(m->assets->Root() + "/DebugLines.lua", "wb");
+    if (f) { std::fwrite(lua.data(), 1, lua.size(), f); std::fclose(f); }
+    m->scene.Create("dbg", "Dbg", "");
+    m->scene.AddComponent("dbg", bdg::Transform::StaticType());
+    static_cast<bdg::LuaBehaviour*>(m->scene.AddComponent("dbg", bdg::LuaBehaviour::StaticType()))->script = "DebugLines.lua";
+  }
+  if (frame == 5) TogglePlay(e);
+  if (frame == 18) {
+    live = dd.Count() >= 6 ? "1" : "0(" + std::to_string(dd.Count()) + ")";
+    scene = dd.LastDrawn() >= 40 ? "1" : "0(" + std::to_string(dd.LastDrawn()) + ")"; // the Scene view's segments
+    if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel("game");
+  }
+  if (frame == 28) game = dd.LastDrawn() >= 20 ? "1" : "0(" + std::to_string(dd.LastDrawn()) + ")";
+  if (frame == 30) TogglePlay(e);
+  if (frame == 34) {
+    cleared = dd.Count() == 0 ? "1" : "0(" + std::to_string(dd.Count()) + ")";
+    bdg::LogInfo("debugdraw test: live={} scene={} game={} cleared={}", live, scene, game, cleared);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_DEBUGDRAW_TEST", InjectDebugDrawTest, nullptr)
+
+// Scripted check of the Console's debugging helpers (queue 4-4b; BDG_CONSOLEJUMP_TEST=1 with BDG_ASSETS=<a project's Assets>,
+// --frames 40): identical errors collapse into one row with a count (the "묶기" button shows them all), a click on a Lua error
+// opens that file at its line, a click on an error naming a Graph node opens the Graph editor with the node selected.
+namespace conjump {
+std::string collapse = "-", toggle = "-", lua = "-", graph = "-";
+std::string openedPath;
+int openedLine = 0;
+}
+void InjectConsoleJumpTest(bdg_engine* e, int frame, float scale) {
+  using namespace conjump;
+  using T = bdg::InputEvent::Type;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor || !m->assets) return;
+  bdg::ConsoleView& c = e->console;
+  auto at = [&](T type, float x, float y, int button = 0) { e->window.InjectEvent({type, x * scale, y * scale, button}); };
+  auto clickRow = [&](const std::string& part) {
+    const auto texts = c.ShownTexts();
+    for (size_t i = 0; i < texts.size(); ++i)
+      if (texts[i].find(part) != std::string::npos) {
+        float x, y, w, h;
+        c.ScrollTo(i); // a narrow window shows one or two rows, the target may be scrolled out
+        if (c.RowRect(i, x, y, w, h)) {
+          at(T::MouseMove, x + 60, y + h * 0.5f);
+          at(T::MouseDown, x + 60, y + h * 0.5f, 1);
+          at(T::MouseUp, x + 60, y + h * 0.5f, 1);
+          return true;
+        }
+      }
+    return false;
+  };
+  auto rowCount = [&](const std::string& part) {
+    const auto texts = c.ShownTexts();
+    const auto counts = c.ShownCounts();
+    for (size_t i = 0; i < texts.size(); ++i)
+      if (texts[i].find(part) != std::string::npos) return counts[i];
+    return 0;
+  };
+  namespace fs = std::filesystem;
+  if (frame == 3) {
+    const fs::path assets = bdg::PathU8(m->assets->Root());
+    std::FILE* f = bdg::OpenU8(m->assets->Root() + "/jump.graph", "wb");
+    const std::string g = "{\"v\":1}\n{\"id\":\"up\",\"op\":\"Event.Update\",\"pos\":[0,0]}\n{\"id\":\"dmg\",\"op\":\"Health.Damage\",\"after\":\"up\",\"in\":{\"amount\":3},\"pos\":[300,40]}\n";
+    if (f) { std::fwrite(g.data(), 1, g.size(), f); std::fclose(f); }
+    std::FILE* l = bdg::OpenU8(m->assets->Root() + "/Hero.lua", "wb");
+    const std::string luaSrc = "return Behaviour {}\n";
+    if (l) { std::fwrite(luaSrc.data(), 1, luaSrc.size(), l); std::fclose(l); }
+    m->assets->Refresh();
+    c.open = [](const std::string& path, int line) { openedPath = path; openedLine = line; };
+    if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel("console");
+  }
+  if (frame == 5)
+    for (int i = 0; i < 3; ++i) bdg::LogError("lua: [hero.Update] Hero.lua:12: attempt to index nil with 'y'");
+  if (frame == 6) bdg::LogError("graph jump.graph on hero: node dmg (Health.Damage): input amount: unknown name \"x\"");
+  if (frame == 10) {
+    collapse = rowCount("Hero.lua:12") == 3 && c.Collapsed() ? "1" : "0(" + std::to_string(rowCount("Hero.lua:12")) + ")";
+    if (bdg::Widget* b = e->editor->Find("console.collapse")) {
+      at(T::MouseMove, (b->x + b->w * 0.5f), (b->y + b->h * 0.5f));
+      at(T::MouseDown, (b->x + b->w * 0.5f), (b->y + b->h * 0.5f), 1);
+      at(T::MouseUp, (b->x + b->w * 0.5f), (b->y + b->h * 0.5f), 1);
+    }
+  }
+  if (frame == 14) {
+    int n = 0;
+    for (const std::string& t : c.ShownTexts()) n += t.find("Hero.lua:12") != std::string::npos;
+    toggle = !c.Collapsed() && n == 3 ? "1" : "0(" + std::to_string(n) + ")";
+    if (bdg::Widget* b = e->editor->Find("console.collapse")) { // back to collapsed
+      at(T::MouseMove, (b->x + b->w * 0.5f), (b->y + b->h * 0.5f));
+      at(T::MouseDown, (b->x + b->w * 0.5f), (b->y + b->h * 0.5f), 1);
+      at(T::MouseUp, (b->x + b->w * 0.5f), (b->y + b->h * 0.5f), 1);
+    }
+  }
+  if (frame == 18 && !clickRow("Hero.lua:12")) {
+    const bdg::Widget* list = e->editor->Find("console.list");
+    bdg::LogError("console jump test: the Lua row is not visible (list {:.0f}x{:.0f} at {:.0f},{:.0f}; {} rows; scroll {:.1f})", list ? list->w : -1.f, list ? list->h : -1.f,
+                  list ? list->x : -1.f, list ? list->y : -1.f, c.ShownTexts().size(), c.Scroll());
+  }
+  if (frame == 22) {
+    lua = openedPath.size() > 8 && openedPath.find("Hero.lua") != std::string::npos && openedLine == 12 ? "1" : "0(" + openedPath + ":" + std::to_string(openedLine) + ")";
+    if (!clickRow("node dmg")) bdg::LogError("console jump test: the Graph row is not visible");
+  }
+  if (frame == 26) {
+    const bdg::Widget* tabs = e->editor->Find("ws.tabs");
+    graph = tabs && tabs->selectedIndex == 1 && e->graphEditor.DocKey() == "jump.graph" && e->graphEditor.Selected().count("dmg") ? "1"
+            : std::format("0(tab {} doc {})", tabs ? tabs->selectedIndex : -1, e->graphEditor.DocKey());
+    bdg::LogInfo("consolejump test: collapse={} toggle={} lua={} graph={}", collapse, toggle, lua, graph);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_CONSOLEJUMP_TEST", InjectConsoleJumpTest, nullptr)
+
+// Scripted check of the runtime state debugger and the Profiler additions (queue 7-3b; BDG_RTDEBUG_TEST=1 with BDG_ASSETS=<a project's
+// Assets>, --frames 60): in Play the "실행 중 상태" panel lists the selected object's component values and the Lua behaviour's
+// variables live; a click on a row pins it; a typed break condition ("Hero.Health.current < 70") pauses the game on the frame it
+// turns true (the Lua counter stops); the Profiler tab has memory per category, allocations per frame and the biggest asset;
+// "캡처 저장" writes a capture file and "마지막 캡처와 비교" shows the differences.
+#include "Runtime/ProfilerStats.h"
+#include "Runtime/RuntimeStatePanel.h"
+#include "Scripting/LuaComponents.h"
+namespace rtdbg {
+std::string rows = "-", lua = "-", watch = "-", brk = "-", frozen = "-", mem = "-", allocs = "-", top = "-", capture = "-", compare = "-";
+std::string counter1;
+}
+void InjectRtDebugTest(bdg_engine* e, int frame, float scale) {
+  using namespace rtdbg;
+  using T = bdg::InputEvent::Type;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor || !m->assets) return;
+  bdg::UIContext& ui = *e->editor;
+  bdg::ProfilerStats& ps = bdg::ProfilerStats::Instance();
+  bdg::RuntimeStatePanel& panel = e->runtimeState;
+  auto at = [&](T type, float x, float y, int button = 0) { e->window.InjectEvent({type, x * scale, y * scale, button}); };
+  auto click = [&](const std::string& id) {
+    bdg::Widget* w = ui.Find(id);
+    if (!w || w->hidden || w->w <= 0) { bdg::LogError("rtdebug test: {} is not on screen", id); return; }
+    const float x = w->x + w->w * 0.5f, y = w->y + w->h * 0.5f;
+    at(T::MouseMove, x, y);
+    at(T::MouseDown, x, y, 1);
+    at(T::MouseUp, x, y, 1);
+  };
+  auto rowValue = [&](const std::string& name) {
+    for (const auto& r : panel.Rows())
+      if (r.first == name) return r.second;
+    return std::string();
+  };
+  auto showTab = [&](const char* tab) {
+    if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel(tab);
+  };
+  if (frame == 3) {
+    const std::string luaSrc =
+        "return Behaviour { counter = 0, Update = function(self, dt)\n  self.counter = self.counter + 1\n"
+        "  local h = self.object:Get('Health')\n  h.current = h.current - 1\n"
+        "  Debug.DrawSphere(Vector3(0, 1, 0), 0.8, {1, 0.5, 0, 1})\n  Debug.DrawBox(Vector3(0, 1, 0), Vector3(1.4, 2, 1.4), {0.3, 1, 0.4, 1})\n"
+        "  Debug.DrawArrow(Vector3(0, 0, 0), Vector3(2, 2, 0), {0.4, 0.8, 1, 1})\n  Debug.DrawText(Vector3(0, 2.3, 0), 'HP ' .. h.current, {1, 1, 1, 1})\nend }\n";
+    std::FILE* f = bdg::OpenU8(m->assets->Root() + "/Hero.lua", "wb");
+    if (f) { std::fwrite(luaSrc.data(), 1, luaSrc.size(), f); std::fclose(f); }
+    for (const auto& [name, size] : {std::pair<const char*, size_t>{"big.bin", 300000}, {"small.bin", 100000}}) {
+      std::FILE* b = bdg::OpenU8(m->assets->Root() + "/" + name, "wb");
+      if (b) { const std::string data(size, 'x'); std::fwrite(data.data(), 1, data.size(), b); std::fclose(b); }
+    }
+    m->assets->Refresh();
+    m->scene.Create("hero", "Hero", "");
+    m->scene.AddComponent("hero", bdg::Transform::StaticType());
+    m->scene.AddComponent("hero", bdg::Health::StaticType());
+    static_cast<bdg::LuaBehaviour*>(m->scene.AddComponent("hero", bdg::LuaBehaviour::StaticType()))->script = "Hero.lua";
+    m->Select("hero");
+    showTab("runtimestate");
+  }
+  if (frame == 6) TogglePlay(e);
+  if (frame == 12) {
+    rows = rowValue("Health.current") != "" && rowValue("Health.maxHealth") == "100" ? "1" : "0(" + std::to_string(panel.Rows().size()) + " rows)";
+    counter1 = rowValue("counter");
+    lua = !counter1.empty() && std::atoi(counter1.c_str()) > 0 ? "1" : "0(" + counter1 + ")";
+  }
+  if (frame == 14) click("rs.cond");
+  if (frame == 16) {
+    bdg::InputEvent ev{T::Text};
+    ev.text = "Hero.Health.current < 70";
+    e->window.InjectEvent(ev);
+  }
+  if (frame == 18) click("rs.apply");
+  if (frame == 24)
+    if (bdg::Widget* w = ui.Find("rs.c.hero.Transform.position")) ui.ScrollIntoView(*w); // the component rows are below the fold
+  if (frame == 27) click("rs.c.hero.Transform.position"); // pin it
+  if (frame == 31) {
+    watch = e->play.Debug().Watching("hero.Transform.position") && e->play.Debug().watches.size() == 1 ? "1" : "0";
+  }
+  if (frame == 40) {
+    const auto h = static_cast<bdg::Health*>(m->scene.Find("hero")->Find("Health")->data)->current;
+    brk = e->play.Paused() && e->play.Debug().Breaks() == 1 && h == 69 && e->play.Debug().LastBreak().find("Health.current = 69") != std::string::npos ? "1"
+          : std::format("0(paused {} breaks {} hp {})", e->play.Paused() ? 1 : 0, e->play.Debug().Breaks(), h);
+    counter1 = e->play.Lua().Field("hero", "counter");
+  }
+  if (frame == 46) {
+    frozen = e->play.Lua().Field("hero", "counter") == counter1 ? "1" : "0(" + counter1 + " -> " + e->play.Lua().Field("hero", "counter") + ")";
+    showTab("profiler");
+  }
+  if (frame == 50) click("prof.capture");
+  if (frame == 54) {
+    mem = ps.memory.textures > 0 && ps.memory.meshes > 0 && ps.memory.scripts > 0 ? "1"
+          : std::format("0(tex {} mesh {} scripts {})", ps.memory.textures, ps.memory.meshes, ps.memory.scripts);
+    allocs = ps.AllocsPerFrame() > 0 ? "1" : "0(0)";
+    top = !ps.topAssets.empty() && ps.topAssets[0].first == "big.bin" && ps.topAssets[0].second >= 300000 ? "1" : "0";
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::path(bdg::PathU8(m->assets->Root())).parent_path() / "Captures";
+    std::error_code ec;
+    int n = 0;
+    for (const auto& f : fs::directory_iterator(dir, ec)) n += f.path().extension() == ".json";
+    capture = n == 1 && ps.note.find("저장했습니다") != std::string::npos ? "1" : std::format("0({} files, '{}')", n, ps.note);
+    click("prof.compare");
+  }
+  if (frame == 58) {
+    compare = ps.note.find("프레임") != std::string::npos && ps.note.find("텍스처") != std::string::npos ? "1" : "0(" + ps.note.substr(0, 60) + ")";
+    bdg::LogInfo("rtdebug test: rows={} lua={} watch={} break={} frozen={} mem={} allocs={} top={} capture={} compare={}", rows, lua, watch, brk, frozen, mem, allocs, top, capture, compare);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_RTDEBUG_TEST", InjectRtDebugTest, nullptr)
+
+// Scripted check of the command palette and the shortcut list (UI polish round; BDG_PALETTE_TEST=1 with BDG_ASSETS=<a project's Assets>):
+// Ctrl+K opens the palette over every command / asset / object, typed words narrow it (all words must match), Enter runs the first match
+// ("build log" opens that tab), "Cube" finds the GameObject kind, an asset and a scene object are found by name, Esc closes it, "?" opens
+// the shortcut list with the keys of the current preset.
+namespace {
+void InjectPaletteTest(bdg_engine* e, int frame, float) {
+  using T = bdg::InputEvent::Type;
+  static int found = 0, filtered = 0, ran = 0, cube = 0, asset = 0, object = 0, closed = 0, sheet = 0, tabbed = 0, undone = 0, hinted = 0, emptied = 0, luaDrop = 0, hEmpty = 0, tabsOk = 0, csDrop = 0;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor) return;
+  bdg::UIContext& ui = *e->editor;
+  auto key = [&](bdg::Key k, bool ctrl = false, bool shift = false) {
+    bdg::InputEvent ev{T::KeyDown};
+    ev.key = k, ev.ctrl = ctrl, ev.shift = shift;
+    e->window.InjectEvent(ev);
+  };
+  auto type = [&](const char* s) { bdg::InputEvent ev{T::Text}; ev.text = s; e->window.InjectEvent(ev); };
+  auto has = [&](const char* needle) {
+    for (size_t i = 0; i < ui.MenuCount(); ++i)
+      if (ui.MenuLabel(i).find(needle) != std::string::npos) return true;
+    return false;
+  };
+  auto tab = [&](const char* id) {
+    bdg::Widget* dw = ui.Find("dock");
+    if (!dw || !dw->dock) return false;
+    const int leaf = dw->dock->FindLeaf(id);
+    return leaf >= 0 && !dw->dock->nodes[(size_t)leaf].tabs.empty() && dw->dock->nodes[(size_t)leaf].tabs[(size_t)dw->dock->nodes[(size_t)leaf].sel] == id;
+  };
+  if (frame == 3) {
+    if (m->assets) {
+      std::filesystem::create_directories(std::filesystem::path(bdg::PathU8(m->assets->Root())) / "Scripts");
+      std::ofstream(std::filesystem::path(bdg::PathU8(m->assets->Root())) / "Scripts" / "PaletteProbe.lua") << "return Behaviour {}\n";
+    }
+    bdg::Command c;
+    c.name = "add";
+    c.args = R"({"id":"hero7","name":"HeroSeven"})";
+    std::string err;
+    m->bus.Execute(c, &err);
+    if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("console");
+  }
+  if (frame == 5) { // a tab row that overflows (narrow window): the selected tab stays visible and "»" lists every tab
+    tabsOk = 1;
+    if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) {
+      const int leaf = dw->dock->FindLeaf("console");
+      const auto ov = dw->dock->overflowRects.find(leaf);
+      if (ov != dw->dock->overflowRects.end()) {
+        tabsOk = dw->dock->tabRects.count("console") ? 1 : 0;
+        const float cx = ov->second.x + ov->second.w * 0.5f, cy = ov->second.y + ov->second.h * 0.5f, sc = ui.Scale();
+        e->window.InjectEvent({T::MouseMove, cx * sc, cy * sc, 0});
+        e->window.InjectEvent({T::MouseDown, cx * sc, cy * sc, 1});
+        e->window.InjectEvent({T::MouseUp, cx * sc, cy * sc, 1});
+      }
+    }
+  }
+  if (frame == 6 && ui.MenuOpen()) {
+    bdg::Widget* dw = ui.Find("dock");
+    const int leaf = dw && dw->dock ? dw->dock->FindLeaf("console") : -1;
+    tabsOk = leaf >= 0 && ui.MenuCount() == dw->dock->nodes[(size_t)leaf].tabs.size() + 1 ? tabsOk : 0; // + "? 이 패널의 도움말"
+    key(bdg::Key::Escape);
+  }
+  if (frame == 8) key(bdg::Key::K, true);
+  if (frame == 10) found = ui.MenuOpen() && ui.MenuCount() > 40 && has("플레이 / 정지") && has("작업 공간 › Graph") ? 1 : 0;
+  if (frame == 11) type("build log");
+  if (frame == 13) filtered = ui.MenuCount() >= 1 && ui.MenuCount() < 6 && has("Build Log") ? 1 : 0;
+  if (frame == 14) key(bdg::Key::Enter);
+  if (frame == 16) { ran = !ui.MenuOpen() && tab("buildlog") ? 1 : 0; tabbed = tab("buildlog") ? 1 : 0; }
+  if (frame == 18) key(bdg::Key::K, true);
+  if (frame == 20) type("cube");
+  if (frame == 22) cube = has("GameObject › ") && has("큐브") ? 1 : 0;
+  if (frame == 23) key(bdg::Key::Escape);
+  if (frame == 25) closed = !ui.MenuOpen() ? 1 : 0;
+  if (frame == 26) key(bdg::Key::K, true);
+  if (frame == 28) type("palette probe");
+  if (frame == 30) asset = has("에셋 › Scripts/PaletteProbe.lua") ? 1 : 0;
+  if (frame == 31) key(bdg::Key::Escape);
+  if (frame == 33) key(bdg::Key::K, true);
+  if (frame == 35) type("heroseven");
+  if (frame == 37) object = has("오브젝트 › HeroSeven") ? 1 : 0;
+  if (frame == 38) key(bdg::Key::Enter);
+  if (frame == 40) object = object && m->Selected() == "hero7" ? 1 : 0;
+  if (frame == 42) key(bdg::Key::Slash, false, true);
+  if (frame == 44) {
+    sheet = ui.MenuOpen() && has("실행 취소") && has("플레이 / 정지") ? 1 : 0;
+    bool keys = false;
+    for (size_t i = 0; i < ui.MenuCount(); ++i) keys = keys || (ui.MenuLabel(i) == "실행 취소" && ui.MenuKeys(i).find("Ctrl+Z") != std::string::npos);
+    sheet = sheet && keys ? 1 : 0;
+  }
+  if (frame == 46) key(bdg::Key::Escape);
+  if (frame == 48) key(bdg::Key::Z, true);
+  if (frame == 50) {
+    const bdg::Widget* msg = ui.Find("status.msg");
+    undone = msg && msg->text.rfind("실행 취소: ", 0) == 0 && m->scene.Find("hero7") == nullptr ? 1 : 0; // the status bar says what was undone
+    const bdg::Widget* hint = ui.Find("status.hint");
+    hinted = hint && hint->text.find("명령 팔레트") != std::string::npos ? 1 : 0;                           // and names the palette key
+  }
+  static size_t before = 0;
+  if (frame == 52) {
+    m->SetSelection({}); // nothing selected: the Inspector offers what to do next
+    before = m->scene.Roots().size();
+  }
+  if (frame == 55) {
+    bdg::Widget* b = ui.Find("insp.empty.cube");
+    if (b && b->w > 0) {
+      const float cx = b->x + b->w * 0.5f, cy = b->y + b->h * 0.5f, sc = ui.Scale();
+      e->window.InjectEvent({T::MouseMove, cx * sc, cy * sc, 0});
+      e->window.InjectEvent({T::MouseDown, cx * sc, cy * sc, 1});
+      e->window.InjectEvent({T::MouseUp, cx * sc, cy * sc, 1});
+    }
+  }
+  if (frame == 58) emptied = m->scene.Roots().size() == before + 1 && !m->Selected().empty() ? 1 : 0;
+  if (frame == 60) { // the empty Inspector's cube is selected; a Lua script from the Project panel dropped on a Hierarchy row attaches to it
+    bdg::Widget* row = ui.Find("h." + m->Selected());
+    bdg::Widget dropped;
+    dropped.id = "p.item.Scripts/PaletteProbe.lua";
+    if (row && row->onDrop) row->onDrop(dropped);
+  }
+  if (frame == 62) { // a script file named like a component, dropped on the Inspector: that component is added to the selected object
+    bdg::Widget* insp = ui.Find("inspector");
+    bdg::Widget dropped;
+    dropped.id = "p.item.Scripts/Health.cs";
+    if (insp && insp->onDrop) insp->onDrop(dropped);
+  }
+  if (frame == 64) {
+    bdg::SceneObject* o = m->scene.Find(m->Selected());
+    csDrop = o && o->Find("Health") ? 1 : 0;
+    const bdg::Component* c = o ? o->Find("LuaBehaviour") : nullptr;
+    std::string script;
+    if (c) bdg::Registry::Get(c->data, *c->type, "script", script);
+    luaDrop = c && script.find("PaletteProbe.lua") != std::string::npos ? 1 : 0;
+  }
+  if (frame == 66) { // an emptied scene: the Hierarchy offers to create the first object
+    const std::vector<std::string> roots = m->scene.Roots();
+    for (const std::string& id : roots) {
+      bdg::Command del;
+      del.name = "del";
+      del.target = id;
+      std::string err;
+      m->bus.Execute(del, &err);
+    }
+  }
+  if (frame == 70) hEmpty = m->scene.Roots().empty() && ui.Find("h.empty.cube") ? 1 : 0;
+  if (frame == 72) {
+    bdg::LogInfo("palette test: opened={} filtered={} ran={} cube={} asset={} object={} closed={} sheet={} tab={} undo={} hint={} empty={} lua={} hempty={} tabs={} cs={}", found, filtered, ran, cube, asset,
+                 object, closed ? 1 : 0, sheet, tabbed, undone, hinted, emptied, luaDrop, hEmpty, tabsOk, csDrop);
+  }
+}
+}
+BDG_EDITOR_TEST("BDG_PALETTE_TEST", InjectPaletteTest, nullptr)
+
+// Scripted check of the Game view's error toast (UI polish batch 4; BDG_TOAST_TEST=1): an error logged while playing shows a red
+// toast with the count over the Game view, a click on it opens the Console tab, and the toast goes away when Play stops.
+namespace {
+void InjectToastTest(bdg_engine* e, int frame, float scale) {
+  using T = bdg::InputEvent::Type;
+  static int shown = 0, clicked = 0, counted = 0, gone = 0;
+  if (!e->model || !e->editor) return;
+  bdg::UIContext& ui = *e->editor;
+  if (frame == 3) TogglePlay(e);
+  if (frame == 6) bdg::LogError("toast probe: Scripts/Probe.lua:3: boom");
+  if (frame == 9) {
+    shown = e->toast[2] > 0 ? 1 : 0;
+    counted = e->console.ErrorsSince(e->playLogBase) == 1 ? 1 : 0;
+    if (shown) {
+      const float cx = (e->toast[0] + e->toast[2] * 0.5f) * scale, cy = (e->toast[1] + e->toast[3] * 0.5f) * scale;
+      e->window.InjectEvent({T::MouseMove, cx, cy, 0});
+      e->window.InjectEvent({T::MouseDown, cx, cy, 1});
+      e->window.InjectEvent({T::MouseUp, cx, cy, 1});
+    }
+  }
+  if (frame == 12) {
+    bdg::Widget* dw = ui.Find("dock");
+    const int leaf = dw && dw->dock ? dw->dock->FindLeaf("console") : -1;
+    clicked = leaf >= 0 && dw->dock->nodes[(size_t)leaf].tabs[(size_t)dw->dock->nodes[(size_t)leaf].sel] == "console" ? 1 : 0;
+    TogglePlay(e);
+  }
+  if (frame == 15) gone = e->toast[2] == 0 && !e->play.Playing() ? 1 : 0;
+  if (frame == 16) bdg::LogInfo("toast test: shown={} count={} clicked={} gone={}", shown, counted, clicked, gone);
+}
+}
+BDG_EDITOR_TEST("BDG_TOAST_TEST", InjectToastTest, nullptr)
+
+// Scripted check of opening broken graphs (queue 5-1b; BDG_GRAPHSAFE_TEST=1 with BDG_ASSETS=<a project's Assets>, --frames 30): a truncated
+// graph with a circle, an unknown op and a garbage line opens with those nodes red, an edit + save keeps the bad lines (and a .bak),
+// a binary file named .graph opens as red lines, and a graph whose last open crashed (its .opening marker) opens read-only.
+#include "Graph/GraphDoc.h"
+namespace gsafe {
+std::string opened = "-", saved = "-", binary = "-", safe = "-";
+}
+void InjectGraphSafeTest(bdg_engine* e, int frame, float) {
+  using namespace gsafe;
+  bdg::EditorModel* m = e->model.get();
+  if (!m || !e->editor || !m->assets) return;
+  const std::string root = m->assets->Root();
+  auto put = [&](const std::string& name, const std::string& text) {
+    if (std::FILE* f = bdg::OpenU8(root + "/" + name, "wb")) { std::fwrite(text.data(), 1, text.size(), f); std::fclose(f); }
+  };
+  auto read = [&](const std::string& name) {
+    std::string t;
+    bdg::ReadTextU8(root + "/" + name, t);
+    return t;
+  };
+  static const std::string broken =
+      "{\"v\":1,\"class\":\"Test\",\"future\":1}\n"
+      "{\"id\":\"up\",\"op\":\"Event.Update\",\"pos\":[0,0]}\n"
+      "{\"id\":\"a\",\"op\":\"Log\",\"after\":\"b\",\"in\":{\"text\":\"'a'\"},\"pos\":[200,0]}\n"
+      "{\"id\":\"b\",\"op\":\"Log\",\"after\":\"a\",\"in\":{\"text\":\"'b'\"},\"pos\":[400,0]}\n"
+      "{\"id\":\"c\",\"op\":\"No.Such.Node\",\"after\":\"up\",\"pos\":[200,100]}\n"
+      "{\"id\":\"d\",\"op\":\"Log\",\"after\":\"up\",\"in\":{\"text\":\"'ok'\"},\"pos\":[200,200]}\n"
+      "{\"id\":\"e\",\"op\":\"Log\",\"after\":\"d\",\"in\":{\"text\":\"'cut off\n";
+  if (frame == 3) {
+    put("broken.graph", broken);
+    put("binary.graph", std::string("\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10", 20));
+    put("crashed.graph", "{\"v\":1}\n{\"id\":\"up\",\"op\":\"Event.Update\"}\n");
+    put("crashed.graph.opening", "x");
+    m->assets->Refresh();
+    if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 1;
+  }
+  if (frame == 5) e->graphEditor.Open(*m, "broken.graph");
+  if (frame == 8) {
+    const bdg::GraphDoc* d = bdg::GraphDocs::Instance().Get("broken.graph");
+    opened = d && e->graphEditor.ErrorNodes() == 4 && d->graph->nodes.size() == 6 && !d->safeMode ? "1" : std::format("0(red {} nodes {})", e->graphEditor.ErrorNodes(), d ? d->graph->nodes.size() : 0);
+    // edit a good node (move d) through the bus and save
+    if (d)
+      if (const bdg::GraphNode* n = d->graph->Find("d")) {
+        bdg::GraphNode moved = *n;
+        moved.x += 40;
+        std::string err;
+        m->bus.Execute(bdg::GraphDocs::Edit("broken.graph", "d", bdg::Graph::NodeLine(moved)), &err);
+      }
+    std::string err;
+    bdg::GraphDocs::Instance().Save("broken.graph", &err);
+  }
+  if (frame == 10) {
+    const std::string now = read("broken.graph"), bak = read("broken.graph.bak");
+    saved = bak == broken && now.find("\"future\":1") != std::string::npos && now.find("'cut off") != std::string::npos && now.find("[240,200]") != std::string::npos ? "1" : "0";
+    e->graphEditor.Open(*m, "binary.graph");
+  }
+  if (frame == 13) {
+    binary = e->graphEditor.DocKey() == "binary.graph" && e->graphEditor.ErrorNodes() > 0 ? "1" : "0";
+    e->graphEditor.Open(*m, "crashed.graph");
+  }
+  if (frame == 16) {
+    const bdg::GraphDoc* d = bdg::GraphDocs::Instance().Get("crashed.graph");
+    std::string err;
+    const bool refused = !m->bus.Execute(bdg::GraphDocs::Edit("crashed.graph", "up", ""), &err);
+    safe = d && d->safeMode && refused && !std::filesystem::exists(bdg::PathU8(root + "/crashed.graph.opening")) ? "1" : "0";
+    bdg::LogInfo("graphsafe test: opened={} saved={} binary={} safe={}", opened, saved, binary, safe);
+    e->quitNow = true;
+  }
+}
+BDG_EDITOR_TEST("BDG_GRAPHSAFE_TEST", InjectGraphSafeTest, nullptr)

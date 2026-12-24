@@ -58,7 +58,7 @@ std::string SceneView::ToolbarTooltip(const std::string& name) const {
   if (name == "show") return "표시: 와이어프레임, 경계 상자, 통계, 아이콘, 예산, 격자";
   if (name == "gi") return "GI 굽기 (한 번 더 튐)";
   if (name == "align") return "정렬 / 분배 (두 개 이상 선택)";
-  if (name == "tool") return "다른 도구: 선택 Q · 측정 M · 블록아웃 B · 지형 T";
+  if (name == "tool") return "다른 도구: 선택 Q · 측정 M · 블록아웃 B · 지형 T · 스플라인 N";
   if (name == "gz.move") return "이동 (W)";
   if (name == "gz.rotate") return "회전 (E)";
   if (name == "gz.scale") return "크기 (R)";
@@ -78,9 +78,9 @@ std::string SceneView::ToolbarTooltip(const std::string& name) const {
 // ---- persistence (per project) ----
 std::string SceneView::ToolbarStateJson() const {
   return std::format(R"({{"snap":{{"grid":{},"gridOn":{},"rotate":{},"rotateOn":{},"scale":{},"scaleOn":{},"surface":{}}},)"
-                     R"("speedLevel":{},"speedScalar":{},"local":{},"wireframe":{},"bounds":{},"stats":{},"icons":{},"grid":{}}})",
+                     R"("speedLevel":{},"speedScalar":{},"local":{},"wireframe":{},"bounds":{},"stats":{},"icons":{},"grid":{},"quickBar":{}}})",
                      Num(snap.move), snap.always, Num(snap.rotate), snap.rotateOn, Num(snap.scale), snap.scaleOn, snap.surface, speedLevel,
-                     Num(speedScalar), localSpace, wireframe, bounds, statsPanel, iconSize, showGrid);
+                     Num(speedScalar), localSpace, wireframe, bounds, statsPanel, iconSize, showGrid, quickBar);
 }
 
 bool SceneView::LoadToolbarState() {
@@ -117,6 +117,7 @@ bool SceneView::LoadToolbarState() {
   statsPanel = flag(root, "stats", statsPanel);
   iconSize = std::clamp((int)num(root, "icons", (float)iconSize), 0, 3);
   showGrid = flag(root, "grid", showGrid);
+  quickBar = flag(root, "quickBar", quickBar); // UX-1
   yyjson_doc_free(doc);
   savedToolbar_ = ToolbarStateJson();
   return true;
@@ -166,12 +167,13 @@ void SceneView::OpenChipMenu(const Chip& chip, EditorModel& model) {
     items.push_back({"Stats", [this] { statsPanel = !statsPanel; }, true, statsPanel});
     items.push_back({BudgetOver() ? "Budget ⚠" : "Budget", [this] { budgetPanel = !budgetPanel; }, true, budgetPanel});
     items.push_back({"Grid", [this] { showGrid = !showGrid; }, true, showGrid});
+    items.push_back({"빠른 실행 줄", [this] { quickBar = !quickBar; }, true, quickBar}); // UX-1
     static const char* names[] = {"Icons: Off", "Icons: S", "Icons: M", "Icons: L"};
     for (int k = 0; k < 4; ++k) items.push_back({names[k], [this, k] { iconSize = k; }, true, iconSize == k});
   } else if (chip.name == "tool") {
     static const struct { const char* id; const char* label; } tools[] = {
         {"select", "Select (Q)"}, {"move", "Move (W)"}, {"rotate", "Rotate (E)"}, {"scale", "Scale (R)"},
-        {"measure", "Measure (M)"}, {"blockout", "Blockout (B)"}, {"terrain", "Terrain (T)"}, {"view", "View (pan)"}};
+        {"measure", "Measure (M)"}, {"blockout", "Blockout (B)"}, {"terrain", "Terrain (T)"}, {"spline", "Spline (N)"}, {"view", "View (pan)"}};
     EditorModel* m = &model;
     for (auto& tl : tools)
       items.push_back({tl.label, [m, id = std::string(tl.id)] { m->tool = id; LogInfo("tool: {}", id); }, true, model.tool == tl.id});
@@ -325,9 +327,9 @@ void SceneView::DrawToolbar(Batch2D& b, const Theme& t, UIContext& ui, const Wid
     const bool on = ToolbarOn(n);
     const bool warn = n == "show" && BudgetOver();
     const bool bake = n == "gi" && lightmapItems_ > 0 && lightmapKey_ != bakedLightmapKey_;
-    b.Rect(x, rowY, cw, kRowH, warn ? WithAlpha(t.C("warn"), 0.9f) : on || bake ? WithAlpha(t.C("accent"), 0.85f) : WithAlpha(t.C("win"), 0.85f), t.N("radius-pill", 12), 1,
-           t.C("line"));
-    const Color fg = on || warn || bake ? t.C("on-accent") : t.C("fg-dim");
+    // design A: flat inside the group's bar; only a lit chip gets a (light) surface
+    if (warn || on || bake) b.Rect(x, rowY, cw, kRowH, warn ? WithAlpha(t.C("warn"), 0.9f) : WithAlpha(t.C("fg"), 0.92f), t.N("radius-md", 3));
+    const Color fg = on || warn || bake ? t.C("ground") : t.C("fg-dim");
     float tx = x + 8;
     if (n == "speed") { // a little camera, then the level
       b.Rect(x + 7, rowY + 7, 8, 8, fg, t.N("radius-xs", 2));
@@ -344,12 +346,12 @@ void SceneView::DrawToolbar(Batch2D& b, const Theme& t, UIContext& ui, const Wid
   };
   auto drawIcon = [&](const std::string& n, float x, int segment) { // segment: 0 alone, 1 first, 2 middle, 3 last
     const bool on = ToolbarOn(n);
-    const float r = segment == 0 ? t.N("radius-pill", 12) : t.N("radius-md", 4);
-    b.Rect(x, rowY, kIconW, kRowH, on ? WithAlpha(t.C("accent"), 0.9f) : WithAlpha(t.C("win"), 0.85f), r, 1, t.C("line"));
-    const Color fg = on ? t.C("on-accent") : t.C("fg");
+    (void)segment;
+    if (on) b.Rect(x, rowY, kIconW, kRowH, WithAlpha(t.C("fg"), 0.92f), t.N("radius-md", 3)); // the active tool is light, not orange
+    const Color fg = on ? t.C("ground") : t.C("fg");
     const float cx = x + kIconW * 0.5f, cy = rowY + kRowH * 0.5f;
     const std::string icon = n == "gz.move" ? "tool-move" : n == "gz.rotate" ? "tool-rotate" : n == "gz.scale" ? "tool-scale" : n == "snap" ? "tool-snap" : "";
-    if (!icon.empty() && ui.HasIcon(icon)) ui.Icon(icon, cx - 7.5f, cy - 7.5f, 15);
+    if (!icon.empty() && ui.HasIcon(icon)) ui.Icon(icon, cx - 7.5f, cy - 7.5f, 15, on ? t.C("ground") : Color{1, 1, 1, 1}); // dark on the light active surface
     else if (n == "space") { // world: a globe; local: a cube
       if (!localSpace) {
         b.Rect(cx - 6, cy - 6, 12, 12, {0, 0, 0, 0}, t.N("radius-lg", 5), 1.3f, fg);
@@ -381,12 +383,19 @@ void SceneView::DrawToolbar(Batch2D& b, const Theme& t, UIContext& ui, const Wid
     chips_.push_back({n, x, rowY, kIconW, kRowH, true});
   };
   float px = x0;
+  float rx = x1 - (total({}, r, compact, !overflow_.empty()) - 12);
+  { // two flat groups (left: view; right: tools), one soft bar each, no pills
+    float lw = 0;
+    for (const std::string& n : l) lw += widthOf(n, compact) + kGap;
+    const Color bar = WithAlpha(t.C("win"), 0.88f);
+    if (!l.empty()) b.Rect(x0 - 4, rowY - 3, lw + 2, kRowH + 6, bar, t.N("radius-md", 3));
+    b.Rect(rx - 4, rowY - 3, x1 - rx + 8, kRowH + 6, bar, t.N("radius-md", 3));
+  }
   for (const std::string& n : l) {
     const float cw = widthOf(n, compact);
     drawChip(n, px, cw);
     px += cw + kGap;
   }
-  float rx = x1 - (total({}, r, compact, !overflow_.empty()) - 12);
   for (size_t k = 0; k < r.size(); ++k) {
     const std::string& n = r[k];
     const bool seg = n.starts_with("gz.");
@@ -419,7 +428,7 @@ void SceneView::DrawToolbar(Batch2D& b, const Theme& t, UIContext& ui, const Wid
       for (int k = 1; k <= 8; ++k) {
         const float cx = ppx + 10 + (k - 1) * 22;
         const bool on = k <= speedLevel;
-        b.Rect(cx, ppy + 24, 20, 16, on ? WithAlpha(t.C("accent"), k == speedLevel ? 1.f : 0.5f) : WithAlpha(t.C("sunk"), 0.9f), t.N("radius-sm", 3));
+        b.Rect(cx, ppy + 24, 20, 16, on ? WithAlpha(t.C("focus"), k == speedLevel ? 1.f : 0.5f) : WithAlpha(t.C("sunk"), 0.9f), t.N("radius-sm", 3));
         ui.Text(cx + 6, ppy + 25, t.FontSize("overlay", 11), on ? t.C("on-accent") : t.C("fg-dim"), std::format("{}", k));
         chips_.push_back({std::format("sp.l{}", k), cx, ppy + 24, 20, 16, true});
       }

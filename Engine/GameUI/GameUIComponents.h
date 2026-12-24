@@ -62,8 +62,45 @@ public:
   BPROPERTY(Edit) bool visible = true;
   BPROPERTY(Edit, Tooltip = "Buttons react to the mouse") bool interactable = true;
   BPROPERTY(ReadOnly, Tooltip = "Times this button was clicked while playing (scripts read it)") int32_t clicks = 0;
+  BPROPERTY(Edit, Header = "Bind / Events", Tooltip = "Shows a value: Object.Component.field (Player.Health.current). Text: the value; bar / slider: 0..1; toggle: bool; input field: text") std::string bind;
+  BPROPERTY(Edit, Tooltip = "Bar / slider: the value the bound one is divided by (Player.Health.maxHealth)") std::string bindMax;
+  BPROPERTY(Edit, Tooltip = "Text: the bound value goes where {} is (\"HP {}\")") std::string bindFormat;
+  BPROPERTY(Edit, Tooltip = "Runs on a click: Object.Component.Function (a function of that component) or Object:Method (an event to its C#, Lua and Graph behaviours)") std::string onClick;
+  BPROPERTY(Edit, Tooltip = "Runs when the player changes the control; gets the new value: Object.Component.Function or Object:Method") std::string onChanged;
+  BPROPERTY(Edit, Tooltip = "Arrow keys and the gamepad can move the focus here; Enter / Space / A presses it") bool navigable = true;
   bool hovered = false, pressed = false; // not saved: the button's state this frame
   bool focused = false, open = false;    // not saved: input field has the keyboard, dropdown list is open
+};
+
+// A UI screen that opens when play starts: the .ui asset (a UI prefab) named by `screen`. UI.Open / UI.Close do it by name
+// from C#, Lua and Graph (GameUI/UIRuntime.h).
+BCLASS(Component)
+struct UIScreen {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "The .ui asset (name or path), made in the UI Designer") std::string screen;
+  BPROPERTY(Edit, Tooltip = "Open it when play starts") bool openOnStart = true;
+};
+
+// Subtitles (1.0 game basics): on a Text element, shows one line for a time. Show / Hide are Callable, so a sequence's call
+// track, an animation event, a Graph or a script drives it; Subtitle.Show("text", 3) (C#, Lua, Graph) shows a line on every
+// SubtitleText. The size follows the player's subtitle size setting (access.subtitleSize).
+BCLASS(Component)
+struct SubtitleText {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Range = "8,200", Tooltip = "Text size at the player's subtitle size 1.0 (reference pixels)") float baseSize = 40.f;
+  BPROPERTY(Edit, Tooltip = "Hide the element while there is no line") bool hideWhenEmpty = true;
+  BFUNCTION(Callable) void Show(std::string text, float seconds) {
+    line = std::move(text);
+    remaining = seconds > 0 ? seconds : 3.f;
+  }
+  BFUNCTION(Callable) void Hide() {
+    line.clear();
+    remaining = 0;
+  }
+  std::string line;      // not saved
+  float remaining = 0.f; // seconds left, not saved
 };
 
 } // namespace bdg

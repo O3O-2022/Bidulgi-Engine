@@ -1,4 +1,5 @@
 #include "Scene/GraphLibrary.h"
+#include "Spline/SplineCurve.h"
 #include "Core/Reflection.h"
 #include <algorithm>
 #include <cctype>
@@ -108,8 +109,10 @@ bool RunGraphNode(CommandBus& bus, Scene& scene, const GraphNodeDesc& node, cons
   for (const GraphPin& p : node.inputs) expected += p.type != "exec" && p.type != "object";
   if (args.size() != expected) return fail(std::format("{} takes {} argument(s), got {}", node.id, expected, args.size()));
   switch (node.kind) {
-    case GraphNodeDesc::Kind::Pure: // a value: read only, no command
+    case GraphNodeDesc::Kind::Pure: { // a value: read only, no command
+      CallWorldScope world(scene.WorldMatrix(o->id)); // splines answer in world space (6-5c)
       return Registry::Call(c->data, *c->type, node.member, args, resultJson, error);
+    }
     case GraphNodeDesc::Kind::Get: {
       std::string v;
       if (!Registry::Get(c->data, *c->type, node.member, v, error)) return false;

@@ -1,5 +1,14 @@
 # 애니메이션
 
+> **한눈에 보기** — Animation 작업 공간에서 클립 위에 덮어쓰는 **관절 키 레이어**, **몽타주·Notify·Notify State**, 상태 머신과 포즈 그래프로 된 **Anim Graph**를 언리얼식으로 편집합니다.
+>
+> 따라 하기: [애니메이션 안내서](../guide/04-animation.md)
+
+| | |
+|---|---|
+| <img src="../images/anim-montage.jpg" alt="몽타주 섹션과 Notify State 트랙"> | <img src="../images/animgraph.jpg" alt="Anim Graph 상태 머신"> |
+
+
 애니메이션은 두 축으로 나눕니다.
 
 | 축 | 하는 일 | 방식 |
@@ -305,3 +314,255 @@ bidulgi.anim.key("Panel", "opacity", t=0.25, value=1, ease="easeOut")
 - 실행 중 상태 디버거에서 IK 가중치·물리 블렌드 값을 실시간 그래프로.
 - 텍스트 형식: 물리 바디·관절 설정은 `.physbody.jsonl`(캐릭터별), IK 리그는 `.ikrig.jsonl` — AI가 "왼쪽 무릎 각도 제한 0~140도"를 한 줄로 수정.
 - 결정론: 멀티플레이·리플레이용으로 래그돌은 Jolt 결정론 모드를 선택할 수 있음.
+---
+
+## 애니메이션 편집 (레인 C, 2026-12-02)
+
+언리얼 애니메이션 에디터처럼 **에디터 안에서** 클립 위에 키를 얹고, 몽타주를 만들고, 노티파이를 놓습니다. 모든 편집은 텍스트 파일(`.animedit`·`.montage`·`.anim`)이고 명령 버스 명령 하나(`animasset`)라서 Ctrl+Z / Ctrl+Y가 됩니다. 코드: `Engine/Anim/AnimEdit.*`(레이어·노티파이·파일), `Montage.*`(몽타주 런타임), `AnimAssets.*`(문서 저장소·명령), `NotifyRunner.*`(플레이 중 소리·이펙트·C# 호출), `Runtime/AnimEditor.*`(편집기 화면).
+
+### 언리얼 이름 대응표
+
+| 언리얼 | 비둘기 | 비고 |
+|---|---|---|
+| Animation Editor (Persona) | **Animation 워크스페이스 탭** | Scene 패널 위에 툴바·스켈레톤 트리·타임라인. 고른 오브젝트(Animator + 스킨 모델)를 미리 봄 |
+| Skeleton Tree / 뷰포트 본 선택 | 왼쪽 스켈레톤 트리, 뷰포트의 관절 점 클릭 | 키가 있는 뼈는 ◆ 표시 |
+| Add Key (additive layer tracks) | **키 추가 (K)** | 원본 클립 키는 그대로, `.animedit`의 **가산 레이어**에 저장 |
+| Layer weight / mute | 레이어 `-` `+` (10%씩)·**뮤트**·**+레이어** | 레이어는 순서대로 쌓임 |
+| Bake to new animation | **새 클립으로 굽기** | `Anim/<모델>_<클립>_Edited.anim`, 30 fps, 클립 목록에 바로 나옴 |
+| Anim Montage | `.montage` (**새 몽타주**) | 클립 하나(또는 그 일부 `start`/`end`) |
+| Montage Section / 링크 | **+섹션**, **섹션 반복**, `next` | `next` 없음 = 그 섹션 뒤에 몽타주 끝 |
+| Slot (DefaultSlot, UpperBody) | `slot` + `fromBone` 본 마스크 | 같은 슬롯의 새 몽타주는 이전 것을 끊음(interrupted) |
+| Blend In / Blend Out / Play Rate | `blendIn`·`blendOut`·`rate` | 자동 블렌드 아웃: 끝나기 `blendOut`초 전에 시작해 끝에서 0 |
+| `Montage_Play` / `Montage_Stop` / `Montage_JumpToSection` / `Montage_SetNextSection` | C# `PlayMontage(montage, rate, section)` / `StopMontage(blendOut)` / `JumpToSection(name)` / `SetNextSection(a, b)` | `IsPlayingMontage()`, `CurrentMontage()`, `CurrentSection()` |
+| OnMontageBlendingOut / OnMontageEnded | `void OnMontageBlendingOut(string montage, bool interrupted)` / `void OnMontageEnded(string montage, bool interrupted)` | Behaviour에 쓰면 불림 |
+| Anim Notify (PlaySound, PlayParticleEffect) | 점 노티파이 `sound`·`effect` (**+소리**, **+이펙트**) | 뼈 위치에서 재생 |
+| Custom Anim Notify / AnimNotify_ 이벤트 | `event` 노티파이 (**+이벤트**) | 그 이름의 C# 메서드 + `OnAnimationEvent(name)` |
+| Anim Notify State (Begin/Tick/End) | 구간 노티파이 (**+스테이트**, **점/구간**) | `dur` > 0 |
+| AnimNotifyState_Trail / TimedParticleEffect | `effect` 구간 | 뼈를 따라 반복 재생, End에 멈춤 |
+| 히트 판정 창 (커스텀 NotifyState) | `window` 구간 | C# `animator.IsNotifyStateActive("HitWindow")` |
+| UAnimNotifyState 상속 C++/BP | C# `class X : AnimNotifyState` (`NotifyBegin`/`NotifyTick(dt)`/`NotifyEnd`) | `event` 구간의 이름 = 클래스 이름 |
+
+### 편집기 사용법 (언리얼식 배치)
+
+**Animation** 워크스페이스 탭을 고르면 도킹 배치가 애니메이션용으로 바뀌고, 다른 탭으로 가면 레벨 배치·선택·카메라가 돌아옵니다.
+
+| 위치 | 패널 | 내용 |
+|---|---|---|
+| 왼쪽 (전체 높이) | **Skeleton** | 뼈 트리 + 검색 칸. 키가 있는 뼈는 ◆ |
+| 가운데 (높이의 약 2/3) | **Scene** | 큰 뷰포트: 모델 위 뼈대, 고른 뼈의 회전(E)/이동(W) 기즈모. 들어올 때 캐릭터로 카메라를 맞춤 |
+| 아래 | **Timeline** (Project·Console과 탭) | 눈금(클릭·끌기 = 시간 이동), Montage의 **Section** 줄, 고른 뼈의 **Key** 줄, 이름 있는 **Notify** 트랙 |
+| 오른쪽 | **Details** (Inspector와 탭) | 고른 것의 설정: 노티파이·섹션·트랙·뼈(레이어 가중치·뮤트·키·굽기)·몽타주(Clip·Slot·From Bone·Blend In/Out·Rate) |
+
+- **도구줄 한 줄**(뷰포트 위): 클립·몽타주 드롭다운 · 이전 프레임 · 재생/정지(Space) · 다음 프레임 · 시간 · 키 추가(K) · 키 삭제 · 회전/이동 · 레이어 드롭다운(레이어 고르기·추가, 가중치, 뮤트, 새 클립으로 굽기). 자리가 모자라면 남는 것은 **»** 메뉴로 갑니다. 아이콘마다 한국어 툴팁.
+- **노티파이 추가**: 트랙을 오른쪽 클릭 → "노티파이 추가…"(소리·이펙트·이벤트) 또는 "노티파이 스테이트 추가…"(궤적 이펙트·반복 소리·판정 창·사용자 C# 클래스). 노티파이 위에서 오른쪽 클릭하면 삭제·점/구간 바꾸기도 있습니다. **+ 트랙**으로 트랙을 더하고, 트랙 이름은 Details에서 바꿉니다.
+- **편집**: 노티파이를 끌어 옮기고, 구간의 양 끝을 끌어 길이를 바꿉니다. 고른 것은 밝게 테두리. 겹치는 구간은 자동으로 아래 줄로 쌓입니다. Delete는 고른 노티파이·섹션(없으면 키)을 지웁니다.
+- **타임라인 보기**: Ctrl+휠 = 확대/축소(포인터 기준), Shift+휠 = 좌우 이동, 휠 = 트랙 위아래. 섹션 줄 오른쪽 클릭 = 섹션 추가·반복·삭제, 키 줄 오른쪽 클릭 = 키 추가·삭제.
+- **플레이 중**: 타임라인의 재생 위치가 실제 몽타주 위치를 따라가고, 지금 활성인 노티파이 스테이트가 밝게 표시됩니다(편집은 멈춤).
+- 화면 글: 엔진 용어(Notify·Montage·Section·Key, Details의 필드 이름)는 영어, 버튼·메뉴·메시지는 한국어, 툴팁 첫 줄에 한국어 이름(U12).
+
+### 파일 형식
+
+```jsonc
+// Anim/Hero_Idle.animedit — 클립 위의 가산 레이어와 노티파이 (원본 클립은 안 바뀜)
+{"v":1, "model":"Models/Hero.gltf", "clip":"Idle",
+ "layers":[{"name":"Layer 1", "weight":1, "mute":false,
+            "tracks":[{"bone":"Head", "keys":[{"t":0.5, "pos":[0,0,0], "rot":[0,0.38,0,0.92]}]}]}],
+ "notifies":[{"kind":"sound", "t":0.25, "asset":"Audio/Step.wav", "bone":"LeftFoot"},
+             {"kind":"window", "t":1.5, "dur":0.5, "name":"Breath"}]}
+
+// Anim/Attack.montage
+{"v":1, "model":"Models/Hero.gltf", "clip":"Attack", "start":0, "end":-1,
+ "slot":"UpperBody", "fromBone":"Spine", "blendIn":0.2, "blendOut":0.25, "rate":1,
+ "sections":[{"name":"Windup", "t":0, "next":"Swing"}, {"name":"Swing", "t":0.4, "next":"Loop"},
+             {"name":"Loop", "t":0.9, "next":"Loop"}, {"name":"Recover", "t":1.2}],
+ "notifies":[{"kind":"effect", "t":0.4, "dur":0.4, "asset":"Fx/Trail.vfx", "bone":"RightHand"},
+             {"kind":"event", "t":0.4, "dur":0.3, "name":"SwordTrail"},
+             {"kind":"window", "t":0.45, "dur":0.25, "name":"HitWindow"}]}
+```
+
+- 키는 **가산**: 이동은 더하고, 회전은 원본 회전 뒤에 곱합니다(로컬). 키 사이는 선형/구면 보간, 첫 키 앞·끝 키 뒤는 유지. 레이어 가중치 w는 이동 × w, 회전 slerp(1, Δ, w).
+- 키 추가는 **보이는 자세 그대로** 저장합니다(그 아래·위 레이어를 고려해 그 레이어에 필요한 값을 계산, 가중치 < 1이면 나눠서).
+- `.anim`은 그 모델 스켈레톤의 뼈 이름으로 채널을 가진 클립 파일입니다. 같은 모델의 Animator가 이름으로 재생할 수 있습니다.
+
+### 노티파이 스테이트가 끝나는 때 (견고함)
+
+End는 **반드시** 옵니다. Begin을 받은 것은 정확히 한 번 End를 받습니다.
+
+| 상황 | 동작 |
+|---|---|
+| 타임라인이 구간 끝을 지남 | End (한 스텝에 통째로 지나간 짧은 구간은 Begin 바로 다음 End) |
+| 클립 반복(루프)·섹션 점프·`JumpToSection`·반복 섹션 | 그 시점에 활성인 것 모두 End, 새 위치에서 다시 Begin |
+| `StopMontage`, 같은 슬롯의 다른 몽타주(끊김), 블렌드 아웃 중 끊김 | **즉시** 모두 End(그 뒤 블렌드 아웃 동안 새 노티파이 없음), `OnMontageBlendingOut/Ended(…, interrupted=true)` |
+| 자연스러운 끝(자동 블렌드 아웃) | 블렌드 아웃 동안 노티파이는 계속, 몽타주가 끝날 때 남은 것 End |
+| 상태 머신이 다른 클립으로 전환 | 이전 클립의 활성 구간 End |
+| 오브젝트·Animator 삭제, 플레이 정지 | 모두 End(C# 스크립트가 살아 있을 때 먼저), 반복 소리·이펙트 정지 |
+| 문서를 편집기에서 고침(플레이 중) | 활성인 것 End 후 새 내용으로 계속 |
+
+블렌드 스페이스·크로스페이드 중에는 **가장 무거운 클립**의 노티파이만 불립니다(언리얼의 기본과 같음).
+
+### C# 예
+
+```csharp
+public class Fighter : Behaviour {
+  Animator anim;
+  void Start() => anim = Get<Animator>();
+  void Update() {
+    if (Input.Pressed("Fire")) anim.PlayMontage("Anim/Attack.montage", 1f, "");
+    if (anim.IsNotifyStateActive("HitWindow")) { /* 타격 판정 */ }
+  }
+  void OnMontageEnded(string montage, bool interrupted) => Debug.Log($"{montage} 끝 (끊김 {interrupted})");
+}
+
+public class SwordTrail : AnimNotifyState {            // event 구간 "SwordTrail"
+  public override void NotifyBegin() => Debug.Log($"{gameObject.Name}: 궤적 켬 {Duration} s");
+  public override void NotifyTick(float dt) { }
+  public override void NotifyEnd() => Debug.Log("궤적 끔");  // 끊겨도 반드시 옴
+}
+```
+
+### 검사
+
+- 단위 테스트 `Tests/AnimEditTests.cpp`: 레이어 평가(보간·가중치·뮤트·키 계산·굽기·파일 왕복), 노티파이 타이밍(점·구간·한 스텝 통과·루프), 몽타주 섹션(연속·반복·점프·자동 블렌드 아웃·Stop·끊김), 시스템(편집된 클립 재생, 슬롯 위 몽타주, 끊김·정지 때 End, `animasset` Undo).
+- `BDG_ANIMEDIT_TEST`(CI, UI 배율 1과 2.5): 뷰포트에서 Head 관절 클릭 → 회전 기즈모 끌기 → 키 추가 버튼(좁으면 ») → Undo/Redo, Wave로 몽타주·반복 섹션·노티파이 4개(소리는 트랙 오른쪽 클릭 메뉴로), 겹친 구간이 다른 줄, 잘린 것 없음, 플레이(C# `PlayMontage`) → 구간 Begin·소리·이펙트·C# `SwordTrail` → `StopMontage`로 끊어도 모두 End.
+
+**남은 것**: 몽타주에 클립 여러 개(세그먼트), 몽타주 루트 모션, 커브(Anim Curve)·싱크 마커, 브랜칭 포인트, 노티파이 트리거 가중치 임계값, 빌드한 게임(플레이어)에서 `.montage`/`.animedit` 읽기 확인.
+
+---
+
+## 애니메이션 그래프 편집기 (7-1, 2026-12-11)
+
+언리얼 **Animation Blueprint**(AnimGraph + 상태 머신)처럼 `.animgraph`를 그림으로 편집합니다. 코드: `Anim/AnimGraph.*`(형식·런타임), `Anim/AnimationSystem.*`(포즈 그래프 평가), `Runtime/AnimGraphEditor.*`(편집기). 선 배치는 레인 B 그래프 편집기의 `RouteWires`(직각 선, 세로 구간마다 자기 차선)를 그대로 씁니다.
+
+### 언리얼 이름 대응표
+
+| 언리얼 | 비둘기 | 비고 |
+|---|---|---|
+| Animation Blueprint 편집기 | Animation 워크스페이스의 **Anim Graph** 탭 (Scene 옆) | 도구줄의 그래프 메뉴 또는 클립 메뉴의 "새 애님 그래프 만들기" (고른 캐릭터의 Animator에 바로 연결) |
+| AnimGraph | `"pose"` 노드 목록 (없으면 첫 상태 머신 + `layers`, 예전 그대로) | 노드를 끌어 옮기고, 출력 핀 → 입력 핀으로 선, 오른쪽 클릭 = 검색 메뉴 |
+| State Machine 노드 | `StateMachine` | 두 번 클릭하면 열림, 경로 표시줄 `AnimGraph > Locomotion` |
+| Blend Poses by bool / by int | `BlendBool` / `BlendInt` | `var`, `blend`(바뀔 때 섞는 초) |
+| Layered blend per bone | `LayeredBlend` | `fromBone`/`bones`, `weight`(숫자 또는 파라미터), `mode` additive |
+| Slot (DefaultSlot, UpperBody) | `Slot` 노드, 또는 상태의 `"slot"` | 그 슬롯의 몽타주가 그 자리에서 섞임 (그래프에 없는 슬롯은 마지막에) |
+| Two Bone IK / Look At | `TwoBoneIK` / `LookAt` | `bone`, `target`(장면 오브젝트), `alpha` |
+| Output Pose | `Output` | 그래프에 하나 |
+| State (Sequence Player / Blend Space) | 상태의 `play` / `blendSpace` | |
+| State Machine 안의 상태 머신 | 상태의 `"machine"` | 그 머신의 포즈를 씀, 두 번 클릭하면 열림 |
+| Conduit | `"conduit":true` | 들어오는 순간 자기 전환 규칙으로 목적지를 정함 (모두 거짓이면 그 전환은 안 일어남) |
+| Entry | 진입 상태 (초록 Entry 표시) | 오른쪽 클릭 → "진입 상태로" |
+| Transition Rule | `when`: `Speed > 1 && !Jump`, 트리거 이름 | 트리거는 그 전환이 일어날 때만 소비 |
+| Time Remaining (ratio) | `timeRemaining`(초) / `exitTime`(비율) | |
+| Automatic Rule Based on Sequence Player | `"auto":true` | 남은 시간 ≤ 섞는 시간 |
+| Blend Duration / Blend Logic(Standard, 커브) | `blend`, `"curve":"ease"` | |
+| Any State | `"from":"*"` (캔버스에 Any State) | |
+| AnimBP Variables | **Parameters** (실수·정수·참거짓·트리거) | C# `Animator.SetFloat/SetInteger/SetBool/SetTrigger`, Lua `go:Get("Animator"):SetFloat("Speed", 3)`, 그래프 `Animator.SetFloat` 노드 |
+| AnimBP 디버깅 (활성 상태 강조) | 플레이 중 캔버스 | 지금 상태(주황 + 진행 막대), 들어가는 상태, 타는 전환(굵은 선 + 섞기 진행), BlendBool의 True 비율, Details의 파라미터 값 |
+
+### 편집기
+
+- **도구줄 한 줄**: 그래프 드롭다운 · `AnimGraph` / `> 머신 이름` 경로 · **+ 상태**/**+ 노드** · 맞춤(F) · 자리가 모자라면 **»**.
+- **상태 머신**: 오른쪽 클릭 → 상태 추가 · 컨듀잇 추가 · 상태 머신 상태; 상태의 **가장자리에서 끌어** 다른 상태에 놓으면 전환; 전환 가운데 동그라미를 누르면 Details에 규칙(Rule)·Blend·Curve·Time Remaining·Exit Time·Automatic. 상태를 끌어 옮기면 위치가 파일에 저장(`x`,`y`).
+- **Details**: 고른 상태(Name·Clip·Machine·Loop·Speed·Slot), 전환, 노드(종류별 칸), 아무것도 안 고르면 **Parameters**(추가·삭제, 플레이 중에는 실시간 값).
+- 휠 = 확대/축소, 빈 곳 끌기·오른쪽 끌기 = 이동, Delete = 고른 것 삭제. 모든 편집은 `animasset` 명령 하나(Ctrl+Z), 엔진이 읽지 못하는 그래프는 저장하지 않고 이유를 보여 줌.
+
+### 평가와 메모리
+
+- 머신마다 런타임 하나(포즈 그래프가 있으면 모든 머신), 매 프레임 모두 갱신.
+- 포즈 노드는 입력부터 재귀로 평가하고, 섞기 가중치는 한 프레임에 한 번만 움직입니다.
+- **프레임당 힙 할당 0**: 포즈·샘플 목록은 캐릭터마다 재사용(스택처럼 빌려 씀), 실시간 표시 문자열도 용량을 재사용. 단위 테스트가 데운 뒤 240 프레임 동안 `operator new` 호출 0을 확인합니다(전환·블렌드·레이어 포함). 워커 스레드 평가는 아직 없음(같은 스레드).
+
+### 3인칭 템플릿
+
+`Locomotion`: Move(Idle·Walk·Run 블렌드 스페이스) ↔ Strafe, 아무 상태 → **JumpStart**(Jump 트리거) → **JumpLoop**(자동) → **JumpLand**(Grounded) → Move(자동, 이즈). 포즈 그래프: Locomotion → Wave 레이어(RightUpperArm, Wave 파라미터) → Lean 더하기 레이어(Spine) → **UpperBody 슬롯**(몽타주) → Output. 생성 휴머노이드에 JumpStart/JumpLoop/JumpLand 클립이 추가되었고, `ThirdPersonController`가 `Grounded`를 넣습니다.
+
+### 검사
+
+- 단위 테스트 `Tests/AnimGraphTests.cpp`: 전환 규칙(조건·컨듀잇·남은 시간·자동·트리거 소비/대기), 섞기 시간과 곡선(선형·이즈), 파일 왕복과 잘못된 그래프 거부, 포즈 그래프(뼈 기준 레이어·BlendBool 시간·머신 상태)와 할당 0.
+- `BDG_ANIMGRAPH_TEST`(CI, UI 배율 1과 2.5): 그래프 메뉴로 새로 만들기 → 머신 열기 → 캔버스 메뉴로 상태 2개 → 가장자리 끌기로 전환 → 규칙 → 플레이(Speed 1: 0.25 s 섞기 가중치 확인, 캔버스가 실행 중 상태 표시 → Speed 4: Run → Stop 트리거: Idle, 트리거 소비). `BDG_ANIMGRAPH_SHOT=1`은 스크린숏용으로 멈춤.
+
+**남은 것**: 워커 스레드 평가, 블렌드 스페이스 편집 화면(지금은 파일), 상태 안 포즈 그래프(지금은 클립·블렌드·머신·슬롯), 동기 그룹, 파라미터 이름 바꾸기, 캐시 포즈 노드.
+
+## IK·래그돌·스프링 본 (7-1b 둘째 부분, 2026-12-11)
+
+첫 부분(`AnimatorIK`, `Ragdoll.Activate`) 위에 그래프 IK 노드, 경사에 맞춘 발, 래그돌 섞기·히트 반응·뼈별 설정, 스프링 본을 더했습니다.
+
+### 언리얼 이름 대응표
+
+| 비둘기 | 언리얼 | 유니티 |
+|---|---|---|
+| 포즈 노드 `TwoBoneIK` · `LookAt` · `Fabrik` · `FootPlacement` | Two Bone IK · Look At · FABRIK · Foot Placement (Control Rig) | Animation Rigging (Two Bone IK, Multi-Aim, Chain IK) |
+| IK 노드 `"alpha"`: 숫자 · 변수 · `"curve:이름"` | Alpha (Bool/Float/Curve) | Rig weight |
+| `.animedit`의 `curves` (클립 커브) | Anim Curve | Animation Curve (clip) |
+| `Ragdoll` 컴포넌트 + 뼈별 `bones` | Physics Asset (PhAT) | Ragdoll Wizard |
+| `Ragdoll.BlendTo` · `Hit` | Physical Animation 가중치 · Set All Bodies Below Simulate Physics | — |
+| `SpringBones` | AnimDynamics / Spring Controller | Spring Bone (VRM) / Dynamic Bone |
+
+### 그래프 IK 노드
+
+```json
+{"id":"tail", "op":"Fabrik", "in":"look", "bone":"Tail4", "length":4, "target":"ball", "alpha":"curve:TailReach"},
+{"id":"feet", "op":"FootPlacement", "in":"tail", "bones":["LeftFoot","RightFoot"], "maxStep":0.45, "maxAngle":35, "alpha":"FootIK"}
+```
+
+- **Fabrik**: `bone`이 체인 끝, `length`가 끝을 포함한 뼈 수, `target`은 씬 오브젝트.
+- **FootPlacement**: 발밑 물리 레이캐스트 → 발을 지면에(클립이 든 발 높이는 그대로), 낮은 발 쪽으로 골반 내림, 디딘 발을 지면 법선에 맞춰 기울임(`maxAngle`까지), 모두 부드럽게. `AnimatorIK.footIK`와 같은 코드(`AnimationSystem::FootPlace`).
+- 모든 IK 노드의 `alpha`는 숫자, 그래프 변수(C#·Lua·그래프에서 설정), 또는 `curve:이름` — 재생 중인 클립의 `.animedit`에 있는 float 커브(`"curves":[{"name":"FootIK","keys":[[0,1],[0.4,0],[1,1]]}]`, 선형, 섞이는 클립은 가중치대로).
+- 애니메이션 그래프 편집기 메뉴: **FABRIK 체인**, **발 디딤 (경사·계단)**. Details에서 뼈·목표·길이·Max Step·Max Tilt·Alpha.
+- `AnimatorIK`에도 `alignFeet`(기본 켬)·`maxFootTilt`(35°), 실행 중 값 `liveLeftTilt`·`liveRightTilt`.
+
+### 래그돌
+
+- **자동 생성**: 스킨 뼈마다 캡슐(뼈 → 첫 스킨 자식, 끝 뼈는 짧게), 가장 가까운 시뮬레이션 조상과 스윙/트위스트 관절, 질량은 뼈 길이 비율 (`Anim/RagdollSetup.*`).
+- **뼈별 설정** `Ragdoll.bones`: `enabled`(끄면 부모 바디를 따라감), `radius`(0 = 자동), `swing`·`twist`(-1 = 래그돌 기본값), `weight`(섞일 때 물리 비중). 애니메이션 편집기에서 뼈를 고르면 Details의 **Ragdoll** 칸에서 고칩니다(**뼈 설정 만들기**가 자동 값으로 채움: 손가락·발가락은 끔, 머리·척추·무릎·팔꿈치는 알맞은 한계). 모두 되돌리기 가능한 `set`.
+- **섞기**: `Enable()`·`Disable()`은 `blendTime`(기본 0.2 s) 동안 애니메이션 ↔ 물리 가중치를 옮김, `BlendTo(weight, seconds)`는 그 사이 어디든. 가중치 0이 되면 바디를 지움.
+- **히트 반응** `Hit(bone, impulse)`: `hitRoot`(기본 Spine)와 그 아래만 물리, 나머지 바디는 키네마틱으로 애니메이션 포즈를 따라감(`PhysicsWorld::DriveRagdollBone`). 맞은 뼈에 충격량, `hitWeight`까지 빠르게 섞고 `hitTime` 뒤 애니메이션으로 돌아감. 히트 중 `Enable()`이면 전신 래그돌로.
+- **API** (C#·Lua·그래프 같은 이름):
+
+```csharp
+Ragdoll.Enable(enemy);                 // 죽음: 물리로 섞여 쓰러짐
+Ragdoll.BlendTo(enemy, 0.5f, 0.3f);    // 반쯤 늘어짐
+Ragdoll.Disable(enemy);                // 애니메이션으로
+Ragdoll.Hit(enemy, "Spine2", dir * 40); // 히트 반응
+```
+
+```lua
+Ragdoll.Enable(self.gameObject)
+```
+
+그래프: `Api.Ragdoll.Enable` · `Disable` · `BlendTo` · `Hit` (요청 `ragdoll.enable` · `ragdoll.disable` · `ragdoll.blend` · `ragdoll.hit`). 실행 중 값: `liveWeight`, `liveSpeed`(가장 빠른 바디), `liveBodies`, `livePartial`.
+
+### 스프링 본
+
+`SpringBones` 컴포넌트(추가 메뉴 "애니메이션"): `chains`(루트 뼈, 길이, `stiffness` 1/s², `damping` 1/s, `gravity` g 비율, `radius`), `colliders`(뼈 기준 구/캡슐), `weight`. 루트 아래 뼈마다 월드 공간 입자가 애니메이션 위치로 당겨지고(강성) 느려지고(감쇠) 아래로 처짐(중력), 뼈 길이 유지, 콜라이더 밖으로. **고정 1/120 s 단계**(남은 시간은 다음 프레임으로, 한 프레임 최대 0.25 s)라 30·60·144 fps와 들쭉날쭉한 프레임에서 같은 움직임. 순간이동(2 m 넘게)하면 포즈에서 다시 시작. IK 뒤, 래그돌 앞에 적용.
+
+### 3인칭 템플릿
+
+Hero에 `Ragdoll`과 `AnimatorIK.alignFeet`. **K**(패드 X)로 쓰러짐(`Ragdoll.Enable`) · 다시 누르면 일어남(`Disable`), 쓰러진 동안은 이동·점프 안 함.
+
+### 검사
+
+- 단위 테스트 `Tests/PhysAnimTests.cpp`: 닿지 않는 목표에서 다리·팔이 곧게(뼈 길이 유지, FABRIK 오차 = 못 닿은 거리), 래그돌 자동 설정·뼈 끄기·한계·가중치·히트용 키네마틱 바디, 스프링 본이 30/60/144 fps·무작위 dt에서 같고 멈추며 NaN 없음, 커브와 새 노드 파일 왕복.
+- `BDG_PHYSANIM_TEST`(CI, UI 배율 1과 좁은 배율): 12° 경사 위 캐릭터(두 발이 경사면에, 12° 기울어짐), 버스로 쓴 뼈별 설정(손 끔), Lua `Ragdoll.Enable`로 쓰러져 멈춤, 옆으로 미끄러지는 캐릭터의 팔 스프링이 흔들리고 멈춤 → `physanim test: feet=1 tilt=1 setup=1 ragdoll=1 settle=1 spring=1 springsettle=1`. 스크린숏 `shots/ik/1.png`.
+- `BDG_THIRDPERSON_TEST`에 `die=1`(K로 래그돌).
+
+**남은 것**: 래그돌 바디·관절을 뷰포트에 겹쳐 그리기, 래그돌 자기 충돌 옵션, 액티브 래그돌(모터), 일어나기, 스프링 본 편집 화면(지금은 Inspector 목록), 그래프 노드 목표를 본/소켓으로, CCD 솔버, Box2D 레이캐스트.
+
+## 손 IK와 리그 보기 (애니메이션 보강, 2026-12)
+
+7-1b가 이미 한 것(히트 반응용 부분 래그돌 `Hit(bone, impulse)`, 섞기 `BlendTo`, 손 뻗기 `reachTarget`, 발 IK)은 그대로 두고, 빠져 있던 두 가지를 더했습니다.
+
+**손 IK (`AnimatorIK.handIK`)** — 문고리·벽·사다리 같은 곳에 손을 붙입니다. 손마다:
+
+- **손잡이** (`leftHandle`·`rightHandle`, 장면 오브젝트): 팔이 닿는 거리 안에 들어오면 손이 그 오브젝트로 갑니다. 닿는 거리 끝(팔 길이의 110%)에서 25% 구간 동안 서서히 켜지고 꺼집니다.
+- **벽** (`wallHands`, 기본 켬): 어깨에서 몸의 앞쪽(+Z)으로 물리 레이캐스트(`handReach`, 0 = 팔 길이)를 쏴서 맞은 면에 손을 `handOffset`(3 cm) 띄워 붙입니다. 가까울수록 강해지고 멀어지면 꺼집니다.
+- 처음 붙을 때는 그 자리로 바로 가고(튀지 않게 가중치가 0에서 올라옵니다), 그 뒤에는 부드럽게 따라갑니다. `handWeight`로 전체 세기를 정하고, 실행 중 값 `liveLeftHand`·`liveRightHand`(0~1)로 확인합니다.
+- **관절 한계**: `elbowMin`(15°)·`kneeMin`(12°) — 팔꿈치·무릎의 두 뼈 사이 각이 이보다 접히지 않습니다. 목표가 너무 가까우면 손이 목표에 못 미칩니다. 손 IK·손 뻗기·발 IK 모두 적용됩니다(`TwoBoneIK`의 `minBend`·`maxBend`).
+- 아직 안 한 것: 손바닥 방향을 면의 법선에 맞추기, 그래프 포즈 노드 `HandPlacement`(발 디딤 노드처럼), 사다리 가로대 찾기.
+
+**리그 보기 (Animation 편집기)** — 뷰포트 도구줄의 **리그** 버튼(기본 켬)이 모델 위에 겹쳐 그립니다:
+- 오브젝트의 `AnimatorIK`가 푸는 체인: 발(초록), 손·손 뻗기(주황), 시선(보라), FABRIK 체인(파랑)을 뼈를 따라 굵은 선으로, 끝에 이름표, 팔꿈치·무릎에 한계 각(`≥15°`)을 씁니다.
+- 목표(손잡이·뻗기 목표·시선·체인 목표 오브젝트)는 고리와 이름표로 표시합니다. 목표 오브젝트는 Scene 뷰의 기즈모로 끌어 옮깁니다.
+- `Ragdoll`이 있으면 지금 포즈로 만들 몸체(캡슐)와 관절(점)을 붉게 그립니다.
+- 아래에 "리그: IK 체인 n · 목표 n · 래그돌 몸체 n" 한 줄.
+- 한 줄에 못 들어가면 "»" 메뉴에 "리그 보기"가 들어갑니다.
+
+시험: 단위 테스트 `hand IK`(`Tests/IKTests.cpp`: 팔꿈치 한계, 벽에 붙기·거리 멀어지면 풀림·손잡이·끄기), `BDG_ANIMEDIT_TEST`의 `rig=1`(두 배율), `BDG_PHYSANIM_TEST`는 그대로 통과(발 IK 값이 같습니다).

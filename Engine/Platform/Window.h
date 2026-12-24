@@ -14,7 +14,7 @@ enum class Key {
   F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
   A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
   Num0, Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9,
-  Minus, Equals // also the keypad's - and + (UI zoom: Ctrl+- / Ctrl+=)
+  Minus, Equals, Slash // also the keypad's - and + (UI zoom: Ctrl+- / Ctrl+=)
 };
 const char* KeyName(Key k);            // "A", "F5", "Delete", "0"
 Key KeyFromName(std::string_view name); // inverse of KeyName (case-insensitive); Key::None if unknown
@@ -50,6 +50,7 @@ public:
   // Game player (queue 7-4): window title; mode 0 windowed, 1 borderless (desktop size), 2 exclusive fullscreen.
   void SetTitle(const std::string& title);
   void SetGameMode(int mode, bool resizable, bool showCursor);
+  void SetWindowSize(int32_t w, int32_t h); // windowed size (settings menu); a fullscreen window keeps its mode
   bool HasFocus() const; // keyboard focus (the game mutes in the background unless audio.playInBackground)
   // First-person look in a built game: the cursor is hidden and held; mouse moves still arrive, with a position that
   // keeps adding the relative motion (so code that takes deltas between positions works the same).

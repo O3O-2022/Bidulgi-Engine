@@ -111,12 +111,12 @@ void ReportMenuBarTest(bdg_engine*) {
 BDG_EDITOR_TEST("BDG_MENUBAR_TEST", InjectMenuBarTest, ReportMenuBarTest)
 
 // BDG_EMPTYWS_TEST=1 (UI review B4), run without BDG_ASSETS and with BDG_DIALOG_ANSWER = an empty folder: the Project
-// panel says no project is open (no sample files); Graph / Animation / Scripting show "준비 중" in the Scene panel and
-// its "레벨로 돌아가기" button (a real click) goes back; 새 프로젝트… (a real click; the folder picker answers with
+// panel says no project is open (no sample files); Scripting shows "준비 중" in the Scene panel (Graph and Animation have
+// their editors and do not) and its "레벨로 돌아가기" button (a real click) goes back; 새 프로젝트… (a real click; the folder picker answers with
 // BDG_DIALOG_ANSWER) makes Assets / Scenes there and opens it in the Project panel.
 namespace emptywstest {
 std::string empty = "-", tabs = "-", back = "-", project = "-";
-int drawn = 0;
+int right = 0;
 }
 void InjectEmptyWsTest(bdg_engine* e, int frame, float scale) {
   using namespace emptywstest;
@@ -143,11 +143,11 @@ void InjectEmptyWsTest(bdg_engine* e, int frame, float scale) {
     empty = !e->assetsOpen && open && fresh && !open->hidden && open->w > 10 && !e->editor->Find("project.sample") ? "1" : "0";
     clickTab(1); // Graph
   }
-  for (int i : {1, 2, 4}) { // each empty workspace draws its state in the Scene panel
+  for (int i : {1, 2, 4}) { // only Scripting (4) is empty and draws its state in the Scene panel
     const int at = i == 1 ? 6 : i == 2 ? 9 : 12;
     if (frame == at) {
       bdg::Widget* scene = e->editor->Find("scene");
-      if (selected() == i && e->wsBack[2] > 10 && scene && !scene->hidden && scene->w > 10) ++drawn;
+      if (selected() == i && (e->wsBack[2] > 10) == (i == 4) && scene && !scene->hidden && scene->w > 10) ++right;
       else bdg::LogError("emptyws test: tab {} selected {} button w {}", i, selected(), e->wsBack[2]);
       if (i == 1 && std::getenv("BDG_EMPTYWS_DUMP")) {
         int32_t w = 0, h = 0;
@@ -161,7 +161,7 @@ void InjectEmptyWsTest(bdg_engine* e, int frame, float scale) {
     }
   }
   if (frame == 15) {
-    tabs = drawn == 3 ? "1" : std::format("0({}/3)", drawn);
+    tabs = right == 3 ? "1" : std::format("0({}/3)", right);
     back = selected() == 0 ? "1" : std::format("0({})", selected());
     if (bdg::Widget* b = e->editor->Find("project.new")) click(b->x + b->w * 0.5f, b->y + b->h * 0.5f);
     else bdg::LogError("emptyws test: no project.new");
@@ -678,3 +678,93 @@ void ReportNarrowTest(bdg_engine*) {
   else bdg::LogInfo("narrow test: mode=wide rows={} vector={} wrap={}", a, b, c);
 }
 BDG_EDITOR_TEST("BDG_NARROW_TEST", InjectNarrowTest, ReportNarrowTest)
+
+// BDG_PIXELS_TEST=1 (design A): the same token gives the same pixels in every workspace. The Details panel is drawn in
+// Level (workspace 0) and in Graph (1, no Scene view in the frame); a card header, a vector field and the panel body
+// must come out the same.
+namespace pixelstest {
+struct Pt { float x, y; };
+std::vector<std::array<uint8_t, 3>> level, graph, latest;
+std::string result = "-";
+}
+void InjectPixelsTest(bdg_engine* e, int frame, float scale) {
+  using namespace pixelstest;
+  if (!e->editor || !e->model) return;
+  bdg::UIContext& ui = *e->editor;
+  if (frame == 1) {
+    e->model->Select("g6");
+    e->frameProbe = [e, scale](int w, int h, const std::vector<uint8_t>& px) {
+      std::vector<Pt> pts;
+      bdg::Widget* insp = e->editor->Find("inspector");
+      std::function<void(bdg::Widget&)> walk = [&](bdg::Widget& wd) {
+        if (wd.hidden) return;
+        if (wd.kind == bdg::WidgetKind::Card && pts.size() < 3) pts.push_back({wd.x + wd.w - 70, wd.y + 16}), pts.push_back({wd.x + wd.w * 0.3f, wd.y + wd.h - 2});
+        if (wd.kind == bdg::WidgetKind::Field && wd.axes > 0 && pts.size() < 6) pts.push_back({wd.x + wd.w - 6, wd.y + wd.h * 0.5f});
+        for (auto& c : wd.children) walk(*c);
+      };
+      if (insp) walk(*insp);
+      latest.clear();
+      for (const Pt& p : pts) {
+        const int x = std::clamp((int)(p.x * scale), 0, w - 1), y = std::clamp(h - 1 - (int)(p.y * scale), 0, h - 1);
+        const size_t i = ((size_t)y * w + x) * 4;
+        latest.push_back({px[i], px[i + 1], px[i + 2]});
+      }
+    };
+  }
+  if (frame == 6) level = latest;
+  if (frame == 7)
+    if (bdg::Widget* tabs = ui.Find("ws.tabs")) tabs->selectedIndex = 1;
+  if (frame == 12) graph = latest;
+  if (frame == 12) {
+    bool same = !level.empty() && level.size() == graph.size();
+    int worst = 0;
+    for (size_t i = 0; same && i < level.size(); ++i)
+      for (int k = 0; k < 3; ++k) worst = std::max(worst, std::abs((int)level[i][k] - (int)graph[i][k]));
+    result = same && worst <= 1 ? "1" : std::format("0(points {} vs {}, worst {})", level.size(), graph.size(), worst);
+  }
+}
+void ReportPixelsTest(bdg_engine* e) {
+  e->frameProbe = nullptr;
+  bdg::LogInfo("pixels test: same={}", pixelstest::result);
+}
+BDG_EDITOR_TEST("BDG_PIXELS_TEST", InjectPixelsTest, ReportPixelsTest)
+
+// BDG_MENUS_TEST=1 (design A): one right-click menu order everywhere - 만들기, 편집, 보기 - and the search popup. The
+// Hierarchy's menu (a real editor menu) and the shared builder with an empty group.
+namespace menustest {
+std::string hier = "-", build = "-", dock = "-";
+int Pos(const std::vector<bdg::UIContext::MenuItem>& m, const std::string& label) {
+  for (size_t i = 0; i < m.size(); ++i)
+    if (m[i].label == label) return (int)i;
+  return -1;
+}
+}
+void InjectMenusTest(bdg_engine* e, int frame, float) {
+  using namespace menustest;
+  if (!e->editor || !e->model || frame < 2) return;
+  bdg::UIContext& ui = *e->editor;
+  if (frame == 2) e->model->OpenHierarchyMenu("g6", 300, 200);
+  if (frame == 3) {
+    // the bottom dock opens on Project, not on the (empty) Problems tab
+    bdg::Widget* dw = ui.Find("dock");
+    const int leaf = dw && dw->dock ? dw->dock->FindLeaf("problems") : -1;
+    dock = leaf >= 0 && dw->dock->FindLeaf("project") == leaf && dw->dock->nodes[(size_t)leaf].tabs[(size_t)dw->dock->nodes[(size_t)leaf].sel] == "project" ? "1" : "0";
+    const auto& m = ui.Menu();
+    const int c = Pos(m, "만들기"), ed = Pos(m, "편집"), mk = Pos(m, "자식 만들기…"), dup = Pos(m, "복제"), del = Pos(m, "삭제");
+    hier = ui.MenuSearch() && c == 0 && ed > c && Pos(m, "보기") < 0 && mk > c && mk < ed && dup > ed && del > dup
+               ? "1" : std::format("0(search {} create {} edit {} child {} dup {} del {})", ui.MenuSearch(), c, ed, mk, dup, del);
+    ui.CloseMenu();
+    bdg::UIContext::MenuGroups g;
+    g.view.push_back({"맞추기", {}});
+    g.create.push_back({"추가", {}});
+    ui.OpenGroupedMenu(100, 100, std::move(g));
+  }
+  if (frame == 4) {
+    const auto& m = ui.Menu();
+    build = ui.MenuSearch() && m.size() == 4 && m[0].label == "만들기" && m[1].label == "추가" && m[2].label == "보기" && m[3].label == "맞추기" && Pos(m, "편집") < 0
+                ? "1" : std::format("0(size {})", m.size());
+    ui.CloseMenu();
+  }
+}
+void ReportMenusTest(bdg_engine*) { bdg::LogInfo("menus test: hierarchy={} builder={} dock={}", menustest::hier, menustest::build, menustest::dock); }
+BDG_EDITOR_TEST("BDG_MENUS_TEST", InjectMenusTest, ReportMenusTest)

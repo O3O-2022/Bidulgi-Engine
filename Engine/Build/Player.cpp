@@ -13,10 +13,14 @@
 #include "Text/Font.h"
 #include "Input/GameInput.h"
 #include "Input/InputActions.h"
+#include "Debug/DebugDraw.h"
+#include "Scripting/GameSettings.h"
+#include "Scripting/ScriptApi.h"
 #include "Build/Pak.h"
 #include "Core/Image.h"
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
+#include "Scripting/NativeModule.h"
 #include "Platform/Window.h"
 #include "Project/ProjectSettings.h"
 #include "RHI/RHI.h"
@@ -124,6 +128,23 @@ bool MountPak(const fs::path& pakPath, fs::path& contentDir, bdg::ProjectSetting
   return true;
 }
 
+// Game C++ modules (4-6): a built game's Native/ (modules.txt), or with --project the editor's last builds in
+// <project>/.cache/Native. No watching or reloading here. A module that is missing or does not load is shown.
+void LoadNativeModules(bdg::EditorModel& model, const fs::path& dir, bool tell) {
+  std::error_code ec;
+  if (!fs::is_directory(dir, ec)) return;
+  bdg::NativeModules& n = bdg::NativeModules::Instance();
+  n.Attach(&model.scene, &model.bus);
+  std::vector<std::string> problems;
+  const int loaded = n.LoadShipped(U(dir), &problems);
+  if (loaded || !problems.empty()) bdg::LogInfo("player: {} C++ module(s) loaded from {}", loaded, U(dir));
+  if (!problems.empty() && tell) {
+    std::string text;
+    for (const std::string& s : problems) text += (text.empty() ? "" : "\n") + s;
+    ShowError(text);
+  }
+}
+
 void LoadScripts(const std::vector<fs::path>& dlls, const fs::path& managed) {
   if (dlls.empty()) return;
   bdg::DotNetHost& host = bdg::DotNetHost::Instance();
@@ -159,6 +180,7 @@ static std::string g_sceneOverride; // --scene: play this scene file instead of 
 //   --timeout S         a hard limit from the start, whatever happens (logged as a timeout)
 static double g_quitAfter = 0, g_timeout = 0;
 static int g_expectPlayers = 0;
+static fs::path g_nativeDir; // game C++ modules (4-6)
 static std::string g_quitFile;
 struct QuitClock {
   using clock = std::chrono::steady_clock;
@@ -210,6 +232,7 @@ static int RunDedicatedServer(const fs::path& content, const bdg::ProjectSetting
     bdg::LogError("server: cannot open the start scene {}", settings.maps.gameStartScene);
     return 1;
   }
+  LoadNativeModules(model, g_nativeDir, false);
   bdg::PlayMode play;
   play.Scripts().fixedStep = settings.physics.fixedTimestep;
   play.Scripts().maxFixedSteps = settings.physics.maxFixedSteps;
@@ -240,11 +263,14 @@ static int RunDedicatedServer(const fs::path& content, const bdg::ProjectSetting
   }
   bdg::LogInfo("server: {} ticks, {} player(s) at most, {}", frames, mostPlayers, play.Net().Describe());
   play.Stop(model);
+  bdg::NativeModules::Instance().UnloadAll(); // before the scene they talk to goes
+  bdg::NativeModules::Instance().Attach(nullptr, nullptr);
   return 0;
 }
 
 extern "C" int bdg_player_main(int argc, const char* const* argv) {
   int maxFrames = 0;
+  bool debugDraw = std::getenv("BDG_DEBUG_DRAW") != nullptr;
   std::string project, title, logFile;
   // multiplayer (round 7): --server (a dedicated server: no window), --listen (host and play), --connect host[:port],
   // --port, --name, --title (window title: "Client 1"), --log (several games in one folder), --sim-latency / -jitter (ms),
@@ -274,6 +300,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     else if (!std::strcmp(argv[i], "--sim-latency") && more) net.sim.latencyMs = (float)std::atof(argv[++i]);
     else if (!std::strcmp(argv[i], "--sim-jitter") && more) net.sim.jitterMs = (float)std::atof(argv[++i]);
     else if (!std::strcmp(argv[i], "--sim-loss") && more) net.sim.lossPercent = (float)std::atof(argv[++i]);
+    else if (!std::strcmp(argv[i], "--debug-draw")) debugDraw = true; // Debug.Draw* shapes are drawn (off in a shipped game)
     else if (!std::strcmp(argv[i], "--net-timeout") && more) net.timeoutMs = (uint32_t)(std::atof(argv[++i]) * 1000); // seconds
   }
   if (!logFile.empty()) bdg::SetLogFile(bdg::PathToU8(fs::absolute(bdg::PathU8(logFile))));
@@ -291,6 +318,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     bdg::LoadProjectSettings(U(content / "ProjectSettings" / "Project.json"), settings, &err);
     for (const auto& f : fs::directory_iterator(content / ".cache" / "Scripts", ec))
       if (f.path().extension() == ".dll") dlls.push_back(f.path());
+    g_nativeDir = content / ".cache" / "Native";
     if (const char* env = std::getenv("BDG_SCRIPT_ASSEMBLIES"))
       for (std::string_view rest = env; !rest.empty();) {
         const size_t semi = rest.find(';');
@@ -303,6 +331,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     if (!MountPak(pak, content, settings)) return 1;
     for (const auto& f : fs::directory_iterator(exeDir / "Scripts", ec))
       if (f.path().extension() == ".dll") dlls.push_back(f.path());
+    g_nativeDir = exeDir / "Native";
   }
   const bdg::ProjectDisplay& d = settings.display;
   bdg::LogInfo("player: {} {} by {} — content {}", settings.description.name, settings.description.version, settings.description.company, U(content));
@@ -366,6 +395,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     return 1;
   }
   bdg::LogInfo("player: scene {} loaded ({} objects)", settings.maps.gameStartScene, model.scene.ObjectCount());
+  LoadNativeModules(model, g_nativeDir, true);
   bdg::PlayMode play;
   play.Scripts().fixedStep = settings.physics.fixedTimestep;
   play.Scripts().maxFixedSteps = settings.physics.maxFixedSteps;
@@ -377,7 +407,29 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
   using clock = std::chrono::steady_clock;
   auto last = clock::now();
   // a frame limit; a hidden window (tests, extra Play players) has no vsync: 60 fps keeps it from spinning
-  const double period = d.frameLimit > 0 ? 1000.0 / d.frameLimit : hidden && maxFrames <= 0 ? 1000.0 / 60.0 : 0.0;
+  double period = d.frameLimit > 0 ? 1000.0 / d.frameLimit : hidden && maxFrames <= 0 ? 1000.0 / 60.0 : 0.0;
+  { // the player's settings (1.0 game basics): loaded from the user's folder and applied at start; the menu changes them live
+    bdg::GameSettings& gs = bdg::GameSettings::Instance();
+    gs.Load();
+    gs.hooks = [&](const bdg::GameSettings& s) {
+      if (!hidden) {
+        const std::string mode = s.Str("graphics.windowMode");
+        window.SetGameMode(mode == "Fullscreen" ? 2 : mode == "Borderless" ? 1 : 0, d.resizable, d.showCursor);
+        const std::string res = s.Str("graphics.resolution");
+        if (const size_t x = res.find('x'); x != std::string::npos) window.SetWindowSize(std::atoi(res.c_str()), std::atoi(res.c_str() + x + 1));
+        window.SetSwapInterval(s.Bool("graphics.vsync") ? -1 : 0);
+      }
+      const int limit = (int)s.Num("graphics.frameLimit");
+      period = limit > 0 ? 1000.0 / limit : hidden && maxFrames <= 0 ? 1000.0 / 60.0 : 0.0;
+      bdg::QualityTier tier = TierOf(d.startQuality);
+      const std::string q = s.Str("graphics.quality");
+      bdg::QualityTier parsed;
+      if (q != "Auto" && bdg::TierFromString(q, parsed)) tier = parsed;
+      view->quality = bdg::QualityPreset(tier);
+    };
+    gs.Apply();
+  }
+  bdg::DebugDraw::Instance().enabled = debugDraw; // a shipped game shows no debug shapes unless asked
   int frames = 0;
   bdg::Widget area;
   int32_t shotW = 0, shotH = 0;
@@ -420,8 +472,13 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
       bdg::InputSystem& in = bdg::InputSystem::Instance();
       const bdg::InputSystem::UIKeys keys = in.TakeUIKeys(); // typed text, Backspace, Enter, wheel
       if (in.gameFocused)
-        gameUi.Input(model.scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter});
+        gameUi.Input(model.scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate});
       gameUi.Draw(model.scene, batch, haveFont ? &font : nullptr, rhi, r, U(content / "Assets"));
+    }
+    if (bdg::DebugDraw::Instance().enabled) { // Debug.Draw* lines, only when asked for (--debug-draw, BDG_DEBUG_DRAW=1)
+      bdg::Camera3D cam;
+      int32_t cw = 0, ch = 0;
+      if (view->GameCameraView(cam, cw, ch)) bdg::DebugDraw::Instance().Draw(batch, nullptr, cam, cw, ch, 0, 0, (float)w, (float)h);
     }
     batch.End();
     rhi.EndFrame();
@@ -434,6 +491,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     ++frames;
     if (maxFrames > 0 && frames >= maxFrames) break;
     if (quit.Due(play.Net().Active(), play.Net().Joined())) break;
+    if (bdg::ConsumeGameQuit()) { bdg::LogInfo("player: the game asked to quit"); break; } // Game.Quit()
     if (period > 0) {
       const double ms = std::chrono::duration<double, std::milli>(clock::now() - start).count();
       if (ms < period) bdg::Window::SleepPrecise(period - ms);
@@ -446,6 +504,8 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     bdg::LogInfo("player: screenshot {} {} ({}x{}), ui elements {}", saved ? "saved" : "FAILED", shot, shotW, shotH, gameUi.Elements());
   }
   play.Stop(model); // OnDisable / OnDestroy of the behaviours
+  bdg::NativeModules::Instance().UnloadAll(); // before the scene they talk to goes
+  bdg::NativeModules::Instance().Attach(nullptr, nullptr);
   gameUi.Shutdown(rhi);
   if (haveFont) font.Shutdown();
   materials.Shutdown();

@@ -4,3 +4,4 @@
 {"action":"Sprint","type":"button"}
 {"action":"Fire","type":"button"}
 {"action":"Reload","type":"button"}
+{"action":"Pause","type":"button"}

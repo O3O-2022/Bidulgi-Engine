@@ -7,9 +7,11 @@
 #include "Assets/AssetImport.h"
 #include "Scene/DefaultScene.h"
 #include "Core/Command.h"
+#include "Runtime/GitStatus.h"
 #include "Scene/Scene.h"
 #include "UI/UI.h"
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -27,6 +29,8 @@ public:
   void Select(const std::string& id);
   const std::string& Selected() const { return selected_; }          // primary (last clicked)
   const std::vector<std::string>& Selection() const { return selection_; }
+  std::function<void()> beforeSave, afterSave; // 7-2: the Sequencer puts its preview back around a save
+  void ClearSelection() { selected_.clear(); selection_.clear(); pendingSelect_.clear(); } // nothing selected (lane C: Animation workspace)
   void SetSelection(std::vector<std::string> ids);                   // last one becomes primary
   // Component values (queue 2-4b): copy / paste between objects, presets as <presetDir>/<Type>.preset
   bool CopyComponent(const std::string& type);
@@ -53,6 +57,8 @@ public:
   // Project panel (queue 2-5, ProjectPanel.cpp): folder tree + list, C++ .h/.cpp pairs as one item.
   void AttachProject(Widget& panel, AssetDatabase* db);
   void RebuildProject();
+  GitStatus git;                                          // convenience tools: git state of the Assets folder (Project tiles and rows)
+  void RefreshGit();                                      // ask git now (also every few seconds from Update)
   void ProjectChanged() { needProject_ = true; }         // the asset database changed on disk
   bool RenameProjectItem(const std::string& newName);  // a pair renames both files
   bool OpenProjectItem();                              // default app (a pair opens both files)
@@ -63,7 +69,25 @@ public:
   std::function<TextureHandle(const AssetRecord&)> thumbnailFor;
   std::function<void(Widget&, UIContext&, const std::string& path)> drawPreview;
   bool projectTiles = true;                 // Project panel: tiles with thumbnails (false: list rows)
-  void SetProjectTiles(bool on) { projectTiles = on; needProject_ = true; }
+  // Asset drawer (UX-3): a kind filter (importer name, "" = all folders' everything), newest first, bigger previews
+  std::string projectKind;
+  bool projectRecent = false, projectBig = false;
+  double gitAt_ = -1000;                    // steady-clock seconds of the last git status
+  double projectRebuildMs = 0;              // how long the last Project rebuild took (a check keeps it small with 10,000 assets)
+  std::string projectPrefsPath_;
+  int projectListFrom_ = -1, projectListTo_ = -1, projectListCount_ = 0; // list mode: the rows built (-1: all of them)
+  int projectFirstRow_ = -1;                // tile rows scrolled past (tiles are built for the visible rows only)
+  void SetProjectTiles(bool on) { projectTiles = on; projectThumb = on ? (projectThumb ? projectThumb : projectThumbLast) : 0; needProject_ = true; SaveProjectPrefs(); }
+  // Unity-like Project panel: favourites (starred folders, saved searches) above the tree, a thumbnail size slider
+  // (0 = list, 1..100 = tile size) and the path of the selection in a footer. Saved in <project>/.cache/ProjectPanel.json.
+  std::vector<std::string> projectFavFolders, projectFavSearches;
+  int projectThumb = 25, projectThumbLast = 25;
+  void LoadProjectPrefs();
+  void SaveProjectPrefs() const;
+  bool ToggleFavFolder(const std::string& folder);
+  bool SaveFavSearch(const std::string& text);
+  void RemoveFav(const std::string& kind, const std::string& value); // kind "folder" | "search"
+  void SetProjectThumb(int v);                                        // the slider
   // The asset the Inspector shows (a Project item was clicked); "" = the selected objects. Selecting an object
   // in the Hierarchy or the Scene view goes back to the objects.
   const std::string& InspectedAsset() const { return inspectAsset_; }
@@ -121,7 +145,7 @@ public:
   // instance of it (one undo step); returns the asset path or "". AddPrefabInstance places one (addprefab command).
   // ApplyPrefab writes the instance's overrides into its prefab and rebuilds every instance; RevertPrefab puts the
   // prefab's value back (path "Component.field", or "" for every override of the instance; one undo step).
-  std::string CreatePrefab(const std::string& id, const std::string& folder);
+  std::string CreatePrefab(const std::string& id, const std::string& folder, const std::string& ext = ".prefab");
   std::string AddPrefabInstance(const std::string& prefab, const std::string& parent = {}, const Vec3* position = nullptr);
   bool ApplyPrefab(const std::string& id);
   bool RevertPrefab(const std::string& id, const std::string& path);
@@ -144,6 +168,9 @@ public:
   void OpenCreateMenu(float x, float y, const std::string& parent);
   void OpenAddComponentMenu(float x, float y);
   void OpenHierarchyMenu(const std::string& id, float x, float y); // a row's right-click menu
+  void DropScript(const std::string& assetPath, const std::string& objectId) { pendingLua_ = {assetPath, objectId}; } // applied in Update (.lua / .cs)
+  std::pair<std::string, std::string> pendingLua_; // Project .lua dropped on a Hierarchy object: asset path, object
+  std::pair<std::string, std::string> pendingPrefab_; // Project prefab dropped on the Hierarchy: asset path, parent object ("" = top level)
   const Shortcuts* shortcuts = nullptr; // for the keys shown in menus (set by the editor)
 
   // Text shown in an Inspector field <-> JSON value ("0, 1, 0" <-> [0,1,0], Knight.glb <-> "Knight.glb").
@@ -155,6 +182,9 @@ public:
   // Search boxes (UI review B8): the Hierarchy (name, or t:Component), the Inspector (field names, English or Korean)
   // and the Project panel (file names in every folder, t:type) show only what matches.
   std::string hierarchySearch, inspectorSearch, projectSearch;
+  // Details views (UX-3): 0 자주 쓰는 값 (the fields edited most), 1 바꾼 값 (differs from the default / the prefab), 2 전체.
+  int inspectorView = 2;
+  std::map<std::string, int> fieldUse_; // "Type.field" -> times the user committed a value (feeds view 0)
   // The component card's ⋯ menu (UI review B7): each acts on every selected object, one undo step.
   void OpenComponentMenu(const std::string& type, float x, float y);
   bool PasteComponent(const std::string& type);  // the copied values (CopyComponent) of the same type
@@ -171,6 +201,9 @@ private:
   void BuildSampleScene();
   void Rebuild();
   void Refresh();
+  struct ChangedField { std::string path, label, before, after; std::function<void()> revert; };
+  std::vector<ChangedField> ComputeChanged(SceneObject* o);
+  std::string changedKey_; // the changed fields as last drawn (Details 바꾼 값)
   struct Binding { Widget* field; std::vector<std::string> targets; std::string path; FieldType type; };
   std::set<std::string> overridden_; // "id|Component.field" of the inspected instance that differ from the prefab (6-1)
   void UpdateOverrides();
@@ -212,6 +245,7 @@ private:
   std::string FoldKey() const { return scenePath.empty() ? std::string("(sample)") : scenePath; }
   float lastProjectW_ = 0; // tiles per row follow the panel width
   void BuildAssetInspector();
+  bool PackageReadOnly(const std::vector<std::string>& files) const; // logs why
   std::string projectFolder_, projectSelected_; // current folder; selected item (path, or folder/stem of a C++ pair)
   std::string showIfState_; // which ShowIf fields are visible; a change rebuilds the Inspector
   std::string ShowIfState() const;

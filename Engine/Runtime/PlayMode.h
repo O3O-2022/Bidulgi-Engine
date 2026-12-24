@@ -7,10 +7,16 @@
 // world through commands, as one undo step; DiscardPending() forgets them. What the game itself changes
 // (behaviours such as Rotator) is never kept.
 #include "Anim/AnimationSystem.h"
+#include "Anim/NotifyRunner.h"
+#include "Sequencer/SequencePlayback.h"
 #include "Core/Command.h"
 #include "Physics/PhysicsWorld.h"
 #include "Scene/CameraShake.h"
 #include "Scripting/BehaviourRunner.h"
+#include "Graph/GraphRunner.h"
+#include "Scripting/LuaRunner.h"
+#include "GameUI/UIRuntime.h"
+#include "Runtime/RuntimeDebug.h"
 #include "Audio/AudioRunner.h"
 #include "Net/NetWorld.h"
 #include <map>
@@ -42,10 +48,18 @@ public:
   size_t ShakesPlaying() const { return shaker_.Active(); }
   const BehaviourRunner& Scripts() const { return scripts_; }
   BehaviourRunner& Scripts() { return scripts_; } // fixed step from the project settings
+  UIRuntime& UiRuntime() { return uiRt_; }
+  RuntimeDebug& Debug() { return debug_; }
+  // The variables of an object's behaviours: {"csharp":{"Type":{..}},"lua":{..},"graph":{..}} (the runtime state panel).
+  std::string BehaviourVars(const std::string& object);
+  LuaRunner& Lua() { return lua_; }               // Lua scripts (5-3): tests read their fields
+  GraphRunner& Graphs() { return graphs_; }       // graphs (5-1): tests read their variables and waits (4-6b)
   const AudioRunner& Audio() const { return audio_; } // AudioSource components (6-3)
   // Animators (7-1): updated after the scripts each frame (their Play / SetFloat / SetTrigger calls apply the same
   // frame); events reach the object's Behaviours as OnAnimationEvent(string name).
   const AnimationSystem& Animation() const { return anim_; }
+  const NotifyRunner& Notifies() const { return notify_; } // lane C: what notifies played
+  const SequenceRunner& Sequences() const { return sequences_; } // 7-2: SequencePlayer components
   uint64_t Frames() const { return frames_; } // ticks since Start
   // Physics (6-2): stepped on the fixed step (Scripts().fixedStep / maxFixedSteps), before C# FixedUpdate; collision
   // and trigger events go to the object's Behaviours right after each step. Gravity from the project settings.
@@ -75,12 +89,18 @@ private:
   float timeScale_ = 1.f;
   CameraShaker shaker_;
   BehaviourRunner scripts_; // C# Behaviours (4-2)
+  GraphRunner graphs_;      // GraphBehaviour components (5-1)
+  LuaRunner lua_;           // LuaBehaviour components (5-3)
+  UIRuntime uiRt_;          // UI screens, bindings, events (7-3)
+  RuntimeDebug debug_;      // watches and the break condition (7-3b)
   PhysicsWorld physics_;    // 6-2
   PhysicsCounts physicsCounts_;
   double physicsAcc_ = 0;   // fixed-step clock when no C# runs
   void StepPhysics(EditorModel& m, double step);
   AudioRunner audio_;       // AudioSource / AudioListener (6-3)
   AnimationSystem anim_;    // 7-1
+  NotifyRunner notify_;     // lane C: notify sounds, effects, script calls
+  SequenceRunner sequences_; // 7-2
   NetWorld net_;            // round 7
   bool StartNet(EditorModel& m, const NetSettings& s, std::string* error);
   bool shakesStarted_ = false;

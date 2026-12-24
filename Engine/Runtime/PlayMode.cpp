@@ -1,6 +1,12 @@
+#include "Tasks/GameTasks.h"
 #include "Runtime/PlayMode.h"
+#include "Graph/GraphTrace.h"
+#include "Spline/SplineCurve.h"
 #include "Core/Log.h"
 #include "Runtime/EditorModel.h"
+#include "Debug/DebugDraw.h"
+#include "Scripting/NativeModule.h"
+#include "Scripting/GameSettings.h"
 #include "Scene/Components.h"
 #include "Scene/SceneFile.h"
 #include "Assets/AssetDatabase.h"
@@ -43,9 +49,25 @@ bool PlayMode::Start(EditorModel& m) {
   physicsCounts_ = {};
   physicsAcc_ = 0;
   scripts_.beforeFixedStep = [this, &m](double step) { StepPhysics(m, step); };
+  GameTasks::Get().Begin(); // 4-6b: waits, events, posted worker results
+  graphs_.Begin(m.scene, m.bus, m.assets);
+  lua_.Begin(m.scene, m.bus, m.assets);
+  NativeModules::Instance().Play(true); // 4-6: game C++ modules (OnPlay)
+  uiRt_.sendEvent = [this, &m](const std::string& object, const std::string& method, const std::string& json) {
+    if (scripts_.Active()) scripts_.SendEvent(object, method.c_str(), json);
+    if (lua_.Active()) lua_.SendEvent(m.scene, m.bus, object, method, json);
+    if (graphs_.Active()) graphs_.SendEvent(m.scene, m.bus, object, method, json);
+  };
+  uiRt_.Begin(m.scene, m.bus); // UIScreens that open on start
   scripts_.Begin(m.scene, m.bus); // Awake / OnEnable of the C# Behaviours (no-op without C#)
+  DebugDraw::Instance().Clear();
+  debug_.Rearm();
+  GameSettings::Instance().Load(); // the player's volumes and key bindings count in the editor's Play too
+  GameSettings::Instance().Apply();
   audio_.Begin(m.scene);          // AudioSource playOnStart (6-3)
   anim_.Begin(m.assets);          // Animators (7-1)
+  notify_ = {};                   // lane C
+  sequences_.Begin(m.scene, m.assets); // 7-2: SequencePlayer
   { // particles (6-VFX P-1): effects are looked for in the project's Assets
     std::vector<std::string> folders;
     if (m.assets) folders.push_back(m.assets->Root());
@@ -68,6 +90,15 @@ bool PlayMode::Start(EditorModel& m) {
 
 bool PlayMode::Stop(EditorModel& m) {
   if (!playing_) return false;
+  GameTasks::Get().End(); // every BTask wait cancelled (Stop)
+  graphs_.End();
+  uiRt_.End();
+  DebugDraw::Instance().Clear();
+  lua_.End();
+  NativeModules::Instance().Play(false); // 4-6 (OnStop)
+  anim_.EndNotifies(); // lane C: notify states still running end (scripts still hear it)
+  notify_.Dispatch(anim_.TakeNotifies(), anim_.TakeMontageEvents(), &scripts_);
+  notify_.StopAll();
   scripts_.End(); // OnDisable / OnDestroy while the played world still exists
   scripts_.beforeFixedStep = nullptr;
   if (physics_.Active()) LogInfo("physics: stopped: {}", physics_.Describe());
@@ -75,6 +106,7 @@ bool PlayMode::Stop(EditorModel& m) {
   NetWorld::SetGame(nullptr, {});
   physics_.End();
   audio_.End();
+  sequences_.End(m.scene);
   anim_.End();
   VfxWorld::Instance().End();
   shaker_.StopAll(true);
@@ -173,6 +205,33 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     t.rotation = {wrap(t.rotation.x + r.speed.x * (float)dt), wrap(t.rotation.y + r.speed.y * (float)dt), wrap(t.rotation.z + r.speed.z * (float)dt)};
     changed = true;
   }
+  DebugDraw::Instance().Tick(dt); // what ran out goes; the scripts below add this frame's shapes
+  GameTasks::Get().Advance(dt);   // 4-6b: this frame's game time, before any Update
+  if (graphs_.Active()) {
+    graphs_.Frame(m.scene, m.bus, dt);
+    changed = true;
+    if (graphs_.trace && graphs_.trace->Hit()) { // GX-1: a graph breakpoint pauses the game on its frame
+      SetPaused(true);
+      LogWarn("break: graph node {} on {}", graphs_.trace->StoppedAt(), graphs_.trace->object);
+    }
+  }
+  if (lua_.Active()) {
+    lua_.Frame(m.scene, m.bus, dt);
+    lua_.LateFrame(m.scene, m.bus, dt);
+    changed = true;
+  }
+  if (NativeModules::Instance().Count() > 0) { // 4-6: game C++ modules
+    NativeModules::Instance().Update(dt);
+    changed = true;
+  }
+  uiRt_.Frame(m.scene, m.bus, dt); // bindings, subtitles, then clicks / changes since the last frame
+  if (debug_.Armed()) { // the break condition (7-3b): the game pauses on the frame it turns true
+    std::string why;
+    if (debug_.Check(m.scene, &why)) {
+      SetPaused(true);
+      LogWarn("break: {}", why);
+    }
+  }
   if (scripts_.Active()) { // physics runs inside its fixed steps (beforeFixedStep)
     scripts_.Frame(m.scene, m.bus, dt);
     changed = true;
@@ -199,7 +258,12 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
       }
       if (scripts_.Active()) scripts_.SendEvent(e.object, "OnAnimationEvent", std::format(R"({{"name":"{}"}})", name));
     }
+    notify_.Dispatch(anim_.TakeNotifies(), anim_.TakeMontageEvents(), &scripts_); // lane C: notifies, montage events
   }
+  if (GameTasks::Get().Waiting() > 0) changed = true;
+  GameTasks::Get().Tick(&m.scene); // 4-6b: C++ BTask waits, after every Update (game time; not while paused)
+  sequences_.Tick(m.scene, m.bus, (float)dt, &scripts_, &graphs_); // 7-2: sequences drive the scene, fire events
+  changed = TickSplineFollowers(m.scene, (float)dt) || changed;     // 6-5c: objects moving along splines
   audio_.Frame(m.scene, dt); // after the scripts: sounds they started or moved this frame
   net_.Send(m.scene, m.bus, netNow, dt); // after the scripts and physics: moves, spawns, fields, snapshots
   VfxWorld::Instance().Sync(m.scene); // particles (6-VFX P-1): ParticleSystem components, then the simulation
@@ -211,12 +275,16 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
 void PlayMode::StepPhysics(EditorModel& m, double step) {
   if (!physics_.Active()) return;
   physics_.Step(m.scene, (float)step);
+  if (graphs_.Active()) graphs_.FixedStep(m.scene, m.bus, step); // FixedUpdate events (after the physics step)
+  if (lua_.Active()) lua_.FixedStep(m.scene, m.bus, step);
   for (const PhysicsWorld::Event& e : physics_.Events()) {
     using K = PhysicsWorld::EventKind;
     const char* method = e.kind == K::CollisionEnter ? "OnCollisionEnter" : e.kind == K::CollisionExit ? "OnCollisionExit"
                          : e.kind == K::TriggerEnter ? "OnTriggerEnter" : "OnTriggerExit";
     (e.kind == K::CollisionEnter ? physicsCounts_.collisionEnter : e.kind == K::CollisionExit ? physicsCounts_.collisionExit
      : e.kind == K::TriggerEnter ? physicsCounts_.triggerEnter : physicsCounts_.triggerExit)++;
+    if (lua_.Active()) lua_.SendEvent(m.scene, m.bus, e.self, method, std::format(R"({{"other":"{}","point":[{},{},{}],"normal":[{},{},{}]}})", e.other, e.point.x, e.point.y, e.point.z, e.normal.x, e.normal.y, e.normal.z));
+    if (graphs_.Active()) graphs_.SendEvent(m.scene, m.bus, e.self, method, std::format(R"({{"other":"{}","point":[{},{},{}],"normal":[{},{},{}]}})", e.other, e.point.x, e.point.y, e.point.z, e.normal.x, e.normal.y, e.normal.z));
     if (scripts_.Active())
       scripts_.SendEvent(e.self, method, std::format(R"({{"other":"{}","point":[{},{},{}],"normal":[{},{},{}]}})", e.other, e.point.x,
                                                      e.point.y, e.point.z, e.normal.x, e.normal.y, e.normal.z));
@@ -306,4 +374,9 @@ int PlayMode::KeepPending(EditorModel& m) {
   pending_.clear();
   return kept;
 }
+}
+
+std::string bdg::PlayMode::BehaviourVars(const std::string& object) {
+  return std::format(R"({{"csharp":{},"lua":{},"graph":{}}})", scripts_.Active() ? scripts_.FieldsOf(object) : std::string("{}"), lua_.Active() ? lua_.AllFields(object) : std::string("{}"),
+                     graphs_.Active() ? graphs_.VarsJson(object) : std::string("{}"));
 }

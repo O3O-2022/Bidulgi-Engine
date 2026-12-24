@@ -158,6 +158,25 @@ std::string Base64(const unsigned char* d, size_t n) {
   return o;
 }
 
+std::string SafeProjectPath(const std::string& path) {
+  std::string p = path;
+  std::replace(p.begin(), p.end(), '\\', '/');
+  if (p.empty() || p.front() == '/' || p.find(':') != std::string::npos || p.find('\0') != std::string::npos) return {};
+  size_t i = 0;
+  std::string out;
+  while (i <= p.size()) {
+    size_t e = p.find('/', i);
+    if (e == std::string::npos) e = p.size();
+    const std::string part = p.substr(i, e - i);
+    if (part == "..") return {};
+    if (!part.empty() && part != ".") out += (out.empty() ? "" : "/") + part;
+    i = e + 1;
+  }
+  if (out.rfind("Assets/", 0) != 0 && out.rfind("ProjectSettings/", 0) != 0) return {};
+  if (out.size() > 5 && out.substr(out.size() - 5) == ".meta") return {};
+  return out;
+}
+
 McpServer::McpServer(fs::path project, fs::path cwd) : project_(std::move(project)), cwd_(std::move(cwd)) {
   cli = [this](const std::vector<std::string>& args, std::string& out, std::string& err) { return RunCli(args, out, err, cwd_); };
 }
@@ -230,10 +249,13 @@ std::string McpServer::Call(const std::string& id, const std::string& method, co
 std::string McpServer::ToolsList() const {
   std::string list;
   for (const Tool& t : Tools()) {
+    if (!propose.empty() && (std::string_view(t.name) == "shot" || std::string_view(t.name) == "run_check" || std::string_view(t.name) == "build")) continue;
     list += std::format(R"({}{{"name":{},"description":{},"inputSchema":{})", list.empty() ? "" : ",", Q(t.name), Q(t.description), SchemaOf(t));
     if (!t.edits) list += R"(,"annotations":{"readOnlyHint":true})";
     list += "}";
   }
+  if (!propose.empty())
+    list += R"J(,{"name":"write_file","description":"Proposes writing a text file (script, graph, settings) under Assets/ or ProjectSettings/. Nothing is written until the user approves.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Project-relative, e.g. Assets/Scripts/Boss.cs"},"content":{"type":"string","description":"The whole new text"}},"required":["path","content"]}})J";
   return "{\"tools\":[" + list + "]}";
 }
 
@@ -245,7 +267,12 @@ std::string McpServer::ToolCall(const std::string& params, std::string& error) {
   const Tool* tool = nullptr;
   for (const Tool& t : Tools())
     if (name == t.name) tool = &t;
-  if (!tool) { error = "unknown tool: " + name; return {}; }
+  if (!tool && !(name == "write_file" && !propose.empty())) { error = "unknown tool: " + name; return {}; }
+  if (!propose.empty()) { // read-only for everything except recording proposals
+    if (name == "shot" || name == "run_check" || name == "build") { error = name + " is not available in propose mode"; return {}; }
+    const std::string sc = Str(a, "scene");
+    if (!sc.empty() && (P(sc).is_absolute() || sc.find("..") != std::string::npos || sc.find(':') != std::string::npos)) { error = "scene: only a scene of this project"; return {}; }
+  }
   auto need = [&](const char* k) {
     if (Str(a, k).empty() && !yyjson_obj_get(a, k)) error = std::format("{}: \"{}\" is required", name, k);
     return error.empty();
@@ -266,6 +293,19 @@ std::string McpServer::ToolCall(const std::string& params, std::string& error) {
     std::string out;
     for (size_t i = all.size() > (size_t)std::max(lines, 1) ? all.size() - (size_t)std::max(lines, 1) : 0; i < all.size(); ++i) out += all[i] + "\n";
     return text(out);
+  }
+  auto record = [&](const std::string& line) {
+    std::error_code ec;
+    fs::create_directories(propose.parent_path(), ec);
+    std::ofstream f(propose, std::ios::binary | std::ios::app);
+    f << line << "\n";
+  };
+  if (name == "write_file" && !propose.empty()) {
+    const std::string rel = SafeProjectPath(Str(a, "path"));
+    if (rel.empty()) return text("write_file: \"" + Str(a, "path") + "\" is not allowed. Use a project-relative path under Assets/ or ProjectSettings/ (no .., no .meta).", true);
+    if (!yyjson_is_str(yyjson_obj_get(a, "content"))) { error = "write_file: \"content\" is required"; return {}; }
+    record(std::format(R"({{"file":{},"content":{}}})", Q(rel), Q(Str(a, "content"))));
+    return text("Proposed (not written yet; the user decides): " + rel);
   }
   if (name == "list_docs" || name == "read_doc") {
     const fs::path docs = DocsDir();
@@ -353,6 +393,13 @@ std::string McpServer::ToolCall(const std::string& params, std::string& error) {
   }
   if (!scene.empty()) args.insert(args.end(), {"--scene", scene});
   if (tool->edits && Bool(a, "dry_run")) args.push_back("--dry-run");
+  if (!propose.empty() && tool->edits && !Bool(a, "dry_run")) { // recorded for the user to approve, nothing changes
+    std::string line = "{\"cli\":[";
+    std::string shown;
+    for (size_t i = 0; i < args.size(); ++i) { line += (i ? "," : "") + Q(args[i]); shown += (i ? " " : "") + args[i]; }
+    record(line + "]}");
+    return text("Proposed (not applied yet; the user decides): " + shown);
+  }
   // live editor: the open scene's tools go to the editor (its command bus, its undo, its unsaved state); the files
   // stay as the editor saves them. Another scene, validate, shot, build, check: files.
   const bool sceneTool = tool->edits || name == "scene_view" || name == "scene_outline" || name == "query";
@@ -454,7 +501,9 @@ int RunMcp(const std::vector<std::string>& args, const fs::path& cwd) {
   _setmode(_fileno(stdout), _O_BINARY);
 #endif
   McpServer server(project, cwd);
-  server.live = [project](const std::string& request) { return live::Forward(project, request); };
+  for (size_t i = 0; i + 1 < args.size(); ++i)
+    if (args[i] == "--propose") server.propose = P(args[i + 1]).is_absolute() ? P(args[i + 1]) : cwd / P(args[i + 1]);
+  if (server.propose.empty()) server.live = [project](const std::string& request) { return live::Forward(project, request); };
   return server.RunStdio(stdin, stdout);
 }
 

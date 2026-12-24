@@ -1,4 +1,5 @@
 #include "Scene/Prefab.h"
+#include "Packages/Packages.h"
 #include "Assets/AssetDatabase.h"
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
@@ -45,7 +46,7 @@ bool Load(const std::string& ref, std::string& canonical, std::string& text, std
     for (const AssetRecord* a : g_db->All()) {
       if (a->importer != "prefab") continue;
       const std::string p = Lower(a->path), file = p.substr(p.find_last_of('/') + 1);
-      if (file == want || file == want + ".prefab" || p == want || p == want + ".prefab") { r = a; break; }
+      if (file == want || file == want + ".prefab" || file == want + ".ui" || p == want || p == want + ".prefab" || p == want + ".ui") { r = a; break; }
     }
   }
   if (!r) return Fail(error, "no prefab \"" + ref + "\" in the project");
@@ -277,6 +278,8 @@ bool SavePrefabFile(const std::string& canonical, const std::string& text, std::
   std::string c, path;
   if (!ResolvePrefab(canonical, c, nullptr, &path, error)) return false;
   if (!g_db) return Fail(error, "no project is open");
+  if (PackageManager::IsReadOnlyAsset(g_db->Root(), path)) // an installed package: embed it first (Package Manager)
+    return Fail(error, path + " is in an installed package (read-only): embed the package to edit it");
   const fs::path full = PathU8(g_db->Root()) / PathU8(path);
   const std::u8string u = full.u8string();
   return SaveTextFile(std::string(u.begin(), u.end()), text, error);

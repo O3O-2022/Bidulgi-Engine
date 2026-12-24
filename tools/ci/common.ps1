@@ -1,0 +1,21 @@
+﻿# Shared by every CI smoke group (tools/ci/groups/*.ps1); dot-sourced by tools/ci/run.ps1 from the repository root.
+# Do not run on its own.
+function Invoke-Editor([string]$cfg, [hashtable]$envs, [int]$frames) {
+  foreach ($k in $envs.Keys) { Set-Item "Env:$k" $envs[$k] }
+  $p = Start-Process "build/$cfg/BidulgiEditor.exe" -ArgumentList '--frames', $frames -WorkingDirectory $PWD -PassThru
+  $null = $p.Handle # keeps ExitCode readable
+  # not -Wait: that also waits for child processes, and the C# build server a project build starts lives 15 min
+  if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Host "editor stopped after 10 min ($($envs.Keys -join ','))" }
+  foreach ($k in $envs.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
+  $log = Get-Content Bidulgi.log -Raw -Encoding utf8
+  Write-Host "----- $cfg $($envs.Keys -join ',') (exit $($p.ExitCode))"; Write-Host $log
+  if ($p.ExitCode -ne 0) { throw "editor exited with $($p.ExitCode)" }
+  return $log
+}
+$errors = @()
+
+# Ends a group: prints every failure as an annotation and fails the run, or says it passed.
+function Complete-CiGroup([string]$name) {
+  if ($errors) { $errors | ForEach-Object { Write-Host "::error::$_" }; Write-Host "Group '$name' FAILED ($($errors.Count) problem(s))."; exit 1 }
+  Write-Host "Group '$name': all smoke tests passed."
+}

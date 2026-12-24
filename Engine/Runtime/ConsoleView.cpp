@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <map>
 #include <regex>
 
 namespace bdg {
@@ -31,6 +32,15 @@ bool ConsoleView::FindSource(const std::string& text, std::string& name, int& li
   return true;
 }
 
+bool ConsoleView::FindGraphNode(const std::string& text, std::string& graph, std::string& node) {
+  static const std::regex re(R"re(graph\s+(\S+\.graph)\b[^\n]*?\bnode\s+(\w+))re");
+  std::smatch m;
+  if (!std::regex_search(text, m, re)) return false;
+  graph = m[1].str();
+  node = m[2].str();
+  return true;
+}
+
 void ConsoleView::Bind(UIContext& ui) {
   static const char* levels[] = {"info", "warn", "error"};
   for (int k = 0; k < 3; ++k)
@@ -47,6 +57,13 @@ void ConsoleView::Bind(UIContext& ui) {
       selected_ = 0;
       Refilter();
     };
+  if (Widget* b = ui.Find(prefix + ".collapse")) {
+    b->variant = 2;
+    b->onClick = [this](Widget&) {
+      collapse_ = !collapse_;
+      Refilter();
+    };
+  }
   if (Widget* b = ui.Find(prefix + ".follow")) {
     b->variant = 2;
     b->onClick = [this](Widget&) {
@@ -78,10 +95,13 @@ void ConsoleView::Sync(UIContext& ui) {
       b->selected = show_[k];
     }
   if (Widget* b = ui.Find(prefix + ".follow")) b->selected = follow_;
+  if (Widget* b = ui.Find(prefix + ".collapse")) b->selected = collapse_;
 }
 
 void ConsoleView::Refilter() {
   shown_.clear();
+  shownCount_.clear();
+  std::map<std::string, size_t> rowOf; // collapse: level + text -> the row
   counts_[0] = counts_[1] = counts_[2] = 0;
   for (size_t i = 0; i < lines_.size(); ++i) {
     const LogLine& l = lines_[i];
@@ -90,7 +110,12 @@ void ConsoleView::Refilter() {
     ++counts_[k]; // the counts are of what 지우기 left, before the toggles and the search
     if (!show_[k]) continue;
     if (!filter_.empty() && Lower(l.text).find(filter_) == std::string::npos) continue;
+    if (collapse_) {
+      auto [it, fresh] = rowOf.emplace(std::to_string(k) + "|" + l.text, shown_.size());
+      if (!fresh) { ++shownCount_[it->second]; continue; }
+    }
     shown_.push_back(i);
+    shownCount_.push_back(1);
   }
   if (follow_) scroll_ = MaxScroll();
   scroll_ = std::clamp(scroll_, 0.f, MaxScroll());
@@ -107,9 +132,34 @@ size_t ConsoleView::RowAt(float y) const {
   return r >= 0 && r < (float)shown_.size() ? (size_t)r : kNone;
 }
 
+int ConsoleView::ErrorsSince(uint64_t seq) const {
+  int n = 0;
+  for (const LogLine& l : lines_)
+    if (l.seq > seq && l.level == LogLevel::Error) ++n;
+  return n;
+}
+
+bool ConsoleView::JumpToFirstError(uint64_t seq) {
+  for (const LogLine& l : lines_)
+    if (l.seq > seq && l.level == LogLevel::Error) {
+      selected_ = l.seq;
+      follow_ = false;
+      for (size_t i = 0; i < shown_.size(); ++i)
+        if (lines_[shown_[i]].text == l.text) { scroll_ = (float)i; break; }
+      OpenLine(l);
+      return true;
+    }
+  return false;
+}
+
 void ConsoleView::OpenLine(const LogLine& l) {
   std::string name;
   int line = 0;
+  std::string graph, node;
+  if (openGraphNode && FindGraphNode(l.text, graph, node)) { // a Graph node: the Graph editor opens on it
+    openGraphNode(graph, node);
+    return;
+  }
   if (!FindSource(l.text, name, line)) return;
   const std::string path = resolve ? resolve(name) : name;
   if (path.empty()) {
@@ -141,13 +191,15 @@ void ConsoleView::HandleEvents(std::vector<InputEvent>& events, UIContext& ui) {
       selected_ = seq;
       if (e.button == 1 && seq) {
         const double now = Now();
-        if (seq == lastClickSeq_ && now - lastClick_ < 0.45) OpenLine(lines_[shown_[row]]); // a double-click
+        const bool error = LevelIndex(lines_[shown_[row]].level) == 2;
+        if (error || (seq == lastClickSeq_ && now - lastClick_ < 0.45)) OpenLine(lines_[shown_[row]]); // a click on an error, or a double-click
         lastClick_ = now;
         lastClickSeq_ = seq;
       } else if (e.button == 3) {
         std::vector<UIContext::MenuItem> items;
         const std::string text = seq ? lines_[shown_[row]].text : std::string();
         items.push_back({"복사", [&ui, text] { ui.SetClipboard(text); }, seq != 0});
+        if (explain) items.push_back({"AI에게 설명", [this, text] { explain(text); }, seq != 0});
         items.push_back({"모두 복사", [this, &ui] {
                            std::string all;
                            for (size_t k : shown_) all += lines_[k].text + "\n";
@@ -192,7 +244,17 @@ void ConsoleView::Draw(Widget& w, UIContext& ui) {
     else if (k == 2) b.Rect(w.x, y, w.w, rowH_, WithAlpha(t.C("err"), 0.1f));
     const Color c = k == 2 ? t.C("err") : k == 1 ? t.C("warn") : t.C("fg-faint");
     b.Rect(w.x + 10, y + rowH_ * 0.5f - 3, 6, 6, c, t.N("radius-sm", 3));
+    float tw = 0;
+    if (r < shownCount_.size() && shownCount_[r] > 1) { // the count badge of collapsed identical messages
+      const std::string n = shownCount_[r] > 999 ? std::string("999+") : std::to_string(shownCount_[r]);
+      const float bf = t.FontSize("badge", 10);
+      tw = ui.Measure(bf, n) + 14;
+      b.Rect(w.x + w.w - tw - 14, y + 3, tw, rowH_ - 6, WithAlpha(t.C("fg-faint"), 0.3f), t.N("radius-pill", 9));
+      ui.Text(w.x + w.w - tw - 7, y + (rowH_ - bf) * 0.5f - 1, bf, t.C("fg"), n);
+    }
+    b.PushClip(w.x, y, w.w - tw - 20, rowH_);
     ui.Text(w.x + 24, y + (rowH_ - fs) * 0.5f - 1, fs, k == 0 ? t.C("fg-dim") : c, l.text, true);
+    b.PopClip();
   }
   b.PopClip();
   if (const float max = MaxScroll(); max > 0) { // scroll bar

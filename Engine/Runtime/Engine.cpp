@@ -1,6 +1,8 @@
 // C API hub implementation: every bdg_api.h function forwards into the C++ engine here.
 #include "bdg/bdg_api.h"
 #include "Core/Crash.h"
+#include "Spline/SplineCurve.h"
+#include "Spline/SplineTool.h"
 #include "Core/Guard.h"
 #include "Core/Image.h"
 #include "Core/ImageCompare.h"
@@ -12,19 +14,45 @@
 #include "Render3D/ReferenceBoard.h"
 #include "Render3D/Renderer3D.h"
 #include "Runtime/SceneView.h"
+#include "Runtime/HubScreen.h"
+#include "Runtime/Tutorial.h"
+#include "Project/EngineVersions.h"
+#include "Project/Projects.h"
 #include "Runtime/UIDesigner.h"
+#include "Runtime/GraphEditor.h"
+#include "Runtime/RuntimeStatePanel.h"
+#include "Runtime/PackagesPanel.h"
+#include "Runtime/ProfilerStats.h"
+#include "Debug/DebugDraw.h"
+#include "Scripting/ScriptApi.h"
+#include "Runtime/AnimEditor.h"
+#include "Runtime/DropGuide.h"
+#include "Runtime/VideoWriter.h"
+#include "Runtime/AnimGraphEditor.h"
+#include "Runtime/SequencerEditor.h"
 #include "Runtime/ConsoleView.h"
+#include "Core/FreezeWatchdog.h"
+#include "Runtime/AiPanel.h"
+#include "Runtime/ProblemsPanel.h"
+#include "Scene/SceneFile.h"
+#include "Runtime/GraphHistoryPanel.h"
+#include "Runtime/GraphSentencePanel.h"
+#include "Graph/GraphTrace.h"
+#include "Runtime/GuidePanel.h"
 #include "UI/Dock.h"
 #include "Net/PlaySession.h"
 #include "Runtime/AssetPreviews.h"
 #include "Scene/GraphLibrary.h"
 #include "Scripting/DotNetHost.h"
+#include "Scripting/NativeBuild.h"
+#include "Scripting/NativeModule.h"
 #include "Runtime/MaterialLibrary.h"
 #include "GameUI/GameUI.h"
 #include "Input/InputActions.h"
 #include "Render3D/Quality.h"
 #include "Assets/TextureCooker.h"
 #include "Core/Utf8Path.h"
+#include <map>
 #include "Assets/MaterialFile.h"
 #include "Build/Build.h"
 #include "Project/ProjectSettings.h"
@@ -44,6 +72,7 @@
 #include "Input/GameInput.h"
 #include "Input/InputActions.h"
 #include "Scene/SampleComponents.h"
+#include "Physics/PhysicsWorld.h"
 #include "Scene/Prefab.h"
 #include "Assets/AssetRefs.h"
 #include <algorithm>
@@ -119,7 +148,16 @@ struct bdg_engine {
   bdg::Batch2D batch;
   bdg::Font font;
   bdg::Theme theme;
-  std::unique_ptr<bdg::UIContext> editor, gallery;
+  std::unique_ptr<bdg::UIContext> editor, gallery, hub;
+  bdg::HubScreen hubScreen;      // the project hub (1.0): at start without a project, File > 프로젝트 허브
+  bool showHub = false;
+  std::string relaunchPath;      // a project opened from the hub while another one is open: its own editor at exit
+  std::string relaunchExe;       // ... or the editor of the engine version the project records (EngineVersions)
+  std::string hubCreateTempl, hubCreateName, hubCreateLoc; // 만들기 runs two frames later ("만드는 중…" shows first)
+  int hubCreateDelay = -1;
+  bdg::Tutorial tutorial;        // the first-run tutorial (1.0), the guide since UX-2
+  bdg::GuidePanel guide;         // UX-2: its left tab
+  int thumbCountdown = -1;       // Scene view frames until the project's picture is taken (.cache/ProjectThumb.png)
   bdg::IconAtlas icons; // editor icons (Assets/Icons)
   bdg::PlayMode play;   // queue 3-6
   bool playTest = false, budgetTest = false, refsTest = false, themeTest = false, importTest = false, newSceneTest = false;
@@ -167,7 +205,24 @@ struct bdg_engine {
   int a11yStage = 0;        // BDG_A11Y_TEST: 0 focus, 1 start probe, 2 wait, 3 after Ctrl+F6, 4 done
   std::string a11yResult, a11yNextPanel;
   bdg::Shortcuts shortcuts;  // named actions <-> keys (queue 1-5)
+  std::string helpPage;      // the docs page the last "?" opened (Docs/features/<name>.md)
+  bdg::VideoWriter recorder; // convenience tools: Ctrl+Alt+R records the finished frames (MP4 through Media Foundation, else PNG files)
+  double recordStart = 0;
+  std::string lastRecording; // the .mp4 or folder of the last finished recording
+  bool recordToggle = false;
+  int gameDevice = -1;       // convenience tools: the Game view as this phone / tablet (index of GameDevices(), -1 = free)
+  bool gameLandscape = false;
+  int captureGame = 0;       // "Game 화면만": 3.. = waiting for the Game tab, 2 = the overlay-free frame is being drawn, 0 = none
+  bool captureNext = false;  // convenience tools: the next finished frame is saved as Captures/Capture-<time>.png
+  int lastCaptureSize[2] = {0, 0}; // pixel size of the last Game-view-only capture
+  std::string lastCapture;   // the file the last capture wrote ("" = none yet / failed)
   std::string shortcutsPath; // ProjectSettings/Shortcuts.jsonl
+  uint64_t playLogBase = 0;  // log sequence at the start of Play: errors after it show as the Game view's red toast
+  float toast[4] = {0, 0, 0, 0}; // the toast's rectangle (UI units; w = 0: none)
+  std::function<void(int, int, const std::vector<uint8_t>&)> frameProbe; // tests: sees the finished frame's pixels (bottom-up RGBA)
+  std::string lastBuildDir;  // where the last successful build went (Build > 빌드 폴더 열기)
+  std::string statusMsg;     // status bar message ("실행 취소: ...") and when it was set; cleared after a few seconds
+  std::chrono::steady_clock::time_point statusMsgAt{};
   int shortcutTestValues[2] = {-1, -1}; // playing after the Unity keys / after the Unreal keys
   bool shortcutBannerShown = false;
   bool dragTest = false;
@@ -200,7 +255,24 @@ struct bdg_engine {
   bool stressTest = false;
   std::string stressTestValues[10];
   std::unique_ptr<bdg::SceneView> sceneView; // Scene panel in 3D (queue 3-2)
+  bdg::GraphEditor graphEditor; // the "Graph" workspace shows it in the Scene panel (5-2)
+  bdg::RuntimeStatePanel runtimeState; // "실행 중 상태": live values, behaviour variables, break condition (7-3b)
+  bdg::PackagesPanel packages;          // "Package Manager" (packages, Docs/features/packages.md)
+  bdg::NativeWatcher native;            // 4-6: <project>/Native/* C++ modules, rebuilt and swapped in on save
   bdg::UIDesigner uiDesigner;  // the "UI Designer" workspace shows it in the Scene panel (7-3)
+  bdg::DropGuide dropGuide;    // UX-3: ring, distance and R / Shift while a prefab is placed in the Scene view
+  bdg::AnimEditor animEditor;  // the "Animation" workspace shows it over the Scene panel (lane C)
+  std::shared_ptr<bdg::DockState> animDock; // lane C: the Animation workspace's dock layout while another is shown
+  bdg::GraphTrace graphTrace;          // GX-1: what the watched object's graph did (editor only)
+  bdg::GraphHistoryPanel graphHistory; // GX-1: the 실행 기록 tab
+  bdg::GraphSentencePanel graphSentence; // GX-3: the 문장으로 보기 tab
+  bool graphHeldShown = false;          // GX-1b: the graph was brought to the front for this stop
+  bdg::AiPanel ai;                // 6-6: the AI panel (propose, review, apply)
+  bdg::ProblemsPanel problems;    // UX-2: the Problems tab (beside Project / Console)
+  bdg::SequencerEditor sequencer; // 7-2: the Sequencer panel (Level layout, beside Project / Console)
+  bdg::AnimGraphEditor animGraph;  // 7-1: the Anim Graph tab of the Animation workspace
+  std::string animSavedSel, animSavedTool;  // lane C: the level's selection and tool, back when leaving
+  bdg::EditorCamera animSavedCamera;         // lane C: the level's view, back when leaving
   bdg::ConsoleView console, buildLog; // the Console / Build Log panels: the real log (UI review B3)
   int lastWorkspace = 0;       // ws.tabs index of the last frame
   float wsBack[4] = {0, 0, 0, 0}; // "레벨로 돌아가기" in an empty workspace (x, y, w, h; UI review U5)
@@ -615,6 +687,20 @@ void LoadProjectSettingsInto(bdg_engine* e) {
   std::string err;
   if (!bdg::LoadProjectSettings(e->projectPath, e->project, &err)) bdg::LogWarn("project settings: {}", err);
   e->projectSaved = bdg::ProjectSettingsDiffJson(e->project);
+  { // N-5: a multiplayer project plays as a listen server with client windows; another project opened after it does not
+    static bool fromProject = false;
+    bdg::PlayOptions& o = bdg::PlaySession::Instance().options;
+    if (e->project.multiplayer.enabled) {
+      o.mode = bdg::NetMode::ListenServer;
+      o.players = std::clamp(e->project.multiplayer.players, 1, 4);
+      fromProject = true;
+      bdg::LogInfo("project: multiplayer - Play hosts a listen server with {} player(s)", o.players);
+    } else if (fromProject) {
+      o.mode = bdg::NetMode::Standalone;
+      o.players = 1;
+      fromProject = false;
+    }
+  }
   if (bdg::Widget* panel = e->editor->Find("ps.root"))
     bdg::ProjectSettingsPanel::Build(*panel, *e->editor, e->project, [e] { ProjectChanged(e); }, [e] { SaveProjectSettings(e); });
   ProjectChanged(e);
@@ -626,6 +712,7 @@ std::vector<Unsaved> UnsavedItems(bdg_engine* e) {
     out.push_back({"scene", "장면  " + (u.empty() ? std::string("Untitled") : std::string(u.begin(), u.end())), e->model->scenePath});
   }
   if (ProjectSettingsDirty(e)) out.push_back({"project", "프로젝트 설정", "ProjectSettings/Project.json"});
+  if (e->graphEditor.Dirty()) out.push_back({"graph", "그래프  " + e->graphEditor.DocKey(), e->graphEditor.DocKey()});
   return out;
 }
 // Saves the ticked items of a closed checklist dialog (items in UnsavedItems order). false = a save failed.
@@ -636,6 +723,7 @@ bool SaveTicked(bdg_engine* e, const bdg::UIContext::Dialog& d) {
     if (!d.items[i].checked) continue;
     if (list[i].key == "scene") ok = e->model->SaveScene() && ok;
     else if (list[i].key == "project") ok = SaveProjectSettings(e) && ok;
+    else if (list[i].key == "graph") ok = e->graphEditor.Save(*e->model) && ok;
   }
   return ok;
 }
@@ -654,6 +742,9 @@ void SaveAllDialog(bdg_engine* e) {
 }
 // Closing the window (or Ctrl+Q): with unsaved changes "저장하고 종료 / 저장하지 않고 종료 / 취소"; without, "종료 /
 // 취소" unless turned off in the settings. true = quit now (automated runs never ask).
+namespace { void ShowHub(bdg_engine* e); } // File > 프로젝트 허브 (below)
+// The screen shown: the project hub, the component gallery or the editor.
+bdg::UIContext& Screen(bdg_engine* e) { return e->showHub && e->hub ? *e->hub : e->showGallery ? *e->gallery : *e->editor; }
 bool RequestQuit(bdg_engine* e, bool force = false) {
   if ((e->maxFrames > 0 && !force) || !e->model) return true;
   if (e->editor->DialogOpen()) return false; // already asking
@@ -727,10 +818,10 @@ std::vector<ScriptFile> g_scriptFiles;
 // C# script assemblies (4-2): BDG_SCRIPT_ASSEMBLIES (paths separated by ';'), then .cache/Scripts/*.dll of the
 // project (the compiled game scripts: 4-4 builds them). .NET starts only when there is something to load, so
 // projects without C# do not pay for the runtime.
-void LoadScriptAssemblies() {
+void LoadScriptAssemblies(bool env = true) { // env: also BDG_SCRIPT_ASSEMBLIES (at start)
   std::vector<std::string> dlls;
-  if (const char* env = std::getenv("BDG_SCRIPT_ASSEMBLIES"))
-    for (std::string_view rest = env; !rest.empty();) {
+  if (const char* list = env ? std::getenv("BDG_SCRIPT_ASSEMBLIES") : nullptr)
+    for (std::string_view rest = list; !rest.empty();) {
       const size_t semi = rest.find(';');
       const std::string one(rest.substr(0, semi));
       if (!one.empty()) dlls.push_back(one);
@@ -838,7 +929,7 @@ void DrawThemeRow(bdg::Widget& w, bdg::UIContext& ui) {
   const std::string hex = bdg::Theme::FormatColor(t.C(w.text));
   const float hx = w.x + w.w - 10 - ui.Measure(t.FontSize("overlay", 11), hex, true);
   ui.Text(hx, w.y + (w.h - 11) * 0.5f - 1, t.FontSize("overlay", 11), t.Overridden(w.text) ? t.C("fg") : t.C("fg-faint"), hex, true);
-  if (t.Overridden(w.text)) b.Rect(hx - 10, w.y + w.h * 0.5f - 2.5f, 5, 5, t.C("accent"), 2.5f); // a dot
+  if (t.Overridden(w.text)) b.Rect(hx - 10, w.y + w.h * 0.5f - 2.5f, 5, 5, t.C("focus"), 2.5f); // a dot
 }
 
 void SaveTheme(bdg_engine* e) {
@@ -952,15 +1043,32 @@ void RebuildShortcutList(bdg_engine* e) {
     std::string keys = e->shortcuts.KeysOf(a.name);
     list->Add(bdg::MakeListRow("shortcut." + a.name, a.label, keys.empty() ? "-" : keys));
   }
+  if (bdg::Widget* hint = e->editor->Find("status.hint")) { // the status bar names the palette and the list with this preset's keys
+    const std::string k = e->shortcuts.KeysOf("palette.open"), first = k.substr(0, k.find(','));
+    hint->text = std::format("main  ·  UTF-8  ·  {} 명령 팔레트  ·  ? 단축키", first.empty() ? "(키 없음)" : first);
+  }
   for (auto& c : e->shortcuts.Conflicts()) // the same keys on two actions: only the first one runs
     list->Add(bdg::MakeLabel(std::format("충돌: {} = {} / {}", c.combo, c.first, c.second))).variant = 1;
   e->editor->ForgetRemovedWidgets();
 }
 
+void ShowStatusMessage(bdg_engine* e, const std::string& text) {
+  e->statusMsg = text;
+  e->statusMsgAt = std::chrono::steady_clock::now();
+  if (bdg::Widget* w = e->editor ? e->editor->Find("status.msg") : nullptr) w->text = text;
+}
+
 void TogglePlay(bdg_engine* e); // play mode (3-6), below
 void SetPlayPaused(bdg_engine* e, bool paused);
 void StepPlay(bdg_engine* e);
+void GraphStepNode(bdg_engine* e);
+void GraphContinue(bdg_engine* e);
+void QuickAction(bdg_engine* e, const std::string& name); // UX-1: a Scene view quick-action button
+void DropToGround(bdg_engine* e, bool slope);
 void SetToolbarTips(bdg_engine* e); // tooltips with the preset's keys, below
+void ShowStatusMessage(bdg_engine* e, const std::string& text); // status bar, gone after a few seconds
+void OpenPalette(bdg_engine* e, bool assetsFirst);   // command palette, below (UI polish)
+void OpenCheatSheet(bdg_engine* e);                  // shortcut list, below
 void SetTimeScale(bdg_engine* e, float scale);
 
 void UsePreset(bdg_engine* e, const char* preset) {
@@ -1021,11 +1129,39 @@ void SetupShortcuts(bdg_engine* e) {
   bdg::EditorModel* m = e->model.get();
   auto log = [](const char* what) { return [what] { bdg::LogInfo("{}", what); }; };
   auto& s = e->shortcuts;
-  s.Register("edit.undo", "Undo", [m] { std::string err; if (!m->bus.Undo(&err)) bdg::LogInfo("undo: {}", err); });
-  s.Register("edit.redo", "Redo", [m] { std::string err; if (!m->bus.Redo(&err)) bdg::LogInfo("redo: {}", err); });
+  // Undo / Redo say what they did in the status bar ("실행 취소: 이동"), and when there is nothing left
+  auto undoRedo = [e, m](bool redo) {
+    std::string label;
+    const auto history = m->bus.History();
+    if (redo) { for (const auto& h : history) if (h.future) { label = h.label; break; } }
+    else for (auto it = history.rbegin(); it != history.rend(); ++it) if (!it->future) { label = it->label; break; }
+    std::string err;
+    const bool ok = redo ? m->bus.Redo(&err) : m->bus.Undo(&err);
+    if (!ok) bdg::LogInfo("{}: {}", redo ? "redo" : "undo", err);
+    ShowStatusMessage(e, ok ? std::string(redo ? "다시 실행: " : "실행 취소: ") + label : std::string(redo ? "다시 실행할 것이 없습니다" : "실행 취소할 것이 없습니다"));
+  };
+  s.Register("edit.undo", "Undo", [undoRedo] { undoRedo(false); });
+  s.Register("edit.redo", "Redo", [undoRedo] { undoRedo(true); });
   s.Register("edit.duplicate", "Duplicate", [m] { m->Duplicate(); });
   s.Register("edit.delete", "Delete", [m] { m->DeleteSelected(); });
   s.Register("edit.createEmpty", "Create Empty", [m] { m->CreateObject("empty"); }); // UI review B1 (lane B)
+  s.Register("view.capture", "Capture Screen", [e] { e->captureNext = true; });
+  s.Register("view.capture.game", "Capture Game View Only", [e] { if (e->captureGame == 0) e->captureGame = 5; });
+  s.Register("view.record", "Record Screen", [e] { e->recordToggle = true; });
+  s.Register("view.drawer", "Asset Drawer", [e] { // UX-3: fold / unfold the bottom row on Project
+    if (bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr)
+      if (dw->dock) dw->dock->ToggleDrawer("project", 34.f);
+  });
+  e->editor->SetPanelHelp([e](const std::string& panel) { // the "?" of a panel: its page in the docs
+    static const std::map<std::string, std::string> pages = {
+        {"problems", "problems"}, {"guide", "guide"}, {"sequencer", "sequencer"}, {"buildlog", "build-and-packaging"}, {"packages", "packages"},
+        {"graphhistory", "graph-debug"}, {"anim.graph", "animation"}, {"anim.timeline", "animation"}, {"anim.skeleton", "animation"},
+        {"anim.details", "animation"}, {"project", "materials-and-textures"}};
+    const auto it = pages.find(panel);
+    const std::string page = it != pages.end() ? it->second : "editor-ui";
+    e->helpPage = page;
+    if (!std::getenv("BDG_HELP_TEST")) e->window.OpenURL("https://github.com/O3O-2022/Bidulgi-Engine/blob/main/Docs/features/" + page + ".md");
+  });
   m->shortcuts = &s; // keys shown in the Hierarchy / Add Component menus
   s.Register("edit.rename", "Rename", [e] {
     if (bdg::Widget* f = e->editor->Find("insp.name")) {
@@ -1034,8 +1170,9 @@ void SetupShortcuts(bdg_engine* e) {
       f->cursor = f->text2.size();
     }
   });
-  s.Register("file.save", "Save Scene", [m] { m->SaveScene(); });
+  s.Register("file.save", "Save Scene", [e, m] { m->SaveScene(); ShowStatusMessage(e, "장면을 저장했습니다"); });
   s.Register("file.quit", "Quit", [e] { if (RequestQuit(e)) e->quitNow = true; });
+  s.Register("file.hub", "Project Hub", [e] { ShowHub(e); }); // 1.0
   s.Register("file.saveAll", "Save All", [e] { SaveAllDialog(e); });
   s.Register("file.new", "New Scene", [m] { m->NewScene(bdg::SceneTemplate::Basic3D); }); // 2-6
   s.Register("view.zoomIn", "UI Zoom In", [e] { SetUiZoom(e, e->uiZoom + 0.1f); });  // E-4
@@ -1044,12 +1181,19 @@ void SetupShortcuts(bdg_engine* e) {
   s.Register("play.toggle", "Play / Stop", [e, m] { TogglePlay(e); });
   s.Register("play.pause", "Pause", [e] { SetPlayPaused(e, !e->play.Paused()); });
   s.Register("play.step", "Step One Frame", [e] { StepPlay(e); });
-  for (const char* t : {"view", "select", "move", "rotate", "scale", "measure", "blockout", "terrain"})
+  s.Register("graph.stepNode", "Graph: Step One Node", [e] { GraphStepNode(e); });
+  s.Register("graph.continue", "Graph: Continue", [e] { GraphContinue(e); });
+  s.Register("scene.dropToGround", "Drop to Ground", [e] { DropToGround(e, false); }); // UX-1
+  s.Register("scene.alignToSlope", "Align to Ground Slope", [e] { DropToGround(e, true); });
+  for (const char* t : {"view", "select", "move", "rotate", "scale", "measure", "blockout", "terrain", "spline"})
     s.Register(std::string("tool.") + t, std::string("Tool: ") + t, [m, t] { m->tool = t; bdg::LogInfo("tool: {}", t); });
   s.Register("view.focus", "Focus Selected", [e, m] { if (e->sceneView) e->sceneView->FrameSmooth(*m); });
   s.Register("view.gallery", "Component Gallery", [e] { e->showGallery = !e->showGallery; });
   s.Register("view.nextPanel", "Next Panel", [e] { FocusNextPanel(e); }); // keyboard users jump between docked panels
   s.Register("help.bug", "Report a Bug", [e] { e->bugRequested = true; }); // F12 is Windows' debugger break key
+  s.Register("palette.open", "Command Palette", [e] { OpenPalette(e, true); });
+  s.Register("palette.commands", "Command Palette (commands)", [e] { OpenPalette(e, false); });
+  s.Register("help.shortcuts", "Shortcut List", [e] { OpenCheatSheet(e); });
 
   const char* custom = std::getenv("BDG_SHORTCUTS");
   e->shortcutsPath = custom ? custom : bdg::PathToU8((std::filesystem::current_path() / "ProjectSettings" / "Shortcuts.jsonl"));
@@ -1059,7 +1203,13 @@ void SetupShortcuts(bdg_engine* e) {
   } else {
     if (std::filesystem::exists(e->shortcutsPath)) bdg::LogWarn("shortcuts: {}", err);
     s.ApplyPreset("unity");
-    if (bdg::Widget* b = e->editor->Find("shortcut.banner")) { b->hidden = false; e->shortcutBannerShown = true; } // first run
+    // First run. Not in the other scripted checks (BDG_*_TEST): the card floats over the lower right, where they click.
+    bool otherCheck = false;
+    for (char** v = _environ; v && *v; ++v) {
+      const std::string_view name = std::string_view(*v).substr(0, std::string_view(*v).find('='));
+      otherCheck |= name.starts_with("BDG_") && name.ends_with("_TEST") && name != "BDG_SHORTCUT_TEST";
+    }
+    if (bdg::Widget* b = e->editor->Find("shortcut.banner"); b && !otherCheck) { b->hidden = false; e->shortcutBannerShown = true; }
   }
   for (auto& c : s.Conflicts()) bdg::LogWarn("shortcuts: {} is bound to both {} and {}", c.combo, c.first, c.second);
   for (const char* p : {"unity", "unreal"}) {
@@ -1067,6 +1217,13 @@ void SetupShortcuts(bdg_engine* e) {
       if (bdg::Widget* b = e->editor->Find(id)) b->onClick = [e, p](bdg::Widget&) { UsePreset(e, p); };
   }
   e->editor->SetKeyHandler([e](const bdg::InputEvent& ev) {
+    if (ev.type == bdg::InputEvent::Type::KeyDown && ev.key == bdg::Key::R && !ev.ctrl && !ev.alt) { // UX-3: R turns what is being placed
+      const bdg::Widget* d = e->editor->DraggedWidget();
+      if (e->dropGuide.Active() || (d && d->id.starts_with("p.item.") && d->id.ends_with(".prefab"))) {
+        e->dropGuide.yaw = std::fmod(e->dropGuide.yaw + 45.f, 360.f);
+        return true;
+      }
+    }
     if (e->hierarchyKeys && e->model && ev.type == bdg::InputEvent::Type::KeyDown && !ev.ctrl && !ev.alt && !ev.shift &&
         e->model->HierarchyKey(ev.key))
       return true; // arrows in the Hierarchy (E-4b)
@@ -1078,6 +1235,7 @@ void SetupShortcuts(bdg_engine* e) {
 // ---- Menu bar (UI review B2 / U1) ----------------------------------------------------------------------------
 // File, Edit, Assets, GameObject, Component, Build, Window, Help open lists of what the editor can do; an item with
 // a shortcut shows it at the right (from the shortcut table, so a changed binding shows its new keys).
+bdg::GameUI& GameViewUI(); // (defined below, outside the anonymous namespace)
 namespace {
 // A new file in the Project panel's current folder (unique name), then selected there.
 void NewAssetFile(bdg_engine* e, const std::string& stem, const std::string& ext, const std::string& content) {
@@ -1097,6 +1255,14 @@ void NewAssetFile(bdg_engine* e, const std::string& stem, const std::string& ext
   e->model->SelectProjectItem(rel);
 }
 
+// 4-6: <project>/Native/NewModule/NewModule.cpp; the watcher builds it and swaps it in.
+void NewNativeModule(bdg_engine* e) {
+  if (!e->assetsOpen) return;
+  const std::string p = bdg::CreateNativeModule(bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()), "NewModule");
+  if (p.empty()) bdg::LogError("C++ 모듈을 만들지 못했습니다");
+  else bdg::LogInfo("C++ 모듈을 만들었습니다: {} (저장하면 다시 빌드되어 실행 중에 바뀝니다)", p);
+}
+
 void RunBuild(bdg_engine* e, bool checkOnly) {
   bdg::LogChannel channel("build"); // every line written while building shows in the Build Log (UI review B3)
   if (bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr; dw && dw->dock) dw->dock->SelectPanel("buildlog");
@@ -1106,8 +1272,32 @@ void RunBuild(bdg_engine* e, bool checkOnly) {
   const bdg::BuildResult r = checkOnly ? bdg::CheckBuild(o) : bdg::BuildGame(o);
   for (const bdg::BuildProblem& p : r.problems) (p.error ? bdg::LogError("{}", p.Line()) : bdg::LogWarn("{}", p.Line()));
   if (checkOnly) bdg::LogInfo("build: check {} — {} error(s), {} warning(s)", r.Errors() ? "failed" : "passed", r.Errors(), r.Warnings());
-  else if (r.ok) bdg::LogInfo("build: {} ({} files)", r.exePath, r.files);
+  else if (r.ok) {
+    bdg::LogInfo("build: {} ({} files)", r.exePath, r.files);
+    e->lastBuildDir = r.outDir;
+    ShowStatusMessage(e, "빌드 완료: 메뉴 Build > 빌드 폴더 열기");
+  }
   else bdg::LogError("build: failed — {} error(s)", r.Errors());
+}
+
+void OpenBuildFolder(bdg_engine* e) {
+  if (e->lastBuildDir.empty()) return;
+  std::string url = "file:///" + e->lastBuildDir;
+  std::replace(url.begin(), url.end(), '\\', '/');
+  e->window.OpenURL(url);
+}
+
+bool AutomatedRun(const bdg_engine* e) { return e->maxFrames > 0 || std::getenv("BDG_IDLE_TEST") != nullptr; }
+
+// The hub's recent list (1.0): each project opened goes to the top. Checks never write the user's list (BDG_RECENTS
+// says where, for the hub check).
+void TouchRecent(bdg_engine* e, const std::string& templ = {}) {
+  if (!e->assetsOpen || (AutomatedRun(e) && !std::getenv("BDG_RECENTS"))) return;
+  const std::string dir = bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path());
+  bdg::RecentProjects r;
+  r.Load();
+  r.Touch(dir, bdg::ProjectName(dir), templ, bdg::RecentProjects::Now());
+  if (!r.Save()) bdg::LogWarn("hub: cannot write {}", r.File());
 }
 
 // Opens <project>/Assets (asset database, watcher, previews, the Project panel, asset rules), at start (BDG_ASSETS)
@@ -1137,6 +1327,10 @@ bool OpenProject(bdg_engine* e, const std::string& assetsDir) {
     if (!std::getenv("BDG_PRESETS")) e->model->presetDir = bdg::PathToU8(bdg::PathU8(e->assets.Root()) / "Presets");
   }
   bdg::LogInfo("project: opened {}", e->assets.Root());
+  e->native.wake = [e] { e->window.Wake(); }; // 4-6: game C++ modules of this project
+  e->native.Open(bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()));
+  TouchRecent(e);
+  if (!AutomatedRun(e) || std::getenv("BDG_RECENTS") || std::getenv("BDG_PROJECT_THUMB")) e->thumbCountdown = 30;
   return true;
 }
 
@@ -1178,16 +1372,36 @@ void FitNarrow(bdg_engine* e, float lw) {
       }
     }
   }
-  const bool narrow = lw < 1000, tight = lw < 720;
+  // One top row (design A): under 1280 units the speed, badges and Build go into "»"; under 1000 the eight menus
+  // fold into one button; under 720 also the Play options and one-frame buttons.
+  const bool narrow = lw < 1280, folded = lw < 1000, tight = lw < 720;
   for (const char* id : {"tool.timescale", "tool.quality", "tool.platform", "tool.build"})
     if (bdg::Widget* w = ui.Find(id)) w->hidden = narrow;
+  for (const char* m : {"file", "edit", "assets", "gameobject", "component", "build", "window", "help"})
+    if (bdg::Widget* w = ui.Find(std::string("menu.") + m)) w->hidden = folded;
+  if (bdg::Widget* w = ui.Find("menu.more")) w->hidden = !folded;
   for (const char* id : {"tool.playopts", "tool.step"})
     if (bdg::Widget* w = ui.Find(id)) w->hidden = tight;
   if (bdg::Widget* w = ui.Find("tool.more")) w->hidden = !narrow;
-  if (bdg::Widget* title = ui.Find("title.scene")) { // cut to the room right of the menus
-    const bdg::Widget* help = ui.Find("menu.help");
-    const float fs = title->fontSize > 0 ? title->fontSize : 12, room = help && help->w > 0 ? lw - (help->x + help->w) - 24 : 1e9f;
-    title->text = ui.FitText(fs, title->text, room);
+  if (bdg::Widget* title = ui.Find("title.scene")) { // cut to the room the top row has left (empty when under ~80 units)
+    const bdg::Widget* top = ui.Find("topbar");
+    float used = top ? top->padL + top->padR : 20.f, n = 0;
+    if (top)
+      for (const auto& c : top->children) {
+        if (c->hidden) continue;
+        ++n;
+        if (c.get() != title && c->width.mode != bdg::Length::Mode::Fill) used += c->width.mode == bdg::Length::Mode::Px ? c->width.value : c->prefW;
+      }
+    const float fs = title->fontSize > 0 ? title->fontSize : 12, gap = top ? top->gap : 4.f;
+    const float room = lw - used - gap * std::max(0.f, n - 1) - 2 * 28; // the two spacers keep Play in the middle
+    // No room in the top row: the title moves to the status bar (its unsaved dot with it).
+    const bool noRoom = room < 80;
+    if (bdg::Widget* st = ui.Find("status.title")) {
+      st->hidden = !noRoom;
+      if (noRoom) st->text = ui.FitText(10.5f, title->text, std::max(120.f, lw * 0.25f));
+    }
+    title->hidden = noRoom;
+    if (!noRoom) title->text = ui.FitText(fs, title->text, room);
   }
 }
 
@@ -1219,8 +1433,74 @@ void OpenToolbarMore(bdg_engine* e, bdg::Widget& more) {
   ui.OpenMenu(x, y, std::move(items));
 }
 
+// Profiler tab (7-3b): the memory numbers (twice a second), the biggest assets, and the capture / compare buttons.
+void RefreshProfilerMemory(bdg_engine* e) {
+  bdg::ProfilerStats& ps = bdg::ProfilerStats::Instance();
+  const bdg::RHI::MemoryStats& m = e->rhi.Memory();
+  ps.memory.textures = m.textures;
+  ps.memory.meshes = m.buffers;
+  ps.memory.targets = m.targets;
+  ps.memory.scripts = e->play.Lua().MemoryUsed();
+  ps.memory.ui = GameViewUI().ImageBytes();
+  ps.memory.process = (uint64_t)(RamMB() * 1048576.0);
+  ps.memory.audio = 0;
+  if (e->model && e->assetsOpen) { // the clips the scene's AudioSources use (their files: the decoded size is not tracked)
+    std::set<std::string> clips;
+    std::vector<std::string> stack(e->model->scene.Roots().begin(), e->model->scene.Roots().end());
+    while (!stack.empty()) {
+      bdg::SceneObject* o = e->model->scene.Find(stack.back());
+      stack.pop_back();
+      if (!o) continue;
+      for (const std::string& c : o->children) stack.push_back(c);
+      if (bdg::Component* c = o->Find("AudioSource")) {
+        std::string clip;
+        if (bdg::Registry::Get(c->data, *c->type, "clip", clip) && clip.size() > 2) clips.insert(clip.substr(1, clip.size() - 2));
+      }
+    }
+    for (const bdg::AssetRecord* a : e->assets.All()) {
+      const size_t slash = a->path.find_last_of('/');
+      const std::string file = slash == std::string::npos ? a->path : a->path.substr(slash + 1);
+      if (clips.count(a->path) || clips.count(file)) ps.memory.audio += a->size;
+    }
+  }
+  if (e->assetsOpen) { // the biggest files of the project
+    std::vector<std::pair<std::string, uint64_t>> all;
+    for (const bdg::AssetRecord* a : e->assets.All()) all.emplace_back(a->path, a->size);
+    const size_t n = std::min<size_t>(all.size(), 8);
+    std::partial_sort(all.begin(), all.begin() + (std::ptrdiff_t)n, all.end(), [](const auto& x, const auto& y) { return x.second > y.second; });
+    all.resize(n);
+    ps.topAssets = std::move(all);
+  }
+}
+std::string CapturesFolder(bdg_engine* e) {
+  const std::filesystem::path project = e->assetsOpen ? bdg::PathU8(e->assets.Root()).parent_path() : std::filesystem::current_path();
+  return bdg::PathToU8(project / "Captures");
+}
+void SetupProfilerButtons(bdg_engine* e) {
+  if (bdg::Widget* b = e->editor->Find("prof.capture"))
+    b->onClick = [e](bdg::Widget&) {
+      RefreshProfilerMemory(e);
+      std::string path, err;
+      bdg::ProfilerStats& ps = bdg::ProfilerStats::Instance();
+      if (ps.SaveCapture(CapturesFolder(e), &path, &err)) {
+        ps.note = "저장했습니다: " + std::filesystem::path(bdg::PathU8(path)).filename().string();
+        bdg::LogInfo("profiler: capture saved {}", path);
+      } else ps.note = "저장하지 못했습니다: " + err;
+    };
+  if (bdg::Widget* b = e->editor->Find("prof.compare"))
+    b->onClick = [e](bdg::Widget&) {
+      RefreshProfilerMemory(e);
+      bdg::ProfilerStats& ps = bdg::ProfilerStats::Instance();
+      const std::vector<std::string> list = bdg::ProfilerStats::ListCaptures(CapturesFolder(e));
+      bdg::ProfilerStats::Capture before;
+      if (list.empty() || !bdg::ProfilerStats::LoadCapture(list.front(), before)) ps.note = "저장된 캡처가 없습니다 (캡처 저장을 먼저)";
+      else ps.note = bdg::ProfilerStats::Compare(before, ps.Take());
+    };
+}
+
 // Console / Build Log (UI review B3): toolbars, the lists' drawing, opening "file:line" from a double-click.
 void SetupConsoles(bdg_engine* e) {
+  SetupProfilerButtons(e);
   e->console.prefix = "console";
   e->buildLog.prefix = "buildlog";
   e->buildLog.channel = "build";
@@ -1245,7 +1525,37 @@ void SetupConsoles(bdg_engine* e) {
     };
     v->open = [e](const std::string& path, int line) {
       bdg::LogInfo("console: open {}:{}", path, line);
-      if (!e->window.Hidden()) e->window.OpenURL("file:///" + path); // the system's editor for that file type
+      if (e->window.Hidden()) return;
+      if (const char* cmd = std::getenv("BDG_EDITOR"); cmd && *cmd) { // the configured editor: "code --goto {path}:{line}"
+        std::string c = cmd;
+        for (const char* key : {"{path}", "{line}"}) {
+          const std::string val = std::string(key) == "{path}" ? path : std::to_string(line);
+          for (size_t at = c.find(key); at != std::string::npos; at = c.find(key, at + val.size())) c.replace(at, std::strlen(key), val);
+        }
+        std::system(("start \"\" " + c).c_str());
+        return;
+      }
+      e->window.OpenURL("file:///" + path); // the system's editor for that file type
+    };
+    v->explain = [e, v](const std::string& text) { // "AI에게 설명": the error and the lines around its source (only what the user chose to send)
+      if (!e->model) return;
+      std::string snippet, name;
+      int line = 0;
+      if (bdg::ConsoleView::FindSource(text, name, line) && v->resolve) {
+        if (const std::string full = v->resolve(name); !full.empty()) {
+          std::ifstream in(bdg::PathU8(full), std::ios::binary);
+          int n = 0;
+          for (std::string l; std::getline(in, l) && n < line + 6; ) {
+            if (++n >= line - 6) snippet += std::format("{:>4}| {}\n", n, l.substr(0, 200));
+          }
+        }
+      }
+      e->ai.Explain(*e->model, text, snippet);
+    };
+    v->openGraphNode = [e](const std::string& graph, const std::string& node) { // a log line naming a node: the Graph editor on it
+      if (!e->model) return;
+      if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 1;
+      e->graphEditor.FocusNode(*e->model, graph, node);
     };
   }
 }
@@ -1281,14 +1591,164 @@ void SetupProjectButtons(bdg_engine* e) {
     };
 }
 
-// Graph, Animation and Scripting have no editor yet: the Scene panel says so instead of showing the level (U5).
+// ---- Project hub and first-run tutorial (1.0, Docs/features/projects-and-templates.md §1) ----
+bdg::Tutorial::Signals TutorialSignals(bdg_engine* e) { // UX-2: the guide reads its steps from the scene
+  bdg::Tutorial::Signals s;
+  if (e->model) s.scene = &e->model->scene;
+  s.built = !e->lastBuildDir.empty();
+  return s;
+}
+void MaybeStartTutorial(bdg_engine* e) {
+  if (!e->tutorial.active && !e->tutorial.finished && !e->tutorial.skipped && e->model && bdg::Tutorial::ShouldShow(AutomatedRun(e)))
+    e->tutorial.Start(TutorialSignals(e));
+}
+
+void ShowHub(bdg_engine* e) {
+  if (!e->hub) return;
+  e->hubScreen.projectOpen = e->assetsOpen;
+  e->hubScreen.Refresh();
+  e->hubScreen.SetPage(bdg::HubScreen::Page::Projects);
+  e->showHub = true;
+  e->showGallery = false;
+  bdg::LogInfo("hub: shown ({} recent)", e->hubScreen.recents.List().size());
+}
+
+// A project folder from the hub. None open yet: it opens in this editor (the working folder moves to it, so the
+// paths that hang on it follow); another one open: a new editor for it once this one has closed (unsaved changes are
+// asked about first). BDG_HUB_NOLAUNCH=1 (checks) only logs the new editor.
+bool OpenProjectFolder(bdg_engine* e, const std::string& dir, const std::string& templ = {}, bool gated = false) {
+  namespace fs = std::filesystem;
+  const fs::path p = bdg::PathU8(dir);
+  std::error_code ec;
+  if (!fs::is_directory(p / "Assets", ec)) {
+    e->hubScreen.status = "Assets 폴더가 없습니다: " + dir;
+    return false;
+  }
+  bdg::ProjectFile pf;
+  if (!gated && bdg::ReadProjectFile(dir, pf) && !pf.engine.empty()) { // §2: the project's own engine version
+    const bdg::OpenDecision d = bdg::DecideOpen(pf.engine, bdg::CurrentEngineVersion(), bdg::EngineRegistry().List());
+    if (d.kind == bdg::OpenDecision::Kind::Launch) { // another installed engine opens it: this editor closes
+      e->relaunchPath = dir;
+      e->relaunchExe = d.editor;
+      bdg::LogInfo("hub: engine {} opens {} ({})", d.version, dir, d.editor);
+      if (!std::getenv("BDG_HUB_NOLAUNCH") && RequestQuit(e)) e->quitNow = true;
+      return true;
+    }
+    if (d.kind == bdg::OpenDecision::Kind::Choose || d.kind == bdg::OpenDecision::Kind::Blocked) {
+      bdg::UIContext::Dialog dlg;
+      dlg.title = d.kind == bdg::OpenDecision::Kind::Blocked ? "더 새로운 엔진으로 만든 프로젝트" : "다른 엔진 버전의 프로젝트";
+      dlg.message = d.message;
+      bdg::LogInfo("hub: {} {}: {}", d.kind == bdg::OpenDecision::Kind::Blocked ? "blocked" : "ask", dir, d.message);
+      if (d.kind == bdg::OpenDecision::Kind::Choose) {
+        dlg.buttons.push_back({"이 엔진으로 열기", [e, dir, templ](const bdg::UIContext::Dialog&) { OpenProjectFolder(e, dir, templ, true); }, true, false});
+        dlg.buttons.push_back({"열고 프로젝트 버전도 바꾸기", [e, dir, templ](const bdg::UIContext::Dialog&) {
+                                 std::string err;
+                                 if (!bdg::WriteProjectFile(dir, "", bdg::CurrentEngineVersion(), &err)) bdg::LogWarn("hub: {}", err);
+                                 OpenProjectFolder(e, dir, templ, true);
+                               }, false, false});
+        dlg.buttons.push_back({"취소", {}, false, true});
+      } else dlg.buttons.push_back({"확인", {}, true, true});
+      Screen(e).OpenDialog(std::move(dlg));
+      return true;
+    }
+  }
+  if (e->assetsOpen) {
+    if (bdg::RecentProjects::SamePath(bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()), dir)) {
+      e->showHub = false; // the one already open
+      return true;
+    }
+    e->relaunchPath = dir;
+    bdg::LogInfo("hub: relaunch {}", dir);
+    if (!std::getenv("BDG_HUB_NOLAUNCH") && RequestQuit(e)) e->quitNow = true;
+    return true;
+  }
+  fs::current_path(p, ec);
+  if (ec) {
+    bdg::LogWarn("hub: cannot use {}: {}", dir, ec.message());
+    return false;
+  }
+  const bool automated = AutomatedRun(e);
+  if (!std::getenv("BDG_PROJECT_SETTINGS")) LoadProjectSettingsInto(e);
+  bdg::EditorModel* m = e->model.get();
+  if (m) {
+    m->scenePath = bdg::PathToU8(p / "Scenes" / "Main.scene");
+    if (!automated && !std::getenv("BDG_FOLDS")) m->foldsPath = bdg::PathToU8(p / ".cache" / "HierarchyFolds.jsonl");
+    if (e->sceneView && !automated && !std::getenv("BDG_TOOLBAR")) {
+      e->sceneView->toolbarStatePath = bdg::PathToU8(p / ".cache" / "SceneViewToolbar.json");
+      e->sceneView->LoadToolbarState();
+    }
+  }
+  LoadScriptAssemblies(false); // the project's .cache/Scripts (BDG_SCRIPT_ASSEMBLIES were loaded at start)
+  if (!OpenProject(e, bdg::PathToU8(p / "Assets"))) return false;
+  if (m) {
+    if (fs::exists(p / "Scenes" / "Main.scene", ec)) m->OpenScene(m->scenePath);
+    m->LoadFolds();
+  }
+  if (bdg::Widget* dock = e->editor->Find("dock"); dock && dock->dock && !std::getenv("BDG_LAYOUT"))
+    dock->dock->layoutPath = bdg::PathToU8(p / ".cache" / "EditorLayout.jsonl");
+  if (!templ.empty()) TouchRecent(e, templ); // OpenProject listed it without its template
+  e->showHub = false;
+  e->hubScreen.projectOpen = true;
+  bdg::LogInfo("hub: opened {} (scene {})", dir, m ? m->scenePath : std::string("-"));
+  MaybeStartTutorial(e);
+  return true;
+}
+
+void HubCreateNow(bdg_engine* e) {
+  namespace fs = std::filesystem;
+  const fs::path dir = bdg::PathU8(e->hubCreateLoc) / bdg::PathU8(e->hubCreateName);
+  std::string err, note;
+  if (!bdg::CreateProject(e->hubCreateTempl, bdg::PathToU8(dir), e->hubCreateName, !std::getenv("BDG_HUB_NOBUILD"), &err, &note,
+                          e->hubScreen.multiplayer)) {
+    e->hubScreen.status = "만들 수 없습니다: " + err;
+    bdg::LogWarn("hub: cannot create {}: {}", bdg::PathToU8(dir), err);
+    return;
+  }
+  e->hubScreen.status.clear();
+  bdg::LogInfo("hub: created {} from {}{}", bdg::PathToU8(dir), e->hubCreateTempl, note.empty() ? std::string() : " (" + note + ")");
+  OpenProjectFolder(e, bdg::PathToU8(dir), e->hubCreateTempl);
+}
+
+// The project's picture for the hub: the Scene view a moment after the project opened, cut to 16:9 and made small
+// (<project>/.cache/ProjectThumb.png; BDG_PROJECT_THUMB=<file> writes there instead: the template pictures).
+void WriteProjectThumb(bdg_engine* e) {
+  int32_t w = 0, h = 0;
+  std::vector<uint8_t> px;
+  e->sceneView->ReadPixels(w, h, px);
+  if (w < 16 || h < 16 || px.size() < (size_t)w * h * 4) return;
+  constexpr int32_t tw = 384, th = 216;
+  float cw = (float)w, ch = w * 9.f / 16.f;
+  if (ch > h) ch = (float)h, cw = h * 16.f / 9.f;
+  const float x0 = (w - cw) * 0.5f, y0 = (h - ch) * 0.5f;
+  std::vector<uint8_t> out((size_t)tw * th * 4);
+  for (int32_t ty = 0; ty < th; ++ty)
+    for (int32_t tx = 0; tx < tw; ++tx) { // box filter over the source pixels under this one
+      const int32_t sx0 = (int32_t)(x0 + tx * cw / tw), sy0 = (int32_t)(y0 + ty * ch / th);
+      const int32_t sx1 = std::max(sx0 + 1, (int32_t)(x0 + (tx + 1) * cw / tw)), sy1 = std::max(sy0 + 1, (int32_t)(y0 + (ty + 1) * ch / th));
+      uint32_t sum[3] = {}, n = 0;
+      for (int32_t sy = sy0; sy < std::min(sy1, h); ++sy)
+        for (int32_t sx = sx0; sx < std::min(sx1, w); ++sx, ++n)
+          for (int c = 0; c < 3; ++c) sum[c] += px[((size_t)sy * w + sx) * 4 + c];
+      uint8_t* o = &out[((size_t)ty * tw + tx) * 4];
+      for (int c = 0; c < 3; ++c) o[c] = (uint8_t)(n ? sum[c] / n : 0);
+      o[3] = 255;
+    }
+  const char* custom = std::getenv("BDG_PROJECT_THUMB");
+  const std::filesystem::path file = custom ? bdg::PathU8(custom) : bdg::PathU8(e->assets.Root()).parent_path() / ".cache" / "ProjectThumb.png";
+  std::error_code ec;
+  std::filesystem::create_directories(file.parent_path(), ec);
+  const bool ok = bdg::WritePNG(bdg::PathToU8(file).c_str(), tw, th, out.data(), true);
+  bdg::LogInfo("hub: project picture {} {}", ok ? "saved" : "FAILED", bdg::PathToU8(file));
+}
+
+// Scripting has no editor yet: the Scene panel says so instead of showing the level (U5).
 int Workspace(bdg_engine* e) {
   const bdg::Widget* ws = e->editor ? e->editor->Find("ws.tabs") : nullptr;
   return ws ? ws->selectedIndex : 0;
 }
 bool WorkspaceEmpty(bdg_engine* e) {
   const int ws = Workspace(e);
-  return ws == 1 || ws == 2 || ws == 4;
+  return ws == 4; // 1 = Graph: GraphEditor, 2 = Animation: the animation editor (lane C)
 }
 void DrawWorkspaceEmpty(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   static const char* const titles[] = {"", "그래프 편집기는 준비 중입니다", "애니메이션 편집기는 준비 중입니다", "", "스크립팅 작업 공간은 준비 중입니다"};
@@ -1305,7 +1765,7 @@ void DrawWorkspaceEmpty(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   const char* label = "레벨로 돌아가기";
   const float bw = ui.Measure(fs, label) + 28, bh = t.N("size-row", 22) + 6, bx = w.x + (w.w - bw) * 0.5f, by = cy + 6;
   const bool hot = e->wsMouse[0] >= bx && e->wsMouse[1] >= by && e->wsMouse[0] < bx + bw && e->wsMouse[1] < by + bh;
-  b.Rect(bx, by, bw, bh, t.C("accent"), t.N("radius-md", 4), hot ? 1.5f : 1, hot ? t.C("fg") : t.C("accent"));
+  b.Rect(bx, by, bw, bh, t.C("focus"), t.N("radius-md", 4), hot ? 1.5f : 1, hot ? t.C("fg") : t.C("focus"));
   ui.Text(bx + 14, by + (bh - fs) * 0.5f - 1, fs, t.C("on-accent"), label);
   e->wsBack[0] = bx, e->wsBack[1] = by, e->wsBack[2] = bw, e->wsBack[3] = bh;
 }
@@ -1357,6 +1817,7 @@ void SetupMenuBar(bdg_engine* e) {
             {"장면 열기 ▸", sub(x, y, scenes)},
             {"저장", action("file.save"), true, false, keys("file.save")},
             {"모두 저장", action("file.saveAll"), true, false, keys("file.saveAll")},
+            {"프로젝트 허브", action("file.hub"), true, false, keys("file.hub")},
             {"종료", action("file.quit"), true, false, keys("file.quit")}};
     } else if (name == "edit") {
       it = {{"실행 취소", action("edit.undo"), m && m->bus.UndoDepth() > 0, false, keys("edit.undo")},
@@ -1364,12 +1825,15 @@ void SetupMenuBar(bdg_engine* e) {
             {"복제", action("edit.duplicate"), selected, false, keys("edit.duplicate")},
             {"삭제", action("edit.delete"), selected, false, keys("edit.delete")},
             {"이름 바꾸기", action("edit.rename"), selected, false, keys("edit.rename")},
+            {"명령 팔레트…", action("palette.open"), true, false, keys("palette.open")},
             {"Project Settings…", panel("settings")}};
     } else if (name == "assets") {
       const bool open = e->assetsOpen;
       it = {{"가져오기…", [e] { e->window.OpenFileDialog(); }, open},
             {"새 폴더", [e] { NewAssetFile(e, "New Folder", "", ""); }, open},
+            {"새 Lua 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".lua", "return Behaviour {\n  Update = function(self, dt)\n  end,\n}\n"); }, open},
             {"새 C# 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".cs", "using Bidulgi;\n\npublic class NewBehaviour : Behaviour {\n  void Update() {\n  }\n}\n"); }, open},
+            {"새 C++ 모듈", [e] { NewNativeModule(e); }, open},
             {"새 머티리얼", [e] { NewAssetFile(e, "NewMaterial", ".material", bdg::SaveMaterial(bdg::MaterialDef{})); }, open}};
     } else if (name == "gameobject") { // the kinds of the Hierarchy's "+" menu (EditorModel), a submenu per group
       std::vector<Item> groups;
@@ -1388,19 +1852,36 @@ void SetupMenuBar(bdg_engine* e) {
     } else if (name == "component") { // the Inspector's Add Component list (EditorModel): grouped, searchable
       it = {{"컴포넌트 추가…", [e, x, y] { if (e->model) e->model->OpenAddComponentMenu(x, y); }, selected}};
     } else if (name == "build") {
-      it = {{"빌드", [e] { RunBuild(e, false); }}, {"검사만", [e] { RunBuild(e, true); }}};
+      it = {{"빌드", [e] { RunBuild(e, false); }}, {"검사만", [e] { RunBuild(e, true); }},
+            {"빌드 폴더 열기", [e] { OpenBuildFolder(e); }, !e->lastBuildDir.empty()}};
     } else if (name == "window") {
       static const struct { const char* id; const char* label; } panels[] = {
-          {"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Inspector"}, {"project", "Project"},
-          {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"}, {"settings", "Project Settings"}};
+          {"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
+          {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"}, {"settings", "Project Settings"}, {"ai", "AI"}};
       std::vector<Item> open;
       for (auto& p : panels) open.push_back({p.label, panel(p.id)});
+      open.push_back({"Package Manager", [e] {
+                        if (bdg::Widget* dw = e->editor->Find("dock")) bdg::PackagesPanel::Open(*dw);
+                      }});
+      std::vector<Item> devices; // the Game view as a phone or tablet, with its safe area
+      devices.push_back({"자유 (창 크기에 맞춤)", [e] { e->gameDevice = -1; }, true, e->gameDevice < 0});
+      for (int i = 0; i < (int)bdg::GameDevices().size(); ++i)
+        devices.push_back({std::format("{}  {}×{}", bdg::GameDevices()[(size_t)i].name, bdg::GameDevices()[(size_t)i].w, bdg::GameDevices()[(size_t)i].h),
+                           [e, i, panelOpen = panel("game")] { e->gameDevice = i; panelOpen(); }, true, e->gameDevice == i});
+      devices.push_back({"가로로 돌리기", [e] { e->gameLandscape = !e->gameLandscape; }, e->gameDevice >= 0, e->gameLandscape});
       it = {{"패널 열기 ▸", sub(x, y, open)},
+            {"Game 화면 크기 ▸", sub(x, y, devices)},
+            {"에셋 서랍", action("view.drawer"), true, false, keys("view.drawer")},
+            {"화면 캡처", action("view.capture"), true, false, keys("view.capture")},
+            {"화면 캡처 (Game 화면만)", action("view.capture.game"), true, false, keys("view.capture.game")},
+            {e->recorder.IsOpen() ? "녹화 끝내기" : "화면 녹화 시작", action("view.record"), true, false, keys("view.record")},
             {"UI 확대", action("view.zoomIn"), true, false, keys("view.zoomIn")},
             {"UI 축소", action("view.zoomOut"), true, false, keys("view.zoomOut")},
             {"UI 100%", action("view.zoomReset"), true, false, keys("view.zoomReset")}};
     } else if (name == "help") {
-      it = {{"갤러리", action("view.gallery"), true, false, keys("view.gallery")},
+      it = {{"단축키 목록", action("help.shortcuts"), true, false, keys("help.shortcuts")},
+            {"가이드", [e] { e->tutorial.Start(TutorialSignals(e)); }, e->model != nullptr}, // UX-2: opens the guide tab again
+            {"갤러리", action("view.gallery"), true, false, keys("view.gallery")},
             {"문서", [e] { e->window.OpenURL("https://github.com/O3O-2022/Bidulgi-Engine/tree/main/Docs"); }},
             {"버그 제보", action("help.bug"), true, false, keys("help.bug")}};
     }
@@ -1413,6 +1894,160 @@ void SetupMenuBar(bdg_engine* e) {
         ui->OpenMenu(x, y, menus(n, x, y));
       };
   if (bdg::Widget* b = e->editor->Find("tool.build")) b->onClick = [e](bdg::Widget&) { RunBuild(e, false); }; // was a dead button
+  if (bdg::Widget* b = e->editor->Find("menu.more")) // a narrow window: the eight menus behind one button, each opening its own list
+    b->onClick = [ui, menus](bdg::Widget& w) {
+      const float x = w.x, y = w.y + w.h + 2;
+      std::vector<bdg::UIContext::MenuItem> items;
+      for (const char* name : {"file", "edit", "assets", "gameobject", "component", "build", "window", "help"}) {
+        std::string label = name;
+        label[0] = (char)std::toupper((unsigned char)label[0]);
+        if (label == "Gameobject") label = "GameObject";
+        items.push_back({label + " ▸", [ui, menus, n = std::string(name), x, y] { ui->OpenMenu(x, y, menus(n, x, y)); }});
+      }
+      ui->OpenMenu(x, y, std::move(items));
+    };
+}
+
+
+// ---- Command palette and shortcut list (UI polish round) ------------------------------------------------------
+// One search box over everything the editor can do: every shortcut action, the menu items that have none, the
+// GameObject kinds, panels and workspaces, the scene's objects and the project's assets. Words narrow the list (all
+// must match), Up / Down / Enter pick, Esc closes. The shortcut list is the same popup with only the keys.
+namespace {
+struct ActionLabel { const char* action; const char* group; const char* label; };
+const ActionLabel kActionLabels[] = {
+    {"edit.undo", "편집", "실행 취소"}, {"edit.redo", "편집", "다시 실행"}, {"edit.duplicate", "편집", "복제"},
+    {"edit.delete", "편집", "삭제"}, {"edit.rename", "편집", "이름 바꾸기"}, {"edit.createEmpty", "GameObject", "빈 오브젝트 만들기"},
+    {"file.save", "파일", "장면 저장"}, {"file.saveAll", "파일", "모두 저장"}, {"file.new", "파일", "새 장면"},
+    {"file.hub", "파일", "프로젝트 허브"}, {"file.quit", "파일", "종료"},
+    {"view.drawer", "보기", "에셋 서랍 열기 / 닫기"}, {"view.capture", "보기", "화면 캡처 (PNG로 저장)"}, {"view.capture.game", "보기", "화면 캡처 (Game 화면만, 에디터 UI 없이)"}, {"view.record", "보기", "화면 녹화 시작 / 끝내기"}, {"view.zoomIn", "보기", "UI 확대"}, {"view.zoomOut", "보기", "UI 축소"}, {"view.zoomReset", "보기", "UI 100%"},
+    {"view.focus", "보기", "선택한 오브젝트로 이동"}, {"view.nextPanel", "보기", "다음 패널로 이동"}, {"view.gallery", "도움말", "컴포넌트 갤러리"},
+    {"play.toggle", "플레이", "플레이 / 정지"}, {"play.pause", "플레이", "일시정지"}, {"play.step", "플레이", "한 프레임 진행"}, {"graph.stepNode", "플레이", "그래프: 한 노드"}, {"graph.continue", "플레이", "그래프: 계속"},
+    {"scene.dropToGround", "편집", "바닥에 붙이기"}, {"scene.alignToSlope", "편집", "바닥 기울기에 맞추기"},
+    {"tool.view", "도구", "View 도구"}, {"tool.select", "도구", "Select 도구"}, {"tool.move", "도구", "Move 도구"},
+    {"tool.rotate", "도구", "Rotate 도구"}, {"tool.scale", "도구", "Scale 도구"}, {"tool.measure", "도구", "Measure 도구"},
+    {"tool.blockout", "도구", "Blockout 도구"}, {"tool.terrain", "도구", "Terrain 도구"}, {"tool.spline", "도구", "Spline 도구"},
+    {"help.bug", "도움말", "버그 제보"}, {"palette.open", "도움말", "명령 팔레트"}, {"palette.commands", "도움말", "명령 팔레트 (명령만)"},
+    {"help.shortcuts", "도움말", "단축키 목록"},
+};
+const ActionLabel* LabelFor(const std::string& action) {
+  for (const ActionLabel& l : kActionLabels) if (action == l.action) return &l;
+  return nullptr;
+}
+} // namespace
+
+void OpenPalette(bdg_engine* e, bool assetsFirst) {
+  using Item = bdg::UIContext::MenuItem;
+  if (!e->editor || e->showGallery) return;
+  bdg::EditorModel* m = e->model.get();
+  std::vector<Item> commands, objects, assets, selected;
+  if (m && !m->Selection().empty()) { // UX-1: what the current pick can do, on top
+    const bdg::SceneObject* o = m->scene.Find(m->Selection()[0]);
+    const std::string who = m->Selection().size() > 1 ? std::format("{}개", m->Selection().size()) : o ? o->name : std::string("오브젝트");
+    selected.push_back({"선택한 " + who + "에", nullptr, true, false, {}, true});
+    selected.push_back({"바닥에 붙이기", [e] { DropToGround(e, false); }, true, false, e->shortcuts.KeysOf("scene.dropToGround")});
+    selected.push_back({"바닥 기울기에 맞추기", [e] { DropToGround(e, true); }, true, false, e->shortcuts.KeysOf("scene.alignToSlope")});
+    selected.push_back({"복제", [e] { QuickAction(e, "dup"); }, true, false, e->shortcuts.KeysOf("edit.duplicate")});
+    if (m->Selection().size() == 1 && m->assets && bdg::InstanceRootOf(m->scene, m->Selection()[0]).empty())
+      selected.push_back({"프리팹 만들기", [e] { QuickAction(e, "prefab"); }});
+    selected.push_back({"물리 추가", [e] { QuickAction(e, "physics"); }});
+    selected.push_back({"카메라를 여기로", [e, m] { if (e->sceneView) e->sceneView->FrameSmooth(*m); }, true, false, e->shortcuts.KeysOf("view.focus")});
+    selected.push_back({"명령", nullptr, true, false, {}, true});
+  }
+  for (const bdg::Shortcuts::Action& a : e->shortcuts.Actions()) {
+    if (!a.run) continue;
+    const ActionLabel* l = LabelFor(a.name);
+    commands.push_back({std::string(l ? l->group : "명령") + " › " + (l ? l->label : a.label.c_str()),
+                        [e, name = a.name] {
+                          for (const bdg::Shortcuts::Action& x : e->shortcuts.Actions())
+                            if (x.name == name && x.run) { std::function<void()> run = x.run; run(); return; }
+                        }, true, false, e->shortcuts.KeysOf(a.name)});
+  }
+  auto panel = [e](const char* id) { return [e, id] { if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel(id); }; };
+  for (auto [id, label] : {std::pair{"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
+                           {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"},
+                           {"settings", "Project Settings"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}, {"problems", "문제"}, {"graphhistory", "실행 기록"}, {"graphsentence", "문장으로 보기"}, {"ai", "AI"}})
+    if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock && dw->dock->FindLeaf(id) >= 0)
+      commands.push_back({std::string("창 › ") + label + " 열기", panel(id)});
+  int wsIndex = 0;
+  for (const char* name : {"Level", "Graph", "Animation", "UI Designer", "Scripting"}) {
+    commands.push_back({std::string("작업 공간 › ") + name, [e, wsIndex] {
+                          if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = wsIndex;
+                        }});
+    ++wsIndex;
+  }
+  if (m) {
+    for (const bdg::EditorModel::CreateKind& k : bdg::EditorModel::CreateKinds())
+      commands.push_back({std::string("GameObject › ") + (*k.group ? std::string(k.group) + " › " : std::string()) + k.label + " (" + k.key + ")", // the key: English words find it too
+                          [m, key = std::string(k.key)] { m->CreateObject(key); }});
+    commands.push_back({"Component › 컴포넌트 추가…", [e] { if (e->model) e->model->OpenAddComponentMenu(e->editor->Root()->w * 0.5f - 120, 90); }, !m->Selected().empty()});
+  }
+  if (e->assetsOpen) {
+    commands.push_back({"에셋 › 가져오기…", [e] { e->window.OpenFileDialog(); }});
+    commands.push_back({"에셋 › 새 폴더", [e] { NewAssetFile(e, "New Folder", "", ""); }});
+    commands.push_back({"에셋 › 새 Lua 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".lua", "return Behaviour {\n  Update = function(self, dt)\n  end,\n}\n"); }});
+    commands.push_back({"에셋 › 새 C# 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".cs", "using Bidulgi;\n\npublic class NewBehaviour : Behaviour {\n  void Update() {\n  }\n}\n"); }});
+    commands.push_back({"에셋 › 새 C++ 모듈", [e] { NewNativeModule(e); }}); // 4-6
+    commands.push_back({"에셋 › 새 머티리얼", [e] { NewAssetFile(e, "NewMaterial", ".material", bdg::SaveMaterial(bdg::MaterialDef{})); }});
+  }
+  commands.push_back({"빌드 › 빌드", [e] { RunBuild(e, false); }});
+  commands.push_back({"빌드 › 검사만", [e] { RunBuild(e, true); }});
+  commands.push_back({"빌드 › 빌드 폴더 열기", [e] { OpenBuildFolder(e); }, !e->lastBuildDir.empty()});
+  if (m) { // the scene's objects, in hierarchy order
+    std::vector<std::string> stack(m->scene.Roots().rbegin(), m->scene.Roots().rend());
+    while (!stack.empty() && objects.size() < 400) {
+      bdg::SceneObject* o = m->scene.Find(stack.back());
+      stack.pop_back();
+      if (!o) continue;
+      for (auto it = o->children.rbegin(); it != o->children.rend(); ++it) stack.push_back(*it);
+      objects.push_back({"오브젝트 › " + o->name, [m, id = o->id] { m->Select(id); }});
+    }
+  }
+  if (e->assetsOpen) {
+    for (const bdg::AssetRecord* a : e->assets.All()) {
+      if (assets.size() >= 3000) break;
+      const bool scene = a->path.size() > 6 && a->path.compare(a->path.size() - 6, 6, ".scene") == 0;
+      assets.push_back({"에셋 › " + a->path, [e, m, path = a->path, scene] {
+                          if (scene && m) { m->OpenScene(bdg::PathToU8(bdg::PathU8(e->assets.Root()) / bdg::PathU8(path))); return; }
+                          if (!m) return;
+                          m->SelectProjectItem(path);
+                          if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel("project");
+                        }});
+    }
+  }
+  std::vector<Item> all;
+  auto append = [&all](std::vector<Item>& v) { for (Item& i : v) all.push_back(std::move(i)); };
+  if (assetsFirst) { append(assets); append(commands); append(objects); }
+  else { append(selected); append(commands); append(objects); append(assets); }
+  const float w = std::min(e->editor->Root()->w - 40, 620.f);
+  e->editor->OpenMenu((e->editor->Root()->w - w) * 0.5f, 72, std::move(all), true, w, 12);
+}
+
+void OpenCheatSheet(bdg_engine* e) {
+  using Item = bdg::UIContext::MenuItem;
+  if (!e->editor || e->showGallery) return;
+  std::vector<Item> items;
+  for (const char* group : {"파일", "편집", "GameObject", "보기", "플레이", "도구", "도움말"}) {
+    bool first = true;
+    for (const bdg::Shortcuts::Action& a : e->shortcuts.Actions()) {
+      const ActionLabel* l = LabelFor(a.name);
+      const std::string keys = e->shortcuts.KeysOf(a.name);
+      if (!l || keys.empty() || std::string_view(l->group) != group) continue;
+      if (first) items.push_back({group, nullptr, false, false, "", true});
+      first = false;
+      items.push_back({l->label, [e, name = a.name] {
+                         for (const bdg::Shortcuts::Action& x : e->shortcuts.Actions())
+                           if (x.name == name && x.run) { std::function<void()> run = x.run; run(); return; }
+                       }, true, false, keys});
+    }
+  }
+  items.push_back({"에디터 안에서", nullptr, false, false, "", true});
+  for (auto [label, keys] : {std::pair{"기즈모 드래그 취소", "Esc"}, {"기즈모 스냅", "Ctrl"}, {"기즈모 로컬 축", "X"},
+                             {"UI 확대 / 축소 (휠)", "Ctrl+휠"}, {"입력란에서 취소", "Esc"}})
+    items.push_back({label, nullptr, false, false, keys});
+  items.push_back({"프리셋은 Project Settings > Shortcuts 에서 바꿉니다", nullptr, false, false, ""});
+  const float w = std::min(e->editor->Root()->w - 40, 520.f);
+  e->editor->OpenMenu((e->editor->Root()->w - w) * 0.5f, 72, std::move(items), true, w, 16);
 }
 
 
@@ -1427,6 +2062,63 @@ void TogglePlay(bdg_engine* e);
 
 
 // The UI designer (7-3) replaces the 3D view in the Scene panel while the "UI Designer" workspace tab is chosen.
+bool AnimEditorActive(bdg_engine* e) { // lane C: the "Animation" workspace tab
+  const bdg::Widget* ws = e->editor ? e->editor->Find("ws.tabs") : nullptr;
+  return ws && ws->selectedIndex == 2;
+}
+// lane C: entering the Animation workspace swaps in its dock layout (Skeleton | viewport over Timeline | Details);
+// leaving it puts the level layout back (a narrow-window stacking of the level layout is undone first).
+void SwapAnimLayout(bdg_engine* e, bool enter) {
+  bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
+  if (!dw || !dw->dock) return;
+  if (enter && e->dockStacked) {
+    dw->dock->nodes = std::move(e->dockSaved);
+    dw->dock->root = e->dockSavedRoot;
+    dw->dock->layoutPath = e->dockSavedPath;
+    e->dockStacked = false;
+  }
+  if (enter && !e->animDock) e->animDock = bdg::AnimEditor::MakeLayout(*dw->dock);
+  if (enter == (e->animDock != nullptr && dw->dock->FindLeaf("anim.timeline") < 0)) std::swap(dw->dock, e->animDock);
+  if (e->model && enter) { // only the bone gizmo shows: the object's own gizmo and outline step aside
+    e->animSavedSel = e->model->Selected();
+    e->animSavedTool = e->model->tool;
+    if (!e->animSavedSel.empty()) e->animEditor.object = e->animSavedSel;
+    if (e->sceneView) { // the camera onto the character (the level's view comes back on leaving)
+      e->animSavedCamera = e->sceneView->camera;
+      if (!e->animSavedSel.empty()) {
+        e->sceneView->Frame(*e->model);
+        e->sceneView->camera.distance *= 1.35f; // room around the character (raised arms, the gizmo rings)
+      }
+    }
+    e->model->ClearSelection();
+    e->model->tool = "select";
+  } else if (e->model) {
+    if (!e->animSavedSel.empty() && e->model->scene.Find(e->animSavedSel)) e->model->Select(e->animSavedSel);
+    if (!e->animSavedTool.empty()) e->model->tool = e->animSavedTool;
+    if (e->sceneView) e->sceneView->camera = e->animSavedCamera;
+  }
+  if (!enter) e->animEditor.Deactivate();
+}
+// 7-2: the Sequencer panel has a tab beside Project in the Level layout (also in a layout saved before it existed).
+void EnsureSequencerTab(bdg_engine* e) {
+  bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
+  if (!dw || !dw->dock || dw->dock->FindLeaf("anim.timeline") >= 0) return; // the Animation layout has its own
+  bdg::DockState& d = *dw->dock;
+  d.titles["sequencer"] = "Sequencer";
+  if (d.FindLeaf("sequencer") >= 0) return;
+  const int leaf = d.FindLeaf("project");
+  if (leaf >= 0) d.nodes[leaf].tabs.push_back("sequencer");
+}
+// 7-3b: the "실행 중 상태" panel is a tab beside Profiler (also in a layout saved before it existed).
+void EnsureRuntimeStateTab(bdg_engine* e) {
+  bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
+  if (!dw || !dw->dock || dw->dock->FindLeaf("anim.timeline") >= 0) return;
+  bdg::DockState& d = *dw->dock;
+  d.titles["runtimestate"] = "실행 중 상태";
+  if (d.FindLeaf("runtimestate") >= 0) return;
+  const int leaf = d.FindLeaf("profiler");
+  if (leaf >= 0) d.nodes[leaf].tabs.push_back("runtimestate");
+}
 bool UIDesignerActive(bdg_engine* e) {
   const bdg::Widget* ws = e->editor ? e->editor->Find("ws.tabs") : nullptr;
   return ws && ws->selectedIndex == 3;
@@ -1439,13 +2131,35 @@ bdg::GameUI& GameViewUI() {
 }
 void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   if (!e->model) return;
-  const bdg::GameUI::Rect r{w.x, w.y, w.w, w.h};
+  const bdg::GameFrame& gf = e->sceneView->gameFrame; // a picked device: the game's UI lives inside the safe area
+  const bdg::GameUI::Rect r = gf.aspect > 0 ? bdg::GameUI::Rect{gf.sx, gf.sy, gf.sw, gf.sh} : bdg::GameUI::Rect{w.x, w.y, w.w, w.h};
   bdg::InputSystem& in = bdg::InputSystem::Instance();
   const bdg::InputSystem::UIKeys keys = in.TakeUIKeys(); // typed text, Backspace, Enter, wheel (input fields, scroll views)
   if (e->play.Playing() && in.gameFocused)
-    GameViewUI().Input(e->model->scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter});
+    GameViewUI().Input(e->model->scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate});
   const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
   GameViewUI().Draw(e->model->scene, ui.Batch(), e->hasFont ? &e->font : nullptr, e->rhi, r, assets);
+  if (e->play.Playing() && e->sceneView) { // Debug.Draw* shapes over the game's picture (4-4b)
+    bdg::Camera3D cam;
+    int32_t pw = 0, ph = 0;
+    if (e->sceneView->GameCameraView(cam, pw, ph)) {
+      if (gf.aspect > 0) bdg::DebugDraw::Instance().Draw(ui.Batch(), &ui, cam, pw, ph, gf.x, gf.y, gf.w, gf.h);
+      else bdg::DebugDraw::Instance().Draw(ui.Batch(), &ui, cam, pw, ph, w.x, w.y, w.w, w.h);
+    }
+  }
+  e->toast[2] = 0;
+  if (e->play.Playing() && !e->sceneView->hideGameOverlays) { // errors since Play started: a small red toast, a click opens the Console on the first one
+    const int n = e->console.ErrorsSince(e->playLogBase);
+    if (n > 0) {
+      const bdg::Theme& t = ui.Tokens();
+      const float fs = t.FontSize("label", 12);
+      const std::string text = std::format("오류 {}  ·  눌러서 Console 열기", n);
+      const float tw = ui.Measure(fs, text) + 24, th = fs + 14, tx = w.x + w.w - tw - 12, ty = w.y + 12;
+      ui.Batch().Rect(tx, ty, tw, th, t.C("err"), t.N("radius-md", 4), 1, t.C("fg"));
+      ui.Text(tx + 12, ty + (th - fs) * 0.5f - 1, fs, t.C("on-accent"), text);
+      e->toast[0] = tx, e->toast[1] = ty, e->toast[2] = tw, e->toast[3] = th;
+    }
+  }
 }
 
 // Play mode tools (queue 3-6b): pause (lights the button), one frame, the time scale field.
@@ -1475,6 +2189,55 @@ void SetToolbarTips(bdg_engine* e) {
   tip("tool.step", "한 프레임 진행", "play.step");
 }
 
+void GraphStepNode(bdg_engine* e) { // GX-1 F10: one node of the line held at a breakpoint
+  if (!e->model || !e->play.Playing()) return;
+  if (e->play.Graphs().StepNode(e->model->scene, e->model->bus)) {
+    e->graphTrace.Hit();
+    bdg::LogInfo("graph: stepped, now at {}", e->play.Graphs().Held() ? e->graphTrace.StoppedAt() : std::string("(the line ended)"));
+  }
+}
+
+void GraphContinue(bdg_engine* e) { // GX-1 F5: the held lines go on; the game goes on unless one stops again
+  if (!e->model || !e->play.Playing()) return;
+  const bool held = e->play.Graphs().Held() > 0;
+  e->play.Graphs().Continue(e->model->scene, e->model->bus);
+  e->graphTrace.Hit();
+  if (e->play.Graphs().Held() > 0) bdg::LogWarn("break: graph node {} on {}", e->graphTrace.StoppedAt(), e->graphTrace.object);
+  else if (held || e->play.Paused()) SetPlayPaused(e, false);
+}
+
+// UX-1 quick actions: 바닥에 (End) / 기울기에 맞추기 (Shift+End) and the Scene view row's other buttons.
+void DropToGround(bdg_engine* e, bool slope) {
+  if (!e->model || !e->sceneView || e->play.Playing()) return;
+  std::string note;
+  const int moved = e->sceneView->DropToGround(*e->model, slope, &note);
+  bdg::LogInfo("drop to ground: {} ({} changes)", note, moved);
+}
+
+void QuickAction(bdg_engine* e, const std::string& name) {
+  bdg::EditorModel* m = e->model.get();
+  if (!m || m->Selection().empty() || e->play.Playing()) return;
+  bdg::SceneView::LegendRect r{e->editor->Root()->w * 0.5f - 120, 90, 0, 0};
+  if (e->sceneView) e->sceneView->ChipArea("qa." + name, r);
+  const std::string id = m->Selection()[0];
+  if (name == "dup") m->Duplicate();
+  else if (name == "prefab") m->CreatePrefab(id, m->ProjectFolder().empty() ? std::string("Prefabs") : m->ProjectFolder());
+  else if (name == "physics") {
+    const std::vector<std::string> targets = m->Selection();
+    m->bus.BeginGroup("물리 추가", "ui");
+    int added = 0;
+    for (const std::string& t : targets)
+      for (const bdg::Command& c : bdg::PhysicsWorld::AddPhysicsCommands(m->scene, t)) {
+        std::string err;
+        if (m->bus.Execute(c, &err)) ++added;
+        else bdg::LogWarn("add physics: {}", err);
+      }
+    if (added) m->bus.EndGroup();
+    else { std::string err; m->bus.CancelGroup(&err); }
+  } else if (name == "script") m->OpenAddComponentMenu(r.x, r.y + r.h + 2);
+  else if (name == "more") m->OpenHierarchyMenu(id, r.x, r.y + r.h + 2);
+}
+
 void StepPlay(bdg_engine* e) {
   if (!e->play.Playing()) return;
   e->play.Step();
@@ -1490,12 +2253,15 @@ void TogglePlay(bdg_engine* e) {
   if (!e->play.Playing()) {
     e->play.DiscardPending();
     if (banner) banner->hidden = true;
+    e->sequencer.Restore(*m); // 7-2: the game starts from the scene's own values, not the Sequencer preview
     bdg::PlaySession::Instance().BeforePlay(e->play, *m); // round 7: net mode, other players
+    e->playLogBase = bdg::LogLatestSeq();
     e->play.Start(*m);
     bdg::PlaySession::Instance().AfterPlay(e->play);
     if (dw && dw->dock) dw->dock->SelectPanel("game");
   } else {
     bdg::PlaySession::Instance().Stop(); // the other players' processes
+    e->toast[2] = 0;
     e->play.Stop(*m);
     if (dw && dw->dock) dw->dock->SelectPanel("scene");
     const auto& pending = e->play.Pending();
@@ -1520,6 +2286,27 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/render.inl"
 #include "Runtime/EditorTests/scripting.inl"
 #include "Runtime/EditorTests/animation.inl" // lane A: animation part 2, IK, ragdolls, third-person template
+#include "Runtime/EditorTests/animation_edit.inl" // lane C: animation editing (key layers, montages, notifies)
+#include "Runtime/EditorTests/sequencer.inl" // 7-2: the Sequencer
+#include "Runtime/EditorTests/animgraph.inl" // 7-1: the Anim Graph editor
+#include "Runtime/EditorTests/hub.inl"      // 1.0: the project hub, the first-run tutorial
+#include "Runtime/EditorTests/spline.inl"   // 6-5c: spline tools
+#include "Runtime/EditorTests/tasks.inl"    // 4-6b / 4-6c: waiting (C++, Lua, graphs), jobs, thread check
+#include "Runtime/EditorTests/packages.inl" // packages: Package Manager panel, read-only package assets, embed
+#include "Runtime/EditorTests/physanim.inl" // 7-1b: foot placement on a slope, ragdoll from Lua, spring bones
+#include "Runtime/EditorTests/cppreload.inl" // 4-6: a game C++ module edited, broken and fixed while playing
+#include "Runtime/EditorTests/netproject.inl" // N-5: a "멀티플레이 기본" project plays with two players
+#include "Runtime/EditorTests/problems.inl"   // UX-2: the Problems tab
+#include "Runtime/EditorTests/ai.inl"         // 6-6: the AI panel (fake agent)
+#include "Runtime/EditorTests/drawer.inl"     // UX-3: asset drawer, Details views
+#include "Runtime/EditorTests/guide.inl"      // UX-2: the guide tab
+#include "Runtime/EditorTests/graphhistory.inl" // GX-1: the 실행 기록 tab
+#include "Runtime/EditorTests/graphdraw.inl"    // GX-1b: the graph editor while playing, notes
+#include "Runtime/EditorTests/graphbuild.inl"   // GX-2: building a graph faster (link list, ghost, node list)
+#include "Runtime/EditorTests/graphsentence.inl" // GX-3: sentences, overview, small map
+#include "Runtime/EditorTests/freeze.inl"        // the freeze watchdog
+#include "Runtime/EditorTests/enginever.inl"     // engine versions side by side (hub)
+#include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
@@ -1685,6 +2472,7 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
     e->r3d = std::make_unique<bdg::Renderer3D>();
     e->sceneView = std::make_unique<bdg::SceneView>();
     if (e->r3d->Init(e->rhi) && e->sceneView->Init(e->rhi, *e->r3d)) {
+      e->sceneView->onQuick = [e](const std::string& name) { QuickAction(e, name); }; // UX-1
       e->materials.Init(e->rhi);
       e->sceneView->SetMaterials(&e->materials);
       e->previews.Init(e->rhi, *e->r3d, &e->materials);
@@ -1741,19 +2529,71 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
           e->sceneView->camera.distance = dist;
         }
       }
+      if (bdg::Widget* dw = e->editor->Find("dock")) // lane C: Skeleton / Timeline / Details panels (hidden outside its layout)
+      {
+        e->animEditor.InstallPanels(*dw, [e] { return e->model.get(); });
+        e->animGraph.InstallPanel(*dw, [e] { return e->model.get(); }, [e] { return e->animEditor.object; }); // 7-1
+        e->animGraph.SetDetails(e->animEditor.DetailsPanel());
+        auto showGraph = [e] {
+          if (bdg::Widget* d = e->editor->Find("dock"); d && d->dock) d->dock->SelectPanel("anim.graph");
+        };
+        e->animEditor.openGraph = [e, showGraph](const std::string& p) { e->animGraph.Open(p); showGraph(); };
+        e->animEditor.newGraph = [e, showGraph] {
+          if (e->model && !e->animGraph.NewGraph(*e->model, e->animEditor.object).empty()) showGraph();
+        };
+      }
+      if (bdg::Widget* dw = e->editor->Find("dock")) { // 7-2: the Sequencer panel; 7-3b: the runtime state panel
+        e->sequencer.InstallPanel(*dw, [e] { return e->model.get(); });
+        e->problems.Install(*dw); // UX-2
+        e->ai.Install(*dw);       // 6-6
+        e->ai.openTab = [e] { if (bdg::Widget* d = e->editor->Find("dock"); d && d->dock) d->dock->SelectPanel("ai"); };
+        e->graphHistory.Install(*dw); // GX-1
+        e->graphSentence.Install(*dw); // GX-3
+        if (bdg::Widget* sl = e->editor->Find("graphsentence.list")) sl->onDraw = [e](bdg::Widget& w, bdg::UIContext& ui) { e->graphSentence.Draw(w, ui, e->model.get(), e->graphEditor); };
+        e->graphHistory.step = [e] { GraphStepNode(e); };
+        e->graphHistory.resume = [e] { GraphContinue(e); };
+        e->play.Graphs().trace = &e->graphTrace; // only the editor records (a built game has no trace)
+        e->graphEditor.trace = &e->graphTrace; // GX-1b: the graph editor draws the run and sets breakpoints
+        e->graphEditor.runner = &e->play.Graphs();
+        e->graphEditor.history = &e->graphHistory;
+        e->guide.Install(*dw);    // UX-2
+        e->tutorial.build = [e] { RunBuild(e, false); };
+        e->runtimeState.Install(*dw);
+        e->packages.Install(
+            *dw, [e] { return e->assetsOpen ? bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()) : std::string(); },
+            [e] { e->assetsChanged = true; }); // the asset database rescans: package files show in Project
+      }
       if (bdg::Widget* scene = e->editor->Find("scene")) { // a .prefab dragged from the Project panel: an instance there (6-1)
         scene->onDraw = [e](bdg::Widget& w, bdg::UIContext& ui) {
           if (WorkspaceEmpty(e)) {
             DrawWorkspaceEmpty(e, w, ui);
+          } else if (Workspace(e) == 1 && e->model) {
+            e->graphEditor.Draw(w, ui, *e->model);
           } else if (UIDesignerActive(e) && e->model) {
             const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
             e->uiDesigner.Draw(w, ui, *e->model, e->hasFont ? &e->font : nullptr, e->rhi, assets);
           } else {
             e->sceneView->Draw(w, ui, e->model.get());
+            if (e->model) { // UX-3: a prefab tile over the view, or Shift keeps placing
+              const bdg::Widget* dragged = ui.DraggedWidget();
+              std::string prefab = e->dropGuide.placing;
+              if (dragged && ui.DragX() >= w.x && ui.DragY() >= w.y && ui.DragX() < w.x + w.w && ui.DragY() < w.y + w.h && dragged->id.starts_with("p.item.") && dragged->id.ends_with(".prefab")) prefab = dragged->id.substr(7);
+              e->dropGuide.Draw(ui, *e->sceneView, *e->model, prefab);
+            }
+            if (AnimEditorActive(e) && e->model) e->animEditor.DrawViewport(w, ui, *e->model, *e->sceneView); // lane C
           }
         };
         scene->onDrop = [e](bdg::Widget& dropped) {
-          if (e->model && dropped.id.starts_with("p.item.") && dropped.id.ends_with(".prefab")) e->sceneView->PlacePrefab(*e->model, dropped.id.substr(7));
+          if (e->model && dropped.id.starts_with("p.item.") && dropped.id.ends_with(".prefab")) {
+            const std::string prefab = dropped.id.substr(7);
+            e->dropGuide.Place(*e->sceneView, *e->model, prefab, e->sceneView->HoverX(), e->sceneView->HoverY());
+            if (e->editor->DropShift()) e->dropGuide.placing = prefab; // Shift: keep placing with every click
+            else e->dropGuide.End();
+          }
+          else if (e->model && dropped.id.starts_with("p.item.") && (dropped.id.ends_with(".lua") || dropped.id.ends_with(".cs"))) {
+            const std::string target = e->sceneView->PickAtHover(*e->model); // a script dropped on an object in the Scene view
+            if (!target.empty()) e->model->DropScript(dropped.id.substr(7), target);
+          }
         };
       }
       if (const char* ws = std::getenv("BDG_WORKSPACE")) // the workspace tab to start in (screenshots): 3 = UI Designer
@@ -1896,6 +2736,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
   bdg_reflect_register_BidulgiEngine();
   if (bdg::Widget* h = e->editor->Find("hierarchy"), *i = e->editor->Find("inspector"); h && i) {
     e->model = std::make_unique<bdg::EditorModel>();
+    e->model->beforeSave = [e] { if (e->model) e->sequencer.Restore(*e->model); }; // 7-2: saved files never hold the preview
+    e->model->afterSave = [e] { e->sequencer.Reapply(); };
     e->model->Attach(*e->editor, *h, *i, e->editor->Find("history"));
     bdg::EditorModel* model = e->model.get();
     if (const char* sel = std::getenv("BDG_SELECT")) model->Select(sel); // screenshots of one object's Inspector
@@ -1970,10 +2812,28 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
   e->gallery->SetRoot(bdg::BuildGalleryScreen(&e->clicks));
   e->gallery->SetWindow(&e->window);
   e->gallery->SetKeyHandler([e](const bdg::InputEvent& ev) { return e->shortcuts.Handle(ev); }); // F1 back, bug report
+  e->hub = std::make_unique<bdg::UIContext>(e->batch, font, e->theme); // the project hub (1.0)
+  e->hub->SetIcons(&e->icons);
+  e->hubScreen.onOpen = [e](const std::string& dir) { OpenProjectFolder(e, dir); };
+  e->hubScreen.onCreate = [e](const std::string& templ, const std::string& name, const std::string& location) {
+    e->hubCreateTempl = templ, e->hubCreateName = name, e->hubCreateLoc = location;
+    e->hubScreen.status = "만드는 중…";
+    e->hubCreateDelay = 2;
+  };
+  e->hubScreen.pickFolder = [e](std::function<void(const std::string&)> done) { e->window.OpenFolderDialog(std::move(done)); };
+  e->hubScreen.onBack = [e] { e->showHub = false; };
+  e->hub->SetRoot(e->hubScreen.Build(bdg_version_string()));
+  e->hub->SetWindow(&e->window);
+  e->hubScreen.Attach(*e->hub, e->rhi);
+  { // at start: without a project (not in checks), or BDG_HUB=1; BDG_HUB=0 never
+    const char* hubEnv = std::getenv("BDG_HUB");
+    if (hubEnv ? std::string(hubEnv) != "0" : !e->assetsOpen && !AutomatedRun(e) && !e->showGallery) ShowHub(e);
+  }
+  if (e->assetsOpen && !e->showHub) MaybeStartTutorial(e);
   // Screen readers (queue 1-6): the current screen's widgets through UI Automation, focus changes announced.
-  for (bdg::UIContext* ui : {e->editor.get(), e->gallery.get()}) ui->SetFocusListener([](bdg::Widget*) { bdg::a11y::FocusChanged(); });
+  for (bdg::UIContext* ui : {e->editor.get(), e->gallery.get(), e->hub.get()}) ui->SetFocusListener([](bdg::Widget*) { bdg::a11y::FocusChanged(); });
   if (const char* off = std::getenv("BDG_A11Y"); !off || std::string(off) != "0") // BDG_A11Y=0 turns the bridge off
-    bdg::a11y::Attach(e->window, [e] { return e->showGallery ? e->gallery.get() : e->editor.get(); });
+    bdg::a11y::Attach(e->window, [e] { return &Screen(e); });
   mark("rest");
   bdg::LogInfo("startup: {} ms (create total {:.0f} ms)", phases,
                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - e->createdAt).count());
@@ -2019,8 +2879,11 @@ bdg_result bdg_engine_run(bdg_engine* e) {
   // the idle window starts at the first sleep (below); until then a generous cap, so a slow start (CI's software
   // OpenGL takes seconds for the first frames) cannot use up the window before anything is measured
   if (idleTestSec > 0) idleEnd = t0 + std::chrono::seconds(60);
+  bdg::StartFreezeWatchdog(); // a main loop that stands still for 5 s logs where the main thread is
   for (;;) {
-    bdg::UIContext& active = e->showGallery ? *e->gallery : *e->editor;
+    bdg::FreezeBeat();
+    if (!e->statusMsg.empty() && std::chrono::steady_clock::now() - e->statusMsgAt > std::chrono::seconds(4)) ShowStatusMessage(e, std::string());
+    bdg::UIContext& active = Screen(e);
     int32_t waitMs = 0;
     caretDue = {};
     if (onDemand && pending == 0 && !idleShown) { // about to sleep: say so once (one more frame)
@@ -2055,7 +2918,10 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         });
       }
     }
-    if (!e->window.PumpEvents(waitMs)) { // the window's close button / Alt+F4: ask first (unsaved changes)
+    if (waitMs > 0) bdg::FreezeWaiting(true); // the idle wait is meant to be long
+    const bool keepGoing = e->window.PumpEvents(waitMs);
+    if (waitMs > 0) bdg::FreezeWaiting(false);
+    if (!keepGoing) { // the window's close button / Alt+F4: ask first (unsaved changes)
       if (RequestQuit(e)) break;
       pending = std::max(pending, 2);
     }
@@ -2079,6 +2945,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       pending = std::max(pending, 2);
       if (idleShown) { idleShown = false; statStart = now; statFrames = 0; statWorkMs = 0; } // waking up
     }
+    if (e->model) bdg::NativeModules::Instance().Attach(&e->model->scene, &e->model->bus); // 4-6
+    if (e->native.Poll()) pending = std::max(pending, 2); // a C++ module built and swapped in (4-6)
     if (now >= nextThemePoll) {
       nextThemePoll = now + std::chrono::milliseconds(500);
       if (e->theme.ReloadIfChanged()) pending = std::max(pending, 2); // live token edits
@@ -2094,6 +2962,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     e->window.GetDrawableSize(w, h);
     // UI works in logical units: drawable pixels / display scale (150% Windows scaling -> 1.5).
     float scale = e->window.GetDisplayScale();
+    if (const char* s = std::getenv("BDG_DISPLAY_SCALE")) scale = std::strtof(s, nullptr); // tools/ci/run.ps1: this PC as CI's (scale 1)
     if (const char* s = std::getenv("BDG_UI_SCALE")) scale = std::strtof(s, nullptr);
     if (scale < 0.5f) scale = 1.f;
     scale *= e->uiZoom; // the user's UI zoom (E-4)
@@ -2305,17 +3174,34 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       BDG_CHECK(frames < 0, "deliberate check failure (fault test)");
     }
     float lw = w / scale, lh = h / scale;
-    e->rhi.BeginFrame(w, h, e->theme.C("win"));
+    e->rhi.BeginFrame(w, h, e->theme.C("ground"));
     e->batch.Begin((int32_t)lw, (int32_t)lh);
+    e->font.SetDeviceScale((float)w / (float)(int32_t)lw); // the hinted small-text path snaps to device pixels
     if (e->r3d) e->r3d->NewFrame();
-    bdg::UIContext& ui = e->showGallery ? *e->gallery : *e->editor;
+    if (e->hubCreateDelay > 0 && --e->hubCreateDelay == 0) HubCreateNow(e); // after "만드는 중…" was drawn
+    if (e->hubCreateDelay > 0 || e->thumbCountdown > 0) pending = std::max(pending, 2);
+    bdg::UIContext& ui = Screen(e);
     if (e->stress) DrawStress(e->batch, lw, lh);
     else {
       std::vector<bdg::InputEvent> events = e->window.Events();
       for (bdg::InputEvent& ev : events) { ev.x /= scale; ev.y /= scale; }
+      if (&ui == e->editor.get()) e->tutorial.HandleEvents(events); // its box is over the Scene view: first
+      if (&ui == e->editor.get() && e->toast[2] > 0) { // the Game view's error toast: a click opens the Console on the first error
+        for (size_t i = 0; i < events.size(); ++i) { // (events are in UI units here)
+          const bdg::InputEvent& ev = events[i];
+          if (ev.type == bdg::InputEvent::Type::MouseDown && ev.button == 1 && ev.x >= e->toast[0] && ev.y >= e->toast[1] &&
+              ev.x < e->toast[0] + e->toast[2] && ev.y < e->toast[1] + e->toast[3]) {
+            if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("console");
+            e->console.JumpToFirstError(e->playLogBase);
+            events.erase(events.begin() + (std::ptrdiff_t)i);
+            break;
+          }
+        }
+      }
       bdg::Widget* sceneWidget = e->sceneView && e->model && &ui == e->editor.get() ? ui.Find("scene") : nullptr;
       if (sceneWidget && (sceneWidget->hidden || sceneWidget->w < 2 || sceneWidget->h < 2)) sceneWidget = nullptr;
       HandleDrops(e, events, &ui == e->editor.get() ? sceneWidget : nullptr);
+      if (&ui == e->editor.get()) e->graphSentence.HandleEvents(events, ui, e->model.get(), e->graphEditor); // GX-3: chips edited in place (before the shortcuts see the keys)
       {
         static auto lastFrame = std::chrono::steady_clock::now();
         auto nowFrame = std::chrono::steady_clock::now();
@@ -2326,6 +3212,39 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           bdg::RouteGameInput(events, &ui == e->editor.get() ? ui.Find("game") : nullptr, e->play.Playing(), std::clamp(dt, 0.0, 0.1), root);
         }
         if (e->play.Playing() && e->model) e->play.Tick(*e->model, std::clamp(dt, 0.0, 0.1)); // game time (3-6)
+        else if (e->model) bdg::SplineTool::RunPendingScatters(*e->model); // 6-5c: SplineScatter.Scatter pressed in the Inspector
+        if (bdg::ConsumeGameQuit() && e->play.Playing()) TogglePlay(e); // Game.Quit() in the editor: Stop
+        if (AnimEditorActive(e) && e->model && e->editor) {
+          e->animEditor.graphDetails = e->animGraph.Shown(); // 7-1: the graph tab owns the Details panel while shown
+          e->animEditor.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1)); // lane C
+          e->animGraph.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1));
+        }
+        if (e->editor && &ui == e->editor.get()) EnsureSequencerTab(e);
+        if (e->editor && &ui == e->editor.get()) EnsureRuntimeStateTab(e);
+        if (e->model && e->editor && &ui == e->editor.get()) e->runtimeState.Tick(*e->editor, *e->model, e->play); // 7-3b
+        if (e->editor && &ui == e->editor.get()) e->packages.Tick(*e->editor);
+        if (e->model && e->editor && &ui == e->editor.get()) // UX-2: the problem finder, a few objects a frame
+          if (bdg::Widget* dw = e->editor->Find("dock"))
+            e->problems.Tick(*e->model, *dw, e->assetsOpen ? bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()) : std::string(),
+                             std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+        if (e->model && e->editor && &ui == e->editor.get()) // 6-6: the AI panel
+          if (bdg::Widget* dw = e->editor->Find("dock"))
+            e->ai.Tick(*e->model, *dw, e->assetsOpen ? bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()) : std::string());
+        if (e->model && e->editor && &ui == e->editor.get()) // GX-1: the 실행 기록 tab
+          if (bdg::Widget* dw = e->editor->Find("dock"))
+          {
+            e->graphSentence.Tick(*dw); // GX-3
+            e->graphHistory.Tick(*e->model, e->play.Graphs(), e->graphTrace, *dw,
+                                 std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+            // GX-1b: stopped at a breakpoint in the Graph workspace: the graph comes to the front, where and why it stopped
+            const bool held = e->play.Graphs().Held() > 0;
+            if (held && !e->graphHeldShown && Workspace(e) == 1 && e->graphEditor.Doc() && dw->dock) dw->dock->SelectPanel("scene");
+            e->graphHeldShown = held;
+          }
+        if (e->model && e->editor && &ui == e->editor.get()) // UX-2: the guide tab
+          if (bdg::Widget* dw = e->editor->Find("dock"))
+            e->guide.Tick(e->tutorial, *e->model, *dw, ui, e->assetsOpen ? e->assets.Root() : std::string());
+        if (e->model && e->editor && &ui == e->editor.get()) e->sequencer.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1)); // 7-2
         if (e->model) { // fields changed while playing: marked in the Inspector (3-6b)
           std::set<std::string> keys;
           if (e->play.Playing())
@@ -2340,13 +3259,18 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         bdg::Widget* focused = ui.Focused();
         if (&ui == e->editor.get()) { // entering the UI designer shows the Scene panel, where it draws (7-3)
           const int wsNow = Workspace(e);
+          if (wsNow != e->lastWorkspace && (wsNow == 2 || e->lastWorkspace == 2)) SwapAnimLayout(e, wsNow == 2); // lane C
           if (wsNow != e->lastWorkspace)
             if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) {
               if (wsNow != 0) dw->dock->SelectPanel("scene");
-              dw->dock->titles["scene"] = wsNow == 3 ? "UI 화면" : "Scene"; // the panel's tab names what it shows (D8)
+              dw->dock->titles["scene"] = wsNow == 3 ? "UI 화면" : wsNow == 1 ? "그래프" : "Scene"; // the panel's tab names what it shows (D8)
             }
           e->lastWorkspace = wsNow;
         }
+        if (e->model && AnimEditorActive(e)) // 7-1: the Anim Graph tab's mouse and keys
+          e->animGraph.HandleEvents(events, *e->model, ui, focused && focused->kind == bdg::WidgetKind::Field);
+        if (e->model && !AnimEditorActive(e)) // 7-2: the Sequencer panel's mouse and keys (K keys the selected object)
+          e->sequencer.HandleEvents(events, *e->model, ui, focused && focused->kind == bdg::WidgetKind::Field);
         if (sceneWidget && WorkspaceEmpty(e)) { // only the "레벨로 돌아가기" button is live (U5)
           const float* r = e->wsBack;
           std::erase_if(events, [&](const bdg::InputEvent& ev) {
@@ -2360,10 +3284,24 @@ bdg_result bdg_engine_run(bdg_engine* e) {
               if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 0;
             return true;
           });
-        } else if (sceneWidget && UIDesignerActive(e))
+        } else if (sceneWidget && Workspace(e) == 1)
+          e->graphEditor.HandleEvents(events, *sceneWidget, *e->model, ui);
+        else if (sceneWidget && UIDesignerActive(e))
           e->uiDesigner.HandleEvents(events, *sceneWidget, *e->model, ui);
-        else if (sceneWidget)
+        else if (sceneWidget) {
+          if (e->dropGuide.Active() && e->model && !AnimEditorActive(e)) // UX-3: Shift placing: a click adds a copy, Esc or a right click ends it
+            std::erase_if(events, [&](const bdg::InputEvent& ev) {
+              const bool inPanel = ev.x >= sceneWidget->x && ev.y >= sceneWidget->y && ev.x < sceneWidget->x + sceneWidget->w && ev.y < sceneWidget->y + sceneWidget->h;
+              if (ev.type == bdg::InputEvent::Type::KeyDown && ev.key == bdg::Key::Escape) { e->dropGuide.End(); return true; }
+              if (!inPanel || ev.type != bdg::InputEvent::Type::MouseDown) return false;
+              if (ev.button == 3) { e->dropGuide.End(); return true; }
+              if (ev.button != 1) return false;
+              e->dropGuide.Place(*e->sceneView, *e->model, e->dropGuide.placing, ev.x, ev.y);
+              return true;
+            });
+          if (AnimEditorActive(e) && !(focused && focused->kind == bdg::WidgetKind::Field)) e->animEditor.HandleEvents(events, *sceneWidget, *e->model, ui); // lane C
           e->sceneView->HandleEvents(events, *sceneWidget, *e->model, dt, focused && focused->kind == bdg::WidgetKind::Field);
+        }
         else
           std::erase_if(events, [](const bdg::InputEvent& ev) { return ev.type == bdg::InputEvent::Type::KeyUp; });
       }
@@ -2388,8 +3326,10 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           return true;
         });
       ui.SetScale(scale);
+      if (&ui == e->hub.get()) e->hubScreen.HandleEvents(events, ui);
       ui.HandleEvents(events);
       if (&ui == e->editor.get() && e->model) e->model->Update(); // panels follow the scene (after edits/undo)
+      if (&ui == e->editor.get() && e->tutorial.active) e->tutorial.Update(TutorialSignals(e));
       if (&ui == e->editor.get() && e->model)
         if (bdg::Widget* title = e->editor->Find("title.scene")) { // "SampleProject  ·  Main.scene ●" while unsaved
           const std::u8string u = bdg::PathU8(e->model->scenePath).filename().u8string();
@@ -2400,12 +3340,31 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       ui.Layout(lw, lh);
       if (e->board && &ui == e->editor.get())
         if (bdg::Widget* view = ui.Find("render.view")) RenderReferenceView(e, *view, scale);
-      if (sceneWidget && !sceneWidget->hidden && sceneWidget->w >= 2 && sceneWidget->h >= 2 && !UIDesignerActive(e) && !WorkspaceEmpty(e))
+      if (sceneWidget && !sceneWidget->hidden && sceneWidget->w >= 2 && sceneWidget->h >= 2 && !UIDesignerActive(e) && Workspace(e) != 1 && !WorkspaceEmpty(e))
+      {
         e->sceneView->Render(*e->model, e->assetsOpen ? &e->assets : nullptr, *sceneWidget, scale);
+        if (e->thumbCountdown == 10 && std::getenv("BDG_PROJECT_THUMB")) { // template pictures: the whole level in view
+          std::vector<std::string> meshes, stack(e->model->scene.Roots().begin(), e->model->scene.Roots().end());
+          while (!stack.empty()) { // the drawn objects (not the HUD, the lights, the game camera)
+            bdg::SceneObject* o = e->model->scene.Find(stack.back());
+            stack.pop_back();
+            if (!o) continue;
+            if (o->Find("MeshRenderer")) meshes.push_back(o->id);
+            stack.insert(stack.end(), o->children.begin(), o->children.end());
+          }
+          e->model->SetSelection(meshes);
+          e->sceneView->Frame(*e->model);
+          e->sceneView->camera.distance *= 0.62f; // Frame leaves room for the gizmo; a picture can fill the frame
+          e->sceneView->camera.pitch = -38.f;
+          e->model->ClearSelection();
+        }
+        if (e->thumbCountdown > 0 && e->assetsOpen && --e->thumbCountdown == 0) WriteProjectThumb(e);
+      }
       if (bdg::Widget* game = e->sceneView && e->model && &ui == e->editor.get() ? ui.Find("game") : nullptr;
           game && !game->hidden && game->w >= 2 && game->h >= 2)
       {
         e->sceneView->gameShake = e->play.Shake(); // camera shake while playing (E-9)
+        e->sceneView->gameFrame = bdg::FitGameFrame(game->x, game->y, game->w, game->h, e->gameDevice, e->gameLandscape);
         e->sceneView->RenderGame(*e->model, e->assetsOpen ? &e->assets : nullptr, *game, scale);
       }
       if (e->previewsReady && e->model && &ui == e->editor.get()) { // thumbnails a few per frame, the Inspector preview
@@ -2426,6 +3385,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         }
       }
       ui.Draw();
+      if (&ui == e->editor.get()) e->tutorial.Draw(ui, lw, lh);
       if (e->play.Playing() && &ui == e->editor.get()) { // play mode frame: edits now go to a world that will be thrown away
         const bdg::Color c = e->play.Paused() ? e->theme.C("warn") : e->theme.C("accent");
         e->batch.Rect(1, 1, lw - 2, lh - 2, {0, 0, 0, 0}, 0, 3, c);
@@ -2435,6 +3395,9 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     e->rhi.EndFrame();
     if (e->sceneView && e->sceneView->Animating()) pending = std::max(pending, 2); // flying: keep drawing
     if (UIDesignerActive(e) && e->uiDesigner.Animating()) pending = std::max(pending, 2); // a designer tooltip due
+    if (AnimEditorActive(e) && e->animEditor.Animating()) pending = std::max(pending, 2); // lane C: playing / dragging
+    if (e->sequencer.Animating()) pending = std::max(pending, 2); // 7-2
+    if (AnimEditorActive(e) && e->animGraph.Animating()) pending = std::max(pending, 2); // 7-1: live graph in Play
     if (e->play.Playing()) pending = std::max(pending, 2);                         // the game runs every frame
     ++frames;
     if (idleMeasuring) {
@@ -2691,6 +3654,107 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         bdg::LogInfo("screenshot {}: {}", ok ? "saved" : "FAILED", shot);
       }
     }
+    if (e->captureGame > 0) { // convenience tools: the Game view's picture and the game's UI, no editor around it
+      if (e->captureGame > 2) { // bring the Game tab forward and let it lay out
+        if (e->captureGame == 5)
+          if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel("game");
+        --e->captureGame;
+        pending = std::max(pending, 2);
+      } else if (e->captureGame == 2) { // next frame is drawn without the badge / marks / toast
+        e->captureGame = 1;
+        e->sceneView->hideGameOverlays = true;
+        pending = std::max(pending, 2);
+      } else { // that frame is finished: crop the picture out of it
+        e->captureGame = 0;
+        e->sceneView->hideGameOverlays = false;
+        const bdg::Widget* gw = e->editor->Find("game");
+        const bdg::GameFrame& gf = e->sceneView->gameFrame;
+        float gx = gw ? gw->x : 0, gy = gw ? gw->y : 0, gwid = gw ? gw->w : 0, ghei = gw ? gw->h : 0;
+        if (gf.aspect > 0) gx = gf.x, gy = gf.y, gwid = gf.w, ghei = gf.h;
+        const int x0 = std::clamp((int)std::lround(gx * scale), 0, w - 1), y0 = std::clamp((int)std::lround(gy * scale), 0, h - 1);
+        const int cw = std::clamp((int)std::lround(gwid * scale), 0, w - x0), ch = std::clamp((int)std::lround(ghei * scale), 0, h - y0);
+        bool ok = false;
+        std::filesystem::path file;
+        if (gw && !gw->hidden && cw >= 2 && ch >= 2) {
+          std::vector<uint8_t> px, crop((size_t)cw * (size_t)ch * 4);
+          e->rhi.ReadPixels(w, h, px); // bottom-up rows
+          for (int r = 0; r < ch; ++r) {
+            const int srcRow = h - 1 - (y0 + ch - 1 - r);
+            std::memcpy(crop.data() + (size_t)r * cw * 4, px.data() + ((size_t)srcRow * w + x0) * 4, (size_t)cw * 4);
+          }
+          const std::filesystem::path base = e->assetsOpen ? std::filesystem::path(bdg::PathU8(e->assets.Root())).parent_path() : std::filesystem::current_path();
+          std::error_code ec;
+          std::filesystem::create_directories(base / "Captures", ec);
+          std::time_t tt = std::time(nullptr);
+          std::tm tmv{};
+          localtime_s(&tmv, &tt);
+          char stamp[32];
+          std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tmv);
+          file = base / "Captures" / (std::string("Game-") + stamp + ".png");
+          for (int n = 2; std::filesystem::exists(file, ec) && n < 100; ++n) file = base / "Captures" / (std::string("Game-") + stamp + "-" + std::to_string(n) + ".png");
+          ok = bdg::WritePNG(bdg::PathToU8(file).c_str(), cw, ch, crop.data(), true);
+        }
+        e->lastCapture = ok ? bdg::PathToU8(file) : std::string();
+        e->lastCaptureSize[0] = ok ? cw : 0, e->lastCaptureSize[1] = ok ? ch : 0;
+        bdg::LogInfo("capture: game view {} {} ({}x{})", ok ? "saved" : "FAILED", bdg::PathToU8(file), cw, ch);
+        ShowStatusMessage(e, ok ? "Game 화면을 저장했습니다: Captures/" + bdg::PathToU8(file.filename()) : "Game 화면을 저장하지 못했습니다 (Game 탭이 보여야 합니다)");
+      }
+    }
+    if (e->captureNext) { // convenience tools: the finished frame becomes Captures/Capture-<time>.png next to Assets
+      e->captureNext = false;
+      std::vector<uint8_t> px;
+      e->rhi.ReadPixels(w, h, px);
+      const std::filesystem::path base = e->assetsOpen ? std::filesystem::path(bdg::PathU8(e->assets.Root())).parent_path() : std::filesystem::current_path();
+      std::error_code ec;
+      std::filesystem::create_directories(base / "Captures", ec);
+      std::time_t tt = std::time(nullptr);
+      std::tm tmv{};
+      localtime_s(&tmv, &tt);
+      char stamp[32];
+      std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tmv);
+      std::filesystem::path file = base / "Captures" / (std::string("Capture-") + stamp + ".png");
+      for (int n = 2; std::filesystem::exists(file, ec) && n < 100; ++n) file = base / "Captures" / (std::string("Capture-") + stamp + "-" + std::to_string(n) + ".png");
+      const bool ok = bdg::WritePNG(bdg::PathToU8(file).c_str(), w, h, px.data(), true);
+      e->lastCapture = ok ? bdg::PathToU8(file) : std::string();
+      bdg::LogInfo("capture: {} {}", ok ? "saved" : "FAILED", bdg::PathToU8(file));
+    }
+    if (e->recordToggle || e->recorder.IsOpen()) { // convenience tools: record the finished frames
+      using rclock = std::chrono::steady_clock;
+      const double nowS = std::chrono::duration<double>(rclock::now().time_since_epoch()).count();
+      if (e->recordToggle) {
+        e->recordToggle = false;
+        if (e->recorder.IsOpen()) {
+          const int n = e->recorder.Frames();
+          e->lastRecording = e->recorder.Output();
+          const bool video = e->recorder.IsVideo();
+          e->recorder.Close();
+          bdg::LogInfo("record: stopped, {} frames, {} {}", n, video ? "video" : "image sequence", e->lastRecording);
+        } else {
+          const std::filesystem::path base = e->assetsOpen ? std::filesystem::path(bdg::PathU8(e->assets.Root())).parent_path() : std::filesystem::current_path();
+          std::error_code ec;
+          std::filesystem::create_directories(base / "Captures", ec);
+          std::time_t tt = std::time(nullptr);
+          std::tm tmv{};
+          localtime_s(&tmv, &tt);
+          char stamp[32];
+          std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tmv);
+          if (e->recorder.Open(bdg::PathToU8(base / "Captures" / (std::string("Rec-") + stamp)), w, h, 30)) {
+            e->recordStart = nowS;
+            bdg::LogInfo("record: started {} ({})", e->recorder.Output(), e->recorder.IsVideo() ? "mp4" : "image sequence");
+          } else bdg::LogError("record: could not start");
+        }
+      }
+      if (e->recorder.IsOpen()) {
+        std::vector<uint8_t> px;
+        e->rhi.ReadPixels(w, h, px);
+        if (!e->recorder.AddFrame(px, nowS - e->recordStart)) bdg::LogWarn("record: a frame was not written");
+      }
+    }
+    if (e->frameProbe) { // a test looks at the finished frame
+      std::vector<uint8_t> px;
+      e->rhi.ReadPixels(w, h, px);
+      e->frameProbe(w, h, px);
+    }
     double workMs = msd(clock::now() - now).count(); // CPU cost of the frame, without the vsync wait
     e->window.Present();
     double frameMs = msd(clock::now() - now).count();
@@ -2706,6 +3770,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     // Live status bar + profiler feed.
     lastWorkMs = workMs;
     if (frames > 1) bdg::PushFrameTime((float)workMs);
+    bdg::ProfilerStats::Instance().FrameEnd(workMs);
     ++statFrames;
     statWorkMs += workMs;
     if (double sec = std::chrono::duration<double>(clock::now() - statStart).count(); sec >= 0.5) {
@@ -2714,6 +3779,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       statStart = clock::now();
       statFrames = 0;
       statWorkMs = 0;
+      RefreshProfilerMemory(e);
     }
     if (frames == 1) { // startup = engine create -> first frame on screen (target: < 1000 ms)
       double ms = msd(clock::now() - e->createdAt).count();
@@ -2723,10 +3789,12 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     if (last) break;
   }
   if (waker.joinable()) waker.join();
+  bdg::StopFreezeWatchdog();
   double sec = std::chrono::duration<double>(clock::now() - t0).count();
   bdg::LogInfo("frames: {} in {:.2f}s", frames, sec);
   if (!onDemand && frames > 1)
     bdg::LogInfo("perf: avg_frame_ms={:.3f} (target < 16.7 at 60 fps; editor idle UI)", sec * 1000.0 / frames);
+  bdg::LogInfo("perf: ram_mb={:.0f}", RamMB()); // tools/ci perf group records it
   if (idleMeasuring) {
     double idleSec = std::chrono::duration<double>(clock::now() - idleStart).count();
     double cpu = ProcessCpuMs() - idleCpu0;
@@ -2741,9 +3809,27 @@ bdg_result bdg_engine_run(bdg_engine* e) {
 void bdg_engine_destroy(bdg_engine* e) {
   if (!e) return; // destroying null is allowed (like free)
   e->assetWatcher.Stop();
+  e->native.Close(); // 4-6: C++ modules go while the scene they talk to still exists
+  bdg::NativeModules::Instance().UnloadAll();
+  bdg::NativeModules::Instance().Attach(nullptr, nullptr);
   bdg::a11y::Detach(); // before the widgets and the window go away
   e->editor.reset();
   e->gallery.reset();
+  e->hub.reset();
+  if (!e->relaunchPath.empty() && !std::getenv("BDG_HUB_NOLAUNCH")) { // the hub opened another project: its own editor
+    wchar_t exe[MAX_PATH] = {};
+    if (!e->relaunchExe.empty()) lstrcpynW(exe, bdg::PathU8(e->relaunchExe).wstring().c_str(), MAX_PATH);
+    if (!e->relaunchExe.empty() || GetModuleFileNameW(nullptr, exe, MAX_PATH)) {
+      std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --project \"" + bdg::PathU8(e->relaunchPath).wstring() + L"\"";
+      STARTUPINFOW si{};
+      si.cb = sizeof si;
+      PROCESS_INFORMATION pi{};
+      if (CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+      } else bdg::LogWarn("hub: cannot start an editor for {}", e->relaunchPath);
+    }
+  }
   if (e->board) e->board->Shutdown();
   e->previews.Shutdown();
   e->materials.Shutdown();
