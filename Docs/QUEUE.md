@@ -449,7 +449,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **5-2. 그래프 에디터** — 노드 그래프 위젯(줌·팬·박스 선택·와이어·미니맵), 목표: 노드 5천 개 60fps.
 - [x] **5-3. Lua(Luau)** — 샌드박스, `Behaviour{}` 선언, 핫 리로드, 타입 정의 자동 생성.
 - [x] **5-3b. 쉬운 API를 Lua·Graph·Python에 노출** — 생성 코드, 언어 간 이름 일치 검사 CI [easy-api](features/easy-api.md)
-- [ ] **5-4. Python 에디터 도구** — CPython 임베드, `@bdg.menu`, `@bdg.validator`, `bdg.undo()`가 명령 버스와 연결.
+- [x] **5-4. Python 에디터 도구** (2026-12-24) — 설치된 Python을 자식 프로세스로 실행(임베드 안 함, 사양 변경), `@bdg.menu`·`@bdg.validator`·`bdg.undo()`가 명령 버스와 연결, 첫 실행 전 허용 질문 ([python-tools](features/python-tools.md))
 
 ## M6 — 게임 기능
 

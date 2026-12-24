@@ -36,6 +36,7 @@
 #include "Runtime/AiPanel.h"
 #include "VFX/VfxRender.h"
 #include "Runtime/VfxEditor.h"
+#include "Runtime/PyTools.h"
 #include "Runtime/ProblemsPanel.h"
 #include "Scene/SceneFile.h"
 #include "Runtime/GraphHistoryPanel.h"
@@ -273,6 +274,7 @@ struct bdg_engine {
   bdg::AiPanel ai;                // 6-6: the AI panel (propose, review, apply)
   bdg::VfxEditor vfxEditor;       // 6-VFX P-2: the VFX tab beside the Scene view
   bdg::ProblemsPanel problems;    // UX-2: the Problems tab (beside Project / Console)
+  bdg::PyTools pyTools;           // 5-4: the project's Python tools
   bdg::SequencerEditor sequencer; // 7-2: the Sequencer panel (Level layout, beside Project / Console)
   bdg::AnimGraphEditor animGraph;  // 7-1: the Anim Graph tab of the Animation workspace
   std::string animSavedSel, animSavedTool;  // lane C: the level's selection and tool, back when leaving
@@ -1799,6 +1801,32 @@ void DrawWorkspaceEmpty(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
 }
 } // namespace
 
+// 5-4: the project's Python tools, once a frame: the process, the Tools menu button and the floating box (the question
+// before a project's scripts first run; the running tool's stop button).
+void TickPyTools(bdg_engine* e) {
+  bdg::PyTools& py = e->pyTools;
+  py.Tick(*e->model, e->assetsOpen ? bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()) : std::string(),
+          std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+  bdg::UIContext& ui = *e->editor;
+  if (bdg::Widget* b = ui.Find("menu.tools")) {
+    const bdg::Widget* more = ui.Find("menu.more");
+    b->hidden = py.State() == bdg::PyTools::Trust::NoScripts || (more && !more->hidden);
+  }
+  bdg::Widget* box = ui.Find("py.box");
+  if (!box) return;
+  const bool ask = py.State() == bdg::PyTools::Trust::Ask, running = !py.Running().empty();
+  box->hidden = !ask && !running;
+  if (box->hidden) return;
+  if (bdg::Widget* w = ui.Find("py.text")) w->text = ask ? "이 프로젝트의 Python 스크립트를 실행할까요?" : "실행 중: " + py.Running();
+  if (bdg::Widget* w = ui.Find("py.note")) w->text = ask ? "PC에서 코드가 돕니다. 믿는 프로젝트만 허용" : "시간 제한이 지나면 스스로 멈춥니다";
+  auto show = [&](const char* id, bool on, std::function<void()> click) {
+    if (bdg::Widget* b = ui.Find(id)) b->hidden = !on, b->onClick = [click](bdg::Widget&) { click(); };
+  };
+  show("py.allow", ask, [e] { e->pyTools.Answer(true); });
+  show("py.deny", ask, [e] { e->pyTools.Answer(false); });
+  show("py.stop", !ask, [e] { e->pyTools.Stop(); });
+}
+
 void SetupMenuBar(bdg_engine* e) {
   using Item = bdg::UIContext::MenuItem;
   bdg::UIContext* ui = e->editor.get();
@@ -1883,6 +1911,22 @@ void SetupMenuBar(bdg_engine* e) {
     } else if (name == "build") {
       it = {{"빌드", [e] { RunBuild(e, false); }}, {"검사만", [e] { RunBuild(e, true); }},
             {"빌드 폴더 열기", [e] { OpenBuildFolder(e); }, !e->lastBuildDir.empty()}};
+    } else if (name == "tools") { // 5-4: the project's Python tools
+      bdg::PyTools& py = e->pyTools;
+      if (!py.PythonFound()) {
+        it = {{"Python이 설치되어 있지 않습니다", nullptr, false},
+              {"python.org에서 설치하기 (설치 뒤 에디터를 다시 여세요)", [e] { e->window.OpenURL("https://www.python.org/downloads/"); }}};
+      } else if (py.State() != bdg::PyTools::Trust::Allowed) {
+        it = {{"이 프로젝트의 스크립트 허용", [e] { e->pyTools.Answer(true); }}};
+      } else {
+        for (const bdg::PyTools::Item& item : py.Menus()) {
+          std::string label = item.label.starts_with("Tools/") ? item.label.substr(6) : item.label;
+          for (size_t at; (at = label.find('/')) != std::string::npos;) label.replace(at, 1, " › ");
+          it.push_back({label, [e, id = item.label] { e->pyTools.Run(id); }, py.Running().empty()});
+        }
+        if (!py.Running().empty()) it.push_back({"■ 중지: " + py.Running(), [e] { e->pyTools.Stop(); }});
+        if (it.empty()) it.push_back({"(@bdg.menu가 있는 스크립트 없음)", nullptr, false});
+      }
     } else if (name == "window") {
       static const struct { const char* id; const char* label; } panels[] = {
           {"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
@@ -1916,7 +1960,7 @@ void SetupMenuBar(bdg_engine* e) {
     }
     return it;
   };
-  for (const char* name : {"file", "edit", "assets", "gameobject", "component", "build", "window", "help"})
+  for (const char* name : {"file", "edit", "assets", "gameobject", "component", "build", "window", "help", "tools"})
     if (bdg::Widget* b = e->editor->Find(std::string("menu.") + name))
       b->onClick = [ui, menus, n = std::string(name)](bdg::Widget& w) {
         const float x = w.x, y = w.y + w.h + 2;
@@ -1924,7 +1968,7 @@ void SetupMenuBar(bdg_engine* e) {
       };
   if (bdg::Widget* b = e->editor->Find("tool.build")) b->onClick = [e](bdg::Widget&) { RunBuild(e, false); }; // was a dead button
   if (bdg::Widget* b = e->editor->Find("menu.more")) // a narrow window: the eight menus behind one button, each opening its own list
-    b->onClick = [ui, menus](bdg::Widget& w) {
+    b->onClick = [e, ui, menus](bdg::Widget& w) {
       const float x = w.x, y = w.y + w.h + 2;
       std::vector<bdg::UIContext::MenuItem> items;
       for (const char* name : {"file", "edit", "assets", "gameobject", "component", "build", "window", "help"}) {
@@ -1933,6 +1977,7 @@ void SetupMenuBar(bdg_engine* e) {
         if (label == "Gameobject") label = "GameObject";
         items.push_back({label + " ▸", [ui, menus, n = std::string(name), x, y] { ui->OpenMenu(x, y, menus(n, x, y)); }});
       }
+      if (e->pyTools.State() != bdg::PyTools::Trust::NoScripts) items.push_back({"Tools ▸", [ui, menus, x, y] { ui->OpenMenu(x, y, menus("tools", x, y)); }});
       ui->OpenMenu(x, y, std::move(items));
     };
 }
@@ -2340,6 +2385,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/vfxeditor.inl"   // 6-VFX P-2: the VFX editor
 #include "Runtime/EditorTests/matgraph.inl"       // material graph: every node compiles on the GPU
 #include "Runtime/EditorTests/vfxgpu.inl"      // 6-VFX P-3: GPU particles
+#include "Runtime/EditorTests/pytools.inl"     // 5-4: Python editor tools
 #include "Runtime/EditorTests/matrender.inl"      // material graph in the renderer: same picture, 50 materials cost
 #include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
@@ -3270,6 +3316,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         if (e->editor && &ui == e->editor.get()) e->packages.Tick(*e->editor);
         if (e->model && e->editor && &ui == e->editor.get()) // UX-2: the problem finder, a few objects a frame
           if (bdg::Widget* dw = e->editor->Find("dock"))
+            TickPyTools(e),
+            e->problems.SetExtra(e->pyTools.Problems(), e->pyTools.ProblemsRevision()),
             e->problems.Tick(*e->model, *dw, e->assetsOpen ? bdg::PathToU8(bdg::PathU8(e->assets.Root()).parent_path()) : std::string(),
                              std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
         if (e->model && e->editor && &ui == e->editor.get()) // 6-6: the AI panel
@@ -3448,6 +3496,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     if (AnimEditorActive(e) && e->animEditor.Animating()) pending = std::max(pending, 2); // lane C: playing / dragging
     if (e->sequencer.Animating()) pending = std::max(pending, 2); // 7-2
     if (e->vfxEditor.Animating()) pending = std::max(pending, 2); // 6-VFX P-2: the live preview
+    if (e->pyTools.Busy()) pending = std::max(pending, 2);      // 5-4: a script is waiting for answers
     if (AnimEditorActive(e) && e->animGraph.Animating()) pending = std::max(pending, 2); // 7-1: live graph in Play
     if (e->play.Playing()) pending = std::max(pending, 2);                         // the game runs every frame
     ++frames;

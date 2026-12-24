@@ -186,6 +186,10 @@ std::unique_ptr<Widget> BuildEditorScreen() {
     b.variant = 2;
     b.tooltip = std::string(m) + " 메뉴";
   }
+  auto& pyMenu = top.Add(MakeButton("menu.tools", "Tools")); // the project's Python tools (5-4): shown when it has some
+  pyMenu.variant = 2;
+  pyMenu.tooltip = "프로젝트의 Python 도구";
+  pyMenu.hidden = true;
   auto& menuMore = top.Add(MakeCustom("menu.more", DrawToolIcon)); // the menus of a narrow window
   menuMore.text = "메뉴";
   menuMore.tooltip = "메뉴";
@@ -395,6 +399,21 @@ std::unique_ptr<Widget> BuildEditorScreen() {
 
   // First run: choose the shortcut preset. A notification card over the lower right (it takes no row; once chosen
   // it never comes back, and it uses no accent: that colour is for Play and a dialog's primary button).
+  auto& py = root->Add(MakeBox(Axis::Column, 6)); // Python tools (5-4): the trust question, or the run and its stop button
+  py.id = "py.box";
+  py.variant = 9;
+  py.hidden = true;
+  py.floating = true;
+  py.floatR = 16; py.floatB = 160;
+  py.Pad(12);
+  py.width = Length::Px(320);
+  py.Add(MakeLabel("")).id = "py.text";
+  py.Add(DimLabel("", 11.5f)).id = "py.note";
+  auto& pyChoices = py.Add(MakeBox(Axis::Row, 8));
+  pyChoices.padT = 4;
+  pyChoices.Add(MakeButton("py.allow", "허용"));
+  pyChoices.Add(MakeButton("py.deny", "허용 안 함"));
+  pyChoices.Add(MakeButton("py.stop", "중지"));
   auto& banner = root->Add(MakeBox(Axis::Column, 6));
   banner.id = "shortcut.banner";
   banner.variant = 9;

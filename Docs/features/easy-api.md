@@ -194,6 +194,8 @@ Tags.Enemy   Layers.Ground   Actions.Jump   Scenes.Forest   Sounds.Shot   Effect
 
 ## Python (에디터·도구용 쉬운 함수)
 
+> 지금 되는 함수와 실행 방식은 [python-tools](python-tools.md). 아래는 목표 모양입니다.
+
 ```python
 import bdg
 

@@ -361,6 +361,12 @@ if ($log -match '(vfx editor test: [^\r\n]*)') { Write-Host "::notice::$($Matche
 New-Item -ItemType Directory -Force "$ga/VfxShot/Assets" | Out-Null
 $log = Invoke-Editor 'Release' @{ BDG_VFX_SHOT = '1'; BDG_ASSETS = "$ga/VfxShot/Assets" } 60
 if ($log -notmatch 'vfx shot: open=1 fits=1') { $errors += 'VFX editor layout with a real effect failed' }
+# 5-4 Python editor tools with the installed Python (python=0: none installed, the check is skipped): the trust
+# question, menu, undo step, validator, error line, time limit, stop, and the behaviour without Python
+New-Item -ItemType Directory -Force "$ga/PyTools/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_PYTOOLS_TEST = '1'; BDG_ASSETS = "$ga/PyTools/Assets" } 40
+if ($log -notmatch 'pytools test: python=(0|1 ask=1 menu=1 undo=1 validator=1 error=1 limit=1 stop=1 missing=1)') { $errors += 'Python editor tools test failed' }
+if ($log -match '(pytools test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 # 6-VFX P-3: GPU particles: the same picture as the CPU path, depth collision, soft particles, 100,000 particles (ms per
 # frame is reported, not judged: CI draws in software), and the CPU fallback when compute is switched off
 New-Item -ItemType Directory -Force "$ga/VfxGpu/Assets" | Out-Null

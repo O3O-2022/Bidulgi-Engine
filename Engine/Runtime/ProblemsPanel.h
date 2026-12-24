@@ -17,7 +17,8 @@ public:
   void Install(Widget& dock);
   // Once a frame (editor window): runs the watcher, puts the tab beside Console, rebuilds the rows when they changed.
   void Tick(EditorModel& model, Widget& dock, const std::string& projectRoot, double now);
-  const std::vector<Problem>& Problems() const { return watcher.Problems(); }
+  const std::vector<Problem>& Problems() const { return all_; } // the watcher's, then the extra ones
+  void SetExtra(const std::vector<Problem>& extra, uint64_t revision); // rows from the project's Python validators
   bool FixAt(EditorModel& model, size_t index); // the row's button (also for tests)
   size_t FixAll(EditorModel& model);            // the toolbar button: how many fixes were made
   const std::string& Status() const { return status_; }
@@ -35,6 +36,9 @@ public:
 
 private:
   void Rebuild(EditorModel& model);
+  void Merge() { all_ = watcher.Problems(), all_.insert(all_.end(), extra_.begin(), extra_.end()); }
+  std::vector<Problem> extra_, all_;
+  uint64_t extraRev_ = 0;
   Widget* panel_ = nullptr;
   Widget* body_ = nullptr;
   Widget* statusLabel_ = nullptr;

@@ -41,8 +41,14 @@ void ProblemsPanel::Install(Widget& dock) {
   dirty_ = true;
 }
 
+void ProblemsPanel::SetExtra(const std::vector<Problem>& extra, uint64_t revision) {
+  if (revision == extraRev_) return;
+  extraRev_ = revision, extra_ = extra, dirty_ = true;
+  Merge();
+}
+
 bool ProblemsPanel::FixAt(EditorModel& model, size_t index) {
-  const std::vector<Problem>& ps = watcher.Problems();
+  const std::vector<Problem>& ps = all_;
   if (index >= ps.size()) return false;
   std::string note, err;
   const bool ok = FixProblem(ps[index], model.bus, &note, &err);
@@ -68,7 +74,7 @@ size_t ProblemsPanel::FixAll(EditorModel& model) {
 
 void ProblemsPanel::Rebuild(EditorModel& model) {
   body_->children.clear();
-  const std::vector<Problem>& ps = watcher.Problems();
+  const std::vector<Problem>& ps = all_;
   if (ps.empty()) {
     auto& row = body_->Add(MakeBox(Axis::Row, 0));
     row.padL = 10;
@@ -156,7 +162,8 @@ void ProblemsPanel::Tick(EditorModel& model, Widget& dock, const std::string& pr
   if (scan_.valid() && scan_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) FinishScan();
   if (!model.playing && watcher.Update(model.scene, model.bus.Revision(), model.assets, projectRoot, now)) dirty_ = true;
   if (watcher.runs != shownRuns_) dirty_ = true;
-  const size_t n = watcher.Problems().size();
+  if (dirty_) Merge();
+  const size_t n = all_.size();
   d.titles["problems"] = n ? std::format("문제 {}", n) : "문제";
   if (dirty_ && body_) {
     shownRuns_ = watcher.runs;
