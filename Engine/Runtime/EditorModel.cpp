@@ -1423,7 +1423,7 @@ const std::vector<EditorModel::CreateKind>& EditorModel::CreateKinds() {
   static const std::vector<CreateKind> k = {
       {"empty", "빈 오브젝트", ""},
       {"cube", "큐브", "3D 도형"}, {"sphere", "구", "3D 도형"}, {"plane", "평면", "3D 도형"}, {"cylinder", "원기둥", "3D 도형"}, {"cone", "원뿔", "3D 도형"},
-      {"light.directional", "방향광", "라이트"}, {"light.point", "점광", "라이트"}, {"light.spot", "스포트라이트", "라이트"},
+      {"light.directional", "방향광", "라이트"}, {"light.point", "점광", "라이트"}, {"light.spot", "스포트라이트", "라이트"}, {"light.rect", "사각 조명", "라이트"}, {"light.tube", "튜브 조명", "라이트"},
       {"camera", "카메라", "렌더링"}, {"postvolume", "포스트 프로세스 볼륨", "렌더링"}, {"reflectionprobe", "반사 프로브", "렌더링"},
       {"water", "물", "렌더링"}, {"audio", "오디오 소스", "오디오·효과"}, {"particles", "파티클", "오디오·효과"},
       {"canvas", "UI 캔버스", "UI"}, {"ui.text", "UI 텍스트", "UI"}, {"ui.button", "UI 버튼", "UI"},
@@ -1466,6 +1466,8 @@ std::string EditorModel::CreateObject(const std::string& kind, const std::string
       {"light.directional", {"Directional Light", "Light", R"({"type":"Directional"})", "[-45,-30,0]", nullptr}},
       {"light.point", {"Point Light", "Light", R"({"type":"Point"})", nullptr, "[0,2,0]"}},
       {"light.spot", {"Spot Light", "Light", R"({"type":"Spot"})", "[-90,0,0]", "[0,3,0]"}},
+      {"light.rect", {"Rect Light", "Light", R"({"type":"Rect"})", "[-90,0,0]", "[0,3,0]"}},
+      {"light.tube", {"Tube Light", "Light", R"({"type":"Tube"})", nullptr, "[0,2,0]"}},
       {"camera", {"Camera", "Camera", nullptr, nullptr, "[0,1,-5]"}},
       {"postvolume", {"Post Process Volume", "PostProcessVolume", nullptr, nullptr, nullptr}},
       {"reflectionprobe", {"Reflection Probe", "ReflectionProbe", nullptr, nullptr, "[0,1,0]"}},

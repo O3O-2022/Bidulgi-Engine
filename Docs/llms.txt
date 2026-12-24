@@ -41,6 +41,7 @@
 - [그래픽 테스트 씬 (렌더링 기준점)](features/graphics-test-scenes.md): 작성 2026-11-22. 테스트 씬은 화려하게 꾸미는 것이 아니라, **렌더링 파이프라인의 각 기능이 의도대로 동작하는지 한눈에 확인하는 기준점**입니다.
 - [가이드 (UX-2)](features/guide.md): 처음 쓰는 사람이 첫 게임을 끝까지 만들 수 있게 왼쪽에 **가이드** 탭을 띄웁니다. 예전 첫 실행 튜토리얼(카메라 움직이기 → … → 저장)을 이 가이드로 바꿨습니다. 코드: `Engine/Runtime/Tutorial.*`(단계 · 체크 · 대신 해 줘 · 말풍선), `Eng…
 - [입력](features/input.md): 입력 방식을 둘 중 하나로 고르면서 **입력 액션**(언리얼 Enhanced Input 방식)을 택했습니다. 유니티식 "매 프레임 키 직접 확인" API(`Input.GetKey(KeyCode.Space)` 같은 것)는 게임 코드에 열지 않습니다.
+- [면광원과 접촉 그림자 (GFX-4)](features/lights.md): `만들기 › 사각 조명 / 튜브 조명`, 또는 `Light` 컴포넌트의 `type` 을 `Rect` · `Tube` 로 바꿉니다.
 - [머티리얼과 텍스처 (언리얼식)](features/materials-and-textures.md): 작성 2026-11-22. 사용 방식은 언리얼의 **머티리얼 → 머티리얼 인스턴스** 구조를 따르고, 언리얼의 불편한 점(셰이더 컴파일 대기, 순열 폭발, 바이너리 에셋)은 고칩니다.
 - [MCP 서버 — `bdg mcp` (AI-4, 2026-11-26)](features/mcp.md): > **한눈에 보기** — `bdg mcp`는 AI 에이전트가 프로젝트를 직접 다루게 하는 MCP 서버입니다. 에디터와 같은 명령 버스를 쓰므로 Undo와 dry run이 그대로 됩니다.
 - [멀티플레이 (7라운드, 2026-11-26)](features/multiplayer.md): > **한눈에 보기** — 서버가 정답을 갖고(서버 권한), 클라이언트는 보간·예측으로 부드럽게 보여 줍니다. `[Replicated]` 값과 `[Server]`·`[Client]`·`[Multicast]` RPC로 맞춥니다.

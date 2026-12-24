@@ -460,6 +460,27 @@ in vec3 vWorld; in vec3 vNormal; in vec2 vUV; in vec4 vTangent; in vec3 vLit; in
 out vec4 oColor;
 #LIGHT_FN
 vec3 Shade(vec3 N, vec3 V, vec3 L, vec3 diffuse, vec3 f0, float a); // after the surface hook (GFX-3)
+vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, vec3 V, vec3 diffuse, vec3 f0, float a);
+// Contact shadows (GFX-4): a short march toward the light over this frame's depth, for the small shadows where things
+// touch that a shadow map is too coarse to hold. 1 = lit.
+float ContactShadow(vec3 world, vec3 ng, vec3 L, float len) {
+  int steps = int(uFlags.w + 0.5);
+  if (steps <= 0 || dot(ng, L) <= 0.0) return 1.0;
+  float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float dist = length(world - uCamPos.xyz);
+  vec3 start = world + ng * (0.002 + dist * 0.0008);
+  for (int i = 0; i < steps; ++i) {
+    float t = len * (float(i) + 0.5 + noise * 0.5) / float(steps);
+    vec3 p = start + L * t;
+    vec4 c = uViewProj * vec4(p, 1.0);
+    if (c.w <= 0.0) break;
+    vec2 uv = c.xy / c.w * 0.5 + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
+    float behind = dot(p - uCamPos.xyz, uCamFwd.xyz) - textureLod(uGeoSSR, uv, 0.0).w;
+    if (behind > 0.004 + dist * 0.0008 && behind < len * 0.6) return smoothstep(0.6, 1.0, t / len); // softer at the far end
+  }
+  return 1.0;
+}
 // point and spot lights (storage buffers: the scene shader only)
 layout(binding = 9) uniform sampler2DShadow uLocalShadowMap;                  // point / spot shadow atlas (3-4b)
 layout(std430, binding = 4) readonly buffer LocalShadow3D { mat4 uLSM[]; }; // light-space matrix per atlas tile
@@ -489,6 +510,7 @@ float LocalShadow(int first, bool spot, vec3 lightPos, vec3 world, vec3 ng, floa
 }
 vec3 LocalLight(int i, vec3 world, vec3 ng, vec3 N, vec3 V, vec3 diffuse, vec3 f0, float a) { // light i of the light list
   vec4 lp = uLL[i * 4], lc = uLL[i * 4 + 1], ld = uLL[i * 4 + 2], lk = uLL[i * 4 + 3];
+  if (lk.y > 1.5) return AreaLight(lp, lc, ld, lk, world, ng, N, V, diffuse, f0, a); // rect or tube (GFX-4)
   vec3 toL = lp.xyz - world;
   float d2 = max(dot(toL, toL), 1e-4);
   float range = max(lp.w, 1e-3);
@@ -499,6 +521,7 @@ vec3 LocalLight(int i, vec3 world, vec3 ng, vec3 N, vec3 V, vec3 diffuse, vec3 f
   if (lk.y > 0.5) atten *= smoothstep(ld.w, lk.x, dot(-L, ld.xyz)); // spot cone
   if (atten <= 0.0) return vec3(0.0);
   if (lk.z > -0.5) atten *= LocalShadow(int(lk.z + 0.5), lk.y > 0.5, lp.xyz, world, ng, lk.w); // lk.z = first atlas tile
+  if (fract(lk.y) > 0.2) atten *= ContactShadow(world, ng, L, min(uFlags.z, sqrt(d2)));
   return Shade(N, V, L, diffuse, f0, a) * lc.rgb * atten;
 }
 void ClusterLights(vec3 world, out uint first, out uint count) { // this pixel's cluster (Forward+, 3-5b)
@@ -556,6 +579,140 @@ vec3 Shade(vec3 N, vec3 V, vec3 L, vec3 diffuse, vec3 f0, float a) {
     c = c * (1.0 - Fc) + D_GGX(max(dot(gNg, H), 0.0), ac) * min(0.25 / max(VoH * VoH, 1e-4), 1.0) * Fc * NoLg;
   }
   return c;
+}
+// (the shader text continues in a second literal: MSVC limits one to 16380 bytes)
+)" R"(// Area lights (GFX-4). `lc` is the whole emitter's intensity x colour. Diffuse light is integrated exactly (the part
+// of the emitter above the surface's horizon); the highlight is integrated numerically, with the few samples gathered
+// around the point of the emitter nearest the mirror direction (a Cauchy warp, about as wide as the lobe there). Far
+// away both are a point light of the same intensity, and like one the light ends smoothly at its range.
+vec3 RectIrradiance(vec3 n, vec3 corner[4]) { // x: polygon form factor of the clipped rectangle (projected solid angle)
+  vec3 poly[5];
+  int count = 0;
+  for (int i = 0; i < 4; ++i) {
+    vec3 p = corner[i], q = corner[(i + 1) % 4];
+    float dp = dot(p, n), dq = dot(q, n);
+    if (dp >= 0.0) poly[count++] = p;
+    if ((dp >= 0.0) != (dq >= 0.0)) poly[count++] = mix(p, q, dp / (dp - dq));
+  }
+  vec3 F = vec3(0.0);
+  for (int i = 0; i < count; ++i) {
+    vec3 p = normalize(poly[i]), q = normalize(poly[(i + 1) % count]);
+    vec3 cr = cross(p, q);
+    float len = length(cr);
+    if (len > 1e-6) F += cr / len * atan(len, dot(p, q));
+  }
+  return F * 0.5;
+}
+float LineIrradiance(vec3 n, vec3 p0, vec3 p1) { // integral of cos / r^2 along the segment, per metre of it
+  float h0 = dot(n, p0), h1 = dot(n, p1);
+  if (h0 <= 0.0 && h1 <= 0.0) return 0.0;
+  float len = max(length(p1 - p0), 1e-4);
+  vec3 u = (p1 - p0) / len;
+  float s0 = dot(p0, u), s1 = s0 + len, h2 = max(dot(p0, p0) - s0 * s0, 1e-4);
+  vec3 perp = p0 - u * s0;
+  float a0 = s0, b0 = s1; // the part above the surface's horizon
+  if (h0 < 0.0) a0 = s0 + len * h0 / (h0 - h1);
+  if (h1 < 0.0) b0 = s0 + len * h0 / (h0 - h1);
+  float ra = sqrt(h2 + a0 * a0), rb = sqrt(h2 + b0 * b0);
+  return (dot(n, perp) * (b0 / (h2 * rb) - a0 / (h2 * ra)) - dot(n, u) * (1.0 / rb - 1.0 / ra)) / len;
+}
+// Sample i of n on [-half, half], crowded around x0 with width w: x = position, y = its share of the length.
+vec2 LobeSample(int i, int n, float halfLen, float x0, float w) {
+  float u0 = atan((-halfLen - x0) / w), u1 = atan((halfLen - x0) / w);
+  float t = w * tan(mix(u0, u1, (float(i) + 0.5) / float(n)));
+  return vec2(x0 + t, (t * t + w * w) / w * (u1 - u0) / float(n));
+}
+// Highlight of one direction: GGX with the coat over it, per unit of intensity / distance^2.
+vec3 AreaSpec(vec3 N, vec3 V, vec3 L, vec3 f0, float a) {
+  float NoL = max(dot(N, L), 0.0);
+  vec3 H = normalize(V + L);
+  float VoH = max(dot(V, H), 0.0);
+  vec3 spec = D_GGX(max(dot(N, H), 0.0), a) * V_SmithGGX(max(dot(N, V), 1e-4), NoL, a) * F_Schlick(VoH, f0) * NoL;
+  if (gKinds && gKind.coat > 0.0) { // a softbox in car paint is the coat's highlight
+    float ac = max(gKind.coatRough * gKind.coatRough, 0.002), Fc = (0.04 + 0.96 * pow(1.0 - VoH, 5.0)) * gKind.coat;
+    spec = spec * (1.0 - Fc) + vec3(D_GGX(max(dot(gNg, H), 0.0), ac) * min(0.25 / max(VoH * VoH, 1e-4), 1.0) * Fc * max(dot(gNg, L), 0.0));
+  }
+  return spec;
+}
+vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, vec3 V, vec3 diffuse, vec3 f0, float a) {
+  float code = lk.y >= 8.0 ? lk.y - 8.0 : lk.y; // 2 rect, 3 tube, +2 reference; the fraction is the rect's turn
+  int kind = int(code);
+  bool rect = kind == 2 || kind == 4;
+  vec3 c = lp.xyz - world;
+  float dc2 = max(dot(c, c), 1e-4), range = max(lp.w, 1e-3);
+  if (dc2 >= range * range) return vec3(0.0);
+  float win = clamp(1.0 - pow(dc2 / (range * range), 2.0), 0.0, 1.0);
+  float window = win * win * dc2 / (dc2 + 1.0); // a point light falls off as 1 / (d^2 + 1): the same here
+  vec3 axis = ld.xyz, right = vec3(0.0), up = vec3(0.0);
+  float hw = ld.w, hh = lk.x;
+  if (rect) {
+    vec3 t = normalize(cross(abs(axis.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0), axis)), b = cross(axis, t);
+    float turn = fract(code) / 0.9 * 6.2831853;
+    right = t * cos(turn) + b * sin(turn);
+    up = cross(axis, right);
+    if (dot(-c, axis) <= 0.0) return vec3(0.0); // behind the panel
+  }
+  float shadow = lk.z > -0.5 ? LocalShadow(int(lk.z + 0.5), true, lp.xyz, world, ng, lk.w) : 1.0;
+  if (lk.y >= 8.0) shadow *= ContactShadow(world, ng, c * inversesqrt(dc2), min(uFlags.z, sqrt(dc2)));
+  if (kind >= 4) { // reference: the emitter as many small ones
+    vec3 sum = vec3(0.0);
+    int nx = rect ? 24 : 128, ny = rect ? 24 : 1;
+    for (int j = 0; j < ny; ++j)
+      for (int i = 0; i < nx; ++i) {
+        vec2 s = (vec2(i, j) + 0.5) / vec2(nx, ny) * 2.0 - 1.0;
+        vec3 p = rect ? c + right * (s.x * hw) + up * (s.y * hh) : c + axis * (s.x * hw);
+        float d2 = max(dot(p, p), 1e-4);
+        vec3 Ls = p * inversesqrt(d2);
+        float emit = rect ? max(dot(-Ls, axis), 0.0) : 1.0;
+        sum += Shade(N, V, Ls, diffuse, f0, a) * emit / d2;
+      }
+    return sum / float(nx * ny) * lc.rgb * window * shadow;
+  }
+  vec3 R = reflect(-V, N);
+  if (gKinds && gKind.coat > 0.5) R = reflect(-V, gNg); // the coat's mirror is what one sees
+  float lobe = gKinds && gKind.coat > 0.5 ? gKind.coatRough * gKind.coatRough : a;
+  float irradiance; // per unit intensity
+  vec3 spec = vec3(0.0);
+  if (rect) {
+    vec3 corner[4] = vec3[](c - right * hw - up * hh, c + right * hw - up * hh, c + right * hw + up * hh, c - right * hw + up * hh);
+    irradiance = abs(dot(RectIrradiance(N, corner), N)) / max(4.0 * hw * hh, 1e-4);
+    float facing = dot(R, axis);
+    vec3 hit = abs(facing) > 1e-4 ? R * (dot(c, axis) / facing) : c;
+    if (dot(hit, R) < 0.0) hit = R * sqrt(dc2); // the mirror direction leaves the plane behind: the nearest to where it looks
+    vec3 d = hit - c;
+    vec2 at = vec2(clamp(dot(d, right), -hw, hw), clamp(dot(d, up), -hh, hh));
+    float w = max(2.0 * lobe * length(c + right * at.x + up * at.y), 0.01);
+    for (int j = 0; j < 4; ++j) {
+      vec2 sy = LobeSample(j, 4, hh, at.y, w);
+      for (int i = 0; i < 4; ++i) {
+        vec2 sx = LobeSample(i, 4, hw, at.x, w);
+        vec3 p = c + right * sx.x + up * sy.x;
+        float d2 = max(dot(p, p), 1e-4);
+        vec3 L = p * inversesqrt(d2);
+        spec += AreaSpec(N, V, L, f0, a) * (max(dot(-L, axis), 0.0) * sx.y * sy.y / d2);
+      }
+    }
+    spec /= max(4.0 * hw * hh, 1e-4);
+  } else {
+    vec3 p0 = c - axis * hw, p1 = c + axis * hw;
+    irradiance = LineIrradiance(N, p0, p1);
+    float ra = dot(R, axis); // the point of the axis nearest the mirror ray
+    float x0 = clamp((dot(R, c) * ra - dot(c, axis)) / max(1.0 - ra * ra, 1e-4), -hw, hw);
+    float dn = max(length(c + axis * x0), 0.01);
+    float wide = clamp(a + hh / (2.0 * dn), 0.0, 1.0); // the tube's thickness
+    float w = max(2.0 * lobe * dn, 0.01);
+    for (int i = 0; i < 8; ++i) {
+      vec2 sx = LobeSample(i, 8, hw, x0, w);
+      vec3 p = c + axis * sx.x;
+      float d2 = max(dot(p, p), 1e-4);
+      spec += AreaSpec(N, V, p * inversesqrt(d2), f0, wide) * (sx.y / d2);
+    }
+    spec /= max(2.0 * hw, 1e-4);
+  }
+  if (irradiance <= 0.0) return vec3(0.0);
+  vec3 Fd = F_Schlick(max(dot(N, V), 0.0), f0);
+  vec3 color = diffuse / PI * (1.0 - Fd) * irradiance + spec;
+  return color * lc.rgb * window * shadow;
 }
 void main() {
   gKind = Kinds(uKindA.x, uKindA.y, uKindA.z, uKindC.rgb, uKindA.w, uKindB.rgb, uKindB.w, uKindC.w, uObjects[vObject].lightmap.w);
@@ -656,6 +813,7 @@ void main() {
   float sunlit = ShadowFactor(vWorld, ng);
   if (gKinds && gKind.skin > 0.0) // where skin turns away from the sun the shadow map would only cut off the wrapped light
     sunlit = mix(sunlit, 1.0, gKind.skin * (1.0 - smoothstep(-0.1, 0.35, dot(ng, L))));
+  if (uFlags.y > 0.5 && sunlit > 0.0) sunlit *= ContactShadow(vWorld, ng, L, uFlags.z);
   vec3 color = Shade(N, V, L, diffuse, f0, a) * uLight.rgb * sunlit;
   if (uCluster2.z > 0.5)
     for (uint k = 0u; k < lightCount; ++k) color += LocalLight(int(uCl[lightFirst + k]), vWorld, ng, N, V, diffuse, f0, a);
@@ -1322,7 +1480,11 @@ void main() {
     if (d2 >= range * range) continue;
     float win = clamp(1.0 - pow(d2 / (range * range), 2.0), 0.0, 1.0);
     float atten = win * win / (d2 + 1.0);
-    if (lk.y > 0.5) atten *= smoothstep(ld.w, lk.x, dot(-toL * inversesqrt(d2), ld.xyz));
+    if (lk.y > 1.5) { // area lights (GFX-4): a panel lights what is in front of it
+      float code = lk.y >= 8.0 ? lk.y - 8.0 : lk.y;
+      if (int(code) == 2 || int(code) == 4) atten *= max(dot(-toL * inversesqrt(d2), ld.xyz), 0.0);
+    } else if (lk.y > 0.5)
+      atten *= smoothstep(ld.w, lk.x, dot(-toL * inversesqrt(d2), ld.xyz));
     light += lc.rgb * lc.w * atten * uFogB.z / (4.0 * PI);
   }
   uMedia[(id.z * uint(uGrid.y) + id.y) * uint(uGrid.x) + id.x] = vec4(uFogC.rgb * dens * light, dens);
@@ -2479,6 +2641,13 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   const bool taaOn = q.taa && view == DebugView::Lit && !(extras && extras->linearOutput);
   // Screen-space reflections (round 6): per-pixel lighting on a camera's lit view; they read the previous frame.
   const bool ssrOn = q.ssr && q.lighting == LightingMode::Pixel && view == DebugView::Lit && !(extras && extras->linearOutput);
+  // Contact shadows (GFX-4): High and up, for the sun or lights that ask.
+  bool contactOn = q.contactSteps > 0 && q.lighting == LightingMode::Pixel && view == DebugView::Lit && !(extras && extras->linearOutput);
+  if (contactOn) {
+    bool asked = light.contactShadows;
+    for (const LocalLight3D& l : light.locals) asked = asked || l.contactShadows;
+    contactOn = asked;
+  }
   // Volumetric fog (round 6): where the post volumes ask for it, per-pixel tiers, not on captures or debug views.
   const bool volFogOn = q.volumetricFog && light.post.fogDensity > 0.f && q.lighting == LightingMode::Pixel && view == DebugView::Lit &&
                         !(extras && extras->linearOutput);
@@ -2579,7 +2748,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     std::vector<int> cand;
     for (int i = 0; i < locals; ++i) {
       const LocalLight3D& l = light.locals[i];
-      if (!l.castShadows || l.intensity <= 0 || l.range <= 0) continue;
+      if (!l.castShadows || l.area == 2 || l.intensity <= 0 || l.range <= 0) continue; // a tube casts none
       if (!viewFrustum.Intersects(l.position - glm::vec3(l.range), l.position + glm::vec3(l.range))) continue; // lights nothing on screen
       cand.push_back(i);
     }
@@ -2607,7 +2776,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         float fov = 0;
         lightTile[i] = (float)tileVP.size();
         if (l.spot) { // the cone plus a margin for the filter taps
-          fov = std::min(std::max(l.outerAngle, 1.f) + 4.f, 170.f);
+          fov = l.area == 1 ? 140.f : std::min(std::max(l.outerAngle, 1.f) + 4.f, 170.f); // a panel: one wide view
           const glm::vec3 d = glm::normalize(l.direction), up = std::fabs(d.y) > 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
           tileVP.push_back(glm::perspective(glm::radians(fov), 1.f, nearZ, l.range) * glm::lookAt(l.position, l.position + d, up));
         } else { // cube faces, a little wider than 90 degrees so the taps at a face's edge stay inside its tile
@@ -2635,6 +2804,16 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       Put(o + 8, glm::normalize(l.direction), std::cos(glm::radians(std::max(l.outerAngle, 0.1f) * 0.5f)));
       o[12] = std::cos(glm::radians(std::clamp(l.innerAngle, 0.f, l.outerAngle - 0.01f) * 0.5f));
       o[13] = l.spot ? 1.f : 0.f;
+      if (contactOn && l.contactShadows && !l.area) o[13] += 0.25f;
+      if (l.area) { // GFX-4: direction = the panel's facing or the tube's axis, then half sizes and the panel's turn
+        const glm::vec3 axis = glm::normalize(l.area == 1 ? l.direction : l.right);
+        const glm::vec3 t = glm::normalize(glm::cross(std::fabs(axis.y) < 0.99f ? glm::vec3(0, 1, 0) : glm::vec3(0, 0, 1), axis));
+        const float turn = std::atan2(glm::dot(l.right, glm::cross(axis, t)), glm::dot(l.right, t)) / 6.2831853f;
+        Put(o + 8, axis, (l.area == 1 ? l.width : l.length) * 0.5f);
+        o[12] = l.area == 1 ? l.height * 0.5f : l.radius;
+        o[13] = (float)(l.area == 1 ? 2 : 3) + (l.reference ? 2.f : 0.f) + (l.area == 1 ? (turn - std::floor(turn)) * 0.9f : 0.f) +
+                (contactOn && l.contactShadows ? 8.f : 0.f);
+      }
       o[14] = lightTile[i];   // first shadow atlas tile, -1 = no shadow (3-4b)
       o[15] = lightOffset[i]; // shadow normal offset per metre of distance
     }
@@ -2735,6 +2914,9 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   f.screen[3] = 1.f / h;
   const bool ssaoOn = q.ssao && q.lighting == LightingMode::Pixel;
   f.flags[0] = ssaoOn ? 1.f : 0.f;
+  f.flags[1] = contactOn && light.contactShadows ? 1.f : 0.f;
+  f.flags[2] = std::max(light.contactLength, 0.01f);
+  f.flags[3] = contactOn ? (float)q.contactSteps : 0.f;
   // depth of field (E-6b) needs the depth / normal prepass too; only on the lit view, never on captures
   const bool dofOn = light.post.dofBlur > 0.001f && !(extras && extras->linearOutput) && (!extras || extras->view == DebugView::Lit);
   // light shafts (E-7): where the sun is on the picture; faded out as it leaves the screen, off behind the camera
@@ -3368,7 +3550,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   // Water (GFX-2): the full look on the Medium tier and up in a camera's lit picture, a flat tinted sheet otherwise.
   const bool waterDraw = !light.waters.empty() && view == DebugView::Lit;
   const bool waterFull = waterDraw && q.water && q.lighting == LightingMode::Pixel && !(extras && extras->linearOutput);
-  if (waterFull || ssaoOn || dofOn || shaftsOn || ssrOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
+  if (waterFull || contactOn || ssaoOn || dofOn || shaftsOn || ssrOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
     const int aw = std::max(w / 2, 1), ah = std::max(h / 2, 1);
     if (!geoRT_.Valid() || geoW_ != w || geoH_ != h) {
       for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1]}) rhi_->DestroyRenderTarget(t);
@@ -3414,7 +3596,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->BindTexture(10, rhi_->RenderTargetColor(geoRT_));
     rhi_->BindTexture(11, rhi_->RenderTargetColor(taaOn ? temporal->hist[temporal->cur] : temporal->prevColor));
   } else {
-    rhi_->BindTexture(10, white_);
+    rhi_->BindTexture(10, contactOn ? rhi_->RenderTargetColor(geoRT_) : white_);
     rhi_->BindTexture(11, white_);
   }
   stats_.ssao = ssaoOn;
