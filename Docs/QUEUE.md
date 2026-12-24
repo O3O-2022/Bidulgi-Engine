@@ -445,7 +445,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 
 - [x] **5-1. Graph 텍스트 형식 + VM** — [visual-scripting](features/visual-scripting.md), JSONL 저장, 식 노드(`"in":{"y":"speed*dt"}`).
 - [x] **5-1b. 열다가 튕기지 않는 Graph** — 불러오기 전 구조 검사(깨진 노드는 빨갛게 표시하고 나머지는 열기), VM 명령 수·호출 깊이·메모리 제한, `bdg validate --fix`, 에셋을 열다 크래시 나면 다음 실행에서 그 에셋 격리(안전 모드). 완료 조건: 무한 루프·재귀·순환 참조·깨진 연결 그래프를 열어도 에디터가 살아 있음 [pain-points](planning/pain-points.md)
-- [ ] **5-2b. 머티리얼 그래프 에디터** — 그래프 에디터 공통 화면 재사용, 출력 노드·파라미터 노드·미리보기, 셰이더 캐시, 순열 수 표시
+- [x] **5-2b. 머티리얼 그래프 에디터** — 그래프 에디터 공통 화면 재사용, 출력 노드·파라미터 노드·미리보기 (구·큐브·선택한 메시), Details(선택한 노드·파라미터·인스턴스), 입력의 식. 빼놓은 것(셰이더 캐시·순열 수 표시, 파라미터 범위, 노드 썸네일, 모델 에셋 메시 미리보기)은 materials-and-textures.md 참고
 - [x] **5-2. 그래프 에디터** — 노드 그래프 위젯(줌·팬·박스 선택·와이어·미니맵), 목표: 노드 5천 개 60fps.
 - [x] **5-3. Lua(Luau)** — 샌드박스, `Behaviour{}` 선언, 핫 리로드, 타입 정의 자동 생성.
 - [x] **5-3b. 쉬운 API를 Lua·Graph·Python에 노출** — 생성 코드, 언어 간 이름 일치 검사 CI [easy-api](features/easy-api.md)
