@@ -3488,7 +3488,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         if (bdg::Widget* view = ui.Find("render.view")) RenderReferenceView(e, *view, scale);
       if (e->editor && &ui == e->editor.get()) e->vfxEditor.Render(e->rhi, scale); // 6-VFX P-2 preview
       if (e->sceneView) // water waves (GFX-2)
-        e->sceneView->waterTime = e->play.Playing() ? e->play.Time() : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (!e->sceneView->holdTime) e->sceneView->waterTime = e->play.Playing() ? e->play.Time() : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
       if (sceneWidget && !sceneWidget->hidden && sceneWidget->w >= 2 && sceneWidget->h >= 2 && !UIDesignerActive(e) && Workspace(e) != 1 && !WorkspaceEmpty(e))
       {
         const auto sceneT0 = clock::now();
