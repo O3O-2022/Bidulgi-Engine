@@ -1,3 +1,6 @@
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #include "Platform/Window.h"
 #include "Core/Log.h"
 #include <SDL3/SDL.h>
@@ -48,9 +51,16 @@ bool Window::Create(const char* title, int32_t w, int32_t h, bool hidden) {
   SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON, "1");       // window/taskbar icon from the exe resource
   SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON_SMALL, "1");
   if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) { LogError("SDL_Init failed: {}", SDL_GetError()); return false; }
+#ifdef __EMSCRIPTEN__ // the browser's WebGL2 = OpenGL ES 3.0 (RHI/GlEsCompat.h)
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+#else
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 5);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+#endif
   SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 #ifdef BDG_DEBUG
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_DEBUG_FLAG); // GL errors reported via KHR_debug
@@ -269,7 +279,11 @@ float Window::RefreshRate() const {
 }
 
 void Window::SleepPrecise(double ms) {
+#ifdef __EMSCRIPTEN__
+  if (ms > 0) emscripten_sleep((unsigned)ms); // yields to the browser (Asyncify)
+#else
   if (ms > 0) SDL_DelayPrecise((Uint64)(ms * 1e6));
+#endif
 }
 
 namespace {
@@ -292,8 +306,15 @@ Key KeyFromName(std::string_view name) {
   return Key::None;
 }
 
+#ifdef __EMSCRIPTEN__
+// The browser shows a frame when control returns to it: wait for the next animation frame (this is also the 60 fps pacing).
+EM_ASYNC_JS(void, bdg_web_next_frame, (), { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+#endif
 void Window::Present() {
   if (!hidden_) SDL_GL_SwapWindow(window_); // a hidden window shows nothing (its frames are offscreen)
+#ifdef __EMSCRIPTEN__
+  bdg_web_next_frame();
+#endif
 }
 void Window::SetCursor(Cursor c) {
   static SDL_Cursor* cursors[3] = {};

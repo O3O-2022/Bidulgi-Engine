@@ -5,6 +5,12 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
+# Emscripten's libc++ includes less transitively than MSVC's: third-party C++ (Luau, Jolt, xatlas ...) relies on these (docs: Docs/architecture/web-export.md)
+if(EMSCRIPTEN)
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include cstdlib>" "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include cstring>"
+                      "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include type_traits>" "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include cmath>")
+endif()
+
 # ---- External: SDL3 (zlib) ----
 include(FetchContent)
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
@@ -86,7 +92,9 @@ if(MSVC) # third-party code: read as UTF-8, its own warnings are not ours
   endforeach()
 endif()
 
-find_package(OpenGL REQUIRED)
+if(NOT EMSCRIPTEN) # the web build uses the browser's WebGL2 through Emscripten's GLES3 (BDG_GLES, RHI/GlEsCompat.h)
+  find_package(OpenGL REQUIRED)
+endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 # ---- AddressSanitizer build (CI job "asan"; queue 1-4c): cmake -B build-asan -DBDG_ASAN=ON ----
@@ -211,9 +219,22 @@ set(BOX2D_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(box2d
   URL https://github.com/erincatto/box2d/archive/refs/tags/v3.1.0.tar.gz
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+if(EMSCRIPTEN) # Box2D's own CMakeLists has a syntax slip in its Emscripten branch: build the library from its sources here
+  FetchContent_GetProperties(box2d)
+  if(NOT box2d_POPULATED)
+    FetchContent_Populate(box2d)
+  endif()
+  file(GLOB BOX2D_SOURCES ${box2d_SOURCE_DIR}/src/*.c)
+  add_library(box2d STATIC ${BOX2D_SOURCES})
+  target_include_directories(box2d PUBLIC ${box2d_SOURCE_DIR}/include PRIVATE ${box2d_SOURCE_DIR}/src)
+  target_compile_definitions(box2d PRIVATE BOX2D_DISABLE_SIMD)
+  target_compile_options(box2d PRIVATE -w)
+  set_target_properties(box2d PROPERTIES C_STANDARD 17)
+else()
 FetchContent_MakeAvailable(box2d)
 set_target_properties(box2d PROPERTIES FOLDER ThirdParty
   MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL") # Box2D asks for the static CRT; the engine uses the DLL one
+endif()
 
 # ENet 1.3.18 (MIT): reliable / unreliable UDP for multiplayer (round 7, Engine/Net). Built here from its sources
 # (its own CMakeLists asks for an old CMake), warnings off: third-party C.
@@ -225,6 +246,9 @@ FetchContent_MakeAvailable(enet)
 add_library(enet STATIC ${enet_SOURCE_DIR}/callbacks.c ${enet_SOURCE_DIR}/compress.c ${enet_SOURCE_DIR}/host.c ${enet_SOURCE_DIR}/list.c
   ${enet_SOURCE_DIR}/packet.c ${enet_SOURCE_DIR}/peer.c ${enet_SOURCE_DIR}/protocol.c ${enet_SOURCE_DIR}/unix.c ${enet_SOURCE_DIR}/win32.c)
 target_include_directories(enet PUBLIC ${enet_SOURCE_DIR}/include)
+if(EMSCRIPTEN)
+  target_compile_definitions(enet PRIVATE HAS_SOCKLEN_T=1)
+endif()
 target_compile_options(enet PRIVATE $<$<C_COMPILER_ID:MSVC>:/W0> $<$<NOT:$<C_COMPILER_ID:MSVC>>:-w>)
 target_compile_definitions(enet PRIVATE $<$<C_COMPILER_ID:MSVC>:_WINSOCK_DEPRECATED_NO_WARNINGS _CRT_SECURE_NO_WARNINGS>)
 if(WIN32)
@@ -298,10 +322,39 @@ add_library(BidulgiEngine STATIC
   Engine/Physics/Physics.h Engine/Physics/PhysicsJolt.cpp Engine/Physics/PhysicsBox2D.cpp Engine/Physics/PhysicsWorld.h Engine/Physics/PhysicsWorld.cpp
   Engine/Runtime/HubScreen.h Engine/Runtime/HubScreen.cpp Engine/Runtime/Tutorial.h Engine/Runtime/Tutorial.cpp Engine/Runtime/Problems.h Engine/Runtime/Problems.cpp Engine/Runtime/AiPanel.h Engine/Runtime/AiPanel.cpp Engine/Runtime/ProblemsPanel.h Engine/Runtime/ProblemsPanel.cpp Engine/Runtime/PyTools.h Engine/Runtime/PyTools.cpp Engine/Runtime/GuidePanel.h Engine/Runtime/GuidePanel.cpp Engine/Runtime/GraphHistoryPanel.h Engine/Runtime/GraphHistoryPanel.cpp
   Engine/Runtime/Engine.cpp)
+if(EMSCRIPTEN)
+  # Web player: what is Windows-only or editor-only stays out; the stand-ins are in Platform/WebStubs.cpp (docs: Docs/architecture/web-export.md)
+  get_target_property(_srcs BidulgiEngine SOURCES)
+  set(_web_skip Core/Guard.cpp Core/Crash.cpp Core/FreezeWatchdog.cpp Tools/Cli.cpp Tools/LiveLink.cpp Runtime/PackagesPanel.cpp
+      Scripting/NativeModule.cpp Scripting/NativeBuild.cpp Platform/Accessibility_Win.cpp Runtime/ProjectPanel.cpp Runtime/Engine.cpp
+      Assets/Thumbnails.cpp Project/EngineVersions.cpp Build/Build.cpp)
+  list(TRANSFORM _web_skip PREPEND "Engine/")
+  foreach(f ${_web_skip})
+    list(REMOVE_ITEM _srcs ${f})
+  endforeach()
+  set_property(TARGET BidulgiEngine PROPERTY SOURCES ${_srcs} Engine/Platform/WebStubs.cpp)
+  target_compile_options(BidulgiEngine PRIVATE "SHELL:-include ${CMAKE_SOURCE_DIR}/Engine/Platform/WebCompat.h")
+endif()
 target_include_directories(BidulgiEngine PUBLIC Engine/include PRIVATE Engine ${CMAKE_SOURCE_DIR})
 bdg_reflect(BidulgiEngine Engine/Scene/Components.h Engine/Scene/SampleComponents.h Engine/Project/ProjectSettings.h Engine/Audio/AudioComponents.h Engine/GameUI/GameUIComponents.h Engine/VFX/VfxComponents.h Engine/Terrain/TerrainComponents.h Engine/Net/NetComponents.h Engine/Graph/GraphComponents.h Engine/Sequencer/SequenceComponents.h Engine/Scripting/LuaComponents.h Engine/Spline/SplineComponents.h)
-target_link_libraries(BidulgiEngine PRIVATE libzstd_static miniaudio SDL3::SDL3-static glad stb cgltf meshoptimizer bc7enc xatlas ufbx Jolt box2d enet glm::glm freetype yyjson Luau.VM Luau.Compiler OpenGL::GL $<$<PLATFORM_ID:Windows>:psapi> $<$<PLATFORM_ID:Windows>:dbghelp> $<$<PLATFORM_ID:Windows>:uiautomationcore> $<$<PLATFORM_ID:Windows>:comctl32> $<$<PLATFORM_ID:Windows>:mfplat> $<$<PLATFORM_ID:Windows>:mfreadwrite> $<$<PLATFORM_ID:Windows>:mfuuid>)
+target_link_libraries(BidulgiEngine PRIVATE libzstd_static miniaudio SDL3::SDL3-static glad stb cgltf meshoptimizer bc7enc xatlas ufbx Jolt box2d enet glm::glm freetype yyjson Luau.VM Luau.Compiler $<$<NOT:$<BOOL:${EMSCRIPTEN}>>:OpenGL::GL> $<$<PLATFORM_ID:Windows>:psapi> $<$<PLATFORM_ID:Windows>:dbghelp> $<$<PLATFORM_ID:Windows>:uiautomationcore> $<$<PLATFORM_ID:Windows>:comctl32> $<$<PLATFORM_ID:Windows>:mfplat> $<$<PLATFORM_ID:Windows>:mfreadwrite> $<$<PLATFORM_ID:Windows>:mfuuid>)
 target_compile_definitions(BidulgiEngine PRIVATE $<$<CONFIG:Debug>:BDG_DEBUG=1> $<$<C_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS>)
+
+# ---- Web player (Emscripten, docs: Docs/architecture/web-export.md): the engine runtime + Player/main.cpp; nothing else is built ----
+if(EMSCRIPTEN)
+  target_compile_definitions(BidulgiEngine PUBLIC BDG_GLES=1 BDG_WEB=1)
+  add_executable(bidulgi_player Player/main.cpp)
+  target_link_libraries(bidulgi_player PRIVATE BidulgiEngine)
+  target_link_options(bidulgi_player PRIVATE -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=128MB
+    -sEXIT_RUNTIME=0 -sASSERTIONS=1 -sFORCE_FILESYSTEM=1 -sSTACK_SIZE=1MB -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=262144)
+  # the game UI font, where Player.cpp looks for it (Fonts/ next to the exe; the browser's exe dir is /)
+  target_link_options(bidulgi_player PRIVATE "SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/Assets/Fonts/Pretendard-Regular.otf@/Fonts/Pretendard-Regular.otf")
+  if(BDG_WEB_PAK) # the packed game (bdg build, Content/game.bpak) goes into the page's virtual file system
+    target_link_options(bidulgi_player PRIVATE "SHELL:--preload-file ${BDG_WEB_PAK}@/Content/game.bpak")
+  endif()
+  set_target_properties(bidulgi_player PROPERTIES SUFFIX ".html")
+  return()
+endif()
 
 # ---- Editor executable (empty window for now) ----
 configure_file(Editor/app.rc.in ${CMAKE_BINARY_DIR}/app.rc @ONLY)

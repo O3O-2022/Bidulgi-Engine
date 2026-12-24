@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <unordered_map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace bdg {
@@ -64,6 +65,7 @@ public:
 
   BufferHandle CreateBuffer(BufferUsage usage, const void* data, size_t size, bool dynamic = false);
   void         UpdateBuffer(BufferHandle buffer, const void* data, size_t size, size_t offset = 0);
+  void         CopyBuffer(BufferHandle from, BufferHandle to, size_t size);
   void         DestroyBuffer(BufferHandle buffer);
   void         BindUniformBuffer(uint32_t slot, BufferHandle buffer); // GLSL: layout(std140, binding = slot)
   void         BindUniformBufferRange(uint32_t slot, BufferHandle buffer, size_t offset, size_t size);
@@ -130,6 +132,13 @@ public:
   PipelineHandle CreateComputePipeline(const char* source, const char* debugName);
   void           Dispatch(PipelineHandle pipeline, uint32_t groupsX, uint32_t groupsY = 1, uint32_t groupsZ = 1);
   void           ComputeBarrier();
+  bool           SupportsCompute() const {
+#ifdef BDG_GLES
+    return false; // ES 3.0 / WebGL2
+#else
+    return true;
+#endif
+  }
 
   void Draw(PipelineHandle pipeline, BufferHandle vertices, uint32_t vertexCount, uint32_t firstVertex = 0);
   void DrawIndexed(PipelineHandle pipeline, BufferHandle vertices, BufferHandle indices, uint32_t indexCount);
@@ -161,7 +170,11 @@ public:
   std::string glVersion, gpuName; // filled by Init (bug reports, logs)
 
 private:
-  struct PipelineGL { uint32_t program = 0, vao = 0, stride = 0; bool alphaBlend = false, additive = false, wireframe = false, depthTest = false, depthWrite = true; CullMode cull = CullMode::None; float biasC = 0, biasS = 0; uint32_t instanceStride = 0; };
+  struct PipelineGL { uint32_t program = 0, vao = 0, stride = 0; bool alphaBlend = false, additive = false, wireframe = false, depthTest = false, depthWrite = true; CullMode cull = CullMode::None; float biasC = 0, biasS = 0; uint32_t instanceStride = 0;
+#ifdef BDG_GLES
+    std::vector<std::pair<int, int>> storage; // (storage slot, texture unit) of the data textures this program reads
+#endif
+  };
   struct TargetGL { uint32_t fbo = 0, color = 0, depth = 0, msFbo = 0, msColor = 0, depthTex = 0; int32_t w = 0, h = 0, samples = 1; uint64_t bytes = 0; };
   MemoryStats mem_;
   std::unordered_map<uint32_t, uint64_t> bufferBytes_, textureBytes_;
@@ -183,5 +196,13 @@ private:
   std::vector<PipelineGL> pipelines_ = std::vector<PipelineGL>(1); // index 0 = invalid
   uint32_t drawCalls_ = 0;
   const PipelineGL* Bind(PipelineHandle p, BufferHandle vertices);
+#ifdef BDG_GLES
+  // ES 3.0 has no storage buffers: a Storage buffer keeps a CPU copy and a RGBA32UI data texture (16 bytes per texel, GlslEs reads it with
+  // texelFetch). Changed ranges go to the texture when a pipeline that reads the slot is bound.
+  struct StorageGL { std::vector<uint8_t> cpu; uint32_t tex = 0; int32_t rows = 0; size_t dirtyLo = SIZE_MAX, dirtyHi = 0; };
+  std::unordered_map<uint32_t, StorageGL> storage_;
+  uint32_t storageBound_[16] = {};
+  void SyncStorage(uint32_t buffer, uint32_t unit);
+#endif
 };
 }

@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><title>ES shader check</title>
+<!-- Compiles the translated shaders (BDG_DUMP_ES=<dir> bdg shot ...) with the browser's WebGL2: tools/web/escheck.ps1 -->
+<pre id="out">running</pre>
+<script>
+(async () => {
+  const gl = document.createElement('canvas').getContext('webgl2');
+  const out = [];
+  const list = (await (await fetch('list.txt')).text()).split(/\r?\n/).filter(x => x);
+  out.push('MAX_TEXTURE_IMAGE_UNITS ' + gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS));
+  let bad = 0;
+  for (const f of list) {
+    const src = await (await fetch(encodeURIComponent(f))).text();
+    const s = gl.createShader(f.includes('.vs.') ? gl.VERTEX_SHADER : gl.FRAGMENT_SHADER);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      bad++;
+      const log = gl.getShaderInfoLog(s).split('\n')[0];
+      const m = /0:(\d+)/.exec(log); const line = m ? src.split('\n')[+m[1] - 1] : '';
+      out.push('FAIL ' + f + ': ' + log + '\n      > ' + (line || '').trim().slice(0, 160));
+    }
+  }
+  out.push('checked ' + list.length + ', failed ' + bad);
+  document.getElementById('out').textContent = out.join('\n');
+  console.log(out.join('\n'));
+})();
+</script>

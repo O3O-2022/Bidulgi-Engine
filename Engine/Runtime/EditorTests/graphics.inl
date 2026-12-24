@@ -1037,7 +1037,7 @@ glm::vec3 refAt[2] = {}, refN{0, 1, 0};
 }
 void InjectGIRoomTest(bdg_engine* e, int frame, float) {
   if (const char* hold = std::getenv("BDG_GIROOM_BUDGET")) // with the time budget: that many more frames of refining before the checks
-    if (frame > 77) frame = std::max(77, frame - std::atoi(hold));
+    if (frame > 125) frame = std::max(125, frame - std::atoi(hold)); // 125: after the wall was moved
   using namespace giroomtest;
   bdg::EditorModel* m = e->model.get();
   bdg::SceneView* sv = e->sceneView.get();
@@ -1332,6 +1332,7 @@ void InjectGIReactTest(bdg_engine* e, int frame, float) {
     sv->camera.pivot = {2.0f, 1.3f, -1.0f};
     sv->camera.distance = 2.6f;
     sv->quality = bdg::QualityPreset(bdg::QualityTier::High); // as shipped: 24 probes a frame
+    sv->quality.giTimeBudget = false; // the limit is in frames: the same work per frame on a slow PC
     sv->quality.ssr = false;
     sv->quality.volumetricFog = false;
   }

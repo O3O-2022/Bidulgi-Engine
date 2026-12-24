@@ -88,6 +88,7 @@ QualitySettings QualityPreset(QualityTier t) {
       q.skyBakeInterval = 1;
       q.contactSteps = t == QualityTier::Ultra ? 24 : 12; // GFX-4
       q.parallaxSteps = t == QualityTier::Ultra ? 64 : t == QualityTier::High ? 48 : 24; // GFX-6
+      q.motionBlurSamples = t == QualityTier::Ultra ? 16 : t == QualityTier::High ? 12 : 8; // GFX-5
       q.shadowSoftness = 0.025f;  // rotated Poisson filter, the same width in every cascade
       q.ssao = true;
       q.localShadows = t == QualityTier::Ultra ? 8 : 4; // point / spot shadows (3-4b)
@@ -229,6 +230,7 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
     else if (key == "scale") q.renderScale = std::clamp(v, 0.4f, 1.f);
     else if (key == "autores") q.autoResolutionMs = std::clamp(v, 0.f, 100.f);
     else if (key == "cloudsteps") q.cloudSteps = std::clamp((int)v, 0, 24);
+    else if (key == "motionblur") q.motionBlurSamples = std::clamp((int)v, 0, 32);
     else if (key == "parallax") q.parallaxSteps = std::clamp((int)v, 0, 128);
     else if (key == "contact") q.contactSteps = std::clamp((int)v, 0, 64);
     else if (key == "volfog") q.volumetricFog = v != 0;
