@@ -1422,6 +1422,20 @@ void InjectGISceneTest(bdg_engine* e, int frame, float) {
     bdg::LogInfo("giscene:   without visibility {:.3f} {:.3f} {:.3f}; probes {} inside {} seeded {}", nv.x, nv.y, nv.z, gi->Probes(), gi->InsideProbes(), gi->SeededProbes());
     ++shown;
   }
+  shown = 0; // walls: horizontal rays from the camera, shaded points (facing away from the sun or in its shadow)
+  for (int i = 0; i < 720 && shown < 6; ++i) {
+    const float a = i * 2.39996f;
+    const glm::vec3 dir(std::cos(a), 0.f, std::sin(a));
+    bdg::RayHit hit;
+    if (!ref.scene.Intersect(cam, dir, 25.f, hit) || hit.backface) continue;
+    const glm::vec3 p = cam + dir * hit.t, n = ref.normal[hit.tri];
+    if (std::abs(n.y) > 0.3f || glm::dot(n, dir) > 0.f) continue;
+    if (glm::dot(n, ref.L) > 0.f && !ref.scene.Occluded(p + n * 0.02f, ref.L, 1e30f)) continue; // lit by the sun: not a shade point
+    const glm::vec3 g = gi->Irradiance(p, n), rr = ref.Ambient(p + n * 0.02f, n, 4000);
+    bdg::LogInfo("giscene: wall at {:.1f} {:.1f} {:.1f}: reference {:.3f} {:.3f} {:.3f} traced {:.3f} {:.3f} {:.3f} ({:+.0f} %), albedo {:.2f}", p.x, p.y, p.z, rr.x, rr.y, rr.z,
+                 g.x, g.y, g.z, 100.0 * ((g.x + g.y + g.z) / std::max(rr.x + rr.y + rr.z, 1e-3f) - 1.0), (ref.albedo[hit.tri].x + ref.albedo[hit.tri].y + ref.albedo[hit.tri].z) / 3.f);
+    ++shown;
+  }
 }
 void ReportGISceneTest(bdg_engine*) {}
 BDG_EDITOR_TEST("BDG_GISCENE_TEST", InjectGISceneTest, ReportGISceneTest)
@@ -1429,8 +1443,10 @@ BDG_EDITOR_TEST("BDG_GISCENE_TEST", InjectGISceneTest, ReportGISceneTest)
 // BDG_PERFSCENE_TEST=1 (with BDG_ASSETS / BDG_SCENE_FILE / BDG_BOOKMARK / BDG_QUALITY): where the milliseconds of a real scene go: GPU
 // time per pass, draw calls, objects, and the CPU time of the frame (diagnosis for the speed work, not a CI check).
 namespace perfscene {
-double cpuSum = 0;
+double cpuSum = 0, cpuWorst = 0, gpuWorst = 0, gpuSumAll = 0;
 int cpuN = 0;
+const bool path = std::getenv("BDG_PERFPATH") != nullptr; // fly the camera 0.15 m and 0.5 degrees per frame (frames 100..219), no cached shadow map
+const int last_ = path ? 220 : 140;
 std::map<std::string, std::pair<double, int>> passSum; // GPU ms per pass summed over the frames 100..139
 std::chrono::steady_clock::time_point last;
 }
@@ -1441,12 +1457,22 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
   const auto now = std::chrono::steady_clock::now();
   const double dt = std::chrono::duration<double, std::milli>(now - last).count();
   last = now;
-  if (frame >= 100 && frame < 140) {
+  if (path && frame >= 100 && frame < 220) {
+    sv->camera.pivot += sv->camera.Forward() * 0.15f;
+    sv->camera.yaw += 0.5f;
+  }
+  if (frame >= 100 && frame < last_) {
     cpuSum += dt;
+    cpuWorst = std::max(cpuWorst, dt);
+    double g = 0;
+    for (const auto& p : sv->LastStats().passes) g += p.ms;
+    gpuSumAll += g;
+    gpuWorst = std::max(gpuWorst, g);
     ++cpuN;
     for (const auto& p : sv->LastStats().passes) { auto& a = passSum[p.name]; a.first += p.ms; ++a.second; }
   }
-  if (frame == 140) {
+  if (frame == last_) {
+    bdg::LogInfo("perfscene: {} frames: CPU frame mean {:.1f} ms worst {:.1f} ms, GPU mean {:.1f} ms worst {:.1f} ms", cpuN, cpuN ? cpuSum / cpuN : 0.0, cpuWorst, cpuN ? gpuSumAll / cpuN : 0.0, gpuWorst);
     const bdg::RenderStats& s = sv->LastStats();
     double gpu = 0;
     for (const auto& p : s.passes) gpu += p.ms;
@@ -1462,3 +1488,84 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
 }
 void ReportPerfSceneTest(bdg_engine*) {}
 BDG_EDITOR_TEST("BDG_PERFSCENE_TEST", InjectPerfSceneTest, ReportPerfSceneTest)
+
+// BDG_SHADOWCACHE_TEST=1 (--frames 40): the shadow map is not drawn again while the cascades and the casters stay as they were
+// (GFX-7), so what changes a shadow must refresh it in the same frame. A cube over a floor is moved, then the sun turned, then the
+// cube scaled; each time the picture with the cache on must equal the picture with it off. Fails too when a change leaves the picture as it was.
+namespace shadowcache {
+struct State { int ran = 0, cube = 0, sun = 0, scale = 0, changed = 0; };
+State st;
+gfxtest::Shot prev;
+double Diff(const gfxtest::Shot& a, const gfxtest::Shot& b) {
+  if (a.w != b.w || a.h != b.h || a.px.empty()) return 1e9;
+  double sum = 0;
+  for (size_t i = 0; i < a.px.size(); ++i) sum += std::abs((int)a.px[i] - (int)b.px[i]);
+  return sum / (double)a.px.size();
+}
+}
+void InjectShadowCacheTest(bdg_engine* e, int frame, float) {
+  using namespace shadowcache;
+  bdg::SceneView* sv = e->sceneView.get();
+  bdg::EditorModel* m = e->model.get();
+  if (!sv || !m) return;
+  static gfxtest::Shot on;
+  if (frame == 2) {
+    m->NewScene(bdg::SceneTemplate::Empty);
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) gfxtest::Run(m, "del", id, "{}");
+    gfxtest::Run(m, "add", "", R"({"id":"ssun","name":"Sun"})");
+    gfxtest::Run(m, "set", "ssun", R"({"path":"Transform.rotation","value":[-50,20,0]})");
+    gfxtest::Run(m, "addcomp", "ssun", R"({"type":"Light","value":{"type":"Directional","intensity":4}})");
+    gfxtest::Run(m, "add", "", R"({"id":"sfloor","name":"floor"})");
+    gfxtest::Run(m, "set", "sfloor", R"({"path":"Transform.position","value":[0,-0.1,0]})");
+    gfxtest::Run(m, "set", "sfloor", R"({"path":"Transform.scale","value":[12,0.2,12]})");
+    gfxtest::Run(m, "addcomp", "sfloor", R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_White"}})");
+    gfxtest::Run(m, "add", "", R"({"id":"scube","name":"cube"})");
+    gfxtest::Run(m, "set", "scube", R"({"path":"Transform.position","value":[0,0.5,0]})");
+    gfxtest::Run(m, "addcomp", "scube", R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_White"}})");
+    m->SetSelection({});
+    sv->showGrid = false;
+    sv->iconSize = 0;
+    sv->camera.pivot = {0, 0.3f, 0};
+    sv->camera.yaw = 0;
+    sv->camera.pitch = -45;
+    sv->camera.distance = 7.f;
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::High);
+    sv->quality.ssr = sv->quality.volumetricFog = sv->quality.dynamicGI = false;
+    sv->quality.giOff = true;
+    sv->quality.shadowCache = true;
+  }
+  // phases at 40, 50, 60: mutate; +3 cache on picture; +4 cache off; +7 cache off picture; +8 cache on again
+  const int phase = frame >= 40 ? (frame - 40) / 10 : -1;
+  const int at = frame >= 40 ? (frame - 40) % 10 : -1;
+  if (phase < 0 || phase > 2) return;
+  if (at == 0) {
+    if (phase == 0) gfxtest::Run(m, "set", "scube", R"({"path":"Transform.position","value":[1.5,0.5,0.5]})");
+    if (phase == 1) gfxtest::Run(m, "set", "ssun", R"({"path":"Transform.rotation","value":[-35,110,0]})");
+    if (phase == 2) gfxtest::Run(m, "set", "scube", R"({"path":"Transform.scale","value":[2.2,2.2,2.2]})");
+  }
+  if (at == 3) on = gfxtest::Grab(e);
+  if (at == 4) sv->quality.shadowCache = false;
+  if (at == 7) {
+    const gfxtest::Shot off = gfxtest::Grab(e);
+    const double d = Diff(on, off), moved = prev.px.empty() ? 99.0 : Diff(on, prev);
+    if (d >= 0.05) { // where the two pictures differ
+      int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
+      for (int y = 0; y < on.h; ++y)
+        for (int x = 0; x < on.w; ++x)
+          for (int c = 0; c < 3; ++c)
+            if (std::abs((int)on.px[((size_t)y * on.w + x) * 4 + c] - (int)off.px[((size_t)y * on.w + x) * 4 + c]) > 12) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+      bdg::LogInfo("shadowcache: pictures differ in x {}..{} y {}..{} of {}x{}", x0, x1, y0, y1, on.w, on.h);
+    }
+    bdg::LogInfo("shadowcache: phase {}: cache on vs off {:.3f}, change from the last phase {:.2f}", phase, d, moved);
+    (phase == 0 ? st.cube : phase == 1 ? st.sun : st.scale) = d < 0.05 ? 1 : 0;
+    if (moved > 0.2) ++st.changed;
+    prev = on;
+    st.ran = 1;
+  }
+  if (at == 8) sv->quality.shadowCache = true;
+}
+void ReportShadowCacheTest(bdg_engine*) {
+  using namespace shadowcache;
+  bdg::LogInfo("shadowcache test: ran={} cube={} sun={} scale={} changed={}", st.ran, st.cube, st.sun, st.scale, st.changed == 3 ? 1 : 0);
+}
+BDG_EDITOR_TEST("BDG_SHADOWCACHE_TEST", InjectShadowCacheTest, ReportShadowCacheTest)

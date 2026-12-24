@@ -184,7 +184,7 @@ int DynamicGI::Update(const Light3D& light, const Settings& s) {
   std::vector<size_t> pick; // the probes of this update
   if (s.unseededOnly) {
     for (size_t i = 0; i < total; ++i)
-      if (!seeded_[i]) pick.push_back(i);
+      if (!seeded_[i] && (s.probesPerUpdate <= 0 || (int)pick.size() < s.probesPerUpdate)) pick.push_back(i); // probesPerUpdate > 0 caps the new cells of this update
   } else {
     const size_t n = std::min<size_t>((size_t)std::max(s.probesPerUpdate, 1), total);
     for (size_t k = 0; k < n; ++k) pick.push_back((next_ + k) % total);

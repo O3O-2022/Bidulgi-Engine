@@ -781,7 +781,7 @@ void SceneView::Render(EditorModel& model, const AssetDatabase* assets, const Wi
   AppendParticleScene(VfxWorld::Instance(), *r_, vfxMeshes_, items_, light_.locals);
   const auto tRender = std::chrono::steady_clock::now();
   r_->Render(rt_, pw_, ph_, camera.ToCamera(), light_, items_, {0.17f, 0.19f, 0.22f, 1}, &extras_, &quality);
-  if (static const bool profile = std::getenv("BDG_CPU_PROFILE") != nullptr; profile && builds_ % 20 == 0) {
+  if (static const bool profile = std::getenv("BDG_CPU_PROFILE") != nullptr; profile && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > 16.0) {
     const auto tEnd = std::chrono::steady_clock::now();
     LogInfo("cpu: scene view: items {:.1f} ms, before render {:.1f} ms, Render() {:.1f} ms", std::chrono::duration<double, std::milli>(tBuilt - t0).count(),
             std::chrono::duration<double, std::milli>(tRender - tBuilt).count(), std::chrono::duration<double, std::milli>(tEnd - tRender).count());

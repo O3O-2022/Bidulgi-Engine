@@ -29,7 +29,7 @@ public:
     int raysPerProbe = 64;
     int probesPerUpdate = 32;
     float hysteresis = 0.5f;  // share of the old value kept per update of a probe
-    bool unseededOnly = false; // trace every probe that has no value yet (instead of the next share), probesPerUpdate ignored
+    bool unseededOnly = false; // trace the probes that have no value yet (instead of the next share): all of them, or at most probesPerUpdate when that is above 0
   };
   // The grid (box, counts). Another box or count starts over.
   // The same cells moved by whole cells keep the probes that stay (a grid following the camera).
