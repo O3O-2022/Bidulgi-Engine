@@ -85,7 +85,7 @@ if ($log -notmatch 'gi1 test: ran=1 leak=1 react=1 tiers=1') { $errors += 'realt
 $log = Invoke-Editor 'Release' @{ BDG_GI2_TEST = '1' } 50
 if ($log -notmatch 'gi2 test: ran=1 auto=1 dark=1 dense=1 follow=1 scroll=1 medium=1') { $errors += 'realtime GI (Tier 1 rest) test failed' }
 # The viewport's GI tier chip (Tier 0 baked values / Tier 1 traced probes), real clicks
-$log = Invoke-Editor 'Release' @{ BDG_GITIER_TEST = '1' } 24
+$log = Invoke-Editor 'Release' @{ BDG_GITIER_TEST = '1'; BDG_UI_SCALE = $wideScale } 24 # wide: in a narrower view the chip is behind »
 if ($log -notmatch 'gitier test: chip=1 baked=1 traced=1 label=1') { $errors += 'GI tier chip test failed' }
 # DDS textures (Bistro): BC1 / BC3 / BC5 / BC7 files uploaded as blocks where the driver has them, and with
 # BDG_NO_BLOCK_TEXTURES=1 decoded on the CPU first; each keeps its colour on the GPU
