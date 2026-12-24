@@ -2,6 +2,7 @@
 # Run through tools/ci/run.ps1 (dot-sourced after common.ps1, from the repository root); it adds to $errors.
 # 4-6b async waits: game time (paused = no progress), cancelled on delete / disable / self-destroy, back on the game thread;
 # WaitForEvent, RunOnWorker + Jobs.ParallelFor, a job after another (4-6c)
+$env:BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" # the engine's sample behaviours, for the C# parts below (removed before the hub check)
 $log = Invoke-Editor 'Release' @{ BDG_AWAIT_TEST = '1' } 70
 if ($log -notmatch 'await test: pause=1 deleted=1 disabled=1 timed=1 self=1 jobs=1 errors=0') { $errors += 'C# await test failed' }
 # 4-6b / 4-6c in Play: a Lua wait, a graph Game.Wait node and a C++ BTask wait 0.25 s of game time (paused: no

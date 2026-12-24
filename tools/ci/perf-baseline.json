@@ -1,4 +1,12 @@
 {
-  "runner": "none recorded yet: copy perf-result.json from a CI run (artifact 'perf') here; until then the perf group only reports numbers",
-  "metrics": {}
+  "runner": "Windows hosted (software OpenGL)",
+  "metrics": {
+    "startup_ms": 3275.0,
+    "avg_frame_ms": 159.281,
+    "ram_mb": 222.0,
+    "graph_set_ns": 95.0,
+    "graph_ops_ns": 247.0,
+    "graph_call_ns": 197.0,
+    "graph_100x10_ms": 0.133
+  }
 }

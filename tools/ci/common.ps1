@@ -13,6 +13,8 @@ function Invoke-Editor([string]$cfg, [hashtable]$envs, [int]$frames) {
   return $log
 }
 $errors = @()
+# UI scales the checks repeat at: a wide window (1920 units) and a narrow one (768 units) on CI's 1280x720 drawable
+$wideScale = '0.6667'; $narrowScale = '1.6667'
 
 # Ends a group: prints every failure as an annotation and fails the run, or says it passed.
 function Complete-CiGroup([string]$name) {
