@@ -227,6 +227,9 @@ Material3D SceneView::MaterialFor(const std::string& name) {
   else if (has("steel") || has("metal")) { m.baseColor = {0.56f, 0.57f, 0.58f, 1}; m.metallic = 1; m.roughness = 0.35f; }
   else if (has("copper")) { m.baseColor = {0.955f, 0.638f, 0.538f, 1}; m.metallic = 1; m.roughness = 0.3f; }
   else if (has("glow") || has("emissive")) { m.baseColor = {0.9f, 0.6f, 0.3f, 1}; m.emissive = {6.f, 3.6f, 1.2f, 1}; }
+  else if (has("white")) { m.baseColor = {0.8f, 0.8f, 0.8f, 1}; m.roughness = 0.9f; } // test rooms (GI checks)
+  else if (has("red")) { m.baseColor = {0.8f, 0.1f, 0.1f, 1}; m.roughness = 0.9f; }
+  else if (has("green")) { m.baseColor = {0.1f, 0.7f, 0.1f, 1}; m.roughness = 0.9f; }
   else if (has("glass")) { m.baseColor = {0.7f, 0.85f, 0.95f, 0.35f}; m.roughness = 0.05f; m.alpha = Material3D::Alpha::Blend; }
   else if (!n.empty()) { // stable pastel from the name (FNV-1a)
     uint32_t h = 2166136261u;

@@ -2,6 +2,7 @@
 // on, probes inside geometry, multi-bounce, scene rebuilds.
 #include "bdg_test.h"
 #include "Render3D/DynamicGI.h"
+#include "Render3D/PathReference.h"
 #include <cmath>
 #include <glm/gtc/matrix_transform.hpp>
 #include <memory>
@@ -128,4 +129,67 @@ TEST_CASE("GI lookups stay in main(): a generated surface function gets the same
     CHECK(fs->find("EvalSurface()", mainAt) != std::string::npos);
   }
   CHECK(generated.find("s.baseColor = vec3(1.0)") != std::string::npos);
+}
+
+// ---- Brightness against a brute-force path trace (round 8) --------------------------------------------------------------
+// The same room with light walls (one red, one green), a hole in the roof for the sun, a doorway to a sunlit ground: the
+// traced probe grid's ambient light (irradiance / pi, what the shader adds to the surface colour) at points on the walls,
+// ceiling and floor against many cosine-distributed paths through the same triangles, bounced up to 12 times.
+TEST_CASE("GI Tier 1: brightness within 20 % of a brute-force path trace of the same room (round 8)") {
+  World w;
+  const Color white{0.8f, 0.8f, 0.8f, 1}, red{0.8f, 0.1f, 0.1f, 1}, green{0.1f, 0.7f, 0.1f, 1};
+  w.Box({0, -0.5f, 0}, {40, 1, 40}, {0.35f, 0.35f, 0.35f, 1});                        // ground, outside too
+  w.Box({2, -0.025f, 0}, {4, 0.05f, 4}, white);                                         // the room's floor (x 0..4, z -2..2)
+  const float t = 0.1f;
+  w.Box({0, 1.5f, 0}, {t, 3, 4 + t}, red);                                              // west wall
+  w.Box({4, 1.5f, 0}, {t, 3, 4 + t}, green);                                            // east wall
+  w.Box({2, 1.5f, -2}, {4, 3, t}, white);                                               // north wall
+  w.Box({0.7f, 1.5f, 2}, {1.4f, 3, t}, white);                                          // south wall, left of the doorway (x 1.4..2.6)
+  w.Box({3.3f, 1.5f, 2}, {1.4f, 3, t}, white);                                          // right of it
+  w.Box({2, 2.5f, 2}, {1.2f, 1, t}, white);                                             // above it (the doorway is 2 m high)
+  w.Box({2, 3, -1.25f}, {4 + t, t, 1.5f}, white);                                       // roof around a 1.5 x 1.5 hole (z -0.5..1)
+  w.Box({2, 3, 1.5f}, {4 + t, t, 1.0f}, white);
+  w.Box({0.625f, 3, 0.25f}, {1.25f, t, 1.5f}, white);
+  w.Box({3.375f, 3, 0.25f}, {1.25f, t, 1.5f}, white);
+  Light3D sun = Sun();
+  sun.background.draw = false;
+  sun.sky = {0.4f, 0.5f, 0.7f, 1};
+  sun.ground = {0.15f, 0.15f, 0.15f, 1};
+  sun.intensity = 4;
+  sun.toLight = glm::normalize(glm::vec3(-0.25f, 1, 0.2f));
+  DynamicGI gi;
+  ProbeVolume3D v;
+  v.boxMin = {-0.5f, -0.5f, -2.5f};
+  v.boxMax = {4.5f, 3.5f, 2.5f};
+  v.count = {10, 8, 10}; // 0.5 m cells
+  gi.Configure(v);
+  gi.SetScene(w.items);
+  DynamicGI::Settings s;
+  s.probesPerUpdate = (int)gi.Probes();
+  s.raysPerProbe = 256;
+  for (int i = 0; i < 14; ++i) gi.Update(sun, s);
+  PathReference ref;
+  ref.light = sun;
+  ref.L = glm::normalize(sun.toLight);
+  ref.sky = [&](const glm::vec3& d) { return gi.Sky(sun, d); };
+  ref.Build(w.items);
+  struct P { glm::vec3 at, n; const char* name; };
+  const P pts[] = {{{0.15f, 1.2f, -0.8f}, {1, 0, 0}, "red wall"},     {{0.15f, 1.2f, 0.8f}, {1, 0, 0}, "red wall 2"},
+                   {{3.85f, 1.2f, -0.8f}, {-1, 0, 0}, "green wall"},  {{3.85f, 1.2f, 0.8f}, {-1, 0, 0}, "green wall 2"},
+                   {{2.0f, 1.2f, -1.85f}, {0, 0, 1}, "north wall"},   {{1.0f, 1.0f, -1.85f}, {0, 0, 1}, "north wall 2"},
+                   {{3.0f, 1.0f, -1.85f}, {0, 0, 1}, "north wall 3"}, {{1.0f, 0.05f, -1.0f}, {0, 1, 0}, "floor"},
+                   {{3.0f, 0.05f, -1.0f}, {0, 1, 0}, "floor 2"},      {{2.0f, 0.05f, -1.5f}, {0, 1, 0}, "floor 3"},
+                   {{1.0f, 2.95f, -1.0f}, {0, -1, 0}, "ceiling"},     {{3.0f, 2.95f, -1.5f}, {0, -1, 0}, "ceiling 2"}};
+  double err = 0;
+  int n = 0;
+  for (const P& p : pts) {
+    const glm::vec3 r = ref.Ambient(p.at, p.n, 4000), g = gi.Irradiance(p.at, p.n);
+    const float rs = r.x + r.y + r.z, gs = g.x + g.y + g.z;
+    const double e = std::fabs(gs - rs) / std::max(rs, 0.02f);
+    std::printf("       %-13s reference %.3f %.3f %.3f  traced %.3f %.3f %.3f  (%+.0f %%)\n", p.name, r.x, r.y, r.z, g.x, g.y, g.z, 100.0 * (gs - rs) / std::max(rs, 0.02f));
+    err += e;
+    ++n;
+  }
+  std::printf("       mean error %.1f %%\n", 100.0 * err / n);
+  CHECK(err / n < 0.2);
 }

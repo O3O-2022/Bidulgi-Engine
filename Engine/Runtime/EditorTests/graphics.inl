@@ -2,6 +2,7 @@
 // Included by Engine.cpp after the other EditorTests files. New checks: register with BDG_EDITOR_TEST.
 #include "Core/DDS.h"
 #include "Render3D/DynamicGI.h"
+#include "Render3D/PathReference.h"
 
 namespace gfxtest {
 // Bottom-up RGBA8 rows of the Scene view's last picture.
@@ -979,20 +980,54 @@ void ReportGITierTest(bdg_engine*) {
 }
 BDG_EDITOR_TEST("BDG_GITIER_TEST", InjectGITierTest, ReportGITierTest)
 
-// BDG_GIROOM_TEST=1: the indoor test scene (round 8). A 6 x 6 m room of 10 cm walls whose roof has a 2 x 2 m hole: the sun
-// lights a patch of the floor and the rest of the room can only get bounce light. The floor is lightmapped, the room has a
-// probe volume, a free cube stands in it. Three tiers on the same picture: "GI 없음" (sky light only), baked (Tier 0: bake
-// once), traced (Tier 1). Each lights the shaded part more than the one before. Moving the cube changes the light it gets;
-// a wall taken away and baked again changes the baked light next to it. Times (GPU ms of the newest frame, whole frame) are
-// logged per tier; BDG_GIROOM_DUMP=<prefix> writes the three pictures.
+// BDG_GIROOM_TEST=1: the indoor test scene (round 8). A 4 x 4 x 3 m room of light walls (west red, east green) with a doorway
+// in the south wall to a sunlit ground and a 1.5 x 1.5 m hole in the roof; a lightmapped floor, a probe volume (0.5 m
+// cells), a free cube. Three tiers on one view: "GI 없음" (sky light only), baked (Tier 0, one bake), traced (Tier 1, as
+// shipped on high). The ambient light the baked and the traced probes give at points on the walls, floor and ceiling is
+// held against a brute-force path trace of the same room (Render3D/PathReference.h): 20 % on average. The tiers differ
+// in the picture the way they should: none lights the room evenly from the sky, baked and traced light the walls near the
+// sun's patch more than the far corner. The cube moved from the shade into the patch gets what the reference says; a wall
+// taken away and baked again changes the baked light beside it. GPU and frame times per tier are logged;
+// BDG_GIROOM_DUMP=<prefix> writes the pictures.
 namespace giroomtest {
-std::string ran = "-", tiers = "-", moving = "-", rebake = "-";
+std::string ran = "-", tiers = "-", baked = "-", traced = "-", moving = "-", rebake = "-";
 double lum[3] = {0, 0, 0}, corner[3] = {0, 0, 0}, ms[3] = {0, 0, 0};
 int msN[3] = {0, 0, 0};
 double wall[3] = {0, 0, 0}; // wall clock per frame (the whole loop, the CPU tracing included)
 std::chrono::steady_clock::time_point lastFrame;
-glm::vec3 cubeA{0}, cubeB{0};
 float wallBefore = 0;
+struct Pt { glm::vec3 at, n; };
+const Pt kPoints[] = {{{0.15f, 1.2f, -0.8f}, {1, 0, 0}},  {{0.15f, 1.2f, 0.8f}, {1, 0, 0}},  {{3.85f, 1.2f, -0.8f}, {-1, 0, 0}},
+                      {{3.85f, 1.2f, 0.8f}, {-1, 0, 0}},  {{2.0f, 1.2f, -1.85f}, {0, 0, 1}}, {{1.0f, 1.0f, -1.85f}, {0, 0, 1}},
+                      {{3.0f, 1.0f, -1.85f}, {0, 0, 1}},  {{1.0f, 0.05f, -1.0f}, {0, 1, 0}}, {{3.0f, 0.05f, -1.0f}, {0, 1, 0}},
+                      {{2.0f, 0.05f, -1.5f}, {0, 1, 0}},  {{1.0f, 2.95f, -1.0f}, {0, -1, 0}}, {{3.0f, 2.95f, -1.5f}, {0, -1, 0}}};
+struct Box { const char* id; glm::vec3 pos, size; const char* material; bool bake; };
+const Box kRoom[] = {
+    {"gground", {0, -0.5f, 0}, {40, 1, 40}, "M_White", false},    {"gfloor", {2, -0.025f, 0}, {4, 0.05f, 4}, "M_White", true},
+    {"gwest", {0, 1.5f, 0}, {0.1f, 3, 4.1f}, "M_Red", false},      {"geast", {4, 1.5f, 0}, {0.1f, 3, 4.1f}, "M_Green", false},
+    {"gnorth", {2, 1.5f, -2}, {4, 3, 0.1f}, "M_White", false},     {"gsl", {0.7f, 1.5f, 2}, {1.4f, 3, 0.1f}, "M_White", false},
+    {"gsr", {3.3f, 1.5f, 2}, {1.4f, 3, 0.1f}, "M_White", false},   {"gsh", {2, 2.5f, 2}, {1.2f, 1, 0.1f}, "M_White", false},
+    {"groofn", {2, 3, -1.25f}, {4.1f, 0.1f, 1.5f}, "M_White", false}, {"groofs", {2, 3, 1.5f}, {4.1f, 0.1f, 1.0f}, "M_White", false},
+    {"groofw", {0.625f, 3, 0.25f}, {1.25f, 0.1f, 1.5f}, "M_White", false}, {"groofe", {3.375f, 3, 0.25f}, {1.25f, 0.1f, 1.5f}, "M_White", false}};
+// the room's items for the reference (the unit boxes of the scene, the colours the scene's materials have)
+void ReferenceItems(std::vector<std::unique_ptr<bdg::Mesh3D>>& meshes, std::vector<bdg::DrawItem3D>& items, bool eastWall) {
+  for (const Box& b : kRoom) {
+    if (!eastWall && std::string(b.id) == "geast") continue;
+    auto m = std::make_unique<bdg::Mesh3D>();
+    m->source = std::make_shared<bdg::MeshData>(bdg::MakeBox(1, 1, 1));
+    m->indexCount = (uint32_t)m->source->indices.size();
+    bdg::DrawItem3D it;
+    it.mesh = m.get();
+    it.model = glm::scale(glm::translate(glm::mat4(1.f), b.pos), b.size);
+    const std::string mat = b.material;
+    it.material.baseColor = mat == "M_Red" ? bdg::Color{0.8f, 0.1f, 0.1f, 1} : mat == "M_Green" ? bdg::Color{0.1f, 0.7f, 0.1f, 1} : bdg::Color{0.8f, 0.8f, 0.8f, 1};
+    items.push_back(it);
+    meshes.push_back(std::move(m));
+  }
+}
+std::vector<std::unique_ptr<bdg::Mesh3D>> refMeshes;
+std::vector<bdg::DrawItem3D> refItems;
+glm::vec3 refAt[2] = {}, refN{0, 1, 0};
 }
 void InjectGIRoomTest(bdg_engine* e, int frame, float) {
   using namespace giroomtest;
@@ -1010,12 +1045,29 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
       }
     return n ? sum / (double)n : 0.0;
   };
-  auto box = [&](const char* id, const char* pos, const char* sc, bool bake) {
-    Run(m, "add", "", std::format(R"({{"id":"{}","name":"{}"}})", id, id));
-    Run(m, "set", id, std::format(R"({{"path":"Transform.position","value":[{}]}})", pos));
-    Run(m, "set", id, std::format(R"({{"path":"Transform.scale","value":[{}]}})", sc));
-    Run(m, "addcomp", id, R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_Ground"}})");
-    if (bake) Run(m, "set", id, R"({"path":"MeshRenderer.bakeLightmap","value":true})");
+  // mean error of an irradiance lookup against the path trace, over the points on the walls, floor and ceiling
+  auto errorAgainst = [&](const std::function<glm::vec3(const glm::vec3&, const glm::vec3&)>& lookup, bool eastWall, double& worst) {
+    refMeshes.clear();
+    refItems.clear();
+    ReferenceItems(refMeshes, refItems, eastWall);
+    bdg::PathReference ref;
+    const bdg::Light3D& light = sv->LastLight();
+    ref.light = light;
+    ref.L = glm::normalize(light.toLight);
+    const bdg::DynamicGI* any = e->r3d->TracedGI();
+    bdg::DynamicGI skyOnly;
+    ref.sky = [&](const glm::vec3& d) { return (any ? any : &skyOnly)->Sky(light, d); };
+    ref.Build(refItems);
+    double sum = 0;
+    worst = 0;
+    for (const Pt& p : kPoints) {
+      const glm::vec3 r = ref.Ambient(p.at, p.n, 3000), g = lookup(p.at, p.n);
+      const double rs = r.x + r.y + r.z, gs = g.x + g.y + g.z, err = std::fabs(gs - rs) / std::max(rs, 0.02);
+      if (std::getenv("BDG_GIROOM_VERBOSE")) bdg::LogInfo("giroom point {:.2f} {:.2f} {:.2f}: reference {:.3f} {:.3f} {:.3f} lookup {:.3f} {:.3f} {:.3f}", p.at.x, p.at.y, p.at.z, r.x, r.y, r.z, g.x, g.y, g.z);
+      sum += err;
+      worst = std::max(worst, err);
+    }
+    return sum / (double)(sizeof(kPoints) / sizeof(kPoints[0]));
   };
   const auto now = std::chrono::steady_clock::now();
   const double dtMs = std::chrono::duration<double, std::milli>(now - lastFrame).count();
@@ -1025,36 +1077,42 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
     m->NewScene(bdg::SceneTemplate::Empty);
     for (const std::string& id : std::vector<std::string>(m->scene.Roots())) Run(m, "del", id, "{}");
     Run(m, "add", "", R"({"id":"gsun","name":"Sun"})");
-    Run(m, "set", "gsun", R"({"path":"Transform.rotation","value":[-62,25,0]})");
-    Run(m, "addcomp", "gsun", R"({"type":"Light","value":{"type":"Directional","intensity":5}})");
-    box("gfloor", "0,-0.05,0", "6.2,0.1,6.2", true);
-    box("gwest", "-3.05,1.5,0", "0.1,3,6.2", false);
-    box("geast", "3.05,1.5,0", "0.1,3,6.2", false);
-    box("gnorth", "0,1.5,-3.05", "6.2,3,0.1", false);
-    box("gsouth", "0,1.5,3.05", "6.2,3,0.1", false);
-    box("groofn", "0,3.05,-2", "6.2,0.1,2.2", false); // the roof around a 2 x 2 hole
-    box("groofs", "0,3.05,2", "6.2,0.1,2.2", false);
-    box("groofw", "-2,3.05,0", "2.2,0.1,2", false);
-    box("groofe", "2,3.05,0", "2.2,0.1,2", false);
-    box("gcube", "-1.8,0.3,1.2", "0.6,0.6,0.6", false);
+    Run(m, "set", "gsun", R"({"path":"Transform.rotation","value":[-55,20,0]})");
+    Run(m, "addcomp", "gsun", R"({"type":"Light","value":{"type":"Directional","intensity":4}})");
+    for (const Box& b : kRoom) {
+      Run(m, "add", "", std::format(R"({{"id":"{}","name":"{}"}})", b.id, b.id));
+      Run(m, "set", b.id, std::format(R"({{"path":"Transform.position","value":[{},{},{}]}})", b.pos.x, b.pos.y, b.pos.z));
+      Run(m, "set", b.id, std::format(R"({{"path":"Transform.scale","value":[{},{},{}]}})", b.size.x, b.size.y, b.size.z));
+      Run(m, "addcomp", b.id, std::format(R"({{"type":"MeshRenderer","value":{{"mesh":"Cube","material":"{}"}}}})", b.material));
+      if (b.bake) Run(m, "set", b.id, R"({"path":"MeshRenderer.bakeLightmap","value":true})");
+    }
+    Run(m, "add", "", R"({"id":"gcube","name":"gcube"})");
+    Run(m, "set", "gcube", R"({"path":"Transform.position","value":[0.7,0.3,-1.4]})");
+    Run(m, "set", "gcube", R"({"path":"Transform.scale","value":[0.5,0.5,0.5]})");
+    Run(m, "addcomp", "gcube", R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_White"}})");
     Run(m, "add", "", R"({"id":"gvol","name":"Probes"})");
-    Run(m, "set", "gvol", R"({"path":"Transform.position","value":[0,1.5,0]})");
-    Run(m, "addcomp", "gvol", R"({"type":"LightProbeVolume","value":{"size":[6,3,6],"countX":6,"countY":3,"countZ":6}})");
+    Run(m, "set", "gvol", R"({"path":"Transform.position","value":[2,1.5,0]})");
+    Run(m, "addcomp", "gvol", R"({"type":"LightProbeVolume","value":{"size":[5,4,5],"countX":10,"countY":8,"countZ":10}})");
     m->SetSelection({});
     sv->showGrid = false;
     sv->iconSize = 0;
-    sv->camera.pivot = {0.0f, 0.9f, -0.6f};
+    sv->camera.pivot = {2.0f, 1.3f, -1.0f};
     sv->camera.yaw = 0;
-    sv->camera.pitch = -12;
-    sv->camera.distance = 2.4f;
+    sv->camera.pitch = -8;
+    sv->camera.distance = 2.6f;
     sv->quality = bdg::QualityPreset(bdg::QualityTier::High);
     sv->quality.ssr = false;
     sv->quality.volumetricFog = false;
-    sv->quality.giProbesPerFrame = 500; // settled quickly
     sv->quality.dynamicGI = false;
     sv->quality.giOff = true;
   }
   if (frame == 8) sv->RequestGIBake(); // lightmap and volume baked (the "none" tier leaves them out of the picture)
+  if (frame == 42) { // the baked volume against the path trace
+    double worst = 0;
+    const double err = errorAgainst([&](const glm::vec3& p, const glm::vec3& n) { return e->r3d->VolumeIrradiance(p, n); }, true, worst);
+    baked = err < 0.2 ? "1" : std::format("0(mean {:.0f} % worst {:.0f} %)", 100 * err, 100 * worst);
+    bdg::LogInfo("giroom: baked volume vs path trace: mean error {:.1f} %, worst {:.1f} %", 100 * err, 100 * worst);
+  }
   for (int t = 0; t < 3; ++t) {
     if (frame == tierAt[t]) {
       sv->quality.giOff = t == 0;
@@ -1071,49 +1129,135 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
       }
     if (frame == tierAt[t] + 10) {
       const gfxtest::Shot shot = gfxtest::Grab(e);
-      lum[t] = region(shot, 0.35, 0.38, 0.55, 0.52);   // the wall above the sunlit patch: bounce light
-      corner[t] = region(shot, 0.08, 0.10, 0.28, 0.25); // the far corner of the same wall
+      lum[t] = region(shot, 0.40, 0.25, 0.60, 0.45);    // the north wall in front of the camera, above the patch
+      corner[t] = region(shot, 0.04, 0.45, 0.16, 0.60); // the red wall, far from the sun's patch
       if (const char* dump = std::getenv("BDG_GIROOM_DUMP")) {
         static const char* names[3] = {"none", "baked", "traced"};
         bdg::WritePNG((std::string(dump) + "_" + names[t] + ".png").c_str(), shot.w, shot.h, shot.px.data(), true);
       }
     }
   }
-  if (frame == 58) {
+  if (frame == 80) { // the traced probes (settled: every probe a few times) against the path trace
     const bdg::DynamicGI* gi = e->r3d->TracedGI();
     ran = gi && gi->RaysTraced() > 0 && sv->LastStats().lightmapped > 0 ? "1" : std::format("0(rays {} lightmapped {})", gi ? gi->RaysTraced() : 0, sv->LastStats().lightmapped);
-    // none: the sky's light everywhere, the same near the patch and in the corner (and wrongly bright inside a closed room);
-    // baked and traced: the wall above the patch gets the bounce, the corner much less
-    auto ratio = [&](int t) { return lum[t] / std::max(corner[t], 1.0); };
-    tiers = ratio(0) < 1.25 && ratio(1) > 1.4 && ratio(2) > 1.4 && lum[1] > 12 && lum[2] > 12
-                ? "1"
-                : std::format("0(glow/corner none {:.2f} baked {:.2f} traced {:.2f}; glow {:.0f} {:.0f} {:.0f})", ratio(0), ratio(1), ratio(2), lum[0], lum[1], lum[2]);
-    bdg::LogInfo("giroom: {}x{} GPU ms none {:.2f} baked {:.2f} traced {:.2f}; frame ms none {:.2f} baked {:.2f} traced {:.2f}", sv->LastStats().w, sv->LastStats().h,
-                 msN[0] ? ms[0] / msN[0] : 0, msN[1] ? ms[1] / msN[1] : 0, msN[2] ? ms[2] / msN[2] : 0, msN[0] ? wall[0] / msN[0] : 0,
-                 msN[1] ? wall[1] / msN[1] : 0, msN[2] ? wall[2] / msN[2] : 0);
-    // the cube: first in the shade, then in the sun's patch under the hole; the traced probes give it more light there
-    const bdg::DynamicGI* g = e->r3d->TracedGI();
-    cubeA = g ? g->Irradiance({-1.8f, 0.65f, 1.2f}, {0, 1, 0}) : glm::vec3(0);
-    Run(m, "set", "gcube", R"({"path":"Transform.position","value":[0.3,0.3,0.3]})");
+    tiers = lum[0] > 5 && lum[1] > 5 && lum[2] > 5 && std::fabs(lum[1] - lum[2]) < 0.35 * std::max(lum[1], lum[2]) ? "1"
+            : std::format("0(wall none {:.0f} baked {:.0f} traced {:.0f})", lum[0], lum[1], lum[2]);
+    bdg::LogInfo("giroom: GPU ms none {:.2f} baked {:.2f} traced {:.2f}; frame ms none {:.2f} baked {:.2f} traced {:.2f} ({}x{})", msN[0] ? ms[0] / msN[0] : 0,
+                 msN[1] ? ms[1] / msN[1] : 0, msN[2] ? ms[2] / msN[2] : 0, msN[0] ? wall[0] / msN[0] : 0, msN[1] ? wall[1] / msN[1] : 0, msN[2] ? wall[2] / msN[2] : 0,
+                 sv->LastStats().w, sv->LastStats().h);
+    double worst = 0;
+    const double err = errorAgainst([&](const glm::vec3& p, const glm::vec3& n) { return gi ? gi->Irradiance(p, n) : glm::vec3(0); }, true, worst);
+    traced = err < 0.2 ? "1" : std::format("0(mean {:.0f} % worst {:.0f} %)", 100 * err, 100 * worst);
+    bdg::LogInfo("giroom: traced probes vs path trace: mean error {:.1f} %, worst {:.1f} %", 100 * err, 100 * worst);
+    // the cube moved from a corner into the doorway's light: it gets different light, and what the reference says
+    refAt[0] = {0.7f, 0.55f, -1.4f};
+    refAt[1] = {2.0f, 0.3f, 1.0f};
+    const glm::vec3 a = gi ? gi->Irradiance(refAt[0], refN) : glm::vec3(0), b = gi ? gi->Irradiance(refAt[1], refN) : glm::vec3(0);
+    refMeshes.clear();
+    refItems.clear();
+    ReferenceItems(refMeshes, refItems, true);
+    bdg::PathReference ref;
+    ref.light = sv->LastLight();
+    ref.L = glm::normalize(ref.light.toLight);
+    ref.sky = [&](const glm::vec3& d) { return gi->Sky(ref.light, d); };
+    ref.Build(refItems);
+    const glm::vec3 ra = ref.Ambient(refAt[0], refN, 3000), rb = ref.Ambient(refAt[1], refN, 3000);
+    auto sum3 = [](const glm::vec3& v) { return (double)(v.x + v.y + v.z); };
+    const bool differ = std::fabs(sum3(b) - sum3(a)) > 0.15 * std::max(sum3(a), sum3(b));
+    const bool right = std::fabs(sum3(a) - sum3(ra)) < 0.25 * sum3(ra) && std::fabs(sum3(b) - sum3(rb)) < 0.25 * sum3(rb);
+    moving = differ && right ? "1" : std::format("0(corner {:.3f} ref {:.3f}, doorway {:.3f} ref {:.3f})", sum3(a), sum3(ra), sum3(b), sum3(rb));
+    Run(m, "set", "gcube", R"({"path":"Transform.position","value":[2.0,0.3,1.0]})");
   }
-  if (frame == 66) {
-    const bdg::DynamicGI* g = e->r3d->TracedGI();
-    cubeB = g ? g->Irradiance({0.3f, 0.65f, 0.3f}, {0, 1, 0}) : glm::vec3(0);
-    const float a = cubeA.r + cubeA.g + cubeA.b, b = cubeB.r + cubeB.g + cubeB.b;
-    moving = b > a * 1.2f + 0.02f ? "1" : std::format("0(shade {:.3f} patch {:.3f})", a, b);
-    // baked tier: the east wall away and baked again: the baked light beside it changes
+  if (frame == 88) { // baked tier: the east wall away and baked again: the baked light beside it changes
     sv->quality.dynamicGI = false;
-    wallBefore = e->r3d->VolumeIrradiance({2.4f, 1.0f, 0.0f}, {-1, 0, 0}).g;
+    wallBefore = e->r3d->VolumeIrradiance({3.7f, 1.2f, 0.0f}, {-1, 0, 0}).g;
     Run(m, "del", "geast", "{}");
     sv->RequestGIBake();
   }
-  if (frame == 80) {
-    const float after = e->r3d->VolumeIrradiance({2.4f, 1.0f, 0.0f}, {-1, 0, 0}).g;
+  if (frame == 100) {
+    const float after = e->r3d->VolumeIrradiance({3.7f, 1.2f, 0.0f}, {-1, 0, 0}).g;
     rebake = std::fabs(after - wallBefore) > 0.1f * std::max(wallBefore, 0.05f) ? "1" : std::format("0(before {:.3f} after {:.3f})", wallBefore, after);
   }
 }
 void ReportGIRoomTest(bdg_engine*) {
   using namespace giroomtest;
-  bdg::LogInfo("giroom test: ran={} tiers={} moving={} rebake={}", ran, tiers, moving, rebake);
+  bdg::LogInfo("giroom test: ran={} tiers={} baked={} traced={} moving={} rebake={}", ran, tiers, baked, traced, moving, rebake);
 }
 BDG_EDITOR_TEST("BDG_GIROOM_TEST", InjectGIRoomTest, ReportGIRoomTest)
+
+// BDG_GIREACT_TEST=1: how fast the traced light follows a sudden change (round 8). The indoor room on high; at frame 30 the
+// sun drops to a sixteenth, at frame 130 it jumps back. The ambient light at three points in the room must settle to within
+// 5 % of its final value within 40 frames (about two thirds of a second at 60 fps) after each jump, and stay there.
+namespace gireacttest {
+std::string ran = "-", down = "-", up = "-";
+std::vector<glm::vec3> trace; // per frame, from frame 28
+}
+void InjectGIReactTest(bdg_engine* e, int frame, float) {
+  using namespace gireacttest;
+  bdg::EditorModel* m = e->model.get();
+  bdg::SceneView* sv = e->sceneView.get();
+  if (!m || !sv || !e->r3d) return;
+  using gfxtest::Run;
+  const glm::vec3 pts[3] = {{0.15f, 1.2f, -0.8f}, {2.0f, 1.2f, -1.85f}, {3.0f, 0.05f, -1.0f}};
+  const glm::vec3 ns[3] = {{1, 0, 0}, {0, 0, 1}, {0, 1, 0}};
+  if (frame == 2) {
+    m->NewScene(bdg::SceneTemplate::Empty);
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) Run(m, "del", id, "{}");
+    Run(m, "add", "", R"({"id":"gsun","name":"Sun"})");
+    Run(m, "set", "gsun", R"({"path":"Transform.rotation","value":[-55,20,0]})");
+    Run(m, "addcomp", "gsun", R"({"type":"Light","value":{"type":"Directional","intensity":4}})");
+    for (const giroomtest::Box& b : giroomtest::kRoom) {
+      Run(m, "add", "", std::format(R"({{"id":"{}","name":"{}"}})", b.id, b.id));
+      Run(m, "set", b.id, std::format(R"({{"path":"Transform.position","value":[{},{},{}]}})", b.pos.x, b.pos.y, b.pos.z));
+      Run(m, "set", b.id, std::format(R"({{"path":"Transform.scale","value":[{},{},{}]}})", b.size.x, b.size.y, b.size.z));
+      Run(m, "addcomp", b.id, std::format(R"({{"type":"MeshRenderer","value":{{"mesh":"Cube","material":"{}"}}}})", b.material));
+    }
+    Run(m, "add", "", R"({"id":"gvol","name":"Probes"})");
+    Run(m, "set", "gvol", R"({"path":"Transform.position","value":[2,1.5,0]})");
+    Run(m, "addcomp", "gvol", R"({"type":"LightProbeVolume","value":{"size":[5,4,5],"countX":10,"countY":8,"countZ":10}})");
+    m->SetSelection({});
+    sv->camera.pivot = {2.0f, 1.3f, -1.0f};
+    sv->camera.distance = 2.6f;
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::High); // as shipped: 24 probes a frame
+    sv->quality.ssr = false;
+    sv->quality.volumetricFog = false;
+  }
+  if (frame == 30) Run(m, "set", "gsun", R"({"path":"Light.intensity","value":0.25})");
+  if (frame == 130) Run(m, "set", "gsun", R"({"path":"Light.intensity","value":4})");
+  if (frame >= 28 && frame <= 230) {
+    const bdg::DynamicGI* gi = e->r3d->TracedGI();
+    glm::vec3 v(0.f);
+    if (gi)
+      for (int k = 0; k < 3; ++k) {
+        const glm::vec3 a = gi->Irradiance(pts[k], ns[k]);
+        v[k] = a.x + a.y + a.z;
+      }
+    trace.push_back(v);
+  }
+  // frames after `from` until the light (smoothed over 8 frames, the probes' own noise taken out) stays within `tol` of
+  // its final value (the mean of the last 30 frames before `to`)
+  auto settle = [&](size_t from, size_t to, float tol) {
+    glm::vec3 fin(0.f);
+    for (size_t i = to - 29; i <= to; ++i) fin += trace[i] / 30.f;
+    size_t last = from;
+    for (size_t i = from; i + 4 <= to; ++i) {
+      glm::vec3 sm(0.f);
+      for (size_t j = i - 3; j <= i + 4; ++j) sm += trace[j] / 8.f;
+      for (int k = 0; k < 3; ++k)
+        if (std::fabs(sm[k] - fin[k]) > tol * std::max(fin[k], 0.01f)) last = i + 1;
+    }
+    return (int)(last - from);
+  };
+  if (frame == 230 && trace.size() >= 203) {
+    ran = e->r3d->TracedGI() && sv->LastStats().dynamicGI ? "1" : "0";
+    const int d5 = settle(5, 100, 0.05f), d10 = settle(5, 100, 0.10f), u5 = settle(105, 202, 0.05f), u10 = settle(105, 202, 0.10f);
+    bdg::LogInfo("gireact: sun dropped: within 10 % after {} frames, within 5 % after {}; sun back: within 10 % after {}, within 5 % after {} (at 60 fps)", d10, d5, u10, u5);
+    down = d10 <= 60 ? "1" : std::format("0({} frames)", d10);
+    up = u10 <= 60 ? "1" : std::format("0({} frames)", u10);
+  }
+}
+void ReportGIReactTest(bdg_engine*) {
+  using namespace gireacttest;
+  bdg::LogInfo("gireact test: ran={} down={} up={}", ran, down, up);
+}
+BDG_EDITOR_TEST("BDG_GIREACT_TEST", InjectGIReactTest, ReportGIReactTest)

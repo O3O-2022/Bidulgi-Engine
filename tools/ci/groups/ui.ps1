@@ -92,7 +92,10 @@ if ($log -notmatch 'gitier test: start=1 chip=1 baked=1 traced=1 label=1 none=1 
 # The indoor GI scene (round 8): a room with a hole in the roof, three tiers (none / baked / traced) on one picture, a cube moved
 # from the shade into the patch, a wall taken away and baked again; GPU and frame times are logged
 $log = Invoke-Editor 'Release' @{ BDG_GIROOM_TEST = '1' } 84
-if ($log -notmatch 'giroom test: ran=1 tiers=1 moving=1 rebake=1') { $errors += 'indoor GI test failed' }
+if ($log -notmatch 'giroom test: ran=1 tiers=1 baked=1 traced=1 moving=1 rebake=1') { $errors += 'indoor GI test failed' }
+# How fast the traced light follows a sudden change of the sun (within 10 % in a second)
+$log = Invoke-Editor 'Release' @{ BDG_GIREACT_TEST = '1' } 234
+if ($log -notmatch 'gireact test: ran=1 down=1 up=1') { $errors += 'GI reaction test failed' }
 # DDS textures (Bistro): BC1 / BC3 / BC5 / BC7 files uploaded as blocks where the driver has them, and with
 # BDG_NO_BLOCK_TEXTURES=1 decoded on the CPU first; each keeps its colour on the GPU
 $log = Invoke-Editor 'Release' @{ BDG_DDS_TEST = '1' } 5

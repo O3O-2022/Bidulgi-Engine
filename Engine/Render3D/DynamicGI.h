@@ -63,6 +63,7 @@ public:
   // for normal n; pushed a quarter cell off the surface like the shader's call.
   glm::vec3 Irradiance(const glm::vec3& surface, const glm::vec3& n, bool visibility = true) const;
   glm::vec3 ProbePosition(int x, int y, int z) const;
+  glm::vec3 Sky(const Light3D& light, const glm::vec3& d) const; // what a ray leaving the scene sees
 
 private:
   ProbeVolume3D volume_;
@@ -76,6 +77,5 @@ private:
   size_t next_ = 0;
   uint32_t frame_ = 0;
   int inside_ = 0;
-  glm::vec3 Sky(const Light3D& light, const glm::vec3& d) const;
 };
 }

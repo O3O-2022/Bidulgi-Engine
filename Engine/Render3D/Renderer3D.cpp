@@ -2052,7 +2052,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   const QualitySettings& tierIn = quality ? *quality : ReferenceQuality();
   const bool blobs = tierIn.blobShadows && light.shadows && light.intensity > 0 && tierIn.lighting != LightingMode::Unlit &&
                      !(tierIn.shadows && tierIn.lighting == LightingMode::Pixel);
-  if ((!lightmaps_.empty() && !tierIn.giOff) || blobs) {
+  if (!lightmaps_.empty() || blobs) {
     swapped = itemsIn;
     usesLightmap.assign(swapped.size(), 0);
     for (size_t i = 0; i < swapped.size(); ++i) {
@@ -2473,21 +2473,24 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       dynGI_->Configure(volume_);
       // the traced scene follows changes at once, moving objects at most every 30 frames (a rebuild also retraces the
       // visibility masks)
-      auto textureMean = [this](TextureHandle t) { // a texture's mean linear colour, read once from its smallest mip
-        auto it = textureMean_.find(t.id);
-        if (it != textureMean_.end()) return it->second;
-        float m[4] = {};
-        bool srgb = false;
-        glm::vec3 c(0.5f);
-        if (rhi_->ReadTextureMean(t, m, &srgb)) {
-          c = glm::clamp(glm::vec3(m[0], m[1], m[2]), glm::vec3(0.f), glm::vec3(1.f));
-          if (srgb) c = glm::pow(c, glm::vec3(2.2f));
-        }
-        return textureMean_[t.id] = c;
-      };
+      auto textureMean = [this](TextureHandle t) { return GITextureMean(t); };
       if (++giSceneAge_ >= 30 && dynGI_->SetScene(itemsIn, textureMean)) {
         ++giRebuilds_;
         giSceneAge_ = 0;
+      }
+      { // a sudden change of the light (a switch, the sun jumping): every probe is traced again within about half a second,
+        // with little of the old value kept, instead of one share per frame over seconds
+        float local = 0;
+        for (const LocalLight3D& l : light.locals) local += l.intensity * (l.color.r + l.color.g + l.color.b);
+        const float strength = light.intensity * (light.color.r + light.color.g + light.color.b) + local;
+        const float skyNow = light.sky.r + light.sky.g + light.sky.b + (light.background.draw ? light.background.intensity : 0.f);
+        const glm::vec4 key(glm::normalize(light.toLight + glm::vec3(1e-6f)) * 1.f, strength);
+        const float change = glm::length(glm::vec3(key) - glm::vec3(giLightKey_)) * 2.f + std::fabs(strength - giLightKey_.w) / std::max(std::max(strength, giLightKey_.w), 0.5f) +
+                             std::fabs(skyNow - giLightSky_) / std::max(std::max(skyNow, giLightSky_), 0.5f);
+        if (giLightKey_.w != 0.f || giLightSky_ != 0.f)
+          if (change > 0.25f && dynGI_->SeededProbes() == dynGI_->Probes()) giBoost_ = 30;
+        giLightKey_ = key;
+        giLightSky_ = skyNow;
       }
       DynamicGI::Settings gs;
       gs.raysPerProbe = q.giRays;
@@ -2505,7 +2508,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       } else {
         if (giBoost_ > 0) {
           --giBoost_;
-          gs.probesPerUpdate = std::max(gs.probesPerUpdate, (int)(dynGI_->Probes() / 4));
+          gs.probesPerUpdate = std::max(gs.probesPerUpdate, (int)(dynGI_->Probes() / 3)); // a sweep every 3 frames
+          gs.hysteresis = std::min(gs.hysteresis, 0.4f);
         }
         dynGI_->Update(light, gs);
       }
@@ -2525,11 +2529,18 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         visBuffer_ = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, visCapacity_, true);
       }
       rhi_->UpdateBuffer(visBuffer_, vis.data(), vis.size() * sizeof(float));
+      visFromTrace_ = true;
       volumeBaked_ = true;
       dynamicGIOn_ = q.giVisibility; // the shader's visibility test (off: a comparison for tests)
       UploadProbes();
-    } else if (dynamicGIOn_) {
+    } else if (dynamicGIOn_ || visFromTrace_) { // back to the baked volume (and its own visibility data)
       dynamicGIOn_ = false;
+      visFromTrace_ = false;
+      if (bakedGI_ && volumeBaked_) {
+        volumeSH_ = bakedGI_->SH();
+        rhi_->UpdateBuffer(volumeBuffer_, volumeSH_.data(), volumeSH_.size() * sizeof(float));
+        BindBakedVisibility();
+      }
       UploadProbes();
     }
     dynamicGIFrame_ = want;
@@ -3360,6 +3371,7 @@ void Renderer3D::SetColorGrading(const ColorGrading3D* g) {
 
 void Renderer3D::SetVolume(const ProbeVolume3D* volume) {
   hasVolume_ = volume != nullptr;
+  bakedGI_.reset();
   autoVolume_ = false;
   volumeBaked_ = false;
   if (volume) {
@@ -3374,6 +3386,8 @@ void Renderer3D::SetVolume(const ProbeVolume3D* volume) {
 glm::vec3 Renderer3D::VolumeIrradiance(const glm::vec3& p, const glm::vec3& n) const {
   // Same blend as the shader's VolumeIrradiance (probes at cell centres, clamped at the box edges).
   if (!volumeBaked_) return glm::vec3(0);
+  if (bakedGI_ && dynamicGIOn_ && !visFromTrace_ && bakedGI_->Probes() == (size_t)volume_.count.x * volume_.count.y * volume_.count.z)
+    return bakedGI_->Irradiance(p, n);
   const glm::ivec3 cnt = volume_.count;
   glm::vec3 g = glm::clamp((p - volume_.boxMin) / (volume_.boxMax - volume_.boxMin) * glm::vec3(cnt) - 0.5f, glm::vec3(0),
                            glm::vec3(cnt - 1));
@@ -3521,6 +3535,30 @@ bool Renderer3D::LightmapAt(const glm::vec3& p, const glm::vec3& n, glm::vec3& v
   return best < 1e30f;
 }
 
+glm::vec3 Renderer3D::GITextureMean(TextureHandle t) { // a texture's mean linear colour, read once from its smallest mip
+  auto it = textureMean_.find(t.id);
+  if (it != textureMean_.end()) return it->second;
+  float m[4] = {};
+  bool srgb = false;
+  glm::vec3 c(0.5f);
+  if (rhi_->ReadTextureMean(t, m, &srgb)) {
+    c = glm::clamp(glm::vec3(m[0], m[1], m[2]), glm::vec3(0.f), glm::vec3(1.f));
+    if (srgb) c = glm::pow(c, glm::vec3(2.2f));
+  }
+  return textureMean_[t.id] = c;
+}
+
+void Renderer3D::BindBakedVisibility() { // the baked volume tests visibility like the traced one: no light through a thin wall
+  const std::vector<float>& vis = bakedGI_->Visibility();
+  if (vis.size() * sizeof(float) > visCapacity_) {
+    rhi_->DestroyBuffer(visBuffer_);
+    visCapacity_ = vis.size() * sizeof(float);
+    visBuffer_ = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, visCapacity_, true);
+  }
+  rhi_->UpdateBuffer(visBuffer_, vis.data(), vis.size() * sizeof(float));
+  dynamicGIOn_ = true;
+}
+
 int Renderer3D::BakeProbes(const std::vector<DrawItem3D>& items, const Light3D& light) {
   if ((probes_.empty() && !hasVolume_) || !rhi_) return 0;
   badTexels_ = 0;
@@ -3534,36 +3572,31 @@ int Renderer3D::BakeProbes(const std::vector<DrawItem3D>& items, const Light3D& 
     ComputeSH((int)i + 1);
   }
   if (hasVolume_) { // the grid: small captures, SH from the 16^2 level; all probes see the previous bounce
-    EnsureSmallCapture();
+    // The grid is traced, not captured: the converged CPU tracer (many rays, light bounced until it settles) gives the
+    // light the room really has; a render from the probe would add the sky's ambient light to every wall it sees, also
+    // through a closed roof, and so light a shut room from outside (compared against a path trace, round 8).
     const glm::ivec3 cnt = volume_.count;
     const size_t n = (size_t)cnt.x * cnt.y * cnt.z;
-    std::vector<float> next(n * 36, 0.f);
-    const glm::vec3 cell = (volume_.boxMax - volume_.boxMin) / glm::vec3(cnt);
-    std::vector<glm::vec3> corners; // probes inside objects see only back faces: switched off, not captured
-    GatherOpaqueTriangles(items, corners);
-    RayScene solids;
-    solids.Build(std::move(corners));
-    invalidVolumeProbes_ = 0;
-    for (int z = 0; z < cnt.z; ++z)
-      for (int y = 0; y < cnt.y; ++y)
-        for (int x = 0; x < cnt.x; ++x) {
-          glm::vec3 at = volume_.boxMin + (glm::vec3(x, y, z) + 0.5f) * cell;
-          size_t base = ((size_t)(z * cnt.y + y) * cnt.x + x) * 36;
-          if (BackfaceShare(solids, at) > 0.5f) { ++invalidVolumeProbes_; continue; } // weight 0 (coefficient 0's w)
-          next[base + 3] = 1.f;
-          CaptureCube(at, smallCaptureRT_, kVolumeSize, smallCube_, items, light);
-          float sh[9][3];
-          if (!ComputeSHFrom(smallCube_, 1, sh)) continue;
-          for (int k = 0; k < 9; ++k)
-            for (int ch = 0; ch < 3; ++ch) next[base + k * 4 + ch] = sh[k][ch];
-        }
+    DynamicGI tracer;
+    tracer.Configure(volume_);
+    tracer.SetScene(items, [this](TextureHandle t) { return GITextureMean(t); });
+    DynamicGI::Settings ts;
+    ts.raysPerProbe = 256;
+    ts.probesPerUpdate = (int)tracer.Probes();
+    ts.hysteresis = 0.5f;
+    for (int i = 0; i < 12; ++i) tracer.Update(light, ts);
+    invalidVolumeProbes_ = tracer.InsideProbes();
+    std::vector<float> next = tracer.SH();
+    next.resize(n * 36, 0.f);
     volumeSH_ = std::move(next);
+    bakedGI_ = std::make_shared<DynamicGI>(std::move(tracer));
     if (n * 9 > volumeCapacity_) {
       rhi_->DestroyBuffer(volumeBuffer_);
       volumeCapacity_ = n * 9;
       volumeBuffer_ = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, volumeCapacity_ * 16, true);
     }
     rhi_->UpdateBuffer(volumeBuffer_, volumeSH_.data(), volumeSH_.size() * sizeof(float));
+    BindBakedVisibility();
     volumeBaked_ = true;
   }
   if (badTexels_) LogWarn("gi: {} captured texel(s) were not finite (NaN/inf) and were left out", badTexels_);
