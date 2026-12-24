@@ -8,6 +8,7 @@
 #include "Render3D/ColorGrading.h"
 #include "Render3D/PostVolume.h"
 #include "Render3D/Quality.h"
+#include "Render3D/Water.h"
 #include "RHI/RHI.h"
 #include <glm/glm.hpp>
 #include <functional>
@@ -89,6 +90,7 @@ struct Light3D {
   Color sky{0.3f, 0.36f, 0.45f, 1}, ground{0.1f, 0.09f, 0.08f, 1}; // ambient hemisphere (linear) without a sky
   bool shadows = false;                  // directional shadow map fitted to the camera
   float shadowDistance = 40.f;           // metres from the camera that get shadows
+  std::vector<WaterSurface3D> waters;    // Water components (GFX-2)
   std::vector<LocalLight3D> locals;      // per pixel: up to the tier's maxLights (<= kMaxClusteredLights); per vertex: first 16
   SkyBackground3D background;
   // World Settings (2-6). Fog: colour = mix(fogColor, surface, exp(-fogDensity * metres past fogStart)); 0 = off.
@@ -381,6 +383,12 @@ private:
   // SSAO (3-5b): normals + view depth of opaque objects (full size), occlusion and its blur (half size).
   PipelineHandle prepass_, prepassTwo_, ssao_, aoBlur_;
   PipelineHandle skin_;          // 7-1 compute skinning
+  PipelineHandle water_, waterSimple_, underwater_; // GFX-2
+  BufferHandle waterGrid_, waterUbo_;
+  uint32_t waterVerts_ = 0;
+  RenderTargetHandle waterRT_; // the picture behind the water (refraction)
+  int waterW_ = 0, waterH_ = 0;
+  void DrawWater(const Light3D& light, const glm::vec3& eye, int w, int h, bool full, bool ssr);
   uint64_t skinnedVertices_ = 0;
   RenderTargetHandle geoRT_, aoRT_[2];
   bool geoDrawn_ = false; // this Render() made geoRT_
@@ -466,7 +474,7 @@ private:
   int lightmapInside_ = 0;
   void UploadProbes();
   // GPU timings: a few frames of timestamp queries in flight, read back when the GPU has finished them.
-  static constexpr int kTimerFrames = 4, kMarks = 8;
+  static constexpr int kTimerFrames = 4, kMarks = 16;
   struct TimerFrame { uint32_t q[kMarks] = {}; const char* names[kMarks] = {}; int marks = 0; bool pending = false; };
   TimerFrame timers_[kTimerFrames];
   int timerFrame_ = 0;

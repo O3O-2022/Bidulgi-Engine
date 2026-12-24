@@ -2390,6 +2390,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/vfxeditor.inl"   // 6-VFX P-2: the VFX editor
 #include "Runtime/EditorTests/matgraph.inl"       // material graph: every node compiles on the GPU
 #include "Runtime/EditorTests/vfxgpu.inl"      // 6-VFX P-3: GPU particles
+#include "Runtime/EditorTests/water.inl"       // GFX-2: water
 #include "Runtime/EditorTests/pytools.inl"     // 5-4: Python editor tools
 #include "Runtime/EditorTests/vfxgraph.inl"    // 6-VFX P-5: the Custom module graph screen
 #include "Runtime/EditorTests/matrender.inl"      // material graph in the renderer: same picture, 50 materials cost
@@ -3479,6 +3480,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       if (e->board && &ui == e->editor.get())
         if (bdg::Widget* view = ui.Find("render.view")) RenderReferenceView(e, *view, scale);
       if (e->editor && &ui == e->editor.get()) e->vfxEditor.Render(e->rhi, scale); // 6-VFX P-2 preview
+      if (e->sceneView) // water waves (GFX-2)
+        e->sceneView->waterTime = e->play.Playing() ? e->play.Time() : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
       if (sceneWidget && !sceneWidget->hidden && sceneWidget->w >= 2 && sceneWidget->h >= 2 && !UIDesignerActive(e) && Workspace(e) != 1 && !WorkspaceEmpty(e))
       {
         e->sceneView->Render(*e->model, e->assetsOpen ? &e->assets : nullptr, *sceneWidget, scale);

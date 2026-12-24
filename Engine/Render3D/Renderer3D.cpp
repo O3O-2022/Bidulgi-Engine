@@ -187,6 +187,7 @@ const char* kSsrFn = R"(// Screen-space reflection (round 6): march the reflecte
 // refined by bisection. Its colour comes from the previous frame's picture, reprojected with that frame's camera.
 // Weight fades with roughness, at the picture's edges, with distance and for rays towards the camera; what is left
 // is the probe / sky reflection (fallback).
+float gSsrJitter = 0.5, gSsrThick = 1.0; // water asks for no jitter and a thicker surface: its ripples already break the picture up
 vec4 TraceSSR(vec3 P, vec3 N, vec3 R, float rough) {
   if (uSsr.x < 0.5 || rough > 0.6) return vec4(0.0);
   int steps = int(uSsr.w);
@@ -198,14 +199,14 @@ vec4 TraceSSR(vec3 P, vec3 N, vec3 R, float rough) {
   // missed it: striped reflections.
   float prev = 0.0, hitT = -1.0;
   for (int i = 1; i <= steps; ++i) {
-    float s = (float(i) - 0.5 + noise * 0.5) / float(steps), t = maxD * s * s;
+    float s = (float(i) - 0.5 + noise * gSsrJitter) / float(steps), t = maxD * s * s;
     vec3 p = start + R * t;
     vec4 c = uViewProj * vec4(p, 1.0);
     if (c.w <= 0.0) break;
     vec2 uv = c.xy / c.w * 0.5 + 0.5;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
     float behind = dot(p - uCamPos.xyz, uCamFwd.xyz) - textureLod(uGeoSSR, uv, 0.0).w;
-    if (behind > 0.0 && behind < uSsr.z + t * 0.02) { hitT = t; break; }
+    if (behind > 0.0 && behind < (uSsr.z + t * 0.02) * gSsrThick) { hitT = t; break; }
     prev = t;
   }
   if (hitT < 0.0) return vec4(0.0);
@@ -236,16 +237,124 @@ vec3 RayAt(vec2 uv) {
   return normalize(p.xyz / p.w - uCamPos.xyz);
 }
 )";
+// Light, shadow and reflection helpers shared by the scene and water shaders (the including shader declares vWorld).
+const char* kLightFns = R"(const float PI = 3.14159265;
+vec3 Fog(vec3 c) { // distance fog (World Settings, 2-6)
+  if (uFog.w <= 0.0) return c;
+  float d = max(length(vWorld - uCamPos.xyz) - uFog2.x, 0.0);
+  return mix(uFog.rgb, c, exp(-d * uFog.w));
+}
+vec3 ToSrgb(vec3 c) {
+  c = clamp(c, 0.0, 1.0);
+  return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+}
+float D_GGX(float NoH, float a) { float a2 = a * a; float d = NoH * NoH * (a2 - 1.0) + 1.0; return a2 / (PI * d * d); }
+float V_SmithGGX(float NoV, float NoL, float a) { // height-correlated Smith visibility (Filament)
+  float a2 = a * a;
+  float gv = NoL * sqrt(NoV * NoV * (1.0 - a2) + a2), gl = NoV * sqrt(NoL * NoL * (1.0 - a2) + a2);
+  return 0.5 / max(gv + gl, 1e-5);
+}
+vec3 F_Schlick(float VoH, vec3 f0) { return f0 + (1.0 - f0) * pow(1.0 - VoH, 5.0); }
+vec2 EnvBRDFApprox(float NoV, float rough) { // Karis, mobile split-sum approximation
+  const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022), c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+  vec4 r = rough * c0 + c1;
+  float a004 = min(r.x * r.x, exp2(-9.28 * NoV)) * r.x + r.y;
+  return vec2(-1.04, 1.04) * a004 + r.zw;
+}
+layout(std140, binding = 3) uniform Lights3D { vec4 uLPos[16]; vec4 uLColor[16]; vec4 uLDir[16]; vec4 uLCone[16]; };
+layout(binding = 5) uniform sampler2DShadow uShadowMap;
+layout(binding = 6) uniform samplerCubeArray uEnv;
+#SKY_FN
+#PROBES_FN
+vec3 ProbeSpecular(int p, vec3 R, vec3 world, float rough) { // prefiltered environment, box-projected in rooms
+  vec3 dir = R;
+  if (uProbeMin[p].w > 0.5) {
+    vec3 r = mix(R, vec3(1e-6), lessThan(abs(R), vec3(1e-6))); // no 0/0 for a surface on the box with R along it
+    vec3 t1 = (uProbeMax[p].xyz - world) / r, t2 = (uProbeMin[p].xyz - world) / r, tf = max(t1, t2);
+    float t = min(min(tf.x, tf.y), tf.z);
+    if (t > 0.0) dir = world + R * t - uProbePos[p].xyz;
+  }
+  return textureLod(uEnv, vec4(dir, float(p)), rough * uProbeInfo.x).rgb * uProbePos[p].w;
+}
+vec3 Brdf(vec3 N, vec3 V, vec3 L, vec3 diffuse, vec3 f0, float a) {
+  vec3 H = normalize(V + L);
+  float NoL = max(dot(N, L), 0.0), NoV = max(dot(N, V), 1e-4), NoH = max(dot(N, H), 0.0), VoH = max(dot(V, H), 0.0);
+  vec3 F = F_Schlick(VoH, f0);
+  return (diffuse / PI * (1.0 - F) + D_GGX(NoH, a) * V_SmithGGX(NoV, NoL, a) * F) * NoL;
+}
+vec3 Irradiance(vec3 n) { // light from the whole sky hemisphere above n (ground below)
+  return mix(uGround.rgb, mix(uHorizon.rgb, uZenith.rgb, 0.6), clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+}
+// Cascaded shadow map (3-5b): the cascades sit side by side in one depth atlas. Taps stay inside their tile.
+const vec2 kPoisson[12] = vec2[](vec2(-0.326, -0.406), vec2(-0.840, -0.074), vec2(-0.696, 0.457), vec2(-0.203, 0.621),
+                                 vec2(0.962, -0.195), vec2(0.473, -0.480), vec2(0.519, 0.767), vec2(0.185, -0.893),
+                                 vec2(0.507, 0.064), vec2(0.896, 0.412), vec2(-0.322, -0.933), vec2(-0.792, -0.598));
+float ShadowTap(int c, vec2 uv, float depth) {
+  float tiles = uShadow2.x, t = 1.0 / uShadow.w;
+  uv = clamp(uv, vec2(t * 0.5), vec2(1.0 - t * 0.5));
+  return textureLod(uShadowMap, vec3((float(c) + uv.x) / tiles, uv.y, depth), 0.0);
+}
+float CascadeShadow(int c, vec3 world, vec3 n, bool last) {
+  vec4 p = uCascadeVP[c] * vec4(world + n * uCascadeInfo[c].y, 1.0); // normal offset against acne
+  vec3 s = p.xyz / p.w * 0.5 + 0.5;
+  if (s.z >= 1.0) return 1.0;
+  float t = 1.0 / uShadow.w, depth = s.z - uCascadeInfo[c].x, sum = 0.0;
+  if (uShadow2.y <= 0.0) { // 3x3 taps of 2x2 hardware PCF
+    for (int y = -1; y <= 1; ++y)
+      for (int x = -1; x <= 1; ++x) sum += ShadowTap(c, s.xy + vec2(x, y) * t, depth);
+    sum /= 9.0;
+  } else { // soft: 12 Poisson taps, turned per pixel, radius in metres -> texels of this cascade
+    float a = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    mat2 rot = mat2(cos(a), sin(a), -sin(a), cos(a));
+    float r = clamp(uShadow2.y * uCascadeInfo[c].z, 1.0, 8.0) * t;
+    for (int i = 0; i < 12; ++i) sum += ShadowTap(c, s.xy + rot * kPoisson[i] * r, depth);
+    sum /= 12.0;
+  }
+  if (!last) return sum;
+  float edge = smoothstep(0.85, 1.0, max(abs(s.x * 2.0 - 1.0), abs(s.y * 2.0 - 1.0))); // fade at the last map's edge
+  return mix(sum, 1.0, edge);
+}
+float CascadeSplit(int c) { return c == 0 ? uCascadeSplit.x : c == 1 ? uCascadeSplit.y : c == 2 ? uCascadeSplit.z : uCascadeSplit.w; }
+int ShadowCascade(vec3 world) {
+  float z = dot(world - uCamPos.xyz, uCamFwd.xyz);
+  int count = int(uShadow2.x + 0.5), c = 0;
+  for (int i = 0; i < 3; ++i)
+    if (i < count - 1 && z > CascadeSplit(i)) c = i + 1;
+  return c;
+}
+float ShadowFactor(vec3 world, vec3 n) { // 1 = lit
+  if (uShadow.x < 0.5) return 1.0;
+  int count = int(uShadow2.x + 0.5), c = ShadowCascade(world);
+  float s = CascadeShadow(c, world, n, c == count - 1);
+  if (c < count - 1) { // blend into the next cascade over the last part of this one (no visible seam)
+    float z = dot(world - uCamPos.xyz, uCamFwd.xyz), split = CascadeSplit(c), band = split * uShadow2.z;
+    float f = smoothstep(split - band, split, z);
+    if (f > 0.0) s = mix(s, CascadeShadow(c + 1, world, n, c + 1 == count - 1), f);
+  }
+  return s;
+}
+)";
+// Water (graphics upgrades GFX-2, Render3D/Water.h has the CPU twin of the waves): a grid laid over the rectangle,
+// denser near the camera, moved by four Gerstner waves. uW: x the wave's direction, y its direction z, z wave number,
+// w amplitude; uWs: speed, steepness.
+const char* kWaterCommon = R"(layout(std140, binding = 9) uniform Water3D {
+  vec4 uWRect;    // centre x, level, centre z, -
+  vec4 uWSize;    // half size x, half size z, clarity (m), foam depth (m)
+  vec4 uW[4]; vec4 uWs[4];
+  vec4 uWShallow; vec4 uWDeep;
+  vec4 uWMisc;    // time, roughness, depth of the water, quality (1 = full)
+};
+)";
 const char* kSurfaceStructText();
 const char* kSurfaceDefaultText();
 std::string Src(const char* text, const std::string* surface = nullptr); // (kSurfaceStruct / kSurfaceDefault are defined below)
-std::string Src(const char* text, const std::string* surface) { // expands #FRAME_UBO, #SKY_FN, #OBJECTS_VS, #OBJECTS_FS, #PROBES_FN, #FACE_DIR, #SURFACE_FN
+std::string Src(const char* text, const std::string* surface) { // expands #LIGHT_FN, #FRAME_UBO, #SKY_FN, #OBJECTS_VS, #OBJECTS_FS, #PROBES_FN, #FACE_DIR, #SURFACE_FN
   std::string s = text;
   if (size_t at = s.find("#SURFACE_FN"); at != std::string::npos) // the surface hook: the default PBR surface, or a material graph's
     s.replace(at, std::strlen("#SURFACE_FN"), std::string(kSurfaceStructText()) + (surface ? *surface : std::string(kSurfaceDefaultText())));
   const std::string vsObjects = std::string(kObjectsCommon) + kObjectsVS, fsObjects = std::string(kObjectsCommon) + kObjectsFS;
-  for (auto [token, body] : {std::pair{"#FRAME_UBO", kFrameUBO}, std::pair{"#SKY_FN", kSkyFn}, std::pair{"#OBJECTS_VS", vsObjects.c_str()},
-                             std::pair{"#OBJECTS_FS", fsObjects.c_str()}, std::pair{"#PROBES_FN", kProbesFn}, std::pair{"#FACE_DIR", kFaceDir}, std::pair{"#SSR_FN", kSsrFn}, std::pair{"#VIEW_FN", kViewFn}, std::pair{"#FOG_COMMON", kFogCommon}})
+  for (auto [token, body] : {std::pair{"#LIGHT_FN", kLightFns}, std::pair{"#FRAME_UBO", kFrameUBO}, std::pair{"#SKY_FN", kSkyFn}, std::pair{"#OBJECTS_VS", vsObjects.c_str()},
+                             std::pair{"#OBJECTS_FS", fsObjects.c_str()}, std::pair{"#PROBES_FN", kProbesFn}, std::pair{"#FACE_DIR", kFaceDir}, std::pair{"#WATER_COMMON", kWaterCommon}, std::pair{"#SSR_FN", kSsrFn}, std::pair{"#VIEW_FN", kViewFn}, std::pair{"#FOG_COMMON", kFogCommon}})
     for (size_t at; (at = s.find(token)) != std::string::npos;) s.replace(at, std::strlen(token), body);
   return s;
 }
@@ -341,103 +450,10 @@ layout(std430, binding = 2) readonly buffer LightList3D { vec4 uLL[]; }; // per 
 layout(std430, binding = 3) readonly buffer Clusters3D { uint uCl[]; };  // per cluster: first, count; then light indices
 in vec3 vWorld; in vec3 vNormal; in vec2 vUV; in vec4 vTangent; in vec3 vLit; in vec2 vLightUV;
 out vec4 oColor;
-const float PI = 3.14159265;
-vec3 Fog(vec3 c) { // distance fog (World Settings, 2-6)
-  if (uFog.w <= 0.0) return c;
-  float d = max(length(vWorld - uCamPos.xyz) - uFog2.x, 0.0);
-  return mix(uFog.rgb, c, exp(-d * uFog.w));
-}
-vec3 ToSrgb(vec3 c) {
-  c = clamp(c, 0.0, 1.0);
-  return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
-}
-float D_GGX(float NoH, float a) { float a2 = a * a; float d = NoH * NoH * (a2 - 1.0) + 1.0; return a2 / (PI * d * d); }
-float V_SmithGGX(float NoV, float NoL, float a) { // height-correlated Smith visibility (Filament)
-  float a2 = a * a;
-  float gv = NoL * sqrt(NoV * NoV * (1.0 - a2) + a2), gl = NoV * sqrt(NoL * NoL * (1.0 - a2) + a2);
-  return 0.5 / max(gv + gl, 1e-5);
-}
-vec3 F_Schlick(float VoH, vec3 f0) { return f0 + (1.0 - f0) * pow(1.0 - VoH, 5.0); }
-vec2 EnvBRDFApprox(float NoV, float rough) { // Karis, mobile split-sum approximation
-  const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022), c1 = vec4(1.0, 0.0425, 1.04, -0.04);
-  vec4 r = rough * c0 + c1;
-  float a004 = min(r.x * r.x, exp2(-9.28 * NoV)) * r.x + r.y;
-  return vec2(-1.04, 1.04) * a004 + r.zw;
-}
-layout(std140, binding = 3) uniform Lights3D { vec4 uLPos[16]; vec4 uLColor[16]; vec4 uLDir[16]; vec4 uLCone[16]; };
-layout(binding = 5) uniform sampler2DShadow uShadowMap;
-layout(binding = 6) uniform samplerCubeArray uEnv;
+#LIGHT_FN
+// point and spot lights (storage buffers: the scene shader only)
 layout(binding = 9) uniform sampler2DShadow uLocalShadowMap;                  // point / spot shadow atlas (3-4b)
 layout(std430, binding = 4) readonly buffer LocalShadow3D { mat4 uLSM[]; }; // light-space matrix per atlas tile
-#SKY_FN
-#PROBES_FN
-vec3 ProbeSpecular(int p, vec3 R, vec3 world, float rough) { // prefiltered environment, box-projected in rooms
-  vec3 dir = R;
-  if (uProbeMin[p].w > 0.5) {
-    vec3 r = mix(R, vec3(1e-6), lessThan(abs(R), vec3(1e-6))); // no 0/0 for a surface on the box with R along it
-    vec3 t1 = (uProbeMax[p].xyz - world) / r, t2 = (uProbeMin[p].xyz - world) / r, tf = max(t1, t2);
-    float t = min(min(tf.x, tf.y), tf.z);
-    if (t > 0.0) dir = world + R * t - uProbePos[p].xyz;
-  }
-  return textureLod(uEnv, vec4(dir, float(p)), rough * uProbeInfo.x).rgb * uProbePos[p].w;
-}
-vec3 Brdf(vec3 N, vec3 V, vec3 L, vec3 diffuse, vec3 f0, float a) {
-  vec3 H = normalize(V + L);
-  float NoL = max(dot(N, L), 0.0), NoV = max(dot(N, V), 1e-4), NoH = max(dot(N, H), 0.0), VoH = max(dot(V, H), 0.0);
-  vec3 F = F_Schlick(VoH, f0);
-  return (diffuse / PI * (1.0 - F) + D_GGX(NoH, a) * V_SmithGGX(NoV, NoL, a) * F) * NoL;
-}
-vec3 Irradiance(vec3 n) { // light from the whole sky hemisphere above n (ground below)
-  return mix(uGround.rgb, mix(uHorizon.rgb, uZenith.rgb, 0.6), clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-}
-// Cascaded shadow map (3-5b): the cascades sit side by side in one depth atlas. Taps stay inside their tile.
-const vec2 kPoisson[12] = vec2[](vec2(-0.326, -0.406), vec2(-0.840, -0.074), vec2(-0.696, 0.457), vec2(-0.203, 0.621),
-                                 vec2(0.962, -0.195), vec2(0.473, -0.480), vec2(0.519, 0.767), vec2(0.185, -0.893),
-                                 vec2(0.507, 0.064), vec2(0.896, 0.412), vec2(-0.322, -0.933), vec2(-0.792, -0.598));
-float ShadowTap(int c, vec2 uv, float depth) {
-  float tiles = uShadow2.x, t = 1.0 / uShadow.w;
-  uv = clamp(uv, vec2(t * 0.5), vec2(1.0 - t * 0.5));
-  return textureLod(uShadowMap, vec3((float(c) + uv.x) / tiles, uv.y, depth), 0.0);
-}
-float CascadeShadow(int c, vec3 world, vec3 n, bool last) {
-  vec4 p = uCascadeVP[c] * vec4(world + n * uCascadeInfo[c].y, 1.0); // normal offset against acne
-  vec3 s = p.xyz / p.w * 0.5 + 0.5;
-  if (s.z >= 1.0) return 1.0;
-  float t = 1.0 / uShadow.w, depth = s.z - uCascadeInfo[c].x, sum = 0.0;
-  if (uShadow2.y <= 0.0) { // 3x3 taps of 2x2 hardware PCF
-    for (int y = -1; y <= 1; ++y)
-      for (int x = -1; x <= 1; ++x) sum += ShadowTap(c, s.xy + vec2(x, y) * t, depth);
-    sum /= 9.0;
-  } else { // soft: 12 Poisson taps, turned per pixel, radius in metres -> texels of this cascade
-    float a = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    mat2 rot = mat2(cos(a), sin(a), -sin(a), cos(a));
-    float r = clamp(uShadow2.y * uCascadeInfo[c].z, 1.0, 8.0) * t;
-    for (int i = 0; i < 12; ++i) sum += ShadowTap(c, s.xy + rot * kPoisson[i] * r, depth);
-    sum /= 12.0;
-  }
-  if (!last) return sum;
-  float edge = smoothstep(0.85, 1.0, max(abs(s.x * 2.0 - 1.0), abs(s.y * 2.0 - 1.0))); // fade at the last map's edge
-  return mix(sum, 1.0, edge);
-}
-float CascadeSplit(int c) { return c == 0 ? uCascadeSplit.x : c == 1 ? uCascadeSplit.y : c == 2 ? uCascadeSplit.z : uCascadeSplit.w; }
-int ShadowCascade(vec3 world) {
-  float z = dot(world - uCamPos.xyz, uCamFwd.xyz);
-  int count = int(uShadow2.x + 0.5), c = 0;
-  for (int i = 0; i < 3; ++i)
-    if (i < count - 1 && z > CascadeSplit(i)) c = i + 1;
-  return c;
-}
-float ShadowFactor(vec3 world, vec3 n) { // 1 = lit
-  if (uShadow.x < 0.5) return 1.0;
-  int count = int(uShadow2.x + 0.5), c = ShadowCascade(world);
-  float s = CascadeShadow(c, world, n, c == count - 1);
-  if (c < count - 1) { // blend into the next cascade over the last part of this one (no visible seam)
-    float z = dot(world - uCamPos.xyz, uCamFwd.xyz), split = CascadeSplit(c), band = split * uShadow2.z;
-    float f = smoothstep(split - band, split, z);
-    if (f > 0.0) s = mix(s, CascadeShadow(c + 1, world, n, c + 1 == count - 1), f);
-  }
-  return s;
-}
 // Point / spot shadow (3-4b): a spot light has one tile (its cone), a point light six (cube faces +x -x +y -y +z -z,
 // picked by the largest axis toward the pixel). 3x3 taps of 2x2 hardware PCF inside the tile; the normal offset grows
 // with the distance like the tile's texels do.
@@ -585,6 +601,156 @@ void main() {
   // Linear light; tone mapping and display encoding happen in post. Capped below the half-float maximum: a sharp
   // highlight of a point light (GGX on a mirror) would otherwise turn into inf in the RGBA16F target and its mips.
   oColor = vec4(min(Fog(color), vec3(60000.0)), alpha);
+}
+)";
+
+const char* kWaterVS = R"(#version 450 core
+#FRAME_UBO
+#WATER_COMMON
+layout(location = 0) in vec3 aPos; // x, z in -1..1
+out vec3 vWorld; out vec2 vRest;
+void main() {
+  // vertices crowd where the camera is (squared spacing), and never leave the rectangle
+  vec2 eye = clamp(uCamPos.xz - uWRect.xz, -uWSize.xy, uWSize.xy);
+  vec2 q = aPos.xz * abs(aPos.xz);
+  vec2 local = mix(eye, sign(aPos.xz) * uWSize.xy, abs(q));
+  vec2 p = uWRect.xz + local;
+  vec3 d = vec3(0.0);
+  for (int i = 0; i < 4; ++i) {
+    float phase = uW[i].z * (dot(uW[i].xy, p) - uWs[i].x * uWMisc.x);
+    d.xz += uWs[i].y * uW[i].w * uW[i].xy * cos(phase);
+    d.y += uW[i].w * sin(phase);
+  }
+  // the rim stays put so the sheet keeps its outline
+  vec2 rim = smoothstep(vec2(0.0), vec2(0.5), uWSize.xy - abs(local));
+  d.xz *= rim;
+  vRest = p;
+  vWorld = vec3(p.x + d.x, uWRect.y + d.y, p.y + d.z);
+  gl_Position = uViewProj * vec4(vWorld, 1.0);
+}
+)";
+const char* kWaterFS = R"(#version 450 core
+#FRAME_UBO
+#WATER_COMMON
+in vec3 vWorld; in vec2 vRest;
+out vec4 oColor;
+layout(binding = 0) uniform sampler2D uRefraction; // the opaque picture behind the water
+layout(binding = 8) uniform sampler2D uSSAO;
+layout(binding = 10) uniform sampler2D uGeoSSR;
+layout(binding = 11) uniform sampler2D uPrevColor;
+#SSR_FN
+#LIGHT_FN
+float Hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+vec3 Noise(vec2 p) { // value noise and its gradient
+  vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f);
+  float a = Hash(i), b = Hash(i + vec2(1, 0)), c = Hash(i + vec2(0, 1)), d = Hash(i + vec2(1, 1));
+  return vec3(a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y, du * (vec2(b - a, c - a) + (a - b - c + d) * u.yx));
+}
+void main() {
+  float t = uWMisc.x, dist = length(vWorld - uCamPos.xyz);
+  // wave slope from the same four waves, then two sheets of small ripples that fade with distance
+  vec2 slope = vec2(0.0);
+  float crest = 0.0, height = 0.0;
+  for (int i = 0; i < 4; ++i) {
+    float phase = uW[i].z * (dot(uW[i].xy, vRest) - uWs[i].x * t);
+    slope += uW[i].xy * (uW[i].z * uW[i].w) * cos(phase);
+    crest += uW[i].w * sin(phase);
+    height += uW[i].w;
+  }
+  float fine = 1.0 / (1.0 + dist * 0.04);
+  vec3 n1 = Noise(vRest * 1.3 + vec2(t * 0.55, t * 0.31)), n2 = Noise(vRest * 3.7 - vec2(t * 0.72, -t * 0.93));
+  slope += (n1.yz * 0.09 + n2.yz * 0.045) * fine;
+  vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
+  vec3 V = normalize(uCamPos.xyz - vWorld), L = normalize(uToLight.xyz);
+  bool below = uCamPos.y < uWRect.y + crest; // looking at the surface from inside the water
+  if (below) N = -N;
+  float NoV = max(dot(N, V), 1e-3);
+  vec2 screen = gl_FragCoord.xy * uScreen.zw;
+  float viewZ = dot(vWorld - uCamPos.xyz, uCamFwd.xyz), perZ = dist / max(viewZ, 1e-3);
+  // refraction: what is behind, bent by the slope (never something in front of the surface)
+  vec2 bent = screen + N.xz * 0.035 / (1.0 + dist * 0.12);
+  float behind = textureLod(uGeoSSR, bent, 0.0).w;
+  if (behind < viewZ) { bent = screen; behind = textureLod(uGeoSSR, screen, 0.0).w; }
+  vec3 refracted = textureLod(uRefraction, bent, 0.0).rgb;
+  float thick = max(behind - viewZ, 0.0) * perZ;  // metres of water along the view
+  float straight = max(textureLod(uGeoSSR, screen, 0.0).w - viewZ, 0.0) * perZ * abs(V.y); // metres under this point
+  float sun = ShadowFactor(vWorld, vec3(0.0, 1.0, 0.0));
+  vec3 skyLight = ProbeIrradiance(0, vec3(0.0, 1.0, 0.0));
+  vec3 lit = skyLight + uLight.rgb * max(L.y, 0.0) * sun / PI;
+  // absorption: red goes first
+  vec3 keep = exp(-thick * vec3(1.6, 0.9, 0.75) / max(uWSize.z, 0.05));
+  vec3 body = mix(uWShallow.rgb, uWDeep.rgb, 1.0 - keep.g) * lit * 2.0;
+  vec3 color = refracted * keep + body * (1.0 - keep);
+  // light through the crests toward the sun
+  float back = pow(max(dot(V, -vec3(L.x, 0.0, L.z)), 0.0), 3.0) * clamp(crest / max(height, 1e-3) * 0.5 + 0.5, 0.0, 1.0);
+  color += uWShallow.rgb * uLight.rgb * back * 0.12 * sun * min(height * 4.0, 1.0);
+  vec3 R = reflect(-V, N);
+  if (R.y < 0.02 && !below) R = normalize(vec3(R.x, 0.02, R.z)); // never mirror what is under the surface
+  float rough = clamp(uWMisc.y + (1.0 - fine) * 0.15, 0.02, 1.0);
+  vec3 mirror = ProbeSpecular(0, R, vWorld, rough);
+  if (uSsr.x > 0.5 && !below) {
+    gSsrJitter = 0.0;
+    gSsrThick = 3.0;
+    vec3 calm = reflect(-V, normalize(mix(vec3(0.0, 1.0, 0.0), N, 0.45))); // the march follows the swell, less the ripples
+    vec4 ssr = TraceSSR(vWorld, vec3(0.0, 1.0, 0.0), vec3(calm.x, max(calm.y, 0.02), calm.z), rough);
+    mirror = mix(mirror, ssr.rgb, ssr.a);
+  }
+  float F = 0.02 + 0.98 * pow(1.0 - NoV, 5.0);
+  if (below) { // from inside: past the critical angle it mirrors the water, else the world above shows through
+    float tir = smoothstep(0.62, 0.72, 1.0 - NoV * NoV);
+    color = mix(refracted, uWDeep.rgb * lit * 2.0, max(tir, F));
+  } else {
+    color = mix(color, mirror, F);
+    vec3 H = normalize(V + L);
+    float a = rough * rough, NoL = max(dot(N, L), 0.0);
+    color += uLight.rgb * sun * D_GGX(max(dot(N, H), 0.0), max(a, 0.012)) * V_SmithGGX(NoV, NoL, a) *
+             (0.02 + 0.98 * pow(1.0 - max(dot(V, H), 0.0), 5.0)) * NoL;
+  }
+  // shore foam where the water is thin, broken up by noise; a little on the highest crests of big waves
+  if (uWSize.w > 0.0 && !below) {
+    float shore = 1.0 - smoothstep(0.0, uWSize.w, straight);
+    float lace = Noise(vRest * 2.6 + vec2(t * 0.2, -t * 0.15)).x * 0.65 + Noise(vRest * 7.0 - vec2(t * 0.3)).x * 0.35;
+    float line = shore * (0.6 + 0.4 * sin(straight / uWSize.w * 14.0 - t * 1.8));
+    float f = smoothstep(1.0 - line, 1.25 - line, lace) * shore + smoothstep(0.55, 0.95, crest / max(height, 1e-3)) * smoothstep(0.15, 0.6, height) * lace * 0.6;
+    color = mix(color, lit * 0.75, clamp(f, 0.0, 1.0));
+  }
+  if (!below) color = mix(refracted, color, smoothstep(0.0, 0.06, straight)); // no hard edge where water meets ground
+  oColor = vec4(min(Fog(color), vec3(60000.0)), 1.0);
+}
+)";
+// The camera inside the water: what it sees fades into the water's colour with the distance.
+const char* kUnderwaterFS = R"(#version 450 core
+#FRAME_UBO
+#WATER_COMMON
+layout(binding = 0) uniform sampler2D uScene;
+layout(binding = 1) uniform sampler2D uGeo;
+in vec2 vUV;
+out vec4 oColor;
+void main() {
+  vec4 p = uInvViewProj * vec4(vUV * 2.0 - 1.0, 1.0, 1.0);
+  vec3 ray = normalize(p.xyz / p.w - uCamPos.xyz);
+  float dist = textureLod(uGeo, vUV, 0.0).w / max(dot(ray, uCamFwd.xyz), 1e-3);
+  if (ray.y > 1e-4) dist = min(dist, (uWRect.y - uCamPos.y) / ray.y); // water ends at the surface
+  vec3 keep = exp(-max(dist, 0.0) * vec3(1.6, 0.9, 0.75) / max(uWSize.z * 2.0, 0.05));
+  float sink = exp(-max(uWRect.y - uCamPos.y, 0.0) / max(uWSize.z * 3.0, 0.05)); // darker further down
+  vec3 light = (mix(uGround.rgb, uZenith.rgb, 0.8) + uLight.rgb * max(normalize(uToLight.xyz).y, 0.0) / 3.14159265) * sink;
+  vec3 body = mix(uWShallow.rgb, uWDeep.rgb, 0.65) * light * 2.0;
+  oColor = vec4(textureLod(uScene, vUV, 0.0).rgb * keep + body * (1.0 - keep), 1.0);
+}
+)";
+// Low tiers: a flat tinted sheet, no copy of the picture and no prepass.
+const char* kWaterSimpleFS = R"(#version 450 core
+#FRAME_UBO
+#WATER_COMMON
+in vec3 vWorld; in vec2 vRest;
+out vec4 oColor;
+void main() {
+  vec3 V = normalize(uCamPos.xyz - vWorld);
+  float F = 0.02 + 0.98 * pow(1.0 - clamp(abs(V.y), 0.0, 1.0), 5.0);
+  vec3 light = mix(uGround.rgb, uZenith.rgb, 0.8) + uLight.rgb * max(normalize(uToLight.xyz).y, 0.0) / 3.14159265;
+  vec3 c = mix(mix(uWShallow.rgb, uWDeep.rgb, 0.5) * light * 2.0, uHorizon.rgb, F);
+  if (uFog.w > 0.0) c = mix(uFog.rgb, c, exp(-max(length(vWorld - uCamPos.xyz) - uFog2.x, 0.0) * uFog.w));
+  oColor = vec4(c, 0.8);
 }
 )";
 
@@ -1314,6 +1480,7 @@ struct FrameData {
   float ssr[4];
 };
 struct SsaoData { float ao[4], ao2[4]; };
+struct WaterData { float rect[4], size[4], w[4][4], ws[4][4], shallow[4], deep[4], misc[4]; };
 struct LightsData { float pos[16][4], color[16][4], dir[16][4], cone[16][4]; };
 struct PostData { float post[4]; float post2[4]; float post3[4]; float post4[4]; float post5[4]; float post6[4]; float post7[4]; float post8[4]; float post9[4]; };
 struct ProbesData { float min[8][4], max[8][4], pos[8][4], sh[72][4], info[4], volMin[4], volMax[4], volCount[4]; };
@@ -1495,6 +1662,43 @@ bool Renderer3D::Init(RHI& rhi) {
   pd.debugName = "forward3d.blend";
   blend_ = rhi.CreatePipeline(pd);
   if (!opaque_.Valid() || !twoSided_.Valid() || !blend_.Valid()) return false;
+  { // water (GFX-2): its own grid, -1..1 in x and z
+    const std::string wvs = Src(kWaterVS), wfs = Src(kWaterFS), wsimple = Src(kWaterSimpleFS), under = Src(kUnderwaterFS);
+    PipelineDesc wd;
+    wd.vertexSource = wvs.c_str();
+    wd.fragmentSource = wfs.c_str();
+    wd.attrs[0] = {0, 3, 0};
+    wd.attrCount = 1;
+    wd.stride = 12;
+    wd.depthTest = true;
+    wd.debugName = "water";
+    water_ = rhi.CreatePipeline(wd);
+    wd.fragmentSource = wsimple.c_str();
+    wd.alphaBlend = true;
+    wd.depthWrite = false;
+    wd.debugName = "water.simple";
+    waterSimple_ = rhi.CreatePipeline(wd);
+    PipelineDesc ud;
+    ud.vertexSource = kPostVS;
+    ud.fragmentSource = under.c_str();
+    ud.attrs[0] = {0, 3, 0};
+    ud.attrCount = 1;
+    ud.stride = 12;
+    ud.debugName = "water.under";
+    underwater_ = rhi.CreatePipeline(ud);
+    if (!water_.Valid() || !waterSimple_.Valid() || !underwater_.Valid()) return false;
+    constexpr int kGrid = 160;
+    std::vector<float> grid;
+    grid.reserve((size_t)kGrid * kGrid * 18);
+    for (int z = 0; z < kGrid; ++z)
+      for (int x = 0; x < kGrid; ++x) {
+        const float x0 = x * 2.f / kGrid - 1, x1 = (x + 1) * 2.f / kGrid - 1, z0 = z * 2.f / kGrid - 1, z1 = (z + 1) * 2.f / kGrid - 1;
+        for (float v : {x0, 0.f, z0, x0, 0.f, z1, x1, 0.f, z1, x0, 0.f, z0, x1, 0.f, z1, x1, 0.f, z0}) grid.push_back(v);
+      }
+    waterVerts_ = (uint32_t)(grid.size() / 3);
+    waterGrid_ = rhi.CreateBuffer(BufferUsage::Vertex, grid.data(), grid.size() * sizeof(float));
+    waterUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(WaterData), true);
+  }
   {
     const std::string prepassFS = Src(kPrepassFS);
     PipelineDesc pre = pd;
@@ -1766,6 +1970,14 @@ void Renderer3D::Shutdown() {
   rhi_->DestroyBuffer(postUbo_);
   rhi_->DestroyBuffer(shadowPassUbo_);
   rhi_->DestroyBuffer(ssaoUbo_);
+  for (PipelineHandle wp : {water_, waterSimple_, underwater_})
+    if (wp.Valid()) rhi_->DestroyPipeline(wp);
+  if (waterGrid_.Valid()) rhi_->DestroyBuffer(waterGrid_);
+  if (waterUbo_.Valid()) rhi_->DestroyBuffer(waterUbo_);
+  if (waterRT_.Valid()) rhi_->DestroyRenderTarget(waterRT_);
+  water_ = waterSimple_ = underwater_ = {};
+  waterGrid_ = waterUbo_ = {};
+  waterRT_ = {};
   rhi_->DestroyBuffer(lightBuffer_);
   rhi_->DestroyTexture(gradingLut_);
   rhi_->DestroyTexture(blobTex_);
@@ -2041,6 +2253,71 @@ uint64_t Renderer3D::ContentKey(const Mesh3D* mesh, const glm::mat4& model) {
     key = (key ^ bits) * 1099511628211ull;
   }
   return key;
+}
+
+// Draws the water into the bound scene target. The full look needs the picture behind it, so the target is resolved,
+// copied and bound again; a camera inside the water then fogs the whole picture.
+void Renderer3D::DrawWater(const Light3D& light, const glm::vec3& eye, int w, int h, bool full, bool ssr) {
+  auto upload = [&](const WaterSurface3D& s) {
+    WaterData d{};
+    Put(d.rect, s.center);
+    d.size[0] = s.size.x * 0.5f, d.size[1] = s.size.y * 0.5f, d.size[2] = s.clarity, d.size[3] = s.foam;
+    WaterWave waves[kWaterWaves];
+    WaterWaves(s, waves);
+    for (int i = 0; i < kWaterWaves; ++i) {
+      d.w[i][0] = waves[i].dir.x, d.w[i][1] = waves[i].dir.y, d.w[i][2] = waves[i].k, d.w[i][3] = waves[i].amplitude;
+      d.ws[i][0] = waves[i].speed, d.ws[i][1] = waves[i].steepness;
+    }
+    Put(d.shallow, s.shallow);
+    Put(d.deep, s.deep);
+    d.misc[0] = s.time, d.misc[1] = s.roughness, d.misc[2] = s.depth;
+    rhi_->UpdateBuffer(waterUbo_, &d, sizeof(d));
+    rhi_->BindUniformBuffer(9, waterUbo_);
+  };
+  if (!full) {
+    for (const WaterSurface3D& s : light.waters) {
+      upload(s);
+      rhi_->Draw(waterSimple_, waterGrid_, waterVerts_);
+      ++draws_;
+    }
+    return;
+  }
+  if (!waterRT_.Valid() || waterW_ != w || waterH_ != h) {
+    if (waterRT_.Valid()) rhi_->DestroyRenderTarget(waterRT_);
+    waterRT_ = rhi_->CreateRenderTargetEx(w, h, 1, true, false);
+    waterW_ = w;
+    waterH_ = h;
+  }
+  auto copyScene = [&] { // resolve what is drawn so far into waterRT_, then go on drawing into the scene target
+    rhi_->EndRenderTarget();
+    rhi_->BeginRenderTarget(waterRT_, {0, 0, 0, 1});
+    rhi_->BindTexture(0, rhi_->RenderTargetColor(hdrRT_));
+    rhi_->Draw(copy_, fullscreen_, 3);
+    rhi_->EndRenderTarget();
+    rhi_->BeginRenderTargetKeep(hdrRT_);
+    ++draws_;
+  };
+  copyScene();
+  rhi_->BindTexture(0, rhi_->RenderTargetColor(waterRT_));
+  rhi_->BindTexture(10, rhi_->RenderTargetColor(geoRT_));
+  for (const WaterSurface3D& s : light.waters) {
+    upload(s);
+    rhi_->Draw(water_, waterGrid_, waterVerts_);
+    ++draws_;
+    triangles_ += waterVerts_ / 3;
+  }
+  for (const WaterSurface3D& s : light.waters) {
+    const glm::vec2 at(eye.x, eye.z);
+    if (!WaterContains(s, at) || eye.y >= s.center.y + WaterHeight(s, at) || eye.y < s.center.y - s.depth) continue;
+    upload(s);
+    copyScene();
+    rhi_->BindTexture(0, rhi_->RenderTargetColor(waterRT_));
+    rhi_->BindTexture(1, rhi_->RenderTargetColor(geoRT_));
+    rhi_->Draw(underwater_, fullscreen_, 3);
+    ++draws_;
+    break;
+  }
+  if (!ssr) rhi_->BindTexture(10, white_);
 }
 
 void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camera3D& camIn, const Light3D& light,
@@ -2898,7 +3175,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     hdrSamples_ = samples;
   }
   geoDrawn_ = false;
-  if (ssaoOn || dofOn || shaftsOn || ssrOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
+  // Water (GFX-2): the full look on the Medium tier and up in a camera's lit picture, a flat tinted sheet otherwise.
+  const bool waterDraw = !light.waters.empty() && view == DebugView::Lit;
+  const bool waterFull = waterDraw && q.water && q.lighting == LightingMode::Pixel && !(extras && extras->linearOutput);
+  if (waterFull || ssaoOn || dofOn || shaftsOn || ssrOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
     const int aw = std::max(w / 2, 1), ah = std::max(h / 2, 1);
     if (!geoRT_.Valid() || geoW_ != w || geoH_ != h) {
       for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1]}) rhi_->DestroyRenderTarget(t);
@@ -2958,6 +3238,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     if (r == opaqueRuns && bg.draw && view != DebugView::Wireframe) { // sky where no surface was drawn
       rhi_->Draw(sky_, fullscreen_, 3);
       ++draws_;
+    }
+    if (r == opaqueRuns && waterDraw) { // before blended surfaces
+      if (timing) Mark(timer, "scene");
+      DrawWater(light, cam.position, w, h, waterFull, ssrOn);
+      if (timing) Mark(timer, "water");
     }
     if (r == runs.size()) break;
     const Material3D& m = items[runs[r].item].material;
