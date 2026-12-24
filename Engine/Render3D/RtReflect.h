@@ -15,7 +15,7 @@
 namespace bdg {
 class RtReflect {
 public:
-  static constexpr float kMirrorBelow = 0.1f, kOffAbove = 0.6f; // roughness: one exact ray, no ray at all
+  static constexpr float kMirrorBelow = 0.1f, kOffAbove = 0.3f; // roughness: one exact ray, no ray at all
   struct Camera {
     glm::vec3 pos{0};
     glm::mat4 invViewProj{1.f};

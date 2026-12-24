@@ -1007,7 +1007,7 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
   vec3 env = ProbeSpecular(probe, R, vWorld, rough);   // and what the surface mirrors, blurred by roughness
   if (uRt.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // GFX-10: what rays found off screen, under the SSR below (where the picture has it, SSR wins; at its fading edge both mix)
     vec4 rtr = textureLod(uRtRefl, gl_FragCoord.xy * uScreen.zw, 0.0);
-    env = mix(env, rtr.rgb, rtr.a * (1.0 - smoothstep(0.5, 0.65, rough)));
+    env = mix(env, rtr.rgb, rtr.a * (1.0 - smoothstep(0.25, 0.32, rough)));
   }
   if (uSsr.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // (under a coat the march is the coat's) // screen-space reflection where the ray finds the picture; the probe elsewhere
     vec4 ssr = TraceSSR(vWorld, ng, R, rough);
