@@ -100,6 +100,7 @@ Camera3D EditorCamera::ToCamera() const {
   c.position = Position();
   c.target = c.position + Forward();
   c.fovY = fovY;
+  if (twoD) c.orthoSize = distance * std::tan(glm::radians(fovY * 0.5f)); // the same picture size as the perspective view at this distance
   c.nearZ = std::clamp(distance * 0.002f, 0.01f, 1.f);
   c.farZ = std::max(2000.f, distance * 50.f);
   return c;
@@ -147,6 +148,7 @@ void SceneView::Shutdown() {
   if (!r_) return;
   if (terrain_ && rhi_) terrain_->Shutdown(*rhi_, *r_);
   if (rhi_) ShutdownParticleRenderer(*rhi_);
+  if (rhi_) sprites_.Shutdown(*rhi_);
   if (rhi_) DestroyVfxMeshes(*r_, vfxMeshes_);
   for (auto& [name, e] : builtins_) r_->DestroyMesh(e.mesh);
   for (auto& [name, e] : meshes_) DestroyEntry(e);
@@ -274,7 +276,7 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
   bool skinnedThisBuild = false;
   const AnimationSystem* anim = AnimationSystem::Active();
   extras_ = {};
-  extras_.grid = showGrid;
+  extras_.grid = showGrid && !camera.twoD; // the 2D view draws its own grid in the XY plane (DrawGrid2D)
   extras_.view = debugView;
   probes_.clear();
   hasVolume_ = false;
@@ -802,10 +804,13 @@ void SceneView::Render(EditorModel& model, const AssetDatabase* assets, const Wi
     firstBake_ = bakeRequested_ = false;
   }
   light_.post = PostAt(camera.ToCamera().position);
+  sprites_.SetAssetRoot(assets ? assets->Root() : std::string());
+  sprites_.Collect(*rhi_, model.scene);
   extras_.needDepth = VfxWorld::Instance().NeedsDepth();
   extras_.transparent = [this](const glm::mat4& view, const glm::mat4& proj) { // particles (6-VFX P-1) while playing
     VfxWorld::Instance().SetTier(quality.tier);
     DrawParticles(*rhi_, VfxWorld::Instance(), view, proj, r_->SceneGeometry());
+    sprites_.Draw(*rhi_, view, proj);
   };
   const size_t sceneItems = items_.size();
   terrain_->Append(model.scene, assets ? assets->Root() : std::string(), *rhi_, *r_, camera.ToCamera(), pw_ / (float)std::max(ph_, 1), quality, items_);
@@ -897,7 +902,55 @@ std::string SceneView::Pick(const EditorModel& model, float x, float y) const {
       if (dist < bestT) { bestT = dist; best = info_[i].owner; }
     }
   }
+  float st = 0;
+  if (const std::string sp = sprites_.Pick(o, d, st); !sp.empty() && st < bestT) best = sp; // a sprite in front of the meshes
   return best;
+}
+
+std::string SceneView::PlaceSprite(EditorModel& model, const std::string& imagePath, float x, float y) {
+  Camera3D cam = camera.ToCamera();
+  const glm::mat4 inv = glm::inverse(cam.Projection((float)pw_ / std::max(ph_, 1)) * cam.View());
+  const float nx = (x - vx_) / std::max(vw_, 1.f) * 2.f - 1.f, ny = 1.f - (y - vy_) / std::max(vh_, 1.f) * 2.f;
+  const glm::vec4 a = inv * glm::vec4(nx, ny, -1, 1), b = inv * glm::vec4(nx, ny, 1, 1);
+  const glm::vec3 o = glm::vec3(a) / a.w, d = glm::normalize(glm::vec3(b) / b.w - o);
+  glm::vec3 at = camera.pivot;
+  if (std::fabs(d.z) > 1e-4f) {
+    const float t = -o.z / d.z;
+    if (t > 0) at = o + d * t;
+  }
+  at.z = 0;
+  if (snap.always) {
+    at.x = SnapValue(at.x, snap.move);
+    at.y = SnapValue(at.y, snap.move);
+  }
+  std::string id;
+  for (int k = 1; id.empty() || model.scene.Find(id); ++k) id = std::format("sp{}", k);
+  const size_t slash = imagePath.find_last_of('/'), dot = imagePath.find_last_of('.');
+  const size_t from = slash == std::string::npos ? 0 : slash + 1;
+  const std::string stem = imagePath.substr(from, dot == std::string::npos || dot < from ? std::string::npos : dot - from);
+  auto esc = [](const std::string& in) {
+    std::string out;
+    for (char ch : in) {
+      if (ch == '"' || ch == '\\') out += '\\';
+      out += ch;
+    }
+    return out;
+  };
+  model.bus.BeginGroup(std::format("Add {}", stem), "ui");
+  auto run = [&](const char* name, const std::string& target, const std::string& args) {
+    Command c;
+    c.name = name;
+    c.target = target;
+    c.args = args;
+    std::string err;
+    if (!model.bus.Execute(c, &err)) LogWarn("drop: {}", err);
+  };
+  run("add", "", std::format(R"({{"id":"{}","name":"{}"}})", id, esc(stem)));
+  run("addcomp", id, std::format(R"({{"type":"Sprite","value":{{"image":"{}"}}}})", esc(imagePath)));
+  run("set", id, std::format(R"({{"path":"Transform.position","value":[{},{},{}]}})", at.x, at.y, at.z));
+  model.bus.EndGroup();
+  model.Select(id);
+  return id;
 }
 
 glm::mat4 SceneView::ItemMatrix(const EditorModel& model, size_t i) const {
@@ -917,6 +970,7 @@ bool SceneView::Owned(const EditorModel& model, const std::string& owner, const 
 bool SceneView::ObjectBounds(const EditorModel& model, const std::string& id, glm::vec3& lo, glm::vec3& hi) const {
   bool any = false;
   const std::set<std::string> ids{id};
+  any = sprites_.Bounds(id, lo, hi);
   for (size_t i = 0; i < items_.size(); ++i)
     if (info_[i].cpu && Owned(model, info_[i].owner, ids)) {
       if (info_[i].posed) { // 7-1: the pose's box
@@ -1553,13 +1607,14 @@ void SceneView::HandleEvents(std::vector<InputEvent>& events, const Widget& v, E
         }
         if (drag_ == Drag::None && inside(e)) {
           dragButton_ = e.button;
-          drag_ = e.button == 1 ? (e.alt ? Drag::Orbit : Drag::Click) : e.button == 2 ? Drag::Pan : e.button == 3 ? Drag::Fly : Drag::None;
+          drag_ = e.button == 1 ? (e.alt && !camera.twoD ? Drag::Orbit : Drag::Click) : e.button == 2 ? Drag::Pan : e.button == 3 ? (camera.twoD ? Drag::Pan : Drag::Fly) : Drag::None;
           lastX_ = downX_ = e.x;
           lastY_ = downY_ = e.y;
           clickCtrl_ = e.ctrl || e.shift;
           used = drag_ != Drag::None;
           frameT_ = 1.f; // a drag takes the camera back from a framing ease
-          if (drag_ == Drag::Pan) { // the surface under the cursor follows it at its own depth (not the pivot's)
+          if (drag_ == Drag::Pan && camera.twoD) panDepth_ = 0.f; // orthographic: the same scale at every depth
+          else if (drag_ == Drag::Pan) { // the surface under the cursor follows it at its own depth (not the pivot's)
             glm::vec3 hit;
             panDepth_ = MeasurePoint(model, e.x, e.y, hit) ? glm::dot(hit - camera.Position(), camera.Forward()) : 0.f;
             if (panDepth_ < 0.05f) panDepth_ = 0.f;
@@ -1712,7 +1767,14 @@ void SceneView::HandleEvents(std::vector<InputEvent>& events, const Widget& v, E
             frameT_ = 1.f;
             const float s = std::pow(0.88f, e.wheel);
             glm::vec3 hit;
-            if (MeasurePoint(model, e.x, e.y, hit)) { // zoom toward the point under the cursor (scale about it)
+            if (camera.twoD) { // zoom about the point under the cursor: it stays where it is on screen
+              const float before = 2.f * camera.distance * std::tan(glm::radians(camera.fovY * 0.5f)) / std::max(vh_, 1.f);
+              camera.distance = std::clamp(camera.distance * s, 0.05f, 20000.f);
+              const float after = 2.f * camera.distance * std::tan(glm::radians(camera.fovY * 0.5f)) / std::max(vh_, 1.f);
+              const float ox = e.x - (vx_ + vw_ * 0.5f), oy = (vy_ + vh_ * 0.5f) - e.y;
+              camera.pivot.x += ox * (before - after);
+              camera.pivot.y += oy * (before - after);
+            } else if (MeasurePoint(model, e.x, e.y, hit)) { // zoom toward the point under the cursor (scale about it)
               const glm::vec3 pos = hit + (camera.Position() - hit) * s;
               camera.distance = std::clamp(camera.distance * s, 0.05f, 20000.f);
               camera.pivot = pos + camera.Forward() * camera.distance;
@@ -1905,6 +1967,28 @@ std::vector<std::pair<std::string, std::string>> SceneView::IconList() const {
 
 // The selected objects' shapes, like Unity's gizmos: a camera's view frustum (far plane capped at 25 m so it stays
 // readable), a point light's range as three circles, a spot light's cone, a directional light's direction.
+// The 2D view's grid: lines every 1, 10, 100 ... units (whichever keeps them at least 14 px apart; a finer set fades in
+// when zoomed in), the X axis red and the Y axis green.
+void SceneView::DrawGrid2D(Batch2D& b, const Theme& t) {
+  if (pw_ <= 0 || vw_ <= 0 || vh_ <= 0) return;
+  const float perPixel = 2.f * camera.distance * std::tan(glm::radians(camera.fovY * 0.5f)) / vh_; // world units per UI pixel
+  const float cx = camera.pivot.x, cy = camera.pivot.y;
+  const float x0 = cx - vw_ * 0.5f * perPixel, x1 = cx + vw_ * 0.5f * perPixel, y0 = cy - vh_ * 0.5f * perPixel, y1 = cy + vh_ * 0.5f * perPixel;
+  auto sx = [&](float wx) { return vx_ + (wx - x0) / perPixel; };
+  auto sy = [&](float wy) { return vy_ + (y1 - wy) / perPixel; };
+  float step = 1.f;
+  while (step / perPixel < 14.f) step *= 10.f;
+  while (step / perPixel > 140.f) step /= 10.f;
+  const Color grid = WithAlpha(t.C("fg"), 0.10f), major = WithAlpha(t.C("fg"), 0.22f);
+  for (float tier : {step, step * 10.f}) {
+    const Color c = tier == step ? grid : major;
+    for (float x = std::ceil(x0 / tier) * tier; x <= x1; x += tier) b.Line(sx(x), vy_, sx(x), vy_ + vh_, 1.f, c);
+    for (float y = std::ceil(y0 / tier) * tier; y <= y1; y += tier) b.Line(vx_, sy(y), vx_ + vw_, sy(y), 1.f, c);
+  }
+  if (y0 <= 0 && y1 >= 0) b.Line(vx_, sy(0), vx_ + vw_, sy(0), 1.5f, Color{0.88f, 0.27f, 0.27f, 0.8f});
+  if (x0 <= 0 && x1 >= 0) b.Line(sx(0), vy_, sx(0), vy_ + vh_, 1.5f, Color{0.35f, 0.8f, 0.4f, 0.8f});
+}
+
 void SceneView::DrawSelectionShapes(Batch2D& b, const Theme& t, const EditorModel& model) {
   gizmoLines_ = 0;
   const Camera3D view = camera.ToCamera();
@@ -1928,6 +2012,10 @@ void SceneView::DrawSelectionShapes(Batch2D& b, const Theme& t, const EditorMode
     }
   };
   const Color lightCol{1.f, 0.88f, 0.45f, 0.85f}, camCol = WithAlpha(t.C("fg"), 0.8f);
+  for (const SpriteRenderer::Quad& q : sprites_.Quads()) { // a selected sprite: its rectangle
+    if (std::find(model.Selection().begin(), model.Selection().end(), q.owner) == model.Selection().end()) continue;
+    for (int k = 0; k < 4; ++k) line(q.corner[k], q.corner[(k + 1) % 4], lightCol);
+  }
   for (const Icon& ic : icons_) {
     if (std::find(model.Selection().begin(), model.Selection().end(), ic.id) == model.Selection().end()) continue;
     const glm::vec3 p = ic.pos;
@@ -2041,6 +2129,7 @@ void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, cons
   c.target = c.position + (glm::length(fwd) > 1e-6f ? glm::normalize(fwd) : glm::vec3(0, 0, -1));
   c.up = glm::length(up) > 1e-6f ? glm::normalize(up) : glm::vec3(0, 1, 0);
   c.fovY = std::clamp(cam->fov, 1.f, 179.f);
+  c.orthoSize = cam->orthographic ? std::max(cam->orthographicSize, 0.01f) : 0.f; // 2D (queue 2D-2)
   c.nearZ = std::max(cam->nearClip, 0.001f);
   c.farZ = std::max(cam->farClip, c.nearZ * 2);
   if (const SequenceCameraState& sq = SequenceCamera(); sq.on) c = sq.camera; // 7-2: a sequence's camera cut
@@ -2061,10 +2150,13 @@ void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, cons
   gamePh_ = ph;
   light_.post = PostAt(c.position);
   RenderExtras gameExtras;
+  sprites_.SetAssetRoot(assets ? assets->Root() : std::string());
+  sprites_.Collect(*rhi_, model.scene);
   gameExtras.needDepth = VfxWorld::Instance().NeedsDepth();
   gameExtras.transparent = [this](const glm::mat4& view, const glm::mat4& proj) { // particles (6-VFX P-1)
     VfxWorld::Instance().SetTier(quality.tier);
     DrawParticles(*rhi_, VfxWorld::Instance(), view, proj, r_->SceneGeometry());
+    sprites_.Draw(*rhi_, view, proj);
   };
   const size_t sceneItems = items_.size();
   terrain_->Append(model.scene, assets ? assets->Root() : std::string(), *rhi_, *r_, c, pw / (float)std::max(ph, 1), quality, items_);
@@ -2122,6 +2214,7 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
   if (!rt_.Valid()) { b.Rect(w.x, w.y, w.w, w.h, t.C("sunk")); return; }
   b.Image(w.x, w.y, w.w, w.h, rhi_->RenderTargetColor(rt_), 0, 1, 1, 0);
   b.PushClip(w.x, w.y, w.w, w.h);
+  if (camera.twoD && showGrid) DrawGrid2D(b, t);
   if (model) DrawSelectionShapes(b, t, *model); // camera frustum, light range / cone / direction (E-3)
   if (model && model->playing) DebugDraw::Instance().Draw(b, &ui, camera.ToCamera(), pw_, ph_, vx_, vy_, vw_, vh_); // Debug.DrawLine ... (4-4b)
   if (model && model->tool == "terrain") // the brush ring (round 6)

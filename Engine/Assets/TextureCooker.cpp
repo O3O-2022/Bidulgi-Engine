@@ -143,12 +143,13 @@ const char* PresetName(TexturePreset p) {
     case TexturePreset::Masks: return "masks";
     case TexturePreset::Grayscale: return "grayscale";
     case TexturePreset::UI: return "ui";
+    case TexturePreset::Pixel: return "pixel";
   }
   return "default";
 }
 
 bool PresetFromString(std::string_view s, TexturePreset& out) {
-  for (TexturePreset p : {TexturePreset::Default, TexturePreset::Normal, TexturePreset::Masks, TexturePreset::Grayscale, TexturePreset::UI})
+  for (TexturePreset p : {TexturePreset::Default, TexturePreset::Normal, TexturePreset::Masks, TexturePreset::Grayscale, TexturePreset::UI, TexturePreset::Pixel})
     if (s == PresetName(p)) { out = p; return true; }
   return false;
 }
@@ -158,6 +159,7 @@ TexturePreset PresetFromPath(const std::string& assetPath) {
   std::string stem = Lower(bdg::PathToU8(p.stem())), dir = Lower(p.parent_path().generic_string());
   if (dir == "ui" || dir.starts_with("ui/") || dir.find("/ui/") != std::string::npos || dir.ends_with("/ui") || EndsWithAny(stem, {"_ui"}))
     return TexturePreset::UI;
+  if (EndsWithAny(stem, {"_px", "_pixel"})) return TexturePreset::Pixel;
   if (EndsWithAny(stem, {"_n", "_normal", "_nrm", "_normalmap"})) return TexturePreset::Normal;
   if (EndsWithAny(stem, {"_orm", "_mra", "_mask", "_masks", "_arm"})) return TexturePreset::Masks;
   if (EndsWithAny(stem, {"_r", "_rough", "_roughness", "_ao", "_height", "_h", "_gray", "_grey", "_mask1"})) return TexturePreset::Grayscale;
@@ -167,9 +169,9 @@ TexturePreset PresetFromPath(const std::string& assetPath) {
 TextureSettings DefaultTextureSettings(const std::string& assetPath) {
   TextureSettings s;
   s.preset = PresetFromPath(assetPath);
-  s.srgb = s.preset == TexturePreset::Default || s.preset == TexturePreset::UI;
-  s.mips = s.preset != TexturePreset::UI;
-  s.repeat = s.preset != TexturePreset::UI;
+  s.srgb = s.preset == TexturePreset::Default || s.preset == TexturePreset::UI || s.preset == TexturePreset::Pixel;
+  s.mips = s.preset != TexturePreset::UI && s.preset != TexturePreset::Pixel;
+  s.repeat = s.preset != TexturePreset::UI && s.preset != TexturePreset::Pixel;
   return s;
 }
 
@@ -187,8 +189,8 @@ TextureSettings ParseTextureSettings(std::string_view json, const std::string& a
       TexturePreset preset;
       if (PresetFromString(p, preset)) { // a preset change brings its own defaults; explicit fields below win
         s.preset = preset;
-        s.srgb = preset == TexturePreset::Default || preset == TexturePreset::UI;
-        s.mips = preset != TexturePreset::UI;
+        s.srgb = preset == TexturePreset::Default || preset == TexturePreset::UI || preset == TexturePreset::Pixel;
+        s.mips = preset != TexturePreset::UI && preset != TexturePreset::Pixel;
       }
     }
     if (yyjson_val* v = yyjson_obj_get(root, "srgb"); yyjson_is_bool(v)) s.srgb = yyjson_get_bool(v);
@@ -204,7 +206,8 @@ CookedFormat FormatFor(const TextureSettings& s) {
   switch (s.preset) {
     case TexturePreset::Normal: return CookedFormat::BC5;
     case TexturePreset::Grayscale: return CookedFormat::BC4;
-    case TexturePreset::UI: return s.srgb ? CookedFormat::RGBA8_SRGB : CookedFormat::RGBA8;
+    case TexturePreset::UI:
+    case TexturePreset::Pixel: return s.srgb ? CookedFormat::RGBA8_SRGB : CookedFormat::RGBA8; // pixel art: never compressed
     case TexturePreset::Masks: return CookedFormat::BC7;
     case TexturePreset::Default: break;
   }

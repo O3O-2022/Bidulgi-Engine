@@ -88,6 +88,8 @@
 | `fov` | 시야각 | float | `60` |
 | `nearClip` | 가까운 잘림 거리 | float | `0.1` |
 | `farClip` | 먼 잘림 거리 | float | `1000` |
+| `orthographic` |  | bool | `false` |
+| `orthographicSize` |  | float | `5` |
 
 ## CameraBookmark (카메라 북마크)
 
@@ -427,6 +429,19 @@
 | `chains` |  | vector | — |
 | `colliders` |  | vector | — |
 | `weight` |  | float | `1` |
+
+## Sprite
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `image` |  | string | — |
+| `color` |  | color | `1,1,1,1` |
+| `flipX` |  | bool | `false` |
+| `flipY` |  | bool | `false` |
+| `pixelsPerUnit` |  | float | `100` |
+| `pivot` |  | vec2 | `0.5,0.5` |
+| `layer` |  | int | `0` |
+| `order` |  | int | `0` |
 
 ## SubtitleText
 

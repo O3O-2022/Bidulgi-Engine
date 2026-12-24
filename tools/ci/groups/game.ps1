@@ -489,3 +489,29 @@ foreach ($meScale in '1', $narrowScale) {
   $melog = Get-Content "$me/Bidulgi.log" -Raw -Encoding utf8
   if ($p.ExitCode -ne 0 -or $melog -notmatch 'matedit test: opened=1 red=1 node=1 link=1 saved=1 undo=1 error=1' -or $melog -notmatch 'matedit test: preview=1 details=1 follow=1' -or $melog -notmatch 'matedit test: param=1' -or $melog -notmatch 'matedit test: node=1' -or $melog -notmatch 'matedit test: selmesh=true' -or $melog -notmatch 'matedit test: ball=true') { $errors += "material graph editor test failed (scale $meScale)" }
 }
+# 2D sprites (queue 2D-1): a project with two pictures (a 16 px coin named *_px = pixel art, a smooth card) and sprites; the Scene view draws them,
+# picks the one on top, gives a selected sprite its box, makes one from a dropped image (one undo removes it) and flips u with flipX
+Add-Type -AssemblyName System.Drawing
+foreach ($spScale in '1', $narrowScale) {
+  $sp = Join-Path $env:RUNNER_TEMP 'bdg-sprites'
+  Remove-Item -Recurse -Force $sp -ErrorAction SilentlyContinue
+  & build/Release/bdg.exe new $sp --name 'SP' | Out-Null
+  $coin = New-Object System.Drawing.Bitmap 16, 16
+  for ($y = 0; $y -lt 16; $y++) { for ($x = 0; $x -lt 16; $x++) { $d = [math]::Sqrt(($x - 7.5) * ($x - 7.5) + ($y - 7.5) * ($y - 7.5)); if ($d -lt 7) { $coin.SetPixel($x, $y, [System.Drawing.Color]::FromArgb(255, 255, 205, 40)) } } }
+  $coin.Save("$sp/Assets/coin_px.png", [System.Drawing.Imaging.ImageFormat]::Png); $coin.Dispose()
+  $card = New-Object System.Drawing.Bitmap 64, 64
+  for ($y = 0; $y -lt 64; $y++) { for ($x = 0; $x -lt 64; $x++) { $card.SetPixel($x, $y, [System.Drawing.Color]::FromArgb(255, 40 + $y * 3, 120, 255 - $y * 3)) } }
+  $card.Save("$sp/Assets/card.png", [System.Drawing.Imaging.ImageFormat]::Png); $card.Dispose()
+  $scene = @(Get-Content "$sp/Scenes/Main.scene" -Encoding utf8)
+  $scene += '{"id":"back","name":"back","pos":[0,0,0],"Sprite":{"image":"card.png","pixelsPerUnit":50,"order":0}}'
+  $scene += '{"id":"front","name":"front","pos":[0.2,0.1,0],"Sprite":{"image":"coin_px.png","pixelsPerUnit":16,"order":3}}'
+  $scene += '{"id":"lone","name":"lone","pos":[2.5,0,0],"Sprite":{"image":"coin_px.png","pixelsPerUnit":8}}'
+  $scene += '{"id":"deep","name":"deep","pos":[2.5,1.2,-4],"Sprite":{"image":"coin_px.png","pixelsPerUnit":8}}'
+  $scene += '{"id":"flipper","name":"flipper","pos":[-2.5,0,0],"Sprite":{"image":"card.png","pixelsPerUnit":64,"flipX":true}}'
+  [System.IO.File]::WriteAllLines("$sp/Scenes/Main.scene", $scene, (New-Object System.Text.UTF8Encoding $false))
+  $env:BDG_SPRITE_TEST = '1'; $env:BDG_UI_SCALE = $spScale
+  $p = Start-Process 'build/Release/BidulgiEditor.exe' -ArgumentList '--frames', 30 -WorkingDirectory $sp -PassThru -Wait
+  Remove-Item Env:BDG_SPRITE_TEST, Env:BDG_UI_SCALE
+  $splog = Get-Content "$sp/Bidulgi.log" -Raw -Encoding utf8
+  if ($p.ExitCode -ne 0 -or $splog -notmatch 'sprite test: drawn=1 pick=1 bounds=1 drop=1 flip=1 ortho=1 persp=1') { $errors += "sprite test failed at UI scale ${spScale}: $($splog -split '\r?\n' | Where-Object { $_ -match 'sprite test' })" }
+}

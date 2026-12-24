@@ -2194,13 +2194,15 @@ constexpr float kStaggerPad = 1.15f; // far cascades (stagger on): the light box
 glm::mat4 FitShadow(const Camera3D& cam, float aspect, const glm::vec3& toLight, float sliceNear, float distance, int mapSize,
                     float& texelWorld, float& depthRange, float pad = 1.f) {
   float nearZ = std::max(cam.nearZ, sliceNear), farZ = std::min(cam.farZ, distance);
-  float ty = std::tan(glm::radians(cam.fovY * 0.5f)), tx = ty * aspect;
+  const bool ortho = cam.orthoSize > 0.f; // an orthographic view has the same width at every depth
+  float ty = ortho ? cam.orthoSize : std::tan(glm::radians(cam.fovY * 0.5f)), tx = ty * aspect;
   glm::vec3 f = glm::normalize(cam.target - cam.position), r = glm::normalize(glm::cross(f, glm::vec3(0, 1, 0)));
   if (!std::isfinite(r.x)) r = {1, 0, 0};
   glm::vec3 u = glm::cross(r, f), corners[8];
   for (int i = 0; i < 8; ++i) {
     float z = i < 4 ? nearZ : farZ;
-    corners[i] = cam.position + f * z + r * (z * tx * ((i & 1) ? 1.f : -1.f)) + u * (z * ty * ((i & 2) ? 1.f : -1.f));
+    const float k = ortho ? 1.f : z;
+    corners[i] = cam.position + f * z + r * (k * tx * ((i & 1) ? 1.f : -1.f)) + u * (k * ty * ((i & 2) ? 1.f : -1.f));
   }
   glm::vec3 center{0};
   for (const glm::vec3& c : corners) center += c / 8.f;
@@ -2233,7 +2235,10 @@ float Halton(uint32_t i, uint32_t base) {
 }
 
 glm::mat4 Camera3D::View() const { return glm::lookAt(position, target, up); }
-glm::mat4 Camera3D::Projection(float aspect) const { return glm::perspective(glm::radians(fovY), aspect, nearZ, farZ); }
+glm::mat4 Camera3D::Projection(float aspect) const {
+  if (orthoSize > 0.f) return glm::ortho(-orthoSize * aspect, orthoSize * aspect, -orthoSize, orthoSize, nearZ, farZ);
+  return glm::perspective(glm::radians(fovY), aspect, nearZ, farZ);
+}
 
 Color SrgbToLinear(uint8_t r, uint8_t g, uint8_t b) {
   auto f = [](uint8_t v) {
@@ -3822,7 +3827,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   uint64_t trianglesSaved = 0;
   uint32_t lodCounts[4] = {};
   if (q.lodPixelError > 0.f) { // levels of detail: the coarsest one whose error stays under the pixel budget, with hysteresis
-    const float pxPerUnit = (float)h / (2.f * std::tan(glm::radians(cam.fovY) * 0.5f));
+    const float pxPerUnit = cam.orthoSize > 0.f ? (float)h / (2.f * cam.orthoSize) : (float)h / (2.f * std::tan(glm::radians(cam.fovY) * 0.5f));
     std::unordered_map<const Mesh3D*, uint32_t> seen;
     std::unordered_map<uint64_t, uint8_t> next;
     for (size_t i = 0; i < items.size(); ++i) {
