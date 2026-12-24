@@ -62,7 +62,7 @@ QualitySettings QualityPreset(QualityTier t) {
     case QualityTier::Medium:
       q.anisotropy = 4;
       q.water = true; // GFX-2
-      q.cloudSteps = 6; // GFX-1
+      q.cloudSteps = 24; // GFX-1
       q.skyBakeInterval = 6;
       q.dynamicGI = true; // a cheaper Tier 1: the scene's own probe volume, a few rays and probes per frame
       q.giRays = 32;
@@ -83,8 +83,10 @@ QualitySettings QualityPreset(QualityTier t) {
       q.shadowCascades = 3;       // cascaded shadow maps (3-5b)
       q.shadowSmallCull = true;
       q.shadowSweepCull = true;
+      q.shadowStagger = true;
+      q.occlusionCull = true;
       q.water = true;             // GFX-2
-      q.cloudSteps = t == QualityTier::Ultra ? 16 : 12; // GFX-1
+      q.cloudSteps = t == QualityTier::Ultra ? 64 : 44; // GFX-1
       q.skyBakeInterval = 1;
       q.contactSteps = t == QualityTier::Ultra ? 24 : 12; // GFX-4
       q.parallaxSteps = t == QualityTier::Ultra ? 64 : t == QualityTier::High ? 48 : 24; // GFX-6
@@ -229,7 +231,7 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
     else if (key == "water") q.water = v != 0;
     else if (key == "scale") q.renderScale = std::clamp(v, 0.4f, 1.f);
     else if (key == "autores") q.autoResolutionMs = std::clamp(v, 0.f, 100.f);
-    else if (key == "cloudsteps") q.cloudSteps = std::clamp((int)v, 0, 24);
+    else if (key == "cloudsteps") q.cloudSteps = std::clamp((int)v, 0, 96);
     else if (key == "motionblur") q.motionBlurSamples = std::clamp((int)v, 0, 32);
     else if (key == "parallax") q.parallaxSteps = std::clamp((int)v, 0, 128);
     else if (key == "contact") q.contactSteps = std::clamp((int)v, 0, 64);
@@ -242,6 +244,8 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
     else if (key == "girays") q.giRays = std::clamp((int)v, 8, 512);
     else if (key == "shsmall") q.shadowSmallCull = v != 0;
     else if (key == "shsweep") q.shadowSweepCull = v != 0;
+    else if (key == "occcull") q.occlusionCull = v != 0;
+    else if (key == "shstagger") q.shadowStagger = v != 0;
     else if (key == "shcache") q.shadowCache = v != 0;
     else if (key == "giprobes") q.giProbesPerFrame = std::clamp((int)v, 1, 4096);
     else if (key == "fogslices") q.fogSlices = std::clamp((int)v, 8, 128);

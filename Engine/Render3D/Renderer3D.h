@@ -109,7 +109,7 @@ struct SkyBackground3D {
   bool atmosphere = false;
   float cloudCoverage = 0.f, cloudDensity = 1.f;
   float cloudOffsetX = 0.f, cloudOffsetZ = 0.f; // metres the wind has carried the clouds
-  float cloudBase = 1500.f, cloudThickness = 700.f;
+  float cloudBase = 1100.f, cloudThickness = 1500.f;
 };
 
 struct Light3D {
@@ -232,6 +232,7 @@ struct RenderStats {
   std::vector<Pass> passes; // GPU time per pass of the newest finished frame (empty until one is ready)
   float renderScale = 1.f;  // GFX-8: share of the target's size the scene was drawn at (w, h above are that size)
   int32_t outW = 0, outH = 0;
+  size_t occluded = 0;      // objects left out because the previous frames' depth hides them (GFX-7)
   uint32_t sceneDraws = 0;  // draw calls of the scene pass (with instancing: one per run of alike objects)
   size_t objects = 0;       // objects drawn in the scene pass
   size_t graphMaterials = 0, graphPending = 0; // distinct material graphs drawn / still being built (drawn with the standard surface meanwhile)
@@ -360,10 +361,29 @@ private:
   uint32_t draws_ = 0;
   uint64_t triangles_ = 0;
   // Editor passes: grid plane, selection mask (own target) and the outline drawn from it.
-  PipelineHandle grid_, mask_, outline_, sky_, shadowPipe_;
+  PipelineHandle grid_, mask_, outline_, sky_, clouds_, shadowPipe_;
   BufferHandle lightsUbo_;
   RenderTargetHandle shadowRT_, noShadowRT_; // shadow atlas (one tile per cascade, size by tier); 1x1 stand-in when off
+  // Occlusion culling (GFX-7): the depth of the finished frame, shrunk to a small farthest-depth picture, comes back a frame or two
+  // late; the next frames test object boxes against it (in the matrix it was drawn with). One state per render target.
+  struct OcclusionState {
+    RenderTargetHandle rt;
+    int32_t w = 0, h = 0;
+    uint32_t slots[3] = {};
+    struct Pending { bool used = false; glm::mat4 vp{1.f}; glm::vec3 pos{0.f}; glm::vec3 fwd{0.f, 0.f, -1.f}; uint64_t frame = 0; } pend[3];
+    uint64_t frame = 0;
+    std::vector<float> depth;      // RGBA floats of the newest arrived picture (red: the farthest view depth in the cell)
+    int32_t depthW = 0, depthH = 0;
+    glm::mat4 depthVP{1.f};
+    glm::vec3 depthPos{0.f}, depthFwd{0.f, 0.f, -1.f};
+    uint64_t depthFrame = 0;
+  };
+  std::unordered_map<uint32_t, OcclusionState> occlusion_;
+  PipelineHandle occReduce_;
   int32_t shadowSize_ = 0, shadowTiles_ = 0;
+  glm::mat4 shadowTileVP_[4];     // the matrix each cascade tile was last drawn with (the far tiles are redrawn every 2nd and 3rd frame)
+  int shadowTileAge_[4] = {};
+  bool shadowTilesOK_ = false;    // the tiles hold a finished picture
   glm::mat4 cascadeVP_[4]{};
   // Point / spot shadows (3-4b): one depth atlas of square tiles, a light-space matrix per tile (storage buffer).
   RenderTargetHandle localShadowRT_;
@@ -436,6 +456,8 @@ private:
   int waterW_ = 0, waterH_ = 0;
   void DrawWater(const Light3D& light, const glm::vec3& eye, int w, int h, bool full, bool ssr);
   uint64_t skinnedVertices_ = 0;
+  RenderTargetHandle cloudRT_; // the clouds, half size
+  int cloudW_ = 0, cloudH_ = 0;
   RenderTargetHandle geoRT_, aoRT_[2];
   bool geoDrawn_ = false; // this Render() made geoRT_
   int32_t geoW_ = 0, geoH_ = 0;

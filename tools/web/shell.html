@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bidulgi game</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101418; overflow: hidden; font-family: system-ui, sans-serif; color: #cfd6df; }
+  #canvas { display: block; width: 100vw !important; height: 100vh !important; outline: none; }
+  #boot { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #101418; }
+  #bar { width: min(320px, 60vw); height: 6px; background: #2a323c; border-radius: 3px; overflow: hidden; }
+  #fill { width: 0%; height: 100%; background: #6aa7ff; transition: width .15s; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<div id="boot"><div id="msg">불러오는 중…</div><div id="bar"><div id="fill"></div></div></div>
+<script>
+  (function () { // ?shot=<url>&at=<ms>: posts the drawn picture as a PNG to <url> after <ms> (automated picture checks)
+    var q = new URLSearchParams(location.search), url = q.get('shot');
+    if (!url) return;
+    var _gc = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (t, a) { a = Object.assign({}, a, { preserveDrawingBuffer: true }); return _gc.call(this, t, a); };
+    setTimeout(function () { fetch(url, { method: 'POST', body: document.getElementById('canvas').toDataURL('image/png') }).then(function () { console.log('SHOT posted'); }); }, +(q.get('at') || 8000));
+  })();
+  (function () { // ?fps: logs the frames per second the engine's main loop reaches (one line a second)
+    if (!new URLSearchParams(location.search).has('fps')) return;
+    var n = 0, raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = function (cb) { n++; return raf(cb); };
+    setInterval(function () { console.log('FPS ' + n); n = 0; }, 1000);
+  })();
+  var Module = {
+    canvas: document.getElementById('canvas'),
+    print: function (t) { console.log(t); },
+    printErr: function (t) { console.log(t); },
+    setStatus: function (t) {
+      var m = /(\d+)\/(\d+)/.exec(t || '');
+      if (m) document.getElementById('fill').style.width = (100 * m[1] / m[2]) + '%';
+      if (t) document.getElementById('msg').textContent = t; else document.getElementById('boot').style.display = 'none';
+    },
+    monitorRunDependencies: function () {}
+  };
+  addEventListener('keydown', function (e) { if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].indexOf(e.code) >= 0) e.preventDefault(); });
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

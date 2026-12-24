@@ -12,6 +12,8 @@
     const src = await (await fetch(encodeURIComponent(f))).text();
     const s = gl.createShader(f.includes('.vs.') ? gl.VERTEX_SHADER : gl.FRAGMENT_SHADER);
     gl.shaderSource(s, src); gl.compileShader(s);
+    const units = (src.match(/^uniform\s+(?:highp\s+|mediump\s+|lowp\s+)?u?sampler\w+\s+\w+/gm) || []).length;
+    if (units > 16) { bad++; out.push('FAIL ' + f + ': ' + units + ' texture units (WebGL2 guarantees 16 per stage; this machine reports ' + gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) + ')'); }
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
       bad++;
       const log = gl.getShaderInfoLog(s).split('\n')[0];

@@ -69,26 +69,44 @@ float CloudNoise(vec3 x) {
   return mix(mix(mix(CloudHash(i), CloudHash(i + vec3(1, 0, 0)), f.x), mix(CloudHash(i + vec3(0, 1, 0)), CloudHash(i + vec3(1, 1, 0)), f.x), f.y),
              mix(mix(CloudHash(i + vec3(0, 0, 1)), CloudHash(i + vec3(1, 0, 1)), f.x), mix(CloudHash(i + vec3(0, 1, 1)), CloudHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
-// Cumulus: a low frequency shape (where the clouds are and how tall), a flat base, a top that bulges, and a high frequency noise that
-// eats into the edges and the top (the eroded, billowing look). `detail` = 0: shape only (the light march and the ground shade).
+float CloudNoise2(vec2 x) {
+  vec2 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(CloudHash(vec3(i, 7.0)), CloudHash(vec3(i + vec2(1, 0), 7.0)), f.x), mix(CloudHash(vec3(i + vec2(0, 1), 7.0)), CloudHash(vec3(i + vec2(1, 1), 7.0)), f.x), f.y);
+}
+// Round lumps with sharp creases between them, the cauliflower look of a cumulus: the fold of a noise, 0 in a crease, 1 on a lump.
+float CloudBillow(vec3 x) { return abs(2.0 * CloudNoise(x) - 1.0); }
+// How deep a point is inside a cloud, in slab thicknesses (negative outside, then roughly the distance to it). A map of the
+// ground plan says where a cloud stands and how tall it grows from its flat base; lumps of three sizes shape its surface.
+// `detail`: 0 = the large lumps only (light march, shade on the ground), 1 = middle ones too, 2 = also the small ones.
+float CloudField(vec3 p, int detail) {
+  float h = (p.y - uCloud2.x) / uCloud2.y;
+  vec3 w = vec3(p.x + uCloud.x, p.y, p.z + uCloud.y);
+  vec2 q = w.xz / 3400.0;
+  float n = 0.58 * CloudNoise2(q) + 0.28 * CloudNoise2(q * 2.17 + vec2(5.1, 1.7)) + 0.14 * CloudNoise2(q * 4.6 + vec2(2.2, 7.4));
+  float c = (n - mix(0.80, 0.24, uCloud.z)) / 0.24;
+  float tall = c > 0.0 ? 0.92 * sqrt(min(c, 1.0)) : c; // steep sides, a domed top, taller in the middle of a wide cloud
+  float d = tall - h;
+  if (d < -0.45) return d;
+  float rough = 0.45 + 0.55 * smoothstep(0.0, 0.3, h); // the base stays flatter
+  float l1 = CloudBillow(w / 620.0), under = 0.13 * (1.0 - l1); // and hangs down a little under the lumps
+  d += (l1 - 0.42) * 0.62 * rough;
+  if (detail > 0) {
+    float l2 = CloudBillow(w / 235.0 + vec3(3.7, 8.1, 2.9));
+    d += (l2 - 0.42) * 0.26 * rough;
+    under += 0.08 * (1.0 - l2);
+  }
+  if (detail > 1) {
+    float l3 = CloudBillow(w / 88.0 + vec3(1.3, 4.4, 6.2));
+    d += (l3 - 0.42) * 0.12 * rough;
+    under += 0.035 * (1.0 - l3);
+  }
+  return min(d, (h - under) * 4.0);
+}
 float CloudDensity(vec3 p, int detail) {
   float h = (p.y - uCloud2.x) / uCloud2.y;
   if (h <= 0.0 || h >= 1.0) return 0.0;
-  vec3 w = vec3(p.x + uCloud.x, p.y, p.z + uCloud.y);
-  vec3 q = vec3(w.x, w.y * 0.5, w.z) / 4200.0;
-  float n = 0.55 * CloudNoise(q) + 0.30 * CloudNoise(q * 2.3 + vec3(5.1, 1.7, 3.3)) + 0.15 * CloudNoise(q * 5.1 + vec3(2.2, 7.4, 9.1));
-  float cover = n - (1.0 - uCloud.z);
-  if (cover <= 0.0) return 0.0;
-  float topH = clamp(0.30 + cover * 3.2, 0.0, 1.0); // taller where the cloud is thicker
-  float profile = smoothstep(0.0, 0.07, h) * (1.0 - smoothstep(topH * 0.55, topH, h));
-  float d = clamp(cover * 4.0, 0.0, 1.0) * profile;
-  if (detail > 0 && d > 0.0) {
-    vec3 e = w / 240.0;
-    float dn = 0.65 * CloudNoise(e) + 0.35 * CloudNoise(e * 2.7 + vec3(3.7, 8.1, 2.9));
-    float k = 0.75 * (0.30 + 0.7 * h);
-    d = clamp((d - dn * k) / (1.0 - k), 0.0, 1.0);
-  }
-  return smoothstep(0.0, 0.35, d) * uCloud2.z;
+  return smoothstep(0.0, 0.11, CloudField(p, detail)) * smoothstep(1.0, 0.9, h) * uCloud2.z;
 }
 // How much of the sun's light the clouds let through to a point on the ground (1 = all).
 float CloudShadow(vec3 w) {
@@ -1219,6 +1237,9 @@ const char* kSkyFS = R"(#version 450 core
 #FRAME_UBO
 in vec2 vNdc;
 out vec4 oColor;
+#ifndef CLOUD_PASS
+layout(binding = 0) uniform sampler2D uClouds;
+#endif
 #SKY_FN
 vec3 ToSrgb(vec3 c) {
   c = clamp(c, 0.0, 1.0);
@@ -1229,57 +1250,71 @@ vec4 Clouds(vec3 d, float jitter) {
   if (uCloud.w < 0.5 || uCloud.z <= 0.0 || d.y < 0.02) return vec4(0.0, 0.0, 0.0, 1.0);
   float base = uCloud2.x, top = uCloud2.x + uCloud2.y, camY = uCamPos.y;
   if (camY >= top) return vec4(0.0, 0.0, 0.0, 1.0);
-  float t0 = max((base - camY) / d.y, 0.0), t1 = (top - camY) / d.y;
-  t1 = min(t1, t0 + 9000.0); // a very low ray crosses kilometres of slab: only the near part is marched, the rest is haze
-  float fadeStart = 5000.0, fadeEnd = 15000.0;
-  if (t0 > fadeEnd) return vec4(uHorizon.rgb * 0.0, 1.0);
+  float t0 = max((base - camY) / d.y, 0.0), t1 = min((top - camY) / d.y, t0 + 12000.0);
+  float seen = exp(-pow(t0 / 17000.0, 1.6)); // far clouds melt into the sky behind them: no line where they end
+  if (seen < 0.01) return vec4(0.0, 0.0, 0.0, 1.0);
   vec3 L = normalize(uToLight.xyz);
-  int steps = int(uCloud.w + 0.5);
-  float dt = (t1 - t0) / float(steps), trans = 1.0;
+  float dt = max((t1 - t0) / uCloud.w, 24.0), trans = 1.0;
   vec3 col = vec3(0.0);
   float cosT = dot(d, L);
-  // phase: a little backscatter and a strong forward lobe (the silver edge of a cloud in front of the sun)
-  float g1 = -0.15, g2 = 0.7;
-  float phase = mix((1.0 - g1 * g1) / pow(1.0 + g1 * g1 - 2.0 * g1 * cosT, 1.5), (1.0 - g2 * g2) / pow(1.0 + g2 * g2 - 2.0 * g2 * cosT, 1.5), 0.3) * 0.55;
-  vec3 sunC = uLight.rgb * (L.y > -0.05 ? 1.0 : 0.0), skyC = mix(uHorizon.rgb, uZenith.rgb, 0.65);
-  float sigma = 0.011; // extinction per metre at density 1
-  for (int i = 0; i < 24; ++i) {
-    if (i >= steps || trans < 0.02) break;
-    float t = t0 + (float(i) + jitter) * dt;
+  vec3 sunC = uLight.rgb * (L.y > -0.05 ? 1.0 : 0.0), skyC = mix(uHorizon.rgb, uZenith.rgb, 0.5);
+  const float sigma = 0.030; // extinction per metre at density 1
+  int fine = t0 < 5000.0 ? 2 : t0 < 14000.0 ? 1 : 0; // lumps smaller than the steps would only be noise
+  float t = t0 + jitter * dt;
+  for (int i = 0; i < 96; ++i) {
+    if (t > t1 || trans < 0.02) break;
     vec3 p = uCamPos.xyz + d * t;
-    float dens = CloudDensity(p, t < fadeStart ? 1 : 0);
-    if (dens < 0.005) continue;
-    // light towards the sun: three samples, Beer's law, plus a powder term (the thin edges facing the sun are dark in a real cloud)
-    float od = 0.0, ls = uCloud2.y * 0.11;
-    for (int k = 1; k <= 3; ++k) od += CloudDensity(p + L * (ls * float(k * k) * 0.6), k == 1 ? 1 : 0) * ls * float(k) * 0.9;
-    float beer = exp(-od * sigma) + 0.55 * exp(-od * sigma * 0.2); // the second term: light that scattered several times inside
-    float powder = 1.0 - exp(-dens * dt * sigma * 2.0);
-    float hgt = clamp((p.y - base) / uCloud2.y, 0.0, 1.0);
-    vec3 amb = skyC * (0.40 + 0.60 * hgt); // darker underneath, bright on top
-    vec3 scatter = sunC * 0.42 * beer * phase * mix(1.0, powder * 1.6, 0.5) + amb * 0.8;
-    float stepT = exp(-dens * dt * sigma);
-    col += scatter * trans * (1.0 - stepT);
-    trans *= stepT;
+    float f = CloudField(p, fine);
+    if (f <= 0.0) { t += clamp(-f * 0.45 * uCloud2.y, dt, dt * 4.0); continue; } // empty air: on by about the distance to the cloud
+    float h = clamp((p.y - base) / uCloud2.y, 0.0, 1.0);
+    float dens = smoothstep(0.0, 0.11, f) * smoothstep(1.0, 0.9, h) * uCloud2.z;
+    if (dens > 0.004) {
+      // the cloud between here and the sun, in growing steps
+      float od = 0.0, s0 = 0.0, len = 45.0, spread = CloudHash(vec3(gl_FragCoord.xy * 0.37, float(i) + jitter)); // no bands from the few steps, no pattern either
+      for (int k = 0; k < 4; ++k) {
+        od += CloudDensity(p + L * (s0 + spread * len), k < 2 ? 1 : 0) * len;
+        s0 += len;
+        len *= 2.1;
+      }
+      // light scattered once, and twice more that lost its way: weaker, but it reaches deeper and goes in every direction
+      float a = 1.0, b = 1.0, g = 0.72, sun = 0.0;
+      for (int o = 0; o < 3; ++o) {
+        float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cosT, 1.5);
+        sun += a * exp(-od * sigma * b) * mix(1.0, hg, 0.35);
+        a *= 0.55; b *= 0.22; g *= 0.4;
+      }
+      sun *= 0.62 + 0.38 * (1.0 - exp(-dens * 5.0 * (0.25 + h))); // creases and thin edges catch less light
+      vec3 scatter = sunC * 0.36 * sun + skyC * (0.34 + 0.42 * h);
+      float stepT = exp(-dens * dt * sigma);
+      col += scatter * trans * (1.0 - stepT);
+      trans *= stepT;
+    }
+    t += dt;
   }
-  float far = smoothstep(fadeStart, fadeEnd, t0); // far clouds melt into the haze, and their detail is already gone
-  vec3 haze = uHorizon.rgb;
-  float horiz = 1.0 - smoothstep(0.02, 0.10, d.y);
-  float f = max(far, horiz);
-  return vec4(mix(col, haze * (1.0 - trans), f), mix(trans, 1.0, f));
+  return vec4(col * seen, mix(1.0, trans, seen));
 }
 void main() {
   vec4 p = uInvViewProj * vec4(vNdc, 1.0, 1.0);
   vec3 d = normalize(p.xyz / p.w - uCamPos.xyz);
   // the sky in Lit and in the lighting modes (unlit, lighting only, detail lighting, reflections); data views: black
   bool sky = uCounts.w < 0.5 || (uCounts.w > 10.5 && uCounts.w < 14.5);
+#ifdef CLOUD_PASS // the clouds alone, at half size; the start of the march differs per pixel and per frame (TAA averages it)
+  oColor = sky ? Clouds(d, fract(uCloud2.w + 52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) : vec4(0.0, 0.0, 0.0, 1.0);
+  return;
+#else
   vec3 c = sky ? SkyColor(d, 0.0) : vec3(0.0);
-  vec4 cl = sky ? Clouds(d, fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) : vec4(0.0, 0.0, 0.0, 1.0);
+  vec4 cl = vec4(0.0, 0.0, 0.0, 1.0);
+  if (sky && uCloud.w > 0.5) { // a small tent over the half size picture: no blocks, and no pattern from the start of the march
+    vec2 uv = vNdc * 0.5 + 0.5, px = 1.0 / vec2(textureSize(uClouds, 0));
+    cl = 0.25 * (texture(uClouds, uv + px * vec2(-1.1, -0.4)) + texture(uClouds, uv + px * vec2(0.4, -1.1)) + texture(uClouds, uv + px * vec2(1.1, 0.4)) + texture(uClouds, uv + px * vec2(-0.4, 1.1)));
+  }
   if (uSun.x < 1.0 && uCounts.w < 0.5) { // sun disk with a soft rim
     float k = smoothstep(uSun.x - 0.00008, uSun.x + 0.00008, dot(d, normalize(uToLight.xyz)));
     c += uLight.rgb * 4.0 * k;
   }
   c = c * cl.a + cl.rgb;
   oColor = vec4(c, 1.0);
+#endif
 }
 )";
 // Image-based lighting (GI Tier 0): the sky into a cube face, then GGX prefiltering (Karis, filtered importance
@@ -1357,6 +1392,26 @@ void main() {
 
 // ---- Post-processing (queue 3-5) ----
 // SSAO (3-5b). Prepass: opaque objects' world normal and view depth (no geometry: depth 65000).
+// Occlusion culling (GFX-7): the prepass's view depth (alpha), shrunk to a small picture that keeps the FARTHEST depth of each cell
+// (a box counts as hidden only when it is behind everything in the cells it covers). uAO.xy = the small picture's size.
+const char* kOccReduceFS = R"(#version 450 core
+layout(std140, binding = 8) uniform Ssao3D { vec4 uAO; vec4 uAO2; };
+layout(binding = 0) uniform sampler2D uGeo;
+in vec2 vUV;
+out vec4 oColor;
+void main() {
+  ivec2 sz = textureSize(uGeo, 0);
+  vec2 cell = vec2(sz) / uAO.xy;
+  vec2 lo = floor(gl_FragCoord.xy) * cell;
+  float far = 0.0;
+  for (int y = 0; y < 5; ++y)
+    for (int x = 0; x < 5; ++x) {
+      ivec2 p = clamp(ivec2(lo + (vec2(x, y) + 0.5) * cell / 5.0), ivec2(0), sz - 1);
+      far = max(far, texelFetch(uGeo, p, 0).a);
+    }
+  oColor = vec4(far, 0.0, 0.0, 1.0);
+}
+)";
 const char* kPrepassFS = R"(#version 450 core
 #FRAME_UBO
 #OBJECTS_FS
@@ -2132,10 +2187,11 @@ struct PrefilterData { float p[4]; };
 void Put(float* dst, const glm::vec3& v, float w = 0) { dst[0] = v.x; dst[1] = v.y; dst[2] = v.z; dst[3] = w; }
 void Put(float* dst, Color c, float scale = 1) { dst[0] = c.r * scale; dst[1] = c.g * scale; dst[2] = c.b * scale; dst[3] = c.a; }
 
+constexpr float kStaggerPad = 1.15f; // far cascades (stagger on): the light box is this much wider than the slice
 // Orthographic light camera around the bounding sphere of the view slice [near, distance]; the centre snaps to
 // whole shadow texels so the map does not shimmer while the camera moves.
 glm::mat4 FitShadow(const Camera3D& cam, float aspect, const glm::vec3& toLight, float sliceNear, float distance, int mapSize,
-                    float& texelWorld, float& depthRange) {
+                    float& texelWorld, float& depthRange, float pad = 1.f) {
   float nearZ = std::max(cam.nearZ, sliceNear), farZ = std::min(cam.farZ, distance);
   float ty = std::tan(glm::radians(cam.fovY * 0.5f)), tx = ty * aspect;
   glm::vec3 f = glm::normalize(cam.target - cam.position), r = glm::normalize(glm::cross(f, glm::vec3(0, 1, 0)));
@@ -2149,7 +2205,7 @@ glm::mat4 FitShadow(const Camera3D& cam, float aspect, const glm::vec3& toLight,
   for (const glm::vec3& c : corners) center += c / 8.f;
   float radius = 0;
   for (const glm::vec3& c : corners) radius = std::max(radius, glm::distance(c, center));
-  radius = std::ceil(radius * 16.f) / 16.f; // steady size: no flicker from tiny changes
+  radius = std::ceil(radius * pad * 16.f) / 16.f; // steady size (pad: room around the slice, so an older picture still covers a slightly moved one): no flicker from tiny changes
   glm::vec3 L = glm::normalize(toLight), up = std::fabs(L.y) > 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
   texelWorld = 2.f * radius / (float)mapSize;
   glm::mat4 rot = glm::lookAt(glm::vec3(0), -L, up);
@@ -2387,6 +2443,14 @@ bool Renderer3D::Init(RHI& rhi) {
   gp.depthWrite = false;
   gp.debugName = "sky";
   sky_ = rhi.CreatePipeline(gp);
+  std::string cloudFS = skyFS;
+  if (const size_t eol = cloudFS.find('\n'); eol != std::string::npos) cloudFS.insert(eol + 1, "#define CLOUD_PASS 1\n");
+  {
+    PipelineDesc cp = gp;
+    cp.fragmentSource = cloudFS.c_str();
+    cp.depthTest = cp.depthWrite = false;
+    clouds_ = rhi.CreatePipeline(cp);
+  }
   pd.vertexSource = shadowVS.c_str();
   pd.fragmentSource = shadowFS.c_str();
   pd.depthTest = true;
@@ -2397,7 +2461,7 @@ bool Renderer3D::Init(RHI& rhi) {
   pd.depthBiasSlope = 2.5f;
   pd.debugName = "shadow";
   shadowPipe_ = rhi.CreatePipeline(pd);
-  if (!mask_.Valid() || !grid_.Valid() || !outline_.Valid() || !sky_.Valid() || !shadowPipe_.Valid()) return false;
+  if (!mask_.Valid() || !grid_.Valid() || !outline_.Valid() || !sky_.Valid() || !clouds_.Valid() || !shadowPipe_.Valid()) return false;
   {
     PipelineDesc wd;
     wd.vertexSource = vs.c_str();
@@ -2480,7 +2544,10 @@ bool Renderer3D::Init(RHI& rhi) {
   pp.fragmentSource = kAoBlurFS;
   pp.debugName = "ssao.blur";
   aoBlur_ = rhi.CreatePipeline(pp);
-  if (!ssao_.Valid() || !aoBlur_.Valid()) return false;
+  pp.fragmentSource = kOccReduceFS;
+  pp.debugName = "occlusion.reduce";
+  occReduce_ = rhi.CreatePipeline(pp);
+  if (!ssao_.Valid() || !aoBlur_.Valid() || !occReduce_.Valid()) return false;
   ssaoUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(SsaoData), true);
   { // temporal anti-aliasing (round 6)
     const std::string velVS = Src(kVelocityVS);
@@ -2630,7 +2697,7 @@ void Renderer3D::Shutdown() {
   for (PipelineHandle p : {lum_, adapt_, dof_, shafts_, skin_})
     if (p.Valid()) rhi_->DestroyPipeline(p);
   skin_ = {};
-  for (PipelineHandle p : {opaque_, twoSided_, blend_, grid_, mask_, outline_, sky_, shadowPipe_, toneMap_, fxaa_, bloomDown_, bloomUp_, wire_})
+  for (PipelineHandle p : {opaque_, twoSided_, blend_, grid_, mask_, outline_, sky_, clouds_, shadowPipe_, toneMap_, fxaa_, bloomDown_, bloomUp_, wire_})
     rhi_->DestroyPipeline(p);
   for (TimerFrame& t : timers_)
     for (uint32_t& q : t.q) rhi_->DestroyQuery(q);
@@ -2650,13 +2717,18 @@ void Renderer3D::Shutdown() {
   rhi_->DestroyTexture(blobTex_);
   DestroyMesh(blobQuad_);
   rhi_->DestroyBuffer(clusterBuffer_);
-  for (PipelineHandle p : {prepass_, prepassTwo_, ssao_, aoBlur_}) rhi_->DestroyPipeline(p);
+  for (PipelineHandle p : {prepass_, prepassTwo_, ssao_, aoBlur_, occReduce_}) rhi_->DestroyPipeline(p);
+  for (auto& [id, st] : occlusion_) {
+    rhi_->DestroyRenderTarget(st.rt);
+    for (uint32_t slot : st.slots) rhi_->DestroyReadback(slot);
+  }
+  occlusion_.clear();
   for (auto& [hash, gp] : graphPipes_)
     for (PipelineHandle p : {gp.opaque, gp.twoSided, gp.blend, gp.shadow, gp.prepass, gp.prepassTwo})
       if (p.Valid()) rhi_->DestroyPipeline(p);
   graphPipes_.clear();
   rhi_->DestroyBuffer(matParamBuffer_);
-  for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1]}) rhi_->DestroyRenderTarget(t);
+  for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1], cloudRT_}) rhi_->DestroyRenderTarget(t);
   rhi_->DestroyBuffer(probesUbo_);
   rhi_->DestroyBuffer(prefilterUbo_);
   rhi_->DestroyTexture(envArray_);
@@ -3167,6 +3239,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     f.cloud2[0] = bg.cloudBase;
     f.cloud2[1] = std::max(bg.cloudThickness, 50.f);
     f.cloud2[2] = std::max(bg.cloudDensity, 0.f);
+    f.cloud2[3] = temporal && taaOn ? Halton(temporal->jitterIndex % 16 + 1, 5) : 0.f;
   } else { // no sky: the plain two-colour hemisphere
     Put(f.zenith, light.sky);
     Put(f.horizon, light.sky);
@@ -3389,6 +3462,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   const bool shaftsOn = shaftFade > 0.001f;
 
   const int cascades = std::clamp(q.shadowCascades, 1, 4);
+  bool tileReuse[4] = {};
   if (light.shadows && q.shadows && q.lighting == LightingMode::Pixel && light.intensity > 0) {
     // Cascades (3-5b): view depth split between uniform and logarithmic (practical split, lambda 0.8); more cascades
     // also reach further (2.5x). Each cascade is fitted to its slice, starting a blend band early.
@@ -3399,7 +3473,23 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       const float k = (float)(c + 1) / cascades;
       const float split = c == cascades - 1 ? farZ : 0.8f * nearZ * std::pow(farZ / nearZ, k) + 0.2f * (nearZ + (farZ - nearZ) * k);
       float texelWorld = 0, depthRange = 1;
-      cascadeVP_[c] = FitShadow(cam, aspect, light.toLight, prev * (1.f - band), split, q.shadowMapSize, texelWorld, depthRange);
+      cascadeVP_[c] = FitShadow(cam, aspect, light.toLight, prev * (1.f - band), split, q.shadowMapSize, texelWorld, depthRange, q.shadowStagger && c >= 1 ? kStaggerPad : 1.f);
+      tileReuse[c] = false;
+      if (q.shadowStagger && c >= 1 && shadowTilesOK_ && shadowSize_ == q.shadowMapSize && shadowTiles_ == cascades && shadowTileAge_[c] < c) {
+        // The far cascades change slowly: keep the last picture of this tile while the new fit is only a few texels away (and as big).
+        const glm::vec4 mid = glm::inverse(cascadeVP_[c]) * glm::vec4(0, 0, 0, 1);
+        const glm::vec4 inOld = shadowTileVP_[c] * glm::vec4(mid.x / mid.w, mid.y / mid.w, mid.z / mid.w, 1.f);
+        const float offNdc = std::max(std::abs(inOld.x), std::abs(inOld.y));
+        const float sizeRatio = cascadeVP_[c][0][0] / shadowTileVP_[c][0][0];
+        if (offNdc <= 1.f - 1.f / kStaggerPad - 0.02f && std::abs(sizeRatio - 1.f) < 0.01f) tileReuse[c] = true;
+      }
+      if (tileReuse[c]) {
+        cascadeVP_[c] = shadowTileVP_[c];
+        ++shadowTileAge_[c];
+      } else {
+        shadowTileVP_[c] = cascadeVP_[c];
+        shadowTileAge_[c] = 0;
+      }
       std::memcpy(f.cascadeVP[c], glm::value_ptr(cascadeVP_[c]), sizeof(f.cascadeVP[c]));
       f.cascadeSplit[c] = split;
       f.cascadeInfo[c][0] = 0.02f / depthRange;  // 2 cm in depth
@@ -3701,10 +3791,61 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   };
   // camera pass: opaque runs, then blended objects back to front
   std::vector<size_t> opaqueList, blendList;
-  size_t culled = 0;
+  size_t culled = 0, occludedCount = 0;
+  // Occlusion culling: the newest depth picture that has arrived, if the camera is still close to where it was taken.
+  OcclusionState* occ = nullptr;
+  bool occTest = false;
+  if (q.occlusionCull && q.culling && view == DebugView::Lit && !(extras && extras->linearOutput)) {
+    occ = &occlusion_[rt.id];
+    ++occ->frame;
+    for (auto& pd : occ->pend) {
+      if (!pd.used) continue;
+      const uint32_t slot = occ->slots[&pd - occ->pend];
+      std::vector<float> got;
+      int32_t gw = 0, gh = 0;
+      if (rhi_->FetchReadback(slot, got, gw, gh)) {
+        pd.used = false;
+        if (pd.frame > occ->depthFrame) {
+          occ->depth.swap(got);
+          occ->depthW = gw;
+          occ->depthH = gh;
+          occ->depthVP = pd.vp;
+          occ->depthPos = pd.pos;
+          occ->depthFwd = pd.fwd;
+          occ->depthFrame = pd.frame;
+        }
+      }
+    }
+    const float moved = glm::distance(cam.position, occ->depthPos);
+    const glm::vec3 fwdNow = glm::normalize(cam.target - cam.position);
+    // a camera cut or a jump: nothing is culled until a picture from the new place has arrived
+    occTest = occ->depthFrame > 0 && occ->frame - occ->depthFrame <= 8 && moved < 4.f && glm::dot(fwdNow, occ->depthFwd) > 0.94f;
+  }
+  const float occGrow = occTest ? glm::distance(cam.position, occ->depthPos) * 1.5f + 0.15f : 0.f; // parallax: what the camera could now see behind an edge
+  auto occludedBox = [&](size_t i) {
+    const glm::vec3 lo = worldLo[i] - glm::vec3(occGrow), hi = worldHi[i] + glm::vec3(occGrow);
+    float nearZ = 1e30f, minX = 1e30f, minY = 1e30f, maxX = -1e30f, maxY = -1e30f;
+    for (int k = 0; k < 8; ++k) {
+      const glm::vec4 c = occ->depthVP * glm::vec4((k & 1) ? hi.x : lo.x, (k & 2) ? hi.y : lo.y, (k & 4) ? hi.z : lo.z, 1.f);
+      if (c.w <= 0.1f) return false; // reaches behind the camera
+      nearZ = std::min(nearZ, c.w);
+      minX = std::min(minX, c.x / c.w); maxX = std::max(maxX, c.x / c.w);
+      minY = std::min(minY, c.y / c.w); maxY = std::max(maxY, c.y / c.w);
+    }
+    if (maxX < -1.f || minX > 1.f || maxY < -1.f || minY > 1.f) return false; // off screen in that picture: not decided here
+    const int x0 = std::clamp((int)std::floor((minX * 0.5f + 0.5f) * occ->depthW) - 1, 0, occ->depthW - 1);
+    const int x1 = std::clamp((int)std::ceil((maxX * 0.5f + 0.5f) * occ->depthW) + 1, 0, occ->depthW - 1);
+    const int y0 = std::clamp((int)std::floor((minY * 0.5f + 0.5f) * occ->depthH) - 1, 0, occ->depthH - 1);
+    const int y1 = std::clamp((int)std::ceil((maxY * 0.5f + 0.5f) * occ->depthH) + 1, 0, occ->depthH - 1);
+    float farthest = 0.f;
+    for (int y = y0; y <= y1; ++y)
+      for (int x = x0; x <= x1; ++x) farthest = std::max(farthest, occ->depth[((size_t)y * occ->depthW + x) * 4]);
+    return nearZ > farthest * 1.03f + 0.5f;
+  };
   for (size_t i = 0; i < items.size(); ++i) {
     if (!drawable[i]) continue;
     if (!inside(camFrustum, i)) { ++culled; continue; }
+    if (occTest && items[i].material.alpha != Material3D::Alpha::Blend && items[i].mesh->boundsMin != items[i].mesh->boundsMax && occludedBox(i)) { ++occludedCount; continue; }
     (items[i].material.alpha == Material3D::Alpha::Blend ? blendList : opaqueList).push_back(i);
   }
   std::stable_sort(opaqueList.begin(), opaqueList.end(), [&](size_t x, size_t y) { return runKey(x) < runKey(y); });
@@ -3761,6 +3902,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   }
   if (f.shadow[0] > 0.5f) {
     for (int c = 0; c < cascades; ++c) {
+      if (tileReuse[c]) { shadowRuns[c].clear(); continue; } // this tile keeps its last picture
       const Frustum lightFrustum = Frustum::FromMatrix(cascadeVP_[c]);
       std::vector<size_t> casters;
       for (size_t i = 0; i < items.size(); ++i) {
@@ -3967,9 +4109,14 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       shadowRT_ = rhi_->CreateDepthTarget(q.shadowMapSize * cascades, q.shadowMapSize);
       shadowSize_ = q.shadowMapSize;
       shadowTiles_ = cascades;
+      shadowTilesOK_ = false;
     }
-    rhi_->BeginRenderTarget(shadowRT_, {0, 0, 0, 0});
+    const bool partial = shadowTilesOK_ && (tileReuse[0] || tileReuse[1] || tileReuse[2] || tileReuse[3]);
+    if (partial) rhi_->BeginRenderTargetKeep(shadowRT_);
+    else rhi_->BeginRenderTarget(shadowRT_, {0, 0, 0, 0});
     for (int c = 0; c < cascades; ++c) {
+      if (tileReuse[c]) continue;
+      if (partial) rhi_->ClearDepthRect(c * q.shadowMapSize, 0, q.shadowMapSize, q.shadowMapSize);
       rhi_->SetViewport(c * q.shadowMapSize, 0, q.shadowMapSize, q.shadowMapSize);
       rhi_->UpdateBuffer(shadowPassUbo_, glm::value_ptr(cascadeVP_[c]), sizeof(float) * 16);
       rhi_->BindUniformBuffer(2, shadowPassUbo_);
@@ -3981,7 +4128,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       }
     }
     rhi_->EndRenderTarget();
-  }
+    shadowTilesOK_ = true;
+  } else if (!(f.shadow[0] > 0.5f)) shadowTilesOK_ = false;
   uint32_t localCasters = 0;
   if (!tileVP.empty()) { // point / spot shadow atlas (3-4b)
     const int32_t aw = localCols * localTile, ah = localRows * localTile;
@@ -4023,6 +4171,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
                        q.toneMap, q.fxaa, q.bloom, view, stats_.passes};
   stats_.graphMaterials = graphCount;
   stats_.graphPending = graphWaiting;
+  stats_.occluded = occludedCount;
   stats_.shafts = shaftsOn; // light shafts (E-7)
   stats_.sunU = sunU;
   stats_.sunV = sunV;
@@ -4084,6 +4233,51 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->EndRenderTarget();
     ++draws_;
     geoDrawn_ = true;
+    if (occ && occReduce_.Valid()) { // shrink the depth to the farthest-per-cell picture and start reading it back (it arrives a frame or two later)
+      const int32_t ow = 128, oh = std::max(1, (int32_t)std::lround(128.0 * h / std::max(w, 1)));
+      if (!occ->rt.Valid() || occ->w != ow || occ->h != oh) {
+        rhi_->DestroyRenderTarget(occ->rt);
+        occ->rt = rhi_->CreateRenderTargetEx(ow, oh, 1, true, false);
+        occ->w = ow;
+        occ->h = oh;
+        for (uint32_t& slot : occ->slots) if (!slot) slot = rhi_->CreateReadback();
+        for (auto& pd : occ->pend) pd.used = false;
+        occ->depthFrame = 0;
+      }
+      int free = -1;
+      for (int k = 0; k < 3; ++k) if (!occ->pend[k].used) { free = k; break; }
+      if (free >= 0) {
+        SsaoData od{{(float)ow, (float)oh, 0, 0}, {0, 0, 0, 0}};
+        rhi_->UpdateBuffer(ssaoUbo_, &od, sizeof(od));
+        rhi_->BindUniformBuffer(8, ssaoUbo_);
+        rhi_->BeginRenderTarget(occ->rt, {0, 0, 0, 1});
+        rhi_->BindTexture(0, rhi_->RenderTargetColor(geoRT_));
+        rhi_->Draw(occReduce_, fullscreen_, 3);
+        rhi_->EndRenderTarget();
+        if (rhi_->StartReadback(occ->slots[free], occ->rt)) {
+          auto& pd = occ->pend[free];
+          pd.used = true;
+          pd.vp = vp;
+          pd.pos = cam.position;
+          pd.fwd = glm::normalize(cam.target - cam.position);
+          pd.frame = occ->frame;
+        }
+      }
+    }
+  }
+  if (bg.draw && f.cloud[3] > 0.5f && view != DebugView::Wireframe) { // the clouds, at half size
+    const int cw = std::max(w / 2, 1), ch = std::max(h / 2, 1);
+    if (!cloudRT_.Valid() || cloudW_ != cw || cloudH_ != ch) {
+      rhi_->DestroyRenderTarget(cloudRT_);
+      cloudRT_ = rhi_->CreateRenderTargetEx(cw, ch, 1, true, false);
+      cloudW_ = cw;
+      cloudH_ = ch;
+    }
+    rhi_->BeginRenderTarget(cloudRT_, {0, 0, 0, 1});
+    rhi_->Draw(clouds_, fullscreen_, 3);
+    rhi_->EndRenderTarget();
+    ++draws_;
+    if (timing) Mark(timer, "clouds");
   }
   if (ssaoOn) {
     SsaoData sd{{q.ssaoRadius, q.ssaoIntensity, 0, 0}, {0, 0, 0, 0}};
@@ -4122,6 +4316,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   uint32_t sceneDraws = 0;
   for (size_t r = 0; r <= runs.size(); ++r) {
     if (r == opaqueRuns && bg.draw && view != DebugView::Wireframe) { // sky where no surface was drawn
+      rhi_->BindTexture(0, f.cloud[3] > 0.5f && cloudRT_.Valid() ? rhi_->RenderTargetColor(cloudRT_) : white_);
       rhi_->Draw(sky_, fullscreen_, 3);
       ++draws_;
     }

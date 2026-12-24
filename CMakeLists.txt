@@ -349,6 +349,7 @@ if(EMSCRIPTEN)
     -sEXIT_RUNTIME=0 -sASSERTIONS=1 -sFORCE_FILESYSTEM=1 -sSTACK_SIZE=1MB -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=262144)
   # the game UI font, where Player.cpp looks for it (Fonts/ next to the exe; the browser's exe dir is /)
   target_link_options(bidulgi_player PRIVATE "SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/Assets/Fonts/Pretendard-Regular.otf@/Fonts/Pretendard-Regular.otf")
+  target_link_options(bidulgi_player PRIVATE "SHELL:--shell-file ${CMAKE_CURRENT_SOURCE_DIR}/tools/web/shell.html")
   if(BDG_WEB_PAK) # the packed game (bdg build, Content/game.bpak) goes into the page's virtual file system
     target_link_options(bidulgi_player PRIVATE "SHELL:--preload-file ${BDG_WEB_PAK}@/Content/game.bpak")
   endif()
