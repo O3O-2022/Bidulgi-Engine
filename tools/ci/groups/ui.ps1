@@ -496,4 +496,4 @@ foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScal
 python tools/make_spirv.py --check
 if ($LASTEXITCODE -ne 0) { $errors += 'Engine/RT SPIR-V headers are out of date: run tools/make_spirv.py' }
 $log = Invoke-Editor 'Release' @{ BDG_RTX_TEST = '1' } 8
-if ($log -notmatch 'rtx test: (unsupported \(.*\) ran=1|share=1 unsynced=1 resize=1 lost=1 again=1 messages=0 ran=1)') { $errors += 'Vulkan sharing test (GFX-9) failed' }
+if ($log -notmatch 'rtx test: (unsupported \(.*\) ran=1|share=1 unsynced=1 resize=1 lost=1 again=1 messages=0 ran=1)' -or $log -notmatch 'rtx test: (unsupported|same=1 moved=1)') { $errors += 'Vulkan ray tracing test (GFX-9) failed' }
