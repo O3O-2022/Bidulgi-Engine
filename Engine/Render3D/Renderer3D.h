@@ -221,6 +221,9 @@ public:
   // comment above kSurfaceStruct in Renderer3D.cpp) in place of the standard PBR surface; empty = the standard one.
   static std::string FragmentSource(const std::string& surfaceFn = {});
   static std::string DefaultSurfaceFn(); // the standard surface function (what a graph replaces)
+  // Builds the scene shader with `surfaceFn` on the GPU driver and drops it again: true = it compiles and links (checks; a material
+  // that fails here keeps its last good shader). Needs Init.
+  bool CompileSurface(const std::string& surfaceFn, std::string* log = nullptr);
 
   bool Init(RHI& rhi);
   void Shutdown();

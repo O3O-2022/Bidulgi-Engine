@@ -45,6 +45,15 @@ Dynamic Instance (실행 중)           스크립트에서 값 변경: SetFloat(
 {"set":"BaseTint","value":"#8d8a84"}
 ```
 
+### 구현 현황 — 머티리얼 그래프 (5-2b, 2026-12, 첫 부분: 컴파일러)
+
+- **셰이더 훅**: 장면 프래그먼트 셰이더의 `main()`은 표면을 `Surface EvalSurface()` 하나로만 얻습니다(기본 색·불투명도, 금속성, 거칠기, 발광, 탄젠트 공간 법선, 가림). 조명·그림자·GI·반사·안개·디버그 뷰는 `main()`에 그대로 있고 이 구조체만 읽습니다. `Renderer3D::FragmentSource(surfaceFn)`이 다른 표면 함수로 셰이더 전체를 만들고, `DefaultSurfaceFn()`이 기본(PBR 파라미터 × 맵)입니다. 기본 장면의 그림은 같습니다.
+- **그래프 → GLSL** (`Render3D/MaterialGraph.*`): `.material`의 `{"id","node","in"}`·`{"out","from"}` 줄과 `{"param"}` 줄을 읽어 `EvalSurface()`로 컴파일합니다. 노드 31개: 상수, UV(TexCoord · Tiling · Panner · Rotator), TextureSample · NormalMap, 수학 17개(Add … Smoothstep · Dot · Normalize), Time, Fresnel, Noise, VertexColor(지금 메시에 정점 색이 없어 흰색), WorldPosition. 입력은 노드 id, `id.rgb` 같은 성분, 파라미터 이름, `uv`·`time`, 숫자, `#rrggbb`, `[r,g,b]`. 출력은 BaseColor · Metallic · Roughness · Normal · Emissive · Opacity · AO.
+- **캐시 키**: 같은 그래프 = 같은 GLSL = 같은 해시(`MatCompiled.hash`). 파라미터 값은 코드에 들어가지 않고 재질별 블록(`uMatP`, 칸마다 vec4, 0번 칸 = 시간)에서 읽으므로 인스턴스는 새 셰이더가 아닙니다. 텍스처 파라미터는 `uMatTex<N>`(바인딩 12부터).
+- **오류**: 노드에 붙습니다(`MatCompileError.node`: 모르는 노드 · 없는 입력 · 순환 · 모르는 이름 · 같은 id · 텍스처 자리에 값…). 실패하면 `surfaceFn`이 비어 있어 호출하는 쪽이 마지막으로 잘 된 셰이더를 그대로 씁니다(물체가 안 보이게 되지 않음). `Renderer3D::CompileSurface`로 GPU 드라이버가 받는지도 확인합니다.
+- 시험: 단위 테스트 3개(`Tests/MaterialGraphTests.cpp`: 예제 · 같은 그래프 같은 셰이더 · 라이브러리 모든 노드 · 오류 위치), `BDG_MATGRAPH_TEST`(CI game 그룹: 모든 노드와 예제가 **GPU에서 컴파일**, 깨진 표면은 거부).
+- **아직 안 한 것**: 렌더러가 그래프 머티리얼마다 셰이더를 만들어 쓰기(재질별 파이프라인과 `uMatP` 올리기, 시간 값), 그래프 편집기 화면(그래프 편집기의 캔버스·선·노드 목록·작은 지도 재사용), 구·큐브·선택한 메시 미리보기, 파라미터를 Details·머티리얼 인스턴스에 보이기, 50개 재질의 비용 숫자, `.material` 파일에서 그래프를 읽어 기존 파일 로딩과 이어 붙이기. 기존 `.material` 파일은 그대로 읽힙니다(그래프 줄이 없으면 표준 셰이더).
+
 ## 3. 언리얼의 문제를 고치는 부분
 
 | 언리얼에서 불편한 점 | 비둘기 엔진 |

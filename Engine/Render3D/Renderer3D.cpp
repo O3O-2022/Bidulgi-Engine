@@ -1345,6 +1345,30 @@ bool ProjectToPixel(const Camera3D& cam, int32_t w, int32_t h, const glm::vec3& 
 std::string Renderer3D::FragmentSource(const std::string& surfaceFn) { return surfaceFn.empty() ? Src(kFS) : Src(kFS, &surfaceFn); }
 std::string Renderer3D::DefaultSurfaceFn() { return kSurfaceDefaultText(); }
 
+bool Renderer3D::CompileSurface(const std::string& surfaceFn, std::string* log) {
+  if (!rhi_) return false;
+  const std::string vs = Src(kVS), fs = FragmentSource(surfaceFn);
+  PipelineDesc pd;
+  pd.vertexSource = vs.c_str();
+  pd.fragmentSource = fs.c_str();
+  pd.attrs[0] = {0, 3, offsetof(Vertex3D, px)};
+  pd.attrs[1] = {1, 3, offsetof(Vertex3D, nx)};
+  pd.attrs[2] = {2, 2, offsetof(Vertex3D, u)};
+  pd.attrs[3] = {3, 4, offsetof(Vertex3D, tx)};
+  pd.attrs[4] = {4, 1, 0, 1};
+  pd.attrs[5] = {5, 2, offsetof(Vertex3D, lu)};
+  pd.attrCount = 6;
+  pd.stride = sizeof(Vertex3D);
+  pd.instanceStride = sizeof(float);
+  pd.depthTest = true;
+  pd.debugName = "material.check";
+  PipelineHandle h = rhi_->CreatePipeline(pd);
+  const bool ok = h.Valid();
+  if (!ok && log) *log = "the driver refused the shader (see the log above)";
+  if (ok) rhi_->DestroyPipeline(h);
+  return ok;
+}
+
 bool Renderer3D::Init(RHI& rhi) {
   rhi_ = &rhi;
   const std::string vs = Src(kVS), fs = Src(kFS), gridVS = Src(kGridVS), gridFS = Src(kGridFS), skyFS = Src(kSkyFS),

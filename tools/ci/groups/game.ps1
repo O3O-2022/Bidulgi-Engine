@@ -446,3 +446,7 @@ foreach ($s in @(@('RenderReference', 'RenderReference'), @('IndoorScene', 'Cloi
   if ($log -match '(compare summary: [^\r\n]*)') { Write-Host "::notice::$($s[1]) $($Matches[1])" }
 }
 Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
+# Material graph (5-2b): the scene shader with every node of the library as its surface compiles on the GPU driver, the example graph too,
+# and a broken surface is refused (a broken graph never replaces the shader in use)
+$log = Invoke-Editor 'Release' @{ BDG_MATGRAPH_TEST = '1' } 20
+if ($log -notmatch 'matgraph test: standard=1 nodes=\d+ bad=0 refused=1') { $errors += 'material graph GPU compile test failed' }
