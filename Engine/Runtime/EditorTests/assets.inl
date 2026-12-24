@@ -1377,7 +1377,17 @@ void InjectNetTest(bdg_engine* e, int frame, float) {
     joined1 = clock::now();
     stage = 2;
   }
-  if (stage == 2 && seconds(joined1) > 1 && (x(p1) > p1x0 + 1.5f || seconds(joined1) > 30)) { // its moves arrive; now a late joiner
+  auto onreps1 = [&] { // [Replicated] updates client 1 has seen (read again every 10 frames)
+    static int n = 0;
+    if (frame % 10 == 0) {
+      std::string c1;
+      bdg::ReadTextU8((fs::path(dir) / ".cache" / "net" / "Client 1.log").string(), c1);
+      n = 0;
+      for (size_t at = c1.find("net probe: onrep score="); at != std::string::npos; at = c1.find("net probe: onrep score=", at + 1)) ++n;
+    }
+    return n;
+  };
+  if (stage == 2 && seconds(joined1) > 1 && ((x(p1) > p1x0 + 1.5f && onreps1() >= 3) || seconds(joined1) > 90)) { // its moves and updates arrive; now a late joiner
     p1x1 = x(p1);
     ps.options.extraArgs.clear(); // client 2 stays until Stop
     ps.LaunchClient("Client 2");

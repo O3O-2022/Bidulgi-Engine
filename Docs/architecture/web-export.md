@@ -59,3 +59,20 @@ bdg serve Builds/Web-Development [--port 8080]                                # 
 - 확인(Jolt 장면, 이 PC 실제 GPU, 헤드리스 Chrome): 빌드한 폴더를 `bdg serve`로 열어 `?autostart`로 시작, 바탕 데스크톱 그림과 평균 차이 1.76 %. 크기: wasm 10.2 MB, data 1.6 MB, 게임 pak 1 KB(템플릿 장면).
 - 시험: `Tests/WebBuildTests.cpp`(C#/C++/플레이어 없음 오류, 서버의 경로 규칙: `..`·`%2e`·드라이브 문자·역슬래시 거부).
 - CI: 새 제3자 액션 없이는 Emscripten을 받을 수 없어 추가하지 않았다(허락이 필요한 일이라 허브에 알림).
+
+### (h2) 웹 플레이어 위치, 오류 순서, 브라우저 검사
+- **웹 플레이어는 한 곳에서**: `tools/web/build.ps1 -Source . -Target bidulgi_player -Build build-web-player`가 끝나면 스스로 `Bin/WebPlayer/`(그리고 데스크톱 빌드가 있으면 `build/Release/WebPlayer/`)에 4개 파일을 복사한다. `bdg build --platform web`은 `bdg.exe` 옆 `WebPlayer/`를 본다. **엔진을 묶어 배포할 때는 `Bin/` 안의 `WebPlayer/`를 함께 넣는다**(배포 묶음은 이 저장소 밖). 빌드 폴더는 `build-web-player` 하나만 쓴다. 페이지(`shell.html`)를 고치면 다시 링크된다.
+- **C#/C++ 먼저**: 웹 빌드는 C# 스크립트·C++ 모듈을 먼저 찾아 한 줄(파일 이름 포함)로 멈춘다. 장면 검사의 "컴포넌트를 아는 코드가 없음" 같은 줄은 나오지 않는다.
+- **입력·소리·저장·2D 검사**: `tools/web/check.ps1`(실제 GPU Chrome을 DevTools 프로토콜로 조종, `tools/web/check.py`, 내려받는 것 없음)이 `bdg build --platform web`으로 검사용 게임 둘(`tools/web/check/3d`, `2d`)을 만들어 `bdg serve`로 열고 한 줄을 낸다:
+  - 키 누름/뗌(D 누르면 이동, 떼면 멈춤), 창이 포커스를 잃으면(blur) 누른 키가 풀림, Space로 점프 + 저장, Space/↓가 페이지를 스크롤하지 않음(기본 동작 막힘), 마우스 클릭과 터치(= 마우스 클릭으로 들어옴)가 Lua에 닿음.
+  - **소리**: 모든 오디오 노드의 출력을 AnalyserNode로 따서 잰다. 클릭 전에는 오디오 컨텍스트가 0개·수준 0, 클릭 뒤 0.37(최대 진폭, 440 Hz 사인)이 나온다.
+  - **저장**: Space로 `Save.Write` → 3초 뒤 페이지를 다시 불러오면 `Save.Load`가 같은 값(1)을 읽는다.
+  - 2D: Rigidbody2D 상자 3개가 떨어져 쌓이는 장면(이 엔진에는 스프라이트 컴포넌트가 없고 2D 물리는 메시와 함께 쓴다)을 데스크톱 그림과 비교: 평균 차이 0.55 %.
+  - 마지막 줄 예: `WEBCHECK PASS {...} 2d_diff=0.55% (limit 5%)`, 프레임은 60 fps.
+- CI에는 넣지 않았다(Emscripten이 필요).
+
+### 웹으로 나가는 게임 템플릿: `webrunner`
+- `bdg new <폴더> --template webrunner --name "게임 이름"` → Lua 한 파일(`Assets/Game/Runner.lua`)로 된 작은 게임(달리기·점프·동전·저장되는 최고 점수·떨어지면 다시 시작, 키보드 + 터치 버튼). 도형과 템플릿 재질 3개, 만든 소리(Jump/Coin)뿐. `bdg build`(Windows)와 `bdg build --platform web`이 아무것도 안 고치고 둘 다 된다.
+- 시험해 보기: `tools/web/check.ps1 -Game webrunner [-Shot 그림.png]` — 템플릿을 만들고, 웹으로 빌드해 `bdg serve`로 열고, 실제 GPU Chrome에서 키(D 달리기→동전 2개→점수·최고 저장), Space 점프, 터치 점프 버튼, 떨어져서 다시 시작, 새로고침 뒤 저장된 최고 점수를 확인한다(`WEBCHECK RUNNER PASS …`, 60 fps).
+- Lua에서 알게 된 것: `UI.Button(이름).clicked`는 Lua에 없다(문서에는 있으나 속성이 아니라 호출 가능한 빈 함수가 돌아와 늘 참). 버튼은 장면에서 `"onClick":"Hero:OnLeft"`처럼 물체의 Lua 함수에 연결해야 한다(fps 템플릿의 Menus와 같은 방식). 누르고 있는 상태(`down`)는 Lua에서 읽을 수 없어 터치 버튼은 "한 번 누르면 계속 달림" 방식이다.
+

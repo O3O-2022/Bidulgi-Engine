@@ -212,7 +212,7 @@ TEST_CASE("UX-2 problems: fix all applies only sure fixes, one undo") {
 
 TEST_CASE("UX-2 problems: a project from every template has none") {
   int checked = 0;
-  for (const char* t : {"empty", "basic3d", "basic2d", "arena", "fps", "platformer2d", "thirdperson"}) {
+  for (const char* t : {"empty", "basic3d", "basic2d", "arena", "fps", "platformer2d", "thirdperson", "webrunner"}) {
     const fs::path dir = ProblemDir(t) / "Game";
     std::string err;
     CHECK(CreateProject(t, PathToU8(dir), "게임", false, &err)); // no dotnet build in unit tests
@@ -227,7 +227,7 @@ TEST_CASE("UX-2 problems: a project from every template has none") {
     CHECK_EQ(w.Problems().size(), (size_t)0);
     ++checked;
   }
-  CHECK_EQ(checked, 7);
+  CHECK_EQ(checked, 8);
 }
 
 TEST_CASE("UX-2 problems: big scene is cheap, watcher runs only on change") {

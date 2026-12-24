@@ -87,7 +87,7 @@ float CloudField(vec3 p, int detail) {
   vec3 w = vec3(p.x + uCloud.x, p.y, p.z + uCloud.y);
   vec2 q = w.xz / 3400.0;
   float n = 0.58 * CloudNoise2(q) + 0.28 * CloudNoise2(q * 2.17 + vec2(5.1, 1.7)) + 0.14 * CloudNoise2(q * 4.6 + vec2(2.2, 7.4));
-  float c = (n - mix(0.80, 0.24, uCloud.z)) / 0.24;
+  float c = (n - (mix(0.80, 0.24, uCloud.z) - 0.34 * smoothstep(0.75, 1.0, uCloud.z))) / 0.24;
   float tall = c > 0.0 ? 0.92 * sqrt(min(c, 1.0)) : c; // steep sides, a domed top, taller in the middle of a wide cloud
   float d = tall - h;
   if (d < -0.45) return d;

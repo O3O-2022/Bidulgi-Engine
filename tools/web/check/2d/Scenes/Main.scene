@@ -1,0 +1,7 @@
+{"v":1,"defaults":"1.0","scene":"Main","mode":"3d"}
+{"id":"cam","name":"Main Camera","pos":[0,2,-12],"rot":[0,180,0],"Camera":{}}
+{"id":"sun","name":"Sun","rot":[-30,160,0],"Light":{"type":"Directional","intensity":3}}
+{"id":"floor","name":"Floor","pos":[0,-1,0],"scale":[16,1,2],"Collider2D":{},"MeshRenderer":{"mesh":"Cube","material":"bdg:Grid"}}
+{"id":"b1","name":"Box 1","pos":[-2,1,0],"Rigidbody2D":{},"Collider2D":{},"MeshRenderer":{"mesh":"Cube","material":"bdg:Grid"}}
+{"id":"b2","name":"Box 2","pos":[-1.9,3,0],"Rigidbody2D":{},"Collider2D":{},"MeshRenderer":{"mesh":"Cube","material":"bdg:Grid"}}
+{"id":"b3","name":"Box 3","pos":[2,2,0],"scale":[1.5,1.5,1],"Rigidbody2D":{},"Collider2D":{},"MeshRenderer":{"mesh":"Cube","material":"bdg:Grid"}}

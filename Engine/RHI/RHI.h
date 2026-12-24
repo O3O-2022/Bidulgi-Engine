@@ -17,6 +17,7 @@ struct PipelineHandle { uint32_t id = 0; bool Valid() const { return id != 0; } 
 
 struct TextureHandle  { uint32_t id = 0; bool Valid() const { return id != 0; } };
 struct RenderTargetHandle { uint32_t id = 0; bool Valid() const { return id != 0; } };
+struct SemaphoreHandle { uint32_t id = 0; bool Valid() const { return id != 0; } };
 
 enum class BufferUsage { Vertex, Index, Uniform, Storage };
 // SRGBA8: 8-bit sRGB-encoded colour, decoded to linear when sampled (albedo textures, colour pictures).
@@ -176,6 +177,19 @@ public:
   uint32_t DrawCallsThisFrame() const { return drawCalls_; }
   std::string glVersion, gpuName; // filled by Init (bug reports, logs)
 
+  // Sharing with another graphics API (GFX-9, Windows: GL_EXT_memory_object_win32 and GL_EXT_semaphore_win32). The
+  // other side owns the Win32 handles it passes in (the import keeps its own reference). All false / invalid on GLES.
+  bool ExternalSharing() const;                // the driver has the extensions
+  bool DeviceUUID(uint8_t uuid[16]) const;     // of the GPU the GL context runs on
+  TextureHandle   ImportTexture(void* win32Handle, uint64_t memorySize, int32_t w, int32_t h, TextureFormat format); // one level; DestroyTexture frees it
+  SemaphoreHandle ImportSemaphore(void* win32Handle);
+  void            DestroySemaphore(SemaphoreHandle s);
+  // Hands the textures to the other API (signal) or takes them back (wait); they stay in the "general" layout.
+  void SignalSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count);
+  void WaitSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count);
+  bool ReadTexture(TextureHandle t, int32_t w, int32_t h, std::vector<float>& rgba); // level 0 of a 2D texture
+  bool TextureSize(TextureHandle t, int32_t& w, int32_t& h) const;                  // of level 0
+
 private:
   struct PipelineGL { uint32_t program = 0, vao = 0, stride = 0; bool alphaBlend = false, additive = false, wireframe = false, depthTest = false, depthWrite = true; CullMode cull = CullMode::None; float biasC = 0, biasS = 0; uint32_t instanceStride = 0;
 #ifdef BDG_GLES
@@ -198,6 +212,8 @@ private:
   int32_t mainW_ = 0, mainH_ = 0;
   float maxAniso_ = 1;
   std::unordered_map<uint32_t, float> texAniso_;
+  std::unordered_map<uint32_t, uint32_t> imported_; // texture -> the GL memory object behind it
+  void ReleaseImported(uint32_t texture);
   std::vector<TargetGL> targets_ = std::vector<TargetGL>(1);
   uint32_t currentTarget_ = 0;
   int32_t frameW_ = 0, frameH_ = 0;

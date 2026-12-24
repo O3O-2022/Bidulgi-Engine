@@ -2398,6 +2398,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/parallax.inl"  // GFX-6: parallax surfaces
 #include "Runtime/EditorTests/motionblur.inl"  // GFX-5: motion blur
 #include "Runtime/EditorTests/upscale.inl"     // GFX-8: temporal upscaling
+#include "Runtime/EditorTests/rtx.inl"         // GFX-9: Vulkan ray tracing beside OpenGL
 #include "Runtime/EditorTests/pytools.inl"     // 5-4: Python editor tools
 #include "Runtime/EditorTests/vfxgraph.inl"    // 6-VFX P-5: the Custom module graph screen
 #include "Runtime/EditorTests/matrender.inl"      // material graph in the renderer: same picture, 50 materials cost
@@ -3489,7 +3490,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         if (bdg::Widget* view = ui.Find("render.view")) RenderReferenceView(e, *view, scale);
       if (e->editor && &ui == e->editor.get()) e->vfxEditor.Render(e->rhi, scale); // 6-VFX P-2 preview
       if (e->sceneView) // water waves (GFX-2)
-        e->sceneView->waterTime = e->play.Playing() ? e->play.Time() : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (!e->sceneView->holdTime) e->sceneView->waterTime = e->play.Playing() ? e->play.Time() : std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
       if (sceneWidget && !sceneWidget->hidden && sceneWidget->w >= 2 && sceneWidget->h >= 2 && !UIDesignerActive(e) && Workspace(e) != 1 && !WorkspaceEmpty(e))
       {
         const auto sceneT0 = clock::now();

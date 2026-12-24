@@ -219,19 +219,22 @@ void Checks(bdg::RHI& rhi) {
     out.trail = Mean(s.Read(), clean);
     out.glass = out.trail < 0.8;
   }
-  { // dynamic resolution
+  { // dynamic resolution: only the scale counts here, so a small picture (460 frames at 1080p took ten minutes on CI's software GL)
+    const bdg::RenderTargetHandle tiny = rhi.CreateRenderTarget(320, 180, 1);
+    auto frames = [&](float targetMs, int n) {
+      s.q.autoResolutionMs = targetMs;
+      for (int i = 0; i < n; ++i) {
+        s.r.Render(tiny, 320, 180, s.cam, s.light, s.items, {0.35f, 0.45f, 0.6f, 1}, nullptr, &s.q);
+        int32_t w = 0, h = 0;
+        std::vector<uint8_t> px;
+        rhi.ReadRenderTarget(tiny, w, h, px); // waits for the GPU, so that its timers come back
+      }
+    };
     s.q.renderScale = 1;
-    s.q.autoResolutionMs = 0.01f;
-    for (int i = 0; i < 200; ++i) {
-      s.Frame();
-      s.Read(); // waits for the GPU, so that its timers come back
-    }
+    frames(0.01f, 200);
     const float low = s.r.Stats().renderScale;
-    s.q.autoResolutionMs = 1000;
-    for (int i = 0; i < 260; ++i) {
-      s.Frame();
-      s.Read();
-    }
+    frames(1000, 260);
+    rhi.DestroyRenderTarget(tiny);
     const float high = s.r.Stats().renderScale;
     out.dynamic = low < 0.51f && high > 0.99f;
     if (!out.dynamic) bdg::LogInfo("upscale test: dynamic low {} high {}", low, high);
@@ -286,7 +289,7 @@ void Run(bdg::RHI& rhi) {
   Ghost(rhi, 1.f, out.left[0], out.stopped[0]);
   Ghost(rhi, 0.67f, out.left[1], out.stopped[1]);
   out.ghost = std::max({out.left[0], out.left[1], out.stopped[0], out.stopped[1]}) < 400; // the box is over 10000 pixels; its edges still settle
-  Cost(rhi);
+  if (RendererFamily(rhi.gpuName) != "software") Cost(rhi); // times of a software renderer say nothing, and take minutes
   out.ran = 1;
 }
 } // namespace edtest_upscale

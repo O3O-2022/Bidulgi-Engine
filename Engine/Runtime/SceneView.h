@@ -195,6 +195,7 @@ public:
   bool hideGameOverlays = false; // "Game 화면만" capture: no badge / safe-area marks over the picture
   GameFrame gameFrame; // convenience tools: the picked device's picture and safe area inside the Game view (set by Engine each frame)
   void DrawGame(Widget& w, UIContext& ui, double playTime);
+  bool holdTime = false; // checks: waterTime stays as they set it (waves and clouds in the same place in every run)
   double waterTime = 0; // seconds the water waves have run (GFX-2): game time while playing, else the clock
   uint64_t GameFrames() const { return gameFrames_; } // test hook: game views rendered
   void ReadGamePixels(int32_t& w, int32_t& h, std::vector<uint8_t>& rgba);

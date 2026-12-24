@@ -1621,6 +1621,8 @@ void InjectSkyDayTest(bdg_engine* e, int frame, float) {
     gfxtest::Run(m, "set", "skysky", std::format(R"({{"path":"Sky.timeOfDay","value":{}}})", hour));
     gfxtest::Run(m, "set", "skysky", std::format(R"({{"path":"Sky.cloudCoverage","value":{}}})", coverage));
   };
+  sv->holdTime = true; // the wind would carry the clouds to another place at every hour the check runs
+  sv->waterTime = 100.0 + frame / 60.0;
   if (frame == 2) {
     m->NewScene(bdg::SceneTemplate::Empty);
     for (const std::string& id : std::vector<std::string>(m->scene.Roots())) gfxtest::Run(m, "del", id, "{}");
@@ -1852,6 +1854,7 @@ void InjectSkyLandTest(bdg_engine* e, int frame, float) {
   static const float hours[] = {7.f, 12.f, 17.5f, 18.7f, 22.f};
   if (frame == 84) bdg::LogInfo("skyland: clouds and scene pass GPU ms {:.2f} at {}x{}", skyday::SceneMs(sv), sv->LastStats().w, sv->LastStats().h);
   if (frame >= 6 && frame < 6 + 5 * 16) {
+    sv->holdTime = true;
     sv->waterTime = frame * 0.5;
     const int i = (frame - 6) / 16, at = (frame - 6) % 16;
     if (at == 0) Run(m, "set", "lsky", std::format(R"({{"path":"Sky.timeOfDay","value":{}}})", hours[i]));

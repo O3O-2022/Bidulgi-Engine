@@ -1,0 +1,6 @@
+{
+  "name": "webrunner",
+  "title": "웹 러너 / Web runner (Lua)",
+  "description": "A small Lua game that also runs in the browser (bdg build --platform web): run, jump, coins, a saved best score, restart after a fall. Keyboard and touch buttons",
+  "sounds": ["Assets/Audio/Jump.wav", "Assets/Audio/Coin.wav"]
+}

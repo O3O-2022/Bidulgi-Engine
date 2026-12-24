@@ -487,11 +487,18 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **GFX-6. 입체 표면** — 높이 맵으로 파인 벽과 바닥 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
 - [x] **GFX-7. 가려진 물체 안 그리기, 자동 LOD** — 큰 장면 속도 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
 - [x] **GFX-8. 업스케일** — 낮은 해상도를 선명하게, 자동 해상도 [upscaling](features/upscaling.md) (2026-12-24; 67% 차이 0.93, Bistro High 멈춤 7.6→5.8ms; 웹·빌드한 게임은 미확인)
-- [ ] **GFX-9. Vulkan 광선 추적 바탕** — 그래픽 카드의 전용 기능으로 장면을 추적(GFX-10·11의 바탕) [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
+- [x] **GFX-9. Vulkan 광선 추적 바탕** — 그래픽 카드의 전용 기능으로 장면을 추적(GFX-10·11의 바탕) [ray-tracing](features/ray-tracing.md) (2026-12-24; CPU 추적과 일치, Bistro CPU 0.6ms·GPU 약 1ms; 스킨 메시는 아직 제외)
 - [ ] **GFX-10. 화면 밖 반사** — SSR이 놓친 곳을 광선으로 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
 - [ ] **GFX-11. 세밀한 간접광** — 픽셀 단위 간접광 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
-- [ ] **Android·Web** (GLES 3.0 / WebGL2 백엔드, Emscripten)
-- [ ] **Halo GI Tier 0** — 라이트맵 + 프로브 + 반사 프로브 ([global-illumination](features/global-illumination.md))
+- [x] **Web** (WebGL2 백엔드, Emscripten) — `bdg build --platform web`, Lua·Graph 게임 [web-export](architecture/web-export.md)
+- [ ] **2D-1. 스프라이트** — 이미지를 끌어다 놓으면 보임, 앞뒤 순서·뒤집기·색·픽셀 아트 [2d-3d](features/2d-3d.md)
+- [ ] **2D-2. 2D 카메라와 2D 보기** — 원근 없는 카메라, 씬 뷰 2D 전환
+- [ ] **2D-3. 그림 애니메이션** — 스프라이트 시트를 칸으로 잘라 재생
+- [ ] **2D-4. 타일맵** — 붓으로 칠하기, 충돌 자동
+- [ ] **2D-5. 2D 게임 템플릿** — 그림으로 된 작은 게임(Lua), PC와 웹
+- [ ] **Lua UI 버튼** — 문서에 있는 `UI.Button(이름).clicked`와 누름 상태가 실제로 되게
+- [ ] **Android** (GLES 3.0 백엔드) — 보류: 구글 SDK·NDK 내려받기와 약관 동의가 필요
+- [x] **Halo GI Tier 0** — 라이트맵 + 프로브 + 반사 프로브 ([global-illumination](features/global-illumination.md))
 - [x] **애니메이션 보강** — 손 IK(손잡이·벽, 팔꿈치·무릎 한계), 리그 보기(IK 체인·목표·래그돌 몸체 겹쳐 그리기); 부분 래그돌·히트 리액션 블렌드는 7-1b가 이미 함 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)
 - [x] **패키지 시스템** — `bdgpkg.json`, `Packages/manifest.json`·`lock.json`, 출처(폴더·.bdgpkg·git·정적 레지스트리), semver resolver, 사용자 캐시·해시 확인, `bdg pkg`, Package Manager 패널, 읽기 전용 패키지 에셋·embed, 모드용 겹치는 폴더 층 ([packages](features/packages.md)) (레인 C, 2026-12-11)
 - [x] **디자인 일치 검사 CI**, 성능 회귀 CI — 디자인 일치는 이미 CI에 있었고(`compare.py`: 토큰 + 부품 8개 레이아웃) 이제 `unit` 그룹으로 분리. 성능은 `perf` 그룹(고정 장면의 프레임 시간·시작 시간·메모리·그래프 속도를 `tools/ci/perf-baseline.json`과 비교, 1.5배 경고·2배 실패). CI는 빌드 1회(Debug·Release 병렬) 뒤 검사 6그룹 병렬 [tools/ci/README.md](../tools/ci/README.md)
