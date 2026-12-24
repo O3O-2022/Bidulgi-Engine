@@ -27,7 +27,15 @@ public:
     glm::vec3 pos{0}, vel{0};
     glm::vec4 color{1};
     float size = 0.1f, age = 0, life = 1;
+    uint32_t serial = 0; // spawn order in the instance: a mesh particle's tumble axis, the ribbon's trail
   };
+  struct Trail { // a ribbon particle's last positions, newest last
+    static constexpr int kPoints = 16;
+    glm::vec3 point[kPoints];
+    int count = 0;
+    float wait = 0; // until the next point is taken
+  };
+  struct Event { glm::vec3 pos, vel; }; // world space
   struct EmitterState {
     std::vector<Particle> particles;
     float time = 0;     // since the instance started
@@ -36,6 +44,8 @@ public:
     float cycleTime = 0;
     std::shared_ptr<vfx::GpuEmitter> gpu; // set on the first step of a "sim":"gpu" emitter that runs on the GPU
     bool simDecided = false;
+    std::vector<Trail> trails;                    // alongside `particles` when the emitter has a Ribbon
+    std::vector<Event> deathEvents, hitEvents;    // this step's, for sub-emitters
     size_t Count() const { return gpu ? gpu->alive : particles.size(); }
   };
   struct Effect {
@@ -46,7 +56,8 @@ public:
     glm::quat rotation{1, 0, 0, 0};
     vfx::Rng rng;
     int loop = 0;              // 0 = as the effect says, 1 = loop, 2 = once
-    bool emitting = true;
+    bool emitting = true, stopped = false; // stopped: Stop() was called — no sub-emitter spawns either
+    uint32_t serial = 0;
     std::vector<EmitterState> emitters;
   };
   struct Stats {
@@ -99,7 +110,8 @@ public:
 
 private:
   void StepInstance(Effect& in, float dt);
-  void Spawn(Effect& in, const vfx::EmitterDef& e, EmitterState& st, int count);
+  // at: a sub-emitter's event (world space) instead of the instance's position
+  void Spawn(Effect& in, const vfx::EmitterDef& e, EmitterState& st, int count, const Event* at = nullptr);
   Effect* Get(uint32_t id);
   const Effect* Get(uint32_t id) const;
 

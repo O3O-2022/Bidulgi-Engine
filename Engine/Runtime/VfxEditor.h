@@ -5,6 +5,7 @@
 // play / pause / one step / restart / speed and the particle budget bar. Right: the selected emitter or module, with
 // the life-curve and gradient editors. Every edit rewrites the .vfx text with one "animasset" command (Ctrl+Z/Y);
 // lines that were not edited stay byte for byte, unknown modules are kept.
+#include "VFX/VfxRender.h"
 #include "Platform/Window.h"
 #include "Render3D/Renderer3D.h"
 #include "VFX/VfxAsset.h"
@@ -118,6 +119,7 @@ private:
   int32_t rtW_ = 0, rtH_ = 0;
   RHI* rhi_ = nullptr;
   Mesh3D ground_;
+  VfxMeshes meshes_; // Mesh particles
 };
 
 } // namespace bdg

@@ -144,3 +144,50 @@ void ReportVfxEditorTest(bdg_engine*) {
                ok[0], ok[1], ok[2], ok[3], ok[4], ok[5], ok[6], ok[7], lights, ok[8], ok[9], note, lit, dark);
 }
 BDG_EDITOR_TEST("BDG_VFX_EDITOR_TEST", InjectVfxEditorTest, ReportVfxEditorTest)
+
+// A real effect in the editor, for pictures and the narrow-window layout (BDG_VFX_SHOT=1, --frames 60, run from the
+// repo root): the Explosion example is opened, a module picked, the preview stopped shortly after the blast.
+// Reports whether the stack and view controls fit.
+namespace edtest_vfxeditor {
+int shotOpen = 0, shotFits = 0;
+std::string shotWhy;
+} // namespace edtest_vfxeditor
+
+void InjectVfxShot(bdg_engine* e, int frame, float scale) {
+  bdg::EditorModel* m = e->model.get();
+  if (!m) return;
+  bdg::VfxEditor& v = e->vfxEditor;
+  if (frame == 3) {
+    const std::filesystem::path to = bdg::PathU8(e->assets.Root()) / "Effects";
+    std::error_code ec;
+    std::filesystem::create_directories(to, ec);
+    std::filesystem::copy_file("Templates/fps/Assets/Effects/Explosion.vfx", to / "Explosion.vfx",
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    OpenVfxTab(e);
+    v.Open(*m, "Effects/Explosion.vfx");
+  }
+  if (frame == 30) { // the flash's colour over life: its gradient shows in the details
+    float x, y;
+    if (auto d = v.Doc(); d && !d->emitters.empty())
+      for (size_t i = 0; i < d->emitters[0].modules.size(); ++i)
+        if (d->emitters[0].modules[i].kind == bdg::vfx::Kind::ColorOverLife && v.RowPoint(0, (int)i, false, x, y)) {
+          using T = bdg::InputEvent::Type;
+          for (T type : {T::MouseMove, T::MouseDown, T::MouseUp}) e->window.InjectEvent(bdg::InputEvent{type, x * scale, y * scale, 1});
+        }
+  }
+  if (frame == 50) {
+    v.playing = false;
+    v.Restart();
+    v.Advance(0.12f);
+    edtest_vfxeditor::shotOpen = v.Doc() && v.Doc()->emitters.size() == 3 && v.PreviewAlive() > 30;
+    edtest_vfxeditor::shotFits = v.Fits(&edtest_vfxeditor::shotWhy);
+    float x, y;
+    if (!v.ControlCenter("view.details", x, y)) edtest_vfxeditor::shotFits = 0, edtest_vfxeditor::shotWhy = "no details toggle";
+  }
+}
+void ReportVfxShot(bdg_engine*) {
+  using namespace edtest_vfxeditor;
+  bdg::LogInfo("vfx shot: open={} fits={} {}", shotOpen, shotFits, shotWhy);
+}
+BDG_EDITOR_TEST("BDG_VFX_SHOT", InjectVfxShot, ReportVfxShot)
+

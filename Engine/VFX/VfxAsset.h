@@ -47,8 +47,11 @@ enum class Kind {
   Lifetime, PositionPoint, PositionSphere, PositionCone, Velocity, VelocityCone, Size, Color, // particle spawn
   Gravity, Drag, ColorOverLife, SizeOverLife, Collision,                   // particle update
   Sprite,                                                                  // render
+  CurlNoise,                                                               // particle update (P-4, CPU)
+  Mesh, Ribbon, Light,                                                     // render (P-4, CPU)
 };
 enum class Blend { Alpha, Additive };
+enum class MeshShape { Cube, Sphere, Cone };
 
 struct Module {
   Kind kind = Kind::Lifetime;
@@ -68,7 +71,13 @@ struct Module {
   float soft = 0;             // Sprite: metres over which it fades where it meets a surface (0 = hard edge)
   std::vector<std::pair<float, glm::vec4>> gradient; // ColorOverLife (life 0..1 -> colour, multiplied)
   std::vector<std::pair<float, float>> curve;        // SizeOverLife (life 0..1 -> size factor)
-  Blend blend = Blend::Alpha; // Sprite
+  // CurlNoise: value = strength (m/s2); frequency (1/m); scroll (the field drifts, 1/s)
+  float frequency = 0.6f, scroll = 0.3f;
+  MeshShape shape = MeshShape::Cube; // Mesh: a particle's size is the mesh's edge / diameter
+  float spin = 360;           // Mesh: tumbling (degrees per second)
+  float length = 0.25f;       // Ribbon: seconds of the particle's path it keeps
+  float radius = 6;           // Light: range in metres (colour x intensity x alpha; at most 8 lights per emitter)
+  Blend blend = Blend::Alpha; // Sprite, Ribbon
   float intensity = 1;        // Sprite: brightness factor (above 1 glows with bloom)
   bool enabled = true;        // "enabled":false: kept in the file and the editor, skipped by the simulation
   std::string raw;            // the line as read: written back unchanged until the module is edited (keeps unknown keys)
@@ -82,12 +91,22 @@ struct EmitterDef {
   bool loop = true;
   bool local = false;         // "space":"local": particles move with the object
   bool gpu = false;           // "sim":"gpu": compute shader update where it can (else the CPU, same look)
+  // Sub-emitter (P-4): "from":"Name","on":"death"|"collision" — instead of its own clock it spawns its SpawnBurst count
+  // where a particle of emitter Name dies / hits something, with "inherit" (0..1) of that particle's velocity.
+  std::string from;
+  bool onCollision = false;
+  float inherit = 0;
   std::vector<Module> modules; // in file order (switched off ones too)
   std::string raw, notes;     // as for a module: the emitter line and the comments above it
   // Derived
   Blend blend = Blend::Alpha;
   float intensity = 1;
   float soft = 0;
+  bool sprite = true;         // a Sprite module, or no other renderer
+  int source = -1;            // index of `from`, or -1
+  bool feeds = false;         // some emitter takes its events
+  // What only the CPU does (curl noise, ribbons, meshes, lights, events): such an emitter ignores "sim":"gpu".
+  bool NeedsCpu() const;
 };
 
 struct EffectDef {

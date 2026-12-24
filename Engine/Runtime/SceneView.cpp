@@ -131,6 +131,7 @@ void SceneView::Shutdown() {
   if (!r_) return;
   if (terrain_ && rhi_) terrain_->Shutdown(*rhi_, *r_);
   if (rhi_) ShutdownParticleRenderer(*rhi_);
+  if (rhi_) DestroyVfxMeshes(*r_, vfxMeshes_);
   for (auto& [name, e] : builtins_) r_->DestroyMesh(e.mesh);
   for (auto& [name, e] : meshes_) DestroyEntry(e);
   for (auto& [id, s] : skinInsts_) DestroySkinInst(s);
@@ -714,7 +715,11 @@ void SceneView::Render(EditorModel& model, const AssetDatabase* assets, const Wi
   };
   const size_t sceneItems = items_.size();
   terrain_->Append(model.scene, assets ? assets->Root() : std::string(), *rhi_, *r_, camera.ToCamera(), pw_ / (float)std::max(ph_, 1), quality, items_);
+  const size_t particleItems = items_.size(), particleLights = light_.locals.size(); // mesh and light particles
+  AppendParticleScene(VfxWorld::Instance(), *r_, vfxMeshes_, items_, light_.locals);
   r_->Render(rt_, pw_, ph_, camera.ToCamera(), light_, items_, {0.17f, 0.19f, 0.22f, 1}, &extras_, &quality);
+  items_.resize(particleItems);
+  light_.locals.resize(particleLights);
   items_.resize(sceneItems);
   lastShafts_ = r_->Stats().shafts;
   lastStats_ = r_->Stats();
@@ -1941,7 +1946,11 @@ void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, cons
   };
   const size_t sceneItems = items_.size();
   terrain_->Append(model.scene, assets ? assets->Root() : std::string(), *rhi_, *r_, c, pw / (float)std::max(ph, 1), quality, items_);
+  const size_t particleItems = items_.size(), particleLights = light_.locals.size(); // mesh and light particles
+  AppendParticleScene(VfxWorld::Instance(), *r_, vfxMeshes_, items_, light_.locals);
   r_->Render(gameRT_, pw, ph, c, light_, items_, {0.17f, 0.19f, 0.22f, 1}, &gameExtras, &quality);
+  items_.resize(particleItems);
+  light_.locals.resize(particleLights);
   items_.resize(sceneItems);
   ++gameFrames_;
 }

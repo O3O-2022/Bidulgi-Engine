@@ -38,6 +38,31 @@ glm::vec3 InSphere(vfx::Rng& r, bool surface) {
   const glm::vec3 dir(s * std::cos(phi), z, s * std::sin(phi));
   return surface ? dir : dir * std::cbrt(r.Unit());
 }
+
+// Value noise on a lattice, smooth, in [-1, 1]: the potential the curl is taken of.
+float Lattice(int x, int y, int z, uint32_t seed) {
+  uint32_t h = seed ^ (uint32_t)x * 374761393u ^ (uint32_t)y * 668265263u ^ (uint32_t)z * 2147483647u;
+  h = (h ^ (h >> 13)) * 1274126177u;
+  return (float)((h ^ (h >> 16)) & 0xFFFF) / 32767.5f - 1.f;
+}
+float Noise(const glm::vec3& p, uint32_t seed) {
+  const glm::vec3 f = glm::floor(p);
+  glm::vec3 t = p - f;
+  t = t * t * (3.f - 2.f * t);
+  const int x = (int)f.x, y = (int)f.y, z = (int)f.z;
+  auto at = [&](int i, int j, int k) { return Lattice(x + i, y + j, z + k, seed); };
+  return glm::mix(glm::mix(glm::mix(at(0, 0, 0), at(1, 0, 0), t.x), glm::mix(at(0, 1, 0), at(1, 1, 0), t.x), t.y),
+                  glm::mix(glm::mix(at(0, 0, 1), at(1, 0, 1), t.x), glm::mix(at(0, 1, 1), at(1, 1, 1), t.x), t.y), t.z);
+}
+// The curl of a noise potential: a swirling field with no sources or sinks (particles do not bunch up).
+glm::vec3 Curl(const glm::vec3& p) {
+  constexpr float h = 0.1f;
+  auto psi = [](const glm::vec3& q) { return glm::vec3(Noise(q, 11), Noise(q, 23), Noise(q, 37)); };
+  const glm::vec3 dx = psi(p + glm::vec3(h, 0, 0)) - psi(p - glm::vec3(h, 0, 0));
+  const glm::vec3 dy = psi(p + glm::vec3(0, h, 0)) - psi(p - glm::vec3(0, h, 0));
+  const glm::vec3 dz = psi(p + glm::vec3(0, 0, h)) - psi(p - glm::vec3(0, 0, h));
+  return glm::vec3(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x) / (2 * h);
+}
 } // namespace
 
 VfxWorld& VfxWorld::Instance() {
@@ -157,10 +182,12 @@ void VfxWorld::Stop(uint32_t id, bool clear) {
   Effect* in = Get(id);
   if (!in) return;
   in->emitting = false;
+  in->stopped = true;
   if (clear)
     for (EmitterState& e : in->emitters) {
       alive_ -= e.Count();
       e.particles.clear();
+      e.trails.clear();
       if (e.gpu) { // the buffer keeps its old particles, but no slot is walked until it is handed out again
         e.gpu->alive = 0;
         e.gpu->used = 0;
@@ -279,7 +306,7 @@ void VfxWorld::Step(float dt) {
   for (auto it = owned_.begin(); it != owned_.end();) it = Get(it->second) ? std::next(it) : owned_.erase(it);
 }
 
-void VfxWorld::Spawn(Effect& in, const vfx::EmitterDef& e, EmitterState& st, int count) {
+void VfxWorld::Spawn(Effect& in, const vfx::EmitterDef& e, EmitterState& st, int count, const Event* at) {
   for (int n = 0; n < count; ++n) {
     if ((int)st.Count() >= (st.gpu ? (int)st.gpu->capacity : e.max) || alive_ >= limit_) {
       stats_.dropped += (uint64_t)(count - n);
@@ -303,9 +330,13 @@ void VfxWorld::Spawn(Effect& in, const vfx::EmitterDef& e, EmitterState& st, int
       }
     }
     if (!e.local) { // world space: placed and aimed by the instance's transform now
-      p.pos = in.position + in.rotation * p.pos;
+      p.pos = (at ? at->pos : in.position) + in.rotation * p.pos;
       p.vel = in.rotation * p.vel;
+    } else if (at) {
+      p.pos += glm::inverse(in.rotation) * (at->pos - in.position);
     }
+    if (at) p.vel += (e.local ? glm::inverse(in.rotation) * at->vel : at->vel) * e.inherit;
+    p.serial = in.serial++;
     if (st.gpu) {
       vfx::GpuEmitter& g = *st.gpu;
       vfx::GpuParticle q;
@@ -325,6 +356,15 @@ void VfxWorld::Spawn(Effect& in, const vfx::EmitterDef& e, EmitterState& st, int
       ++g.alive;
     } else {
       st.particles.push_back(p);
+      for (const vfx::Module& m : e.modules)
+        if (m.kind == vfx::Kind::Ribbon && m.enabled) {
+          Trail t;
+          t.point[0] = e.local ? in.position + in.rotation * p.pos : p.pos;
+          t.count = 1;
+          st.trails.resize(st.particles.size() - 1);
+          st.trails.push_back(t);
+          break;
+        }
     }
     ++alive_;
     ++stats_.spawned;
@@ -338,7 +378,7 @@ void VfxWorld::StepInstance(Effect& in, float dt) {
     st.time += dt;
     if (!st.simDecided) {
       st.simDecided = true;
-      if (e.gpu && GpuAllowed()) {
+      if (e.gpu && !e.NeedsCpu() && GpuAllowed()) {
         st.gpu = std::make_shared<vfx::GpuEmitter>();
         st.gpu->capacity = (uint32_t)std::max<size_t>(1, std::min<size_t>((size_t)e.max, limit_));
       }
@@ -353,7 +393,9 @@ void VfxWorld::StepInstance(Effect& in, float dt) {
     // emitter update: spawn rate and bursts within the emitter's cycle
     const float t = st.time - e.delay;
     const bool loop = in.loop == 1 || (in.loop == 0 && e.loop);
-    if (in.emitting && t >= 0) {
+    st.deathEvents.clear();
+    st.hitEvents.clear();
+    if (in.emitting && t >= 0 && e.source < 0) {
       const int cycle = (int)std::floor(t / e.duration);
       const float local = t - cycle * e.duration;
       const bool live = loop || cycle == 0;
@@ -376,6 +418,12 @@ void VfxWorld::StepInstance(Effect& in, float dt) {
       }
     }
     // particle update: forces, motion, collision, age
+    float ribbon = 0; // seconds of trail the ribbon keeps
+    for (const vfx::Module& m : e.modules)
+      if (m.kind == vfx::Kind::Ribbon && m.enabled) ribbon = m.length;
+    if (ribbon > 0) st.trails.resize(st.particles.size());
+    else st.trails.clear();
+    auto world = [&](const glm::vec3& v, bool point) { return !e.local ? v : point ? in.position + in.rotation * v : in.rotation * v; };
     for (size_t i = 0; i < st.particles.size();) {
       Particle& p = st.particles[i];
       p.age += dt;
@@ -385,12 +433,18 @@ void VfxWorld::StepInstance(Effect& in, float dt) {
           if (!m.enabled) continue;
           if (m.kind == vfx::Kind::Gravity) p.vel += m.vec * dt;
           else if (m.kind == vfx::Kind::Drag) p.vel *= std::max(0.f, 1.f - m.value.lo * dt);
+          else if (m.kind == vfx::Kind::CurlNoise) p.vel += Curl(p.pos * m.frequency + glm::vec3(0, st.time * m.scroll, 0)) * (m.value.lo * dt);
         }
         p.pos += p.vel * dt;
         for (const vfx::Module& m : e.modules) {
           if (m.kind != vfx::Kind::Collision || !m.enabled) continue;
           const float y = e.local ? (in.position + in.rotation * p.pos).y : p.pos.y;
           if (y < m.plane && p.vel.y < 0) {
+            if (e.feeds && p.vel.y < -0.5f) { // a real hit, not the jitter of a resting particle
+              glm::vec3 where = world(p.pos, true);
+              where.y = m.plane;
+              st.hitEvents.push_back({where, world(p.vel, false)});
+            }
             if (m.kind == vfx::Kind::Collision && m.kill) { dead = true; break; }
             if (!e.local) p.pos.y = m.plane;
             p.vel.y = -p.vel.y * m.bounce;
@@ -399,7 +453,20 @@ void VfxWorld::StepInstance(Effect& in, float dt) {
           }
         }
       }
+      if (!dead && ribbon > 0) { // the newest point follows the particle; a new one every length / points seconds
+        Trail& tr = st.trails[i];
+        const glm::vec3 at = world(p.pos, true);
+        if (tr.count < 2 || (tr.wait -= dt) <= 0) {
+          if (tr.count == Trail::kPoints) std::copy(tr.point + 1, tr.point + Trail::kPoints, tr.point), --tr.count;
+          tr.point[tr.count++] = at;
+          tr.wait = ribbon / (Trail::kPoints - 1);
+        } else {
+          tr.point[tr.count - 1] = at;
+        }
+      }
       if (dead) {
+        if (e.feeds) st.deathEvents.push_back({world(p.pos, true), world(p.vel, false)});
+        if (ribbon > 0) st.trails[i] = st.trails.back(), st.trails.pop_back();
         st.particles[i] = st.particles.back();
         st.particles.pop_back();
         --alive_;
@@ -420,10 +487,22 @@ void VfxWorld::StepInstance(Effect& in, float dt) {
     }
     if (!loop && t > e.duration) st.spawnAcc = 0;
   }
+  // sub-emitters: the burst count at every event of their source in this step
+  if (!in.stopped)
+    for (size_t ei = 0; ei < in.def->emitters.size(); ++ei) {
+      const vfx::EmitterDef& e = in.def->emitters[ei];
+      if (e.source < 0 || e.source >= (int)in.emitters.size()) continue;
+      int count = 0;
+      for (const vfx::Module& m : e.modules)
+        if (m.enabled && m.kind == vfx::Kind::SpawnBurst) count += m.count;
+      const EmitterState& src = in.emitters[(size_t)e.source];
+      for (const Event& ev : e.onCollision ? src.hitEvents : src.deathEvents) Spawn(in, e, in.emitters[ei], count, &ev);
+    }
   // a one-shot effect stops emitting once every emitter's cycle is over
   bool anyLive = false;
   for (size_t ei = 0; ei < in.def->emitters.size(); ++ei) {
     const vfx::EmitterDef& e = in.def->emitters[ei];
+    if (e.source >= 0) continue; // a sub-emitter has no clock of its own
     const bool loop = in.loop == 1 || (in.loop == 0 && e.loop);
     if (loop || in.emitters[ei].time - e.delay <= e.duration) anyLive = true;
   }

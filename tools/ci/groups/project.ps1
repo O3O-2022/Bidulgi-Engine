@@ -357,6 +357,10 @@ New-Item -ItemType Directory -Force "$ga/VfxEdit/Assets" | Out-Null
 $log = Invoke-Editor 'Release' @{ BDG_VFX_EDITOR_TEST = '1'; BDG_ASSETS = "$ga/VfxEdit/Assets" } 110
 if ($log -notmatch 'vfx editor test: new=1 emitter=1 modules=1 curve=1 gradient=1 toggle=1 undo=1 preview=1 pixels=1 roundtrip=1 fits=1') { $errors += 'VFX editor test failed' }
 if ($log -match '(vfx editor test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# the Explosion example opened in the VFX editor: every stack and view control fits and the details toggle is there
+New-Item -ItemType Directory -Force "$ga/VfxShot/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_VFX_SHOT = '1'; BDG_ASSETS = "$ga/VfxShot/Assets" } 60
+if ($log -notmatch 'vfx shot: open=1 fits=1') { $errors += 'VFX editor layout with a real effect failed' }
 # 6-VFX P-3: GPU particles: the same picture as the CPU path, depth collision, soft particles, 100,000 particles (ms per
 # frame is reported, not judged: CI draws in software), and the CPU fallback when compute is switched off
 New-Item -ItemType Directory -Force "$ga/VfxGpu/Assets" | Out-Null
@@ -365,3 +369,7 @@ if ($log -notmatch 'vfx gpu test: compute=1 same=1 depth=1 soft=1') { $errors +=
 if ($log -match '(vfx gpu test: compute=[^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 $log = Invoke-Editor 'Release' @{ BDG_VFX_GPU_TEST = '1'; BDG_VFX_GPU = '0'; BDG_ASSETS = "$ga/VfxGpu/Assets" } 12
 if ($log -notmatch 'vfx gpu test: compute=0 same=1 depth=0 soft=1') { $errors += 'particle CPU fallback test failed' }
+# 6-VFX P-4: the three example effects (bullet trail ribbon, mesh debris with dust from its hits, explosion flash light)
+$log = Invoke-Editor 'Release' @{ BDG_VFX_P4_TEST = '1'; BDG_ASSETS = "$ga/VfxGpu/Assets" } 12
+if ($log -notmatch 'vfx p4 test: bullet=1 debris=1 explosion=1') { $errors += 'particle renderer / event example test failed' }
+if ($log -match '(vfx p4 test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }

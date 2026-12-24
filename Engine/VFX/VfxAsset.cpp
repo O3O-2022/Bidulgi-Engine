@@ -17,7 +17,10 @@ constexpr KindInfo kKinds[] = {
     {"Gravity", Kind::Gravity, Stage::ParticleUpdate},          {"Drag", Kind::Drag, Stage::ParticleUpdate},
     {"ColorOverLife", Kind::ColorOverLife, Stage::ParticleUpdate}, {"SizeOverLife", Kind::SizeOverLife, Stage::ParticleUpdate},
     {"Collision", Kind::Collision, Stage::ParticleUpdate},      {"Sprite", Kind::Sprite, Stage::Render},
+    {"CurlNoise", Kind::CurlNoise, Stage::ParticleUpdate},      {"Mesh", Kind::Mesh, Stage::Render},
+    {"Ribbon", Kind::Ribbon, Stage::Render},                    {"Light", Kind::Light, Stage::Render},
 };
+const char* kShapeNames[] = {"cube", "sphere", "cone"};
 const char* kStageNames[] = {"emitter-update", "particle-spawn", "particle-update", "render"};
 
 float Num(yyjson_val* v, float def) { return yyjson_is_num(v) ? (float)yyjson_get_num(v) : def; }
@@ -130,6 +133,12 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
       if (yyjson_val* l = yyjson_obj_get(o, "loop"); yyjson_is_bool(l)) e.loop = yyjson_get_bool(l);
       if (const char* sp = yyjson_get_str(yyjson_obj_get(o, "space"))) e.local = std::string_view(sp) == "local";
       if (const char* sim = yyjson_get_str(yyjson_obj_get(o, "sim"))) e.gpu = std::string_view(sim) == "gpu";
+      if (const char* from = yyjson_get_str(yyjson_obj_get(o, "from"))) e.from = from;
+      if (const char* on = yyjson_get_str(yyjson_obj_get(o, "on"))) {
+        e.onCollision = std::string_view(on) == "collision";
+        if (!e.onCollision && std::string_view(on) != "death") problem(lineNo, std::format("emitter {}: \"on\" is \"death\" or \"collision\"", ename));
+      }
+      e.inherit = std::clamp(Num(yyjson_obj_get(o, "inherit"), 0), 0.f, 1.f);
       out.emitters.push_back(std::move(e));
     } else if (const char* mod = yyjson_get_str(yyjson_obj_get(o, "module"))) {
       if (out.emitters.empty()) { problem(lineNo, std::format("module {} before any emitter", mod)); goto next; }
@@ -232,6 +241,32 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
               problem(lineNo, "Sprite: materials and flipbooks come later; drawn as a soft round sprite");
             break;
           }
+          case Kind::CurlNoise:
+            m.value = {3, 3};
+            range("value", m.value);
+            m.frequency = std::clamp(Num(yyjson_obj_get(o, "frequency"), 0.6f), 0.01f, 100.f);
+            m.scroll = Num(yyjson_obj_get(o, "scroll"), 0.3f);
+            break;
+          case Kind::Mesh: {
+            const char* shape = yyjson_get_str(yyjson_obj_get(o, "shape"));
+            bool known = !shape;
+            for (int k = 0; shape && k < 3; ++k)
+              if (std::string_view(shape) == kShapeNames[k]) m.shape = (MeshShape)k, known = true;
+            if (!known) problem(lineNo, "Mesh.shape: cube, sphere or cone");
+            m.spin = Num(yyjson_obj_get(o, "spin"), 360);
+            break;
+          }
+          case Kind::Ribbon: {
+            const char* b = yyjson_get_str(yyjson_obj_get(o, "blend"));
+            m.blend = b && std::string_view(b) == "alpha" ? Blend::Alpha : Blend::Additive;
+            m.intensity = std::max(Num(yyjson_obj_get(o, "intensity"), 1), 0.f);
+            m.length = std::clamp(Num(yyjson_obj_get(o, "length"), 0.25f), 0.02f, 5.f);
+            break;
+          }
+          case Kind::Light:
+            m.radius = std::clamp(Num(yyjson_obj_get(o, "radius"), 6), 0.1f, 200.f);
+            m.intensity = std::max(Num(yyjson_obj_get(o, "intensity"), 10), 0.f);
+            break;
         }
         out.emitters.back().modules.push_back(std::move(m));
       }
@@ -265,8 +300,25 @@ const std::vector<Kind>& AllKinds() {
   return all;
 }
 
+bool EmitterDef::NeedsCpu() const {
+  if (source >= 0 || feeds) return true;
+  for (const Module& m : modules)
+    if (m.enabled && (m.kind == Kind::CurlNoise || m.kind == Kind::Mesh || m.kind == Kind::Ribbon || m.kind == Kind::Light)) return true;
+  return false;
+}
+
 void ApplyDerived(EffectDef& d) {
+  for (EmitterDef& e : d.emitters) e.source = -1, e.feeds = false;
   for (EmitterDef& e : d.emitters) {
+    for (size_t i = 0; i < d.emitters.size(); ++i)
+      if (!e.from.empty() && &d.emitters[i] != &e && d.emitters[i].name == e.from) e.source = (int)i, d.emitters[i].feeds = true;
+    bool sprite = false, other = false;
+    for (const Module& m : e.modules) {
+      if (!m.enabled) continue;
+      sprite = sprite || m.kind == Kind::Sprite;
+      other = other || m.kind == Kind::Mesh || m.kind == Kind::Ribbon || m.kind == Kind::Light;
+    }
+    e.sprite = sprite || !other;
     e.blend = Blend::Alpha;
     e.intensity = 1;
     e.soft = 0;
@@ -294,6 +346,9 @@ Module DefaultModule(Kind k) {
     case Kind::ColorOverLife: m.gradient = {{0.f, {1, 1, 1, 1}}, {1.f, {1, 1, 1, 0}}}; break;
     case Kind::SizeOverLife: m.curve = {{0.f, 1.f}, {1.f, 0.f}}; break;
     case Kind::Sprite: m.blend = Blend::Additive; m.intensity = 2; break;
+    case Kind::CurlNoise: m.value = {3, 3}; break;
+    case Kind::Ribbon: m.blend = Blend::Additive; m.intensity = 3; break;
+    case Kind::Light: m.intensity = 10; break;
     default: break;
   }
   return m;
@@ -367,6 +422,14 @@ std::string ModuleLine(const Module& m) {
       add("intensity", F(m.intensity));
       if (m.soft > 0) add("soft", F(m.soft));
       break;
+    case Kind::CurlNoise: add("value", R(m.value)); add("frequency", F(m.frequency)); add("scroll", F(m.scroll)); break;
+    case Kind::Mesh: add("shape", Quote(kShapeNames[(int)m.shape])); add("spin", F(m.spin)); break;
+    case Kind::Ribbon:
+      add("blend", m.blend == Blend::Additive ? "\"additive\"" : "\"alpha\"");
+      add("intensity", F(m.intensity));
+      add("length", F(m.length));
+      break;
+    case Kind::Light: add("radius", F(m.radius)); add("intensity", F(m.intensity)); break;
   }
   if (!m.enabled) add("enabled", "false");
   return s + "}";
@@ -383,6 +446,8 @@ std::string SaveEffect(const EffectDef& d) {
       if (e.delay > 0) out += ",\"delay\":" + F(e.delay);
       if (e.local) out += ",\"space\":\"local\"";
       if (e.gpu) out += ",\"sim\":\"gpu\"";
+      if (!e.from.empty()) out += std::format(",\"from\":{},\"on\":\"{}\"", Quote(e.from), e.onCollision ? "collision" : "death");
+      if (e.inherit > 0) out += ",\"inherit\":" + F(e.inherit);
       out += "}\n";
     }
     for (const Module& m : e.modules) out += m.notes + (m.raw.empty() ? ModuleLine(m) : m.raw) + "\n";

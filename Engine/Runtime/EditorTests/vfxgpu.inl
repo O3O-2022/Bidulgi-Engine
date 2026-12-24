@@ -13,7 +13,8 @@ struct Stage {
   bdg::Renderer3D r;
   bdg::RenderTargetHandle rt;
   bdg::Mesh3D floor, box;
-  bool boxOn = false;
+  bool boxOn = false, scene = true, sprites = true; // scene: mesh and light particles
+  bdg::VfxMeshes meshes;
   static constexpr int kW = 1280, kH = 720;
   explicit Stage(bdg::RHI& h) : rhi(h) {
     r.Init(rhi);
@@ -22,6 +23,7 @@ struct Stage {
     box = r.CreateMesh(bdg::MakeBox(2.4f, 0.8f, 2.4f));
   }
   ~Stage() {
+    bdg::DestroyVfxMeshes(r, meshes);
     r.DestroyMesh(floor);
     r.DestroyMesh(box);
     rhi.DestroyRenderTarget(rt);
@@ -41,9 +43,12 @@ struct Stage {
       items[1].mesh = &box;
       items[1].model = glm::translate(glm::mat4(1), glm::vec3(0, 0.4f, 0));
     }
+    if (scene) bdg::AppendParticleScene(w, r, meshes, items, light.locals);
     bdg::RenderExtras extras;
     extras.needDepth = w.NeedsDepth();
-    extras.transparent = [&](const glm::mat4& v, const glm::mat4& p) { bdg::DrawParticles(rhi, w, v, p, r.SceneGeometry()); };
+    extras.transparent = [&](const glm::mat4& v, const glm::mat4& p) {
+      if (sprites) bdg::DrawParticles(rhi, w, v, p, r.SceneGeometry());
+    };
     r.Render(rt, kW, kH, cam, light, items, {0.02f, 0.02f, 0.03f, 1}, &extras);
   }
   std::vector<uint8_t> Pixels() {
@@ -192,3 +197,107 @@ void ReportVfxGpuTest(bdg_engine*) {
                o.compute, o.same, o.depth, o.soft, o.diff, o.lit, o.onGpu, o.many, o.ms);
 }
 BDG_EDITOR_TEST("BDG_VFX_GPU_TEST", InjectVfxGpuTest, ReportVfxGpuTest)
+
+// 6-VFX P-4: the three example effects in Templates/fps (BDG_VFX_P4_TEST=1, --frames 12, run from the repo root):
+//   bullet     the ribbon trail lights pixels behind the round
+//   debris     the chunks are drawn as meshes, and their hits on the ground raise dust (collision events)
+//   explosion  the flash lights the floor, sparks and smoke follow
+// BDG_VFX_P4_PNG=<dir> also saves a picture of each.
+namespace edtest_vfxgpu {
+struct Out4 { int bullet = 0, debris = 0, explosion = 0; size_t meshes = 0, dust = 0, lights = 0; double trail = 0, flash = 0; };
+Out4 out4;
+
+std::shared_ptr<const bdg::vfx::EffectDef> Example(const char* name) {
+  std::ifstream f(std::string("Templates/fps/Assets/Effects/") + name + ".vfx", std::ios::binary);
+  std::stringstream text;
+  text << f.rdbuf();
+  return Make(text.str());
+}
+void Save(Stage& s, const char* name) {
+  const char* dir = std::getenv("BDG_VFX_P4_PNG");
+  if (!dir) return;
+  const std::vector<uint8_t> px = s.Pixels();
+  std::vector<uint8_t> png;
+  bdg::EncodePNG(Stage::kW, Stage::kH, px.data(), true, png);
+  std::ofstream(std::string(dir) + "/" + name + ".png", std::ios::binary).write((const char*)png.data(), (std::streamsize)png.size());
+}
+// 8x8 blocks that differ from the empty picture
+double Changed(Stage& s, const std::vector<uint8_t>& empty) {
+  double lit = 0;
+  BlockDiff(s.Pixels(), empty, empty, lit);
+  return lit;
+}
+} // namespace edtest_vfxgpu
+
+#pragma warning(push)
+#pragma warning(disable : 4996) // getenv
+void InjectVfxP4Test(bdg_engine* e, int frame, float) {
+  if (frame != 5) return;
+  using namespace edtest_vfxgpu;
+  Stage s(e->rhi);
+  auto play = [&](const char* name, glm::vec3 at) {
+    auto w = std::make_unique<bdg::VfxWorld>();
+    w->Reset();
+    w->SetTier(bdg::QualityTier::High);
+    w->Play(Example(name), at, {1, 0, 0, 0}, 5);
+    return w;
+  };
+  bdg::VfxWorld none;
+  none.Reset();
+  s.Render(none);
+  const std::vector<uint8_t> empty = s.Pixels();
+  auto parts = [&](const bdg::VfxWorld& w, size_t& meshes, size_t& lights) {
+    std::vector<bdg::DrawItem3D> items;
+    std::vector<bdg::LocalLight3D> locals;
+    bdg::AppendParticleScene(w, s.r, s.meshes, items, locals);
+    meshes = items.size(), lights = locals.size();
+  };
+  size_t meshes = 0, lights = 0;
+  { // bullet: fired from the left
+    auto w = play("BulletTrail", {-2.4f, 1.4f, 0});
+    for (int i = 0; i < 16; ++i) w->Step(bdg::VfxWorld::kStep);
+    s.Render(*w);
+    Save(s, "BulletTrail");
+    out4.trail = Changed(s, empty);
+    const auto& es = w->All().empty() ? std::vector<bdg::VfxWorld::EmitterState>{} : w->All()[0].emitters;
+    out4.bullet = es.size() == 2 && !es[0].trails.empty() && es[0].trails[0].count >= 8 && out4.trail > 20;
+  }
+  {
+    auto w = play("Debris", {0, 0.4f, 0});
+    for (int i = 0; i < 30; ++i) w->Step(bdg::VfxWorld::kStep);
+    parts(*w, meshes, lights);
+    out4.meshes = meshes;
+    s.sprites = false; // meshes alone
+    s.Render(*w);
+    const double solid = Changed(s, empty);
+    s.sprites = true;
+    for (int i = 0; i < 40; ++i) w->Step(bdg::VfxWorld::kStep);
+    out4.dust = !w->All().empty() ? w->All()[0].emitters[1].particles.size() : 0;
+    s.Render(*w);
+    Save(s, "Debris");
+    out4.debris = meshes >= 20 && solid > 20 && out4.dust > 0;
+  }
+  {
+    auto w = play("Explosion", {0, 0.8f, 0});
+    for (int i = 0; i < 5; ++i) w->Step(bdg::VfxWorld::kStep);
+    parts(*w, meshes, lights);
+    out4.lights = lights;
+    s.sprites = false; // the flash's light on the floor alone
+    s.Render(*w);
+    out4.flash = Luma(s.Pixels()) - Luma(empty);
+    s.sprites = true;
+    s.Render(*w);
+    Save(s, "Explosion-flash");
+    for (int i = 0; i < 35; ++i) w->Step(bdg::VfxWorld::kStep);
+    s.Render(*w);
+    Save(s, "Explosion-smoke");
+    out4.explosion = lights >= 1 && out4.flash > 2 && Changed(s, empty) > 100;
+  }
+}
+#pragma warning(pop)
+void ReportVfxP4Test(bdg_engine*) {
+  const auto& o = edtest_vfxgpu::out4;
+  bdg::LogInfo("vfx p4 test: bullet={} debris={} explosion={} (trail {:.0f} blocks, {} meshes, {} dust, {} lights, floor +{:.1f})", o.bullet,
+               o.debris, o.explosion, o.trail, o.meshes, o.dust, o.lights, o.flash);
+}
+BDG_EDITOR_TEST("BDG_VFX_P4_TEST", InjectVfxP4Test, ReportVfxP4Test)
