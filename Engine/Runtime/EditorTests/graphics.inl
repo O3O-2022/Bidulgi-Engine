@@ -990,7 +990,7 @@ BDG_EDITOR_TEST("BDG_GITIER_TEST", InjectGITierTest, ReportGITierTest)
 // taken away and baked again changes the baked light beside it. GPU and frame times per tier are logged;
 // BDG_GIROOM_DUMP=<prefix> writes the pictures.
 namespace giroomtest {
-std::string ran = "-", tiers = "-", baked = "-", traced = "-", moving = "-", rebake = "-";
+std::string ran = "-", lightmap = "-", tiers = "-", baked = "-", traced = "-", moving = "-", rebake = "-";
 double lum[3] = {0, 0, 0}, corner[3] = {0, 0, 0}, ms[3] = {0, 0, 0};
 int msN[3] = {0, 0, 0};
 double wall[3] = {0, 0, 0}; // wall clock per frame (the whole loop, the CPU tracing included)
@@ -1110,6 +1110,32 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
   if (frame == 42) { // the baked volume against the path trace
     double worst = 0;
     const double err = errorAgainst([&](const glm::vec3& p, const glm::vec3& n) { return e->r3d->VolumeIrradiance(p, n); }, true, worst);
+    { // the floor's lightmap against the same reference
+      refMeshes.clear();
+      refItems.clear();
+      ReferenceItems(refMeshes, refItems, true);
+      bdg::PathReference ref;
+      const bdg::Light3D& light = sv->LastLight();
+      ref.light = light;
+      ref.L = glm::normalize(light.toLight);
+      bdg::DynamicGI skyOnly;
+      ref.sky = [&](const glm::vec3& d) { return skyOnly.Sky(light, d); };
+      ref.Build(refItems);
+      double sum = 0;
+      int cnt = 0;
+      for (int i = 0; i < 6; ++i) {
+        const glm::vec3 at(0.6f + 0.55f * i, 0.0f, -1.2f + 0.45f * (i % 3)), n(0, 1, 0);
+        glm::vec3 lm(0.f);
+        if (!e->r3d->LightmapAt(at, n, lm)) continue;
+        const glm::vec3 r = ref.Ambient(at + glm::vec3(0, 0.05f, 0), n, 3000);
+        const double rs = r.x + r.y + r.z, gs = lm.x + lm.y + lm.z;
+        if (std::getenv("BDG_GIROOM_VERBOSE")) bdg::LogInfo("giroom lightmap {:.2f} {:.2f}: reference {:.3f} lightmap {:.3f}", at.x, at.z, rs, gs);
+        sum += std::fabs(gs - rs) / std::max(rs, 0.02);
+        ++cnt;
+      }
+      lightmap = cnt >= 4 && sum / cnt < 0.2 ? "1" : std::format("0(mean {:.0f} % of {} points)", cnt ? 100 * sum / cnt : -1.0, cnt);
+      bdg::LogInfo("giroom: lightmap vs path trace: mean error {:.1f} % ({} points)", cnt ? 100 * sum / cnt : -1.0, cnt);
+    }
     baked = err < 0.2 ? "1" : std::format("0(mean {:.0f} % worst {:.0f} %)", 100 * err, 100 * worst);
     bdg::LogInfo("giroom: baked volume vs path trace: mean error {:.1f} %, worst {:.1f} %", 100 * err, 100 * worst);
   }
@@ -1181,7 +1207,7 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
 }
 void ReportGIRoomTest(bdg_engine*) {
   using namespace giroomtest;
-  bdg::LogInfo("giroom test: ran={} tiers={} baked={} traced={} moving={} rebake={}", ran, tiers, baked, traced, moving, rebake);
+  bdg::LogInfo("giroom test: ran={} tiers={} baked={} lightmap={} traced={} moving={} rebake={}", ran, tiers, baked, lightmap, traced, moving, rebake);
 }
 BDG_EDITOR_TEST("BDG_GIROOM_TEST", InjectGIRoomTest, ReportGIRoomTest)
 
