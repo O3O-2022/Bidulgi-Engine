@@ -7,6 +7,7 @@ scroll, sound reaches the audio output only after the click, and a save survives
 "WEBCHECK ..." line at the end (exit code 0 = every check passed).
 
   check.py --port <chrome debug port> --url http://localhost:8793/index.html
+  check.py --port ... --url ... --game runner [--shot picture.png]   # the webrunner template (Templates/webrunner)
 """
 import argparse
 import base64
@@ -176,14 +177,98 @@ def click_start(cdp):
     return r[2]
 
 
+# For the picture of the runner game: the canvas keeps its last frame, so toDataURL has something to read.
+KEEP = r"""
+(function () {
+  var g = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (t, a) { a = Object.assign({}, a, { preserveDrawingBuffer: true }); return g.call(this, t, a); };
+})();
+"""
+
+
+def log_has(cdp, text):
+    return any(text in l for l in cdp.logs)
+
+
+def runner(cdp, url, shot):
+    """Templates/webrunner in the browser: run, coins, score, jump (keyboard and the touch button), fall + restart, saved best."""
+    cdp.call("Runtime.enable")
+    cdp.call("Page.enable")
+    cdp.call("Page.addScriptToEvaluateOnNewDocument", source=TAP + KEEP)
+    cdp.call("Page.navigate", url=url + "?fps")
+    res = {}
+    if not wait_for(cdp, lambda: cdp.js("getComputedStyle(document.getElementById('go')).display") == "block", 60):
+        print("WEBCHECK RUNNER FAIL: no start button; console: " + " | ".join(cdp.logs[-5:]))
+        return 1
+    click_start(cdp)
+    res["started"] = wait_for(cdp, lambda: log_has(cdp, "runner: best score"), 60)
+    cdp.pump(1.0)
+    # keyboard: hold D, the hero runs over the first two coins
+    key(cdp, "KeyD", 68, "d")
+    res["coins"] = wait_for(cdp, lambda: log_has(cdp, "runner: coin 2"), 8)
+    key(cdp, "KeyD", 68, "d", down=False)
+    cdp.pump(0.4)
+    res["moved"] = log_has(cdp, "runner: coin 1")
+    res["best_saved"] = log_has(cdp, "runner: best 2")
+    # jump with the keyboard
+    cdp.logs.clear()
+    key(cdp, "Space", 32, " ")
+    cdp.pump(0.1)
+    key(cdp, "Space", 32, " ", down=False)
+    res["jump_key"] = wait_for(cdp, lambda: log_has(cdp, "runner: jump"), 3)
+    cdp.pump(1.2)  # lands again
+    # jump with the touch button (bottom right; the UI scale is not known here, so a few likely scales are tried)
+    w, h = cdp.js("[innerWidth, innerHeight]")
+    cdp.logs.clear()
+    for sc in (h / 1080.0, h / 720.0, 1.0, h / 900.0):
+        x, y = w - (40 + 110) * sc, h - (40 + 55) * sc
+        cdp.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y}])
+        cdp.pump(0.12)
+        cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+        if wait_for(cdp, lambda: log_has(cdp, "runner: jump"), 0.6):
+            break
+    res["jump_touch"] = log_has(cdp, "runner: jump")
+    cdp.pump(1.2)
+    if shot:
+        data = cdp.js("document.getElementById('canvas').toDataURL('image/png')")
+        with open(shot, "wb") as f:
+            f.write(base64.b64decode(data.split(",", 1)[1]))
+    # keep running right: past the platform end the hero falls and the game restarts
+    cdp.logs.clear()
+    key(cdp, "KeyD", 68, "d")
+    res["restart"] = wait_for(cdp, lambda: log_has(cdp, "runner: restart"), 12)
+    key(cdp, "KeyD", 68, "d", down=False)
+    # the best score is saved: reload, it is read back
+    cdp.pump(3.0)
+    cdp.logs.clear()
+    cdp.call("Page.reload", ignoreCache=True)
+    if wait_for(cdp, lambda: cdp.js("getComputedStyle(document.getElementById('go')).display") == "block", 60):
+        click_start(cdp)
+        wait_for(cdp, lambda: log_has(cdp, "runner: best score"), 60)
+    line = next((l for l in cdp.logs if "runner: best score" in l), "")
+    res["saved"] = line.endswith("best score 2")
+    cdp.pump(4.0)
+    fps = [int(m.group(1)) for l in cdp.logs for m in [re.match(r"FPS (\d+)", l)] if m]
+    tail = sorted(fps[-3:])
+    res["fps"] = tail[len(tail) // 2] if tail else None
+    res["fps_ok"] = (res["fps"] or 0) >= 45
+    failed = [k for k, v in res.items() if k != "fps" and not v]
+    print("WEBCHECK RUNNER " + ("PASS" if not failed else "FAIL " + ",".join(failed)) + " " + json.dumps(res))
+    return 1 if failed else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--game", default="check", choices=["check", "runner"])
+    ap.add_argument("--shot", default="")
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--url", required=True)
     a = ap.parse_args()
     tabs = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{a.port}/json/list").read())
     page = next(t for t in tabs if t.get("type") == "page")
     cdp = Cdp(page["webSocketDebuggerUrl"])
+    if a.game == "runner":
+        return runner(cdp, a.url, a.shot)
     res = {}
 
     cdp.call("Runtime.enable")

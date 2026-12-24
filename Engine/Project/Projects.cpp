@@ -134,6 +134,7 @@ std::vector<HubTemplate> HubTemplates() {
       {"fps", "1인칭 슈팅", "걷기·달리기·점프, 마우스 시점, 총과 표적, 점수"},
       {"thirdperson", "3인칭 액션", "애니메이션 캐릭터(상태 머신·발 IK), 따라오는 카메라, 계단과 경사로"},
       {"platformer2d", "2D 플랫포머", "달리기·점프(코요테 타임), 동전, 체크포인트, 골"},
+      {"webrunner", "웹 러너 (Lua)", "달리기·점프, 동전, 저장되는 최고 점수. Lua라서 브라우저(웹)로도 나감"},
       {"arena", "멀티플레이 아레나", "2~4명이 밀치는 서버 권한 멀티플레이, 점수 복제"},
   };
   const std::string thumbs = TemplateThumbnailDir();
