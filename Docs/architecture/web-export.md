@@ -21,7 +21,7 @@
   - 아직: 글꼴(Fonts/*.otf 안 들어감), 오디오(사용자 클릭 뒤에 시작해야 함), 기본 쉘 대신 전용 페이지(h).
 - [x] (d) 입력 · UI · 글꼴
 - [x] (e) Lua · Graph
-- [ ] (f) Jolt
+- [x] (f) Jolt
 - [ ] (g) 오디오
 - [ ] (h) `bdg build --platform web`, 페이지(진행 막대, 클릭해서 시작), 로컬 서버 명령
 
@@ -40,3 +40,6 @@ C#·네이티브 C++ 모듈은 웹에서 돌 수 없다: (h)에서 `bdg build`�
 - **60 fps**: 이 PC의 NVIDIA RTX 5070 Ti 위에서 프레임당 ~16 ms(엔진 CPU 시간 합 ~2 ms), 초당 59~60 프레임. 로그 `web frame: input … play … render … ui … present …`(300프레임마다)와 페이지 `?fps`로 잰다.
 - **주의(측정 환경)**: 헤드리스 Chrome의 기본값과 앱 브라우저 창은 **WARP(소프트웨어 D3D11)**를 골라 15 fps로 나온다. 실제 GPU를 쓰려면 `--use-angle=gl --use-gl=angle --ignore-gpu-blocklist --disable-gpu-sandbox --in-process-gpu`(이 경우 텍스처 유닛은 32개로 보고되므로 16유닛 점검은 `escheck`가 한다).
 - 화면 비교(구름·Lua·Graph 장면, 서로 다른 시각이라 물체 위치가 다름): 평균 차이 2.9 %, 바닥 (181,187,200) 대 (182,188,201).
+
+### (f) Jolt (확인된 것)
+- Jolt는 브라우저에서 그대로 돈다(스레드 없이 단일 스레드 작업 시스템). Rigidbody + 자동 Collider인 큐브가 y=4에서 떨어져 땅에 멈추고, Lua HUD의 높이 값이 데스크톱과 같다(둘 다 `y -0.00`, 180 걸음 뒤). 로그: `physics: jolt 2 bodies … 2 auto colliders`. Box2D도 같은 방식으로 소스에서 빌드되어 들어 있다(2D 장면은 아직 따로 확인하지 않음).
