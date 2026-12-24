@@ -1,5 +1,6 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include <emscripten/html5.h>
 #endif
 #include "Platform/Window.h"
 #include "Core/Log.h"
@@ -314,6 +315,16 @@ void Window::Present() {
   if (!hidden_) SDL_GL_SwapWindow(window_); // a hidden window shows nothing (its frames are offscreen)
 #ifdef __EMSCRIPTEN__
   bdg_web_next_frame();
+  { // the page decides how big the canvas is (CSS): the drawing surface follows it
+    static int lastW = 0, lastH = 0; // resizing clears the canvas: only when the page's size really changed
+    double cw = 0, ch = 0;
+    emscripten_get_element_css_size("#canvas", &cw, &ch);
+    if (cw >= 16 && ch >= 16 && ((int)cw != lastW || (int)ch != lastH)) {
+      lastW = (int)cw;
+      lastH = (int)ch;
+      SDL_SetWindowSize(window_, lastW, lastH);
+    }
+  }
 #endif
 }
 void Window::SetCursor(Cursor c) {
