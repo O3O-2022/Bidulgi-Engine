@@ -68,6 +68,9 @@ struct Module {
   std::vector<std::pair<float, float>> curve;        // SizeOverLife (life 0..1 -> size factor)
   Blend blend = Blend::Alpha; // Sprite
   float intensity = 1;        // Sprite: brightness factor (above 1 glows with bloom)
+  bool enabled = true;        // "enabled":false: kept in the file and the editor, skipped by the simulation
+  std::string raw;            // the line as read: written back unchanged until the module is edited (keeps unknown keys)
+  std::string notes;          // comment lines above it
 };
 
 struct EmitterDef {
@@ -76,7 +79,8 @@ struct EmitterDef {
   float duration = 1, delay = 0;
   bool loop = true;
   bool local = false;         // "space":"local": particles move with the object
-  std::vector<Module> modules; // in file order; only enabled ones
+  std::vector<Module> modules; // in file order (switched off ones too)
+  std::string raw, notes;     // as for a module: the emitter line and the comments above it
   // Derived
   Blend blend = Blend::Alpha;
   float intensity = 1;
@@ -85,6 +89,7 @@ struct EmitterDef {
 struct EffectDef {
   std::string name;
   std::vector<EmitterDef> emitters;
+  std::string raw, notes, tail; // the "vfx" line, comments above it, lines after the last module
   float LongestLife() const; // longest lifetime (s) of any emitter's particles, for "how long until it is done"
 };
 
@@ -93,6 +98,15 @@ struct EffectDef {
 bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>* problems = nullptr, std::string* error = nullptr);
 bool LoadEffectFile(const std::string& path, EffectDef& out, std::vector<std::string>* problems = nullptr, std::string* error = nullptr);
 const char* KindName(Kind k);
+Stage StageOf(Kind k);
+const char* StageName(Stage s);
+const std::vector<Kind>& AllKinds();
+Module DefaultModule(Kind k); // a new module of the editor's "모듈 추가", with useful starting values
+// The .vfx text of an effect. Lines that were read and not edited come back exactly as they were.
+std::string SaveEffect(const EffectDef& d);
+std::string ModuleLine(const Module& m); // one module as its JSON line
+// Blend and intensity of each emitter from its (enabled) Sprite module.
+void ApplyDerived(EffectDef& d);
 
 // Life-curve helpers (piecewise linear; empty = 1).
 glm::vec4 SampleGradient(const std::vector<std::pair<float, glm::vec4>>& g, float t);

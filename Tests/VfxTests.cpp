@@ -210,3 +210,33 @@ TEST_CASE("vfx: ParticleSystem components play on start, follow their object, Pl
   w.End();
   std::filesystem::remove_all(dir.parent_path(), ec);
 }
+
+TEST_CASE("vfx: saving keeps unedited lines, unknown modules and switched-off ones; an edit rewrites only its line (6-VFX P-2)") {
+  const std::string text = std::string(kSmoke) + "{\"stage\":\"particle-update\",\"module\":\"Gravity\",\"value\":[0,-1,0],\"enabled\":false}\n";
+  vfx::EffectDef d;
+  std::string err;
+  CHECK(vfx::ParseEffect(text, d, nullptr, &err));
+  CHECK(vfx::SaveEffect(d).find("\"Warp\"") != std::string::npos);
+  CHECK(!d.emitters[0].modules.back().enabled);
+  vfx::Module& rate = d.emitters[0].modules[0];
+  rate.value = {45, 45};
+  rate.raw.clear();
+  const std::string out = vfx::SaveEffect(d);
+  CHECK(out.find("\"rate\":45") != std::string::npos && out.find("\"radius\":0.2}") != std::string::npos);
+  vfx::EffectDef back;
+  CHECK(vfx::ParseEffect(out, back, nullptr, &err));
+  CHECK(back.emitters.size() == 1 && back.emitters[0].modules.size() == d.emitters[0].modules.size() && back.emitters[0].modules[0].value.lo == 45);
+  CHECK(vfx::SaveEffect(back) == out);
+  // every kind the editor can add writes a line the parser reads back the same
+  vfx::EffectDef all;
+  all.name = "All";
+  vfx::EmitterDef e;
+  for (vfx::Kind k : vfx::AllKinds()) e.modules.push_back(vfx::DefaultModule(k));
+  all.emitters.push_back(e);
+  vfx::EffectDef again;
+  std::vector<std::string> problems;
+  CHECK(vfx::ParseEffect(vfx::SaveEffect(all), again, &problems, &err));
+  CHECK(problems.empty() && again.emitters[0].modules.size() == vfx::AllKinds().size());
+  for (size_t i = 0; i < again.emitters[0].modules.size(); ++i)
+    CHECK(vfx::ModuleLine(again.emitters[0].modules[i]) == vfx::ModuleLine(all.emitters[0].modules[i]));
+}

@@ -62,6 +62,9 @@ public:
                 std::string* error = nullptr);
   void Stop(uint32_t id, bool clear = false); // no new particles (the live ones finish), or all gone at once
   bool Playing(uint32_t id) const;           // still emitting or has live particles
+  // The editor's live preview: the running instance takes the edited effect (live particles stay). False: not found,
+  // or the emitters changed in number (play it again then).
+  bool Retune(uint32_t id, std::shared_ptr<const vfx::EffectDef> def);
   void Move(uint32_t id, const glm::vec3& position, const glm::quat& rotation);
 
   // ParticleSystem components: play on start, Play / Stop calls, follow the object, removed objects stop; writes the

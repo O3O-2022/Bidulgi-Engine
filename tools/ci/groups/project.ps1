@@ -351,3 +351,9 @@ New-Item -ItemType Directory -Force "$ga/VfxAssets" | Out-Null
 $log = Invoke-Editor 'Release' @{ BDG_VFX_TEST = '1'; BDG_ASSETS = "$ga/VfxAssets" } 150
 if ($log -notmatch 'vfx test: count=1 render=1 tiers=1 cleared=1') { $errors += 'particle (VFX) test failed' }
 if ($log -match '(vfx test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# 6-VFX P-2: the VFX editor builds an effect from nothing with real clicks (modules, curve and gradient keys, undo),
+# the live preview shows particles and the saved .vfx reads back unchanged
+New-Item -ItemType Directory -Force "$ga/VfxEdit/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_VFX_EDITOR_TEST = '1'; BDG_ASSETS = "$ga/VfxEdit/Assets" } 110
+if ($log -notmatch 'vfx editor test: new=1 emitter=1 modules=1 curve=1 gradient=1 toggle=1 undo=1 preview=1 pixels=1 roundtrip=1 fits=1') { $errors += 'VFX editor test failed' }
+if ($log -match '(vfx editor test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }

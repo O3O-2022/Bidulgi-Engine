@@ -19,6 +19,7 @@ bdg — 비둘기 엔진 명령줄 (에디터와 같은 명령 버스)
   sdk <폴더>                       게임 C++ 모듈 SDK (헤더, CMakeLists.txt, 예제)
   native build [--clean]           Native/의 C++ 모듈을 에디터처럼 빌드 (걸린 시간)
   build [--check] [--out <dir>] [--config Debug|Development|Shipping] [--zip] [--scripts a.dll;b.dll]  (게임 빌드)
+  vfx view <이펙트 이름 | 파일.vfx>   (파티클 모듈 스택을 단계별로 보기)
   nodes [filter] | call <target> <Component.Function | Component.Get x | Component.Set x> [인자...]
   check <BDG_..._TEST> [--frames N] [--env 이름=값]...  (에디터 자동 검사 하나, 결과 줄 출력)
   mcp [--project <dir>]  (MCP 서버: AI 에이전트가 stdio로 붙음 — Docs/features/mcp.md)

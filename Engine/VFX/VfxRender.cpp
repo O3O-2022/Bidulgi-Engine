@@ -96,6 +96,7 @@ size_t DrawParticles(RHI& rhi, const VfxWorld& world, const glm::mat4& view, con
       const std::vector<std::pair<float, glm::vec4>>* gradient = nullptr;
       const std::vector<std::pair<float, float>>* curve = nullptr;
       for (const vfx::Module& m : e.modules) {
+        if (!m.enabled) continue;
         if (m.kind == vfx::Kind::ColorOverLife) gradient = &m.gradient;
         if (m.kind == vfx::Kind::SizeOverLife) curve = &m.curve;
       }

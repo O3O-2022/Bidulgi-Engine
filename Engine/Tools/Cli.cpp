@@ -19,6 +19,7 @@
 #include "Scripting/CSharpBindings.h"
 #include "Scripting/DataTable.h"
 #include "Scripting/NativeBuild.h"
+#include "VFX/VfxAsset.h"
 #include "Build/Build.h"
 #include "Build/Templates.h"
 #include "Packages/Packages.h"
@@ -1155,6 +1156,46 @@ int CmdCheck(Ctx& c) {
   return 0;
 }
 
+// bdg vfx view <effect>: the module stack of a .vfx, indented, in the order it runs (and what the parser complains about).
+int CmdVfx(Ctx& c) {
+  if (c.pos.size() < 2 || c.pos[0] != "view") {
+    c.err += "사용법: bdg vfx view <이펙트 이름 | 파일.vfx> [--project <dir>]\n";
+    return 2;
+  }
+  const auto project = c.opt.find("project");
+  const fs::path base = project != c.opt.end() && !project->second.empty() ? (U8(project->second[0]).is_absolute() ? U8(project->second[0]) : c.cwd / U8(project->second[0])) : c.cwd;
+  const std::string file = c.pos[1].ends_with(".vfx") ? c.pos[1] : c.pos[1] + ".vfx";
+  std::error_code ec;
+  fs::path found;
+  for (const fs::path& at : {U8(file).is_absolute() ? U8(file) : c.cwd / U8(file), base / "Assets" / U8(file), base / U8(file)})
+    if (fs::is_regular_file(at, ec)) { found = at; break; }
+  if (found.empty())
+    for (auto it = fs::recursive_directory_iterator(base / "Assets", fs::directory_options::skip_permission_denied, ec);
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+      if (it->is_regular_file(ec) && it->path().filename() == U8(file).filename()) { found = it->path(); break; }
+  if (found.empty()) { c.err += std::format("오류: 이펙트를 찾을 수 없음: {} → Assets 안의 .vfx 이름이나 파일 경로를 주세요\n", c.pos[1]); return 1; }
+  vfx::EffectDef d;
+  std::vector<std::string> problems;
+  std::string error;
+  if (!vfx::LoadEffectFile(Utf8(found), d, &problems, &error)) { c.err += std::format("오류: {}: {}\n", Utf8(found), error); return 1; }
+  c.out += std::format("{}  ({})\n", d.name.empty() ? Utf8(found.stem()) : d.name, Utf8(found.filename()));
+  for (const vfx::EmitterDef& e : d.emitters) {
+    c.out += std::format("  에미터 {}  max {} · {}s{}{}\n", e.name, e.max, e.duration, e.loop ? " 반복" : " 한 번", e.local ? " · local" : "");
+    int stage = -1;
+    for (const vfx::Module& m : e.modules) {
+      if ((int)m.stage != stage) c.out += std::format("    {}\n", vfx::StageName(m.stage)), stage = (int)m.stage;
+      const std::string line = vfx::ModuleLine(m);
+      const size_t at = line.find(std::format("\"module\":\"{}\"", vfx::KindName(m.kind)));
+      std::string rest = at == std::string::npos ? "" : line.substr(at + 11 + std::strlen(vfx::KindName(m.kind)));
+      if (!rest.empty() && rest.back() == '}') rest.pop_back();
+      if (!rest.empty() && rest.front() == ',') rest.erase(0, 1);
+      c.out += std::format("      {}{}{}{}\n", m.enabled ? "" : "(끔) ", vfx::KindName(m.kind), rest.empty() ? "" : "  ", rest);
+    }
+  }
+  for (const std::string& p : problems) c.out += std::format("경고: {}\n", p);
+  return 0;
+}
+
 const char* kHelp =
     "bdg — 비둘기 엔진 명령줄 (에디터와 같은 명령 버스)\n"
     "  new <dir> [--template basic3d|empty|fps|platformer2d|thirdperson|arena] [--name 게임 이름] [--multiplayer]   (fps, platformer2d, thirdperson, arena = 바로 할 수 있는 게임 템플릿; arena = 멀티플레이; --multiplayer = 기본 장면에 멀티플레이 기본)\n"
@@ -1171,6 +1212,7 @@ const char* kHelp =
     "  sdk <폴더>                       게임 C++ 모듈 SDK (헤더, CMakeLists.txt, 예제)\n"
     "  native build [--clean]           Native/의 C++ 모듈을 에디터처럼 빌드 (걸린 시간)\n"
     "  build [--check] [--out <dir>] [--config Debug|Development|Shipping] [--zip] [--scripts a.dll;b.dll]  (게임 빌드)\n"
+    "  vfx view <이펙트 이름 | 파일.vfx>   (파티클 모듈 스택을 단계별로 보기)\n"
     "  nodes [filter] | call <target> <Component.Function | Component.Get x | Component.Set x> [인자...]\n"
     "  check <BDG_..._TEST> [--frames N] [--env 이름=값]...  (에디터 자동 검사 하나, 결과 줄 출력)\n"
     "  mcp [--project <dir>]  (MCP 서버: AI 에이전트가 stdio로 붙음 — Docs/features/mcp.md)\n"
@@ -1280,6 +1322,7 @@ static int Dispatch(Ctx& c, const std::string& cmd) {
   if (cmd == "engine") return CmdEngine(c);
   if (cmd == "open") return CmdOpen(c);
   if (cmd == "nodes") return CmdNodes(c);
+  if (cmd == "vfx") return CmdVfx(c);
   if (cmd == "call") return CmdCall(c);
   if (cmd == "csharp-bindings") return CmdCSharpBindings(c);
   if (cmd == "table") return CmdTable(c);

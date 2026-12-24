@@ -33,6 +33,7 @@
 #include "Runtime/ConsoleView.h"
 #include "Core/FreezeWatchdog.h"
 #include "Runtime/AiPanel.h"
+#include "Runtime/VfxEditor.h"
 #include "Runtime/ProblemsPanel.h"
 #include "Scene/SceneFile.h"
 #include "Runtime/GraphHistoryPanel.h"
@@ -268,6 +269,7 @@ struct bdg_engine {
   bdg::GraphSentencePanel graphSentence; // GX-3: the 문장으로 보기 tab
   bool graphHeldShown = false;          // GX-1b: the graph was brought to the front for this stop
   bdg::AiPanel ai;                // 6-6: the AI panel (propose, review, apply)
+  bdg::VfxEditor vfxEditor;       // 6-VFX P-2: the VFX tab beside the Scene view
   bdg::ProblemsPanel problems;    // UX-2: the Problems tab (beside Project / Console)
   bdg::SequencerEditor sequencer; // 7-2: the Sequencer panel (Level layout, beside Project / Console)
   bdg::AnimGraphEditor animGraph;  // 7-1: the Anim Graph tab of the Animation workspace
@@ -1263,6 +1265,30 @@ void NewNativeModule(bdg_engine* e) {
   else bdg::LogInfo("C++ 모듈을 만들었습니다: {} (저장하면 다시 빌드되어 실행 중에 바뀝니다)", p);
 }
 
+// 6-VFX P-2: the VFX tab sits beside the Scene view once it is opened (menu, palette, a .vfx picked in Project).
+void OpenVfxTab(bdg_engine* e) {
+  bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
+  if (!dw || !dw->dock) return;
+  bdg::DockState& d = *dw->dock;
+  d.titles["vfx"] = "VFX";
+  d.menuOnly.insert("vfx");
+  if (d.FindLeaf("vfx") < 0) {
+    int leaf = d.FindLeaf("scene");
+    if (leaf < 0) leaf = d.FindLeaf("game");
+    if (leaf < 0) return;
+    d.nodes[leaf].tabs.push_back("vfx");
+  }
+  d.SelectPanel("vfx");
+}
+void NewVfxEffect(bdg_engine* e) {
+  if (!e->assetsOpen || !e->model) return;
+  const std::string p = e->vfxEditor.NewEffect(*e->model);
+  if (p.empty()) return;
+  bdg::LogInfo("assets: new {}", p);
+  e->assetsChanged = true;
+  OpenVfxTab(e);
+}
+
 void RunBuild(bdg_engine* e, bool checkOnly) {
   bdg::LogChannel channel("build"); // every line written while building shows in the Build Log (UI review B3)
   if (bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr; dw && dw->dock) dw->dock->SelectPanel("buildlog");
@@ -1834,7 +1860,8 @@ void SetupMenuBar(bdg_engine* e) {
             {"새 Lua 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".lua", "return Behaviour {\n  Update = function(self, dt)\n  end,\n}\n"); }, open},
             {"새 C# 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".cs", "using Bidulgi;\n\npublic class NewBehaviour : Behaviour {\n  void Update() {\n  }\n}\n"); }, open},
             {"새 C++ 모듈", [e] { NewNativeModule(e); }, open},
-            {"새 머티리얼", [e] { NewAssetFile(e, "NewMaterial", ".material", bdg::SaveMaterial(bdg::MaterialDef{})); }, open}};
+            {"새 머티리얼", [e] { NewAssetFile(e, "NewMaterial", ".material", bdg::SaveMaterial(bdg::MaterialDef{})); }, open},
+            {"새 VFX 이펙트", [e] { NewVfxEffect(e); }, open}};
     } else if (name == "gameobject") { // the kinds of the Hierarchy's "+" menu (EditorModel), a submenu per group
       std::vector<Item> groups;
       std::vector<std::pair<std::string, std::vector<Item>>> byGroup;
@@ -1857,7 +1884,7 @@ void SetupMenuBar(bdg_engine* e) {
     } else if (name == "window") {
       static const struct { const char* id; const char* label; } panels[] = {
           {"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
-          {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"}, {"settings", "Project Settings"}, {"ai", "AI"}};
+          {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"}, {"settings", "Project Settings"}, {"ai", "AI"}, {"vfx", "VFX"}};
       std::vector<Item> open;
       for (auto& p : panels) open.push_back({p.label, panel(p.id)});
       open.push_back({"Package Manager", [e] {
@@ -1969,6 +1996,7 @@ void OpenPalette(bdg_engine* e, bool assetsFirst) {
                            {"settings", "Project Settings"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}, {"problems", "문제"}, {"graphhistory", "실행 기록"}, {"graphsentence", "문장으로 보기"}, {"ai", "AI"}})
     if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock && dw->dock->FindLeaf(id) >= 0)
       commands.push_back({std::string("창 › ") + label + " 열기", panel(id)});
+  commands.push_back({"창 › VFX 열기", [e] { OpenVfxTab(e); }});
   int wsIndex = 0;
   for (const char* name : {"Level", "Graph", "Animation", "UI Designer", "Scripting"}) {
     commands.push_back({std::string("작업 공간 › ") + name, [e, wsIndex] {
@@ -1988,6 +2016,7 @@ void OpenPalette(bdg_engine* e, bool assetsFirst) {
     commands.push_back({"에셋 › 새 Lua 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".lua", "return Behaviour {\n  Update = function(self, dt)\n  end,\n}\n"); }});
     commands.push_back({"에셋 › 새 C# 스크립트", [e] { NewAssetFile(e, "NewBehaviour", ".cs", "using Bidulgi;\n\npublic class NewBehaviour : Behaviour {\n  void Update() {\n  }\n}\n"); }});
     commands.push_back({"에셋 › 새 C++ 모듈", [e] { NewNativeModule(e); }}); // 4-6
+    commands.push_back({"에셋 › 새 VFX 이펙트", [e] { NewVfxEffect(e); }});
     commands.push_back({"에셋 › 새 머티리얼", [e] { NewAssetFile(e, "NewMaterial", ".material", bdg::SaveMaterial(bdg::MaterialDef{})); }});
   }
   commands.push_back({"빌드 › 빌드", [e] { RunBuild(e, false); }});
@@ -2306,6 +2335,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/graphsentence.inl" // GX-3: sentences, overview, small map
 #include "Runtime/EditorTests/freeze.inl"        // the freeze watchdog
 #include "Runtime/EditorTests/enginever.inl"     // engine versions side by side (hub)
+#include "Runtime/EditorTests/vfxeditor.inl"   // 6-VFX P-2: the VFX editor
 #include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
@@ -2547,6 +2577,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
         e->problems.Install(*dw); // UX-2
         e->ai.Install(*dw);       // 6-6
         e->ai.openTab = [e] { if (bdg::Widget* d = e->editor->Find("dock"); d && d->dock) d->dock->SelectPanel("ai"); };
+        e->vfxEditor.InstallPanel(*dw, [e] { return e->model.get(); }); // 6-VFX P-2
+        e->vfxEditor.openTab = [e] { OpenVfxTab(e); };
         e->graphHistory.Install(*dw); // GX-1
         e->graphSentence.Install(*dw); // GX-3
         if (bdg::Widget* sl = e->editor->Find("graphsentence.list")) sl->onDraw = [e](bdg::Widget& w, bdg::UIContext& ui) { e->graphSentence.Draw(w, ui, e->model.get(), e->graphEditor); };
@@ -2639,6 +2671,7 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
           };
     } else {
       bdg::LogError("scene view: the 3D renderer did not start; the Scene panel shows a placeholder");
+      e->vfxEditor.Shutdown(e->rhi);
       e->sceneView.reset();
     }
   }
@@ -3245,6 +3278,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           if (bdg::Widget* dw = e->editor->Find("dock"))
             e->guide.Tick(e->tutorial, *e->model, *dw, ui, e->assetsOpen ? e->assets.Root() : std::string());
         if (e->model && e->editor && &ui == e->editor.get()) e->sequencer.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1)); // 7-2
+        if (e->model && e->editor && &ui == e->editor.get())
+          if (bdg::Widget* dw = e->editor->Find("dock")) e->vfxEditor.Tick(*e->model, *dw, *e->editor, std::clamp(dt, 0.0, 0.1)); // 6-VFX
         if (e->model) { // fields changed while playing: marked in the Inspector (3-6b)
           std::set<std::string> keys;
           if (e->play.Playing())
@@ -3271,6 +3306,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           e->animGraph.HandleEvents(events, *e->model, ui, focused && focused->kind == bdg::WidgetKind::Field);
         if (e->model && !AnimEditorActive(e)) // 7-2: the Sequencer panel's mouse and keys (K keys the selected object)
           e->sequencer.HandleEvents(events, *e->model, ui, focused && focused->kind == bdg::WidgetKind::Field);
+        if (e->model && !AnimEditorActive(e)) // 6-VFX P-2: the VFX tab's stack, preview and curve boxes
+          e->vfxEditor.HandleEvents(events, *e->model, ui, focused && focused->kind == bdg::WidgetKind::Field);
         if (sceneWidget && WorkspaceEmpty(e)) { // only the "레벨로 돌아가기" button is live (U5)
           const float* r = e->wsBack;
           std::erase_if(events, [&](const bdg::InputEvent& ev) {
@@ -3340,6 +3377,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       ui.Layout(lw, lh);
       if (e->board && &ui == e->editor.get())
         if (bdg::Widget* view = ui.Find("render.view")) RenderReferenceView(e, *view, scale);
+      if (e->editor && &ui == e->editor.get()) e->vfxEditor.Render(e->rhi, scale); // 6-VFX P-2 preview
       if (sceneWidget && !sceneWidget->hidden && sceneWidget->w >= 2 && sceneWidget->h >= 2 && !UIDesignerActive(e) && Workspace(e) != 1 && !WorkspaceEmpty(e))
       {
         e->sceneView->Render(*e->model, e->assetsOpen ? &e->assets : nullptr, *sceneWidget, scale);
@@ -3397,6 +3435,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     if (UIDesignerActive(e) && e->uiDesigner.Animating()) pending = std::max(pending, 2); // a designer tooltip due
     if (AnimEditorActive(e) && e->animEditor.Animating()) pending = std::max(pending, 2); // lane C: playing / dragging
     if (e->sequencer.Animating()) pending = std::max(pending, 2); // 7-2
+    if (e->vfxEditor.Animating()) pending = std::max(pending, 2); // 6-VFX P-2: the live preview
     if (AnimEditorActive(e) && e->animGraph.Animating()) pending = std::max(pending, 2); // 7-1: live graph in Play
     if (e->play.Playing()) pending = std::max(pending, 2);                         // the game runs every frame
     ++frames;
