@@ -3,6 +3,8 @@
 #include "Core/DDS.h"
 #include "Render3D/DynamicGI.h"
 #include "Render3D/PathReference.h"
+#include <execution>
+#include <numeric>
 
 namespace gfxtest {
 // Bottom-up RGBA8 rows of the Scene view's last picture.
@@ -990,7 +992,7 @@ BDG_EDITOR_TEST("BDG_GITIER_TEST", InjectGITierTest, ReportGITierTest)
 // taken away and baked again changes the baked light beside it. GPU and frame times per tier are logged;
 // BDG_GIROOM_DUMP=<prefix> writes the pictures.
 namespace giroomtest {
-std::string ran = "-", tiers = "-", baked = "-", traced = "-", moving = "-", rebake = "-";
+std::string ran = "-", lightmap = "-", tiers = "-", baked = "-", traced = "-", moving = "-", rebake = "-";
 double lum[3] = {0, 0, 0}, corner[3] = {0, 0, 0}, ms[3] = {0, 0, 0};
 int msN[3] = {0, 0, 0};
 double wall[3] = {0, 0, 0}; // wall clock per frame (the whole loop, the CPU tracing included)
@@ -1010,8 +1012,10 @@ const Box kRoom[] = {
     {"groofn", {2, 3, -1.25f}, {4.1f, 0.1f, 1.5f}, "M_White", false}, {"groofs", {2, 3, 1.5f}, {4.1f, 0.1f, 1.0f}, "M_White", false},
     {"groofw", {0.625f, 3, 0.25f}, {1.25f, 0.1f, 1.5f}, "M_White", false}, {"groofe", {3.375f, 3, 0.25f}, {1.25f, 0.1f, 1.5f}, "M_White", false}};
 // the room's items for the reference (the unit boxes of the scene, the colours the scene's materials have)
-void ReferenceItems(std::vector<std::unique_ptr<bdg::Mesh3D>>& meshes, std::vector<bdg::DrawItem3D>& items, bool eastWall) {
-  for (const Box& b : kRoom) {
+void ReferenceItems(std::vector<std::unique_ptr<bdg::Mesh3D>>& meshes, std::vector<bdg::DrawItem3D>& items, bool eastWall, bool cube = false) {
+  std::vector<Box> boxes(std::begin(kRoom), std::end(kRoom));
+  if (cube) boxes.push_back({"gcube", {0.7f, 0.3f, -1.4f}, {0.5f, 0.5f, 0.5f}, "M_White", false});
+  for (const Box& b : boxes) {
     if (!eastWall && std::string(b.id) == "geast") continue;
     auto m = std::make_unique<bdg::Mesh3D>();
     m->source = std::make_shared<bdg::MeshData>(bdg::MakeBox(1, 1, 1));
@@ -1110,6 +1114,32 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
   if (frame == 42) { // the baked volume against the path trace
     double worst = 0;
     const double err = errorAgainst([&](const glm::vec3& p, const glm::vec3& n) { return e->r3d->VolumeIrradiance(p, n); }, true, worst);
+    { // the floor's lightmap against the same reference
+      refMeshes.clear();
+      refItems.clear();
+      ReferenceItems(refMeshes, refItems, true);
+      bdg::PathReference ref;
+      const bdg::Light3D& light = sv->LastLight();
+      ref.light = light;
+      ref.L = glm::normalize(light.toLight);
+      bdg::DynamicGI skyOnly;
+      ref.sky = [&](const glm::vec3& d) { return skyOnly.Sky(light, d); };
+      ref.Build(refItems);
+      double sum = 0;
+      int cnt = 0;
+      for (int i = 0; i < 6; ++i) {
+        const glm::vec3 at(0.6f + 0.55f * i, 0.0f, -1.2f + 0.45f * (i % 3)), n(0, 1, 0);
+        glm::vec3 lm(0.f);
+        if (!e->r3d->LightmapAt(at, n, lm)) continue;
+        const glm::vec3 r = ref.Ambient(at + glm::vec3(0, 0.05f, 0), n, 3000);
+        const double rs = r.x + r.y + r.z, gs = lm.x + lm.y + lm.z;
+        if (std::getenv("BDG_GIROOM_VERBOSE")) bdg::LogInfo("giroom lightmap {:.2f} {:.2f}: reference {:.3f} lightmap {:.3f}", at.x, at.z, rs, gs);
+        sum += std::fabs(gs - rs) / std::max(rs, 0.02);
+        ++cnt;
+      }
+      lightmap = cnt >= 4 && sum / cnt < 0.2 ? "1" : std::format("0(mean {:.0f} % of {} points)", cnt ? 100 * sum / cnt : -1.0, cnt);
+      bdg::LogInfo("giroom: lightmap vs path trace: mean error {:.1f} % ({} points)", cnt ? 100 * sum / cnt : -1.0, cnt);
+    }
     baked = err < 0.2 ? "1" : std::format("0(mean {:.0f} % worst {:.0f} %)", 100 * err, 100 * worst);
     bdg::LogInfo("giroom: baked volume vs path trace: mean error {:.1f} %, worst {:.1f} %", 100 * err, 100 * worst);
   }
@@ -1134,6 +1164,42 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
       if (const char* dump = std::getenv("BDG_GIROOM_DUMP")) {
         static const char* names[3] = {"none", "baked", "traced"};
         bdg::WritePNG((std::string(dump) + "_" + names[t] + ".png").c_str(), shot.w, shot.h, shot.px.data(), true);
+        if (t == 2) { // the reference: the same view path-traced on the CPU, run through the same exposure and display curve
+          refMeshes.clear();
+          refItems.clear();
+          ReferenceItems(refMeshes, refItems, true, true);
+          bdg::PathReference ref;
+          const bdg::Light3D& light = sv->LastLight();
+          ref.light = light;
+          ref.L = glm::normalize(light.toLight);
+          bdg::DynamicGI skyOnly;
+          ref.sky = [&](const glm::vec3& d) { return skyOnly.Sky(light, d); };
+          ref.Build(refItems);
+          const bdg::Camera3D cam = sv->camera.ToCamera();
+          const glm::mat4 inv = glm::inverse(cam.Projection((float)shot.w / (float)shot.h) * cam.View());
+          std::vector<uint8_t> out((size_t)shot.w * shot.h * 4, 255);
+          std::vector<int> rows((size_t)shot.h);
+          std::iota(rows.begin(), rows.end(), 0);
+          const float exposure = sv->quality.exposure;
+          const int spp = 96;
+          std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int y) {
+            for (int x = 0; x < shot.w; ++x) {
+              glm::vec3 sum(0.f);
+              for (int k = 0; k < spp; ++k) {
+                const float u = ((x + ref.U()) / shot.w) * 2 - 1, v = 1 - ((y + ref.U()) / shot.h) * 2;
+                glm::vec4 a = inv * glm::vec4(u, v, 0, 1), b = inv * glm::vec4(u, v, 1, 1);
+                const glm::vec3 pa = glm::vec3(a) / a.w, pb = glm::vec3(b) / b.w;
+                sum += ref.Radiance(cam.position, glm::normalize(pb - pa), 6);
+              }
+              glm::vec3 c = sum / (float)spp * exposure;
+              c = glm::clamp((c * (2.51f * c + 0.03f)) / (c * (2.43f * c + 0.59f) + 0.14f), 0.f, 1.f); // ACES, as the post pass
+              c = glm::mix(c * 12.92f, 1.055f * glm::pow(c, glm::vec3(1 / 2.4f)) - 0.055f, glm::step(glm::vec3(0.0031308f), c));
+              uint8_t* q = &out[((size_t)(shot.h - 1 - y) * shot.w + x) * 4]; // rows bottom-up like the capture
+              for (int ch = 0; ch < 3; ++ch) q[ch] = (uint8_t)std::lround(std::clamp(c[ch], 0.f, 1.f) * 255.f);
+            }
+          });
+          bdg::WritePNG((std::string(dump) + "_reference.png").c_str(), shot.w, shot.h, out.data(), true);
+        }
       }
     }
   }
@@ -1181,7 +1247,7 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
 }
 void ReportGIRoomTest(bdg_engine*) {
   using namespace giroomtest;
-  bdg::LogInfo("giroom test: ran={} tiers={} baked={} traced={} moving={} rebake={}", ran, tiers, baked, traced, moving, rebake);
+  bdg::LogInfo("giroom test: ran={} tiers={} baked={} lightmap={} traced={} moving={} rebake={}", ran, tiers, baked, lightmap, traced, moving, rebake);
 }
 BDG_EDITOR_TEST("BDG_GIROOM_TEST", InjectGIRoomTest, ReportGIRoomTest)
 
