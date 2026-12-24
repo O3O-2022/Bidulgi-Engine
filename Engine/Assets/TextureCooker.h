@@ -39,6 +39,9 @@ std::string TextureMetaFields(const TextureSettings& s);       // ,"preset":"nor
 // Settings from the .meta text; fields that are missing keep the defaults for the file name.
 TextureSettings ParseTextureSettings(std::string_view metaJson, const std::string& assetPath);
 CookedFormat FormatFor(const TextureSettings& s);
+// The .meta text with the preset set to `want` (Default or Pixel; its own defaults for srgb / mips / wrap) and every other key kept
+// (guid, importer, source, ...). Empty when the file already has that preset. Used by the Details drop-down "스프라이트 보간".
+std::string RewriteTexturePreset(const std::string& metaJson, const std::string& assetPath, TexturePreset want);
 
 struct CookedTexture {
   int32_t w = 0, h = 0;

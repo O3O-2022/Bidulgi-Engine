@@ -68,6 +68,7 @@ public:
   // and the drawing of the Inspector's preview of an asset.
   std::function<TextureHandle(const AssetRecord&)> thumbnailFor;
   std::function<void(Widget&, UIContext&, const std::string& path)> drawPreview;
+  std::function<void()> textureImportChanged; // an image's import setting (.meta) was written in Details: sprites read their images again
   std::function<void()> materialFileChanged; // a .material was written by the editor (graph or Details): the material library drops what it resolved
   std::function<void(Widget& inspector, const std::string& path)> assetInspectorExtra; // 5-2b: the material graph's selected node, added above a material's parameters
   bool projectTiles = true;                 // Project panel: tiles with thumbnails (false: list rows)

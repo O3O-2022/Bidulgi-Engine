@@ -65,6 +65,7 @@ public:
   void SetMaterials(MaterialLibrary* lib) { materials_ = lib; } // the project's .material / .matinst assets
   void Shutdown();
   const SpriteRenderer& Sprites() const { return sprites_; }
+  void ReloadSprites() { sprites_.ReloadImages(); }
 
   // Takes the events that belong to the view out of `events` (UI units). dt: seconds since the last frame.
   void HandleEvents(std::vector<InputEvent>& events, const Widget& view, EditorModel& model, double dt, bool textFocused);

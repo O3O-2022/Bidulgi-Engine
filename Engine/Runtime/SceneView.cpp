@@ -272,6 +272,8 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
   info_.clear();
   icons_.clear();
   ++builds_;
+  sprites_.SetAssetRoot(assets ? assets->Root() : std::string());
+  sprites_.Begin(); // the Sprites found by the walk below (queue 2D-1)
   skinnedLast_ = 0;
   bool skinnedThisBuild = false;
   const AnimationSystem* anim = AnimationSystem::Active();
@@ -317,6 +319,7 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
       if (c.type == &MeshRenderer::StaticType()) mr = static_cast<const MeshRenderer*>(c.data);
       if (c.type == &Blockout::StaticType()) bo = static_cast<const Blockout*>(c.data);
       if (c.type == &Spline::StaticType()) spl = static_cast<const Spline*>(c.data);
+      if (c.type == &Sprite::StaticType()) sprites_.Add(*rhi_, id, *static_cast<const Sprite*>(c.data), world);
       if (c.type == &SplineMesh::StaticType()) sm = static_cast<const SplineMesh*>(c.data);
       if (c.type == &Light::StaticType()) {
         const Light& l = *static_cast<const Light*>(c.data);
@@ -804,8 +807,6 @@ void SceneView::Render(EditorModel& model, const AssetDatabase* assets, const Wi
     firstBake_ = bakeRequested_ = false;
   }
   light_.post = PostAt(camera.ToCamera().position);
-  sprites_.SetAssetRoot(assets ? assets->Root() : std::string());
-  sprites_.Collect(*rhi_, model.scene);
   extras_.needDepth = VfxWorld::Instance().NeedsDepth();
   extras_.transparent = [this](const glm::mat4& view, const glm::mat4& proj) { // particles (6-VFX P-1) while playing
     VfxWorld::Instance().SetTier(quality.tier);
@@ -2014,7 +2015,7 @@ void SceneView::DrawSelectionShapes(Batch2D& b, const Theme& t, const EditorMode
   const Color lightCol{1.f, 0.88f, 0.45f, 0.85f}, camCol = WithAlpha(t.C("fg"), 0.8f);
   for (const SpriteRenderer::Quad& q : sprites_.Quads()) { // a selected sprite: its rectangle
     if (std::find(model.Selection().begin(), model.Selection().end(), q.owner) == model.Selection().end()) continue;
-    for (int k = 0; k < 4; ++k) line(q.corner[k], q.corner[(k + 1) % 4], lightCol);
+    for (int k = 0; k < 4; ++k) line(q.Corner(k), q.Corner((k + 1) % 4), lightCol);
   }
   for (const Icon& ic : icons_) {
     if (std::find(model.Selection().begin(), model.Selection().end(), ic.id) == model.Selection().end()) continue;
@@ -2150,8 +2151,6 @@ void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, cons
   gamePh_ = ph;
   light_.post = PostAt(c.position);
   RenderExtras gameExtras;
-  sprites_.SetAssetRoot(assets ? assets->Root() : std::string());
-  sprites_.Collect(*rhi_, model.scene);
   gameExtras.needDepth = VfxWorld::Instance().NeedsDepth();
   gameExtras.transparent = [this](const glm::mat4& view, const glm::mat4& proj) { // particles (6-VFX P-1)
     VfxWorld::Instance().SetTier(quality.tier);

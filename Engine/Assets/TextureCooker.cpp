@@ -180,6 +180,32 @@ std::string TextureMetaFields(const TextureSettings& s) {
                      s.repeat ? "repeat" : "clamp", s.maxSize);
 }
 
+std::string RewriteTexturePreset(const std::string& old, const std::string& assetPath, TexturePreset want) {
+  TextureSettings s = ParseTextureSettings(old, assetPath);
+  if (s.preset == want) return {};
+  s.preset = want;
+  s.srgb = true;
+  s.mips = want != TexturePreset::Pixel;
+  s.repeat = want != TexturePreset::Pixel;
+  std::string out = "{";
+  if (yyjson_doc* d = yyjson_read(old.data(), old.size(), YYJSON_READ_ALLOW_COMMENTS)) {
+    size_t idx, max;
+    yyjson_val *key, *val;
+    yyjson_obj_foreach(yyjson_doc_get_root(d), idx, max, key, val) {
+      const std::string k = yyjson_get_str(key);
+      if (k == "preset" || k == "srgb" || k == "mips" || k == "wrap" || k == "maxSize") continue;
+      size_t len = 0;
+      if (char* v = yyjson_val_write(val, 0, &len)) {
+        out += std::format("{}\"{}\":{}", out.size() > 1 ? "," : "", k, std::string(v, len));
+        std::free(v);
+      }
+    }
+    yyjson_doc_free(d);
+  }
+  if (out.size() == 1) out += "\"importer\":\"texture\"";
+  return out + TextureMetaFields(s) + "}\n";
+}
+
 TextureSettings ParseTextureSettings(std::string_view json, const std::string& assetPath) {
   TextureSettings s = DefaultTextureSettings(assetPath);
   yyjson_doc* d = yyjson_read(json.data(), json.size(), YYJSON_READ_ALLOW_COMMENTS);

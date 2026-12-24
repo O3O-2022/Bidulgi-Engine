@@ -1356,6 +1356,7 @@ bool OpenProject(bdg_engine* e, const std::string& assetsDir) {
   }, e);
   if (e->model) { // previews (E-1): thumbnails on Project tiles, the Inspector's preview
     e->model->thumbnailFor = [e](const bdg::AssetRecord& r) { return e->previewsReady ? e->previews.Thumbnail(r) : bdg::TextureHandle{}; };
+    e->model->textureImportChanged = [e] { if (e->sceneView) e->sceneView->ReloadSprites(); };
     e->model->drawPreview = [e](bdg::Widget& w, bdg::UIContext& ui, const std::string&) { DrawAssetPreview(e, w, ui); };
     if (bdg::Widget* project = e->editor ? e->editor->Find("project") : nullptr) e->model->AttachProject(*project, &e->assets);
     // asset rules (2-5d): <project>/ProjectSettings/AssetRules.json

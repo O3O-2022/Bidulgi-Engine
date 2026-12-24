@@ -18,7 +18,7 @@ void InjectSpriteTest(bdg_engine* e, int frame, float) {
     sv->camera.pivot = {0, 0, 0};
     sv->camera.yaw = 0;
     sv->camera.pitch = 0;
-    sv->camera.distance = std::getenv("BDG_SPRITE_STATS") ? 24.f : 6.f; // the timing run sees the whole grid
+    sv->camera.distance = std::getenv("BDG_SPRITE_STATS") ? 80.f : 6.f; // the timing run sees the whole grid
   }
   if (frame == 8) {
     size_t sprites = 0;
@@ -66,7 +66,7 @@ void InjectSpriteTest(bdg_engine* e, int frame, float) {
   auto width = [&](const char* id) {
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     for (const auto& q : sv->Sprites().Quads())
-      if (q.owner == id && sv->ProjectUI(q.corner[0], x0, y0) && sv->ProjectUI(q.corner[1], x1, y1)) return std::fabs(x1 - x0);
+      if (q.owner == id && sv->ProjectUI(q.Corner(0), x0, y0) && sv->ProjectUI(q.Corner(1), x1, y1)) return std::fabs(x1 - x0);
     return -1.f;
   };
   if (frame == 12) { sv->camera.twoD = true; sv->camera.pivot = {0, 0, 0}; }

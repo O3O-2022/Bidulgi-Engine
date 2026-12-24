@@ -130,3 +130,20 @@ TEST_CASE("textures: BC7 / BC5 / BC4 cooking, mips and DDS files (queue 3-1b)") 
   CHECK(ReadDDS(file, read) && read.w == W && read.format == t.format && read.mips == t.mips);
   std::filesystem::remove(file);
 }
+
+TEST_CASE("texture import: the sprite interpolation drop-down rewrites only the preset (queue 2D-1)") {
+  using namespace bdg;
+  const std::string meta = R"({"guid":"7f3a9c21e4b84d0f","importer":"texture","preset":"default","srgb":true,"mips":true,"wrap":"repeat","maxSize":2048,"source":{"author":"me"}})";
+  const std::string px = RewriteTexturePreset(meta, "Hero.png", TexturePreset::Pixel);
+  CHECK(!px.empty());
+  CHECK(px.find(R"("guid":"7f3a9c21e4b84d0f")") != std::string::npos);
+  CHECK(px.find(R"("source":{"author":"me"})") != std::string::npos);
+  const TextureSettings s = ParseTextureSettings(px, "Hero.png");
+  CHECK(s.preset == TexturePreset::Pixel);
+  CHECK(!s.mips);
+  CHECK(RewriteTexturePreset(px, "Hero.png", TexturePreset::Pixel).empty());       // already that way
+  const std::string back = RewriteTexturePreset(px, "Hero.png", TexturePreset::Default);
+  CHECK(ParseTextureSettings(back, "Hero.png").preset == TexturePreset::Default);
+  CHECK(ParseTextureSettings(back, "Hero.png").mips);
+  CHECK(ParseTextureSettings("{}", "enemy_px.png").preset == TexturePreset::Pixel); // the file name says pixel art
+}
