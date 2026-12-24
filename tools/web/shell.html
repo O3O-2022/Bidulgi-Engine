@@ -23,6 +23,12 @@
     HTMLCanvasElement.prototype.getContext = function (t, a) { a = Object.assign({}, a, { preserveDrawingBuffer: true }); return _gc.call(this, t, a); };
     setTimeout(function () { fetch(url, { method: 'POST', body: document.getElementById('canvas').toDataURL('image/png') }).then(function () { console.log('SHOT posted'); }); }, +(q.get('at') || 8000));
   })();
+  (function () { // ?fps: logs the frames per second the engine's main loop reaches (one line a second)
+    if (!new URLSearchParams(location.search).has('fps')) return;
+    var n = 0, raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = function (cb) { n++; return raf(cb); };
+    setInterval(function () { console.log('FPS ' + n); n = 0; }, 1000);
+  })();
   var Module = {
     canvas: document.getElementById('canvas'),
     print: function (t) { console.log(t); },
