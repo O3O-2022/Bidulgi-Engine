@@ -69,21 +69,44 @@ float CloudNoise(vec3 x) {
   return mix(mix(mix(CloudHash(i), CloudHash(i + vec3(1, 0, 0)), f.x), mix(CloudHash(i + vec3(0, 1, 0)), CloudHash(i + vec3(1, 1, 0)), f.x), f.y),
              mix(mix(CloudHash(i + vec3(0, 0, 1)), CloudHash(i + vec3(1, 0, 1)), f.x), mix(CloudHash(i + vec3(0, 1, 1)), CloudHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
-float CloudDensity(vec3 p, int octaves) {
+float CloudNoise2(vec2 x) {
+  vec2 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(CloudHash(vec3(i, 7.0)), CloudHash(vec3(i + vec2(1, 0), 7.0)), f.x), mix(CloudHash(vec3(i + vec2(0, 1), 7.0)), CloudHash(vec3(i + vec2(1, 1), 7.0)), f.x), f.y);
+}
+// Round lumps with sharp creases between them, the cauliflower look of a cumulus: the fold of a noise, 0 in a crease, 1 on a lump.
+float CloudBillow(vec3 x) { return abs(2.0 * CloudNoise(x) - 1.0); }
+// How deep a point is inside a cloud, in slab thicknesses (negative outside, then roughly the distance to it). A map of the
+// ground plan says where a cloud stands and how tall it grows from its flat base; lumps of three sizes shape its surface.
+// `detail`: 0 = the large lumps only (light march, shade on the ground), 1 = middle ones too, 2 = also the small ones.
+float CloudField(vec3 p, int detail) {
+  float h = (p.y - uCloud2.x) / uCloud2.y;
+  vec3 w = vec3(p.x + uCloud.x, p.y, p.z + uCloud.y);
+  vec2 q = w.xz / 3400.0;
+  float n = 0.58 * CloudNoise2(q) + 0.28 * CloudNoise2(q * 2.17 + vec2(5.1, 1.7)) + 0.14 * CloudNoise2(q * 4.6 + vec2(2.2, 7.4));
+  float c = (n - mix(0.80, 0.24, uCloud.z)) / 0.24;
+  float tall = c > 0.0 ? 0.92 * sqrt(min(c, 1.0)) : c; // steep sides, a domed top, taller in the middle of a wide cloud
+  float d = tall - h;
+  if (d < -0.45) return d;
+  float rough = 0.45 + 0.55 * smoothstep(0.0, 0.3, h); // the base stays flatter
+  float l1 = CloudBillow(w / 620.0), under = 0.13 * (1.0 - l1); // and hangs down a little under the lumps
+  d += (l1 - 0.42) * 0.62 * rough;
+  if (detail > 0) {
+    float l2 = CloudBillow(w / 235.0 + vec3(3.7, 8.1, 2.9));
+    d += (l2 - 0.42) * 0.26 * rough;
+    under += 0.08 * (1.0 - l2);
+  }
+  if (detail > 1) {
+    float l3 = CloudBillow(w / 88.0 + vec3(1.3, 4.4, 6.2));
+    d += (l3 - 0.42) * 0.12 * rough;
+    under += 0.035 * (1.0 - l3);
+  }
+  return min(d, (h - under) * 4.0);
+}
+float CloudDensity(vec3 p, int detail) {
   float h = (p.y - uCloud2.x) / uCloud2.y;
   if (h <= 0.0 || h >= 1.0) return 0.0;
-  vec3 q = vec3(p.x + uCloud.x, p.y * 0.6, p.z + uCloud.y) / 2200.0;
-  float n = 0.0, a = 0.55, sum = 0.0;
-  for (int i = 0; i < 4; ++i) {
-    if (i >= octaves) break;
-    n += a * CloudNoise(q);
-    sum += a;
-    q = q * 2.07 + vec3(1.7, 9.2, 3.1);
-    a *= 0.5;
-  }
-  n /= sum;
-  float shape = smoothstep(0.0, 0.2, h) * (1.0 - smoothstep(0.55, 1.0, h)); // flat bottom, rounded top
-  return clamp((n - (1.0 - uCloud.z)) * 3.5, 0.0, 1.0) * shape * uCloud2.z;
+  return smoothstep(0.0, 0.11, CloudField(p, detail)) * smoothstep(1.0, 0.9, h) * uCloud2.z;
 }
 // How much of the sun's light the clouds let through to a point on the ground (1 = all).
 float CloudShadow(vec3 w) {
@@ -92,7 +115,7 @@ float CloudShadow(vec3 w) {
   if (L.y < 0.08) return 1.0;
   float tm = (uCloud2.x + 0.4 * uCloud2.y - w.y) / L.y;
   if (tm <= 0.0) return 1.0;
-  return exp(-CloudDensity(w + L * tm, 3) * 2.2);
+  return exp(-CloudDensity(w + L * tm, 0) * 2.2);
 }
 )";
 // Object constants (queue 3-9): one std430 array for the whole frame, indexed per instance, so a run of alike
@@ -1214,6 +1237,9 @@ const char* kSkyFS = R"(#version 450 core
 #FRAME_UBO
 in vec2 vNdc;
 out vec4 oColor;
+#ifndef CLOUD_PASS
+layout(binding = 0) uniform sampler2D uClouds;
+#endif
 #SKY_FN
 vec3 ToSrgb(vec3 c) {
   c = clamp(c, 0.0, 1.0);
@@ -1224,41 +1250,71 @@ vec4 Clouds(vec3 d, float jitter) {
   if (uCloud.w < 0.5 || uCloud.z <= 0.0 || d.y < 0.02) return vec4(0.0, 0.0, 0.0, 1.0);
   float base = uCloud2.x, top = uCloud2.x + uCloud2.y, camY = uCamPos.y;
   if (camY >= top) return vec4(0.0, 0.0, 0.0, 1.0);
-  float t0 = max((base - camY) / d.y, 0.0), t1 = (top - camY) / d.y;
+  float t0 = max((base - camY) / d.y, 0.0), t1 = min((top - camY) / d.y, t0 + 12000.0);
+  float seen = exp(-pow(t0 / 17000.0, 1.6)); // far clouds melt into the sky behind them: no line where they end
+  if (seen < 0.01) return vec4(0.0, 0.0, 0.0, 1.0);
   vec3 L = normalize(uToLight.xyz);
-  int steps = int(uCloud.w + 0.5);
-  float dt = (t1 - t0) / float(steps), trans = 1.0;
+  float dt = max((t1 - t0) / uCloud.w, 24.0), trans = 1.0;
   vec3 col = vec3(0.0);
   float cosT = dot(d, L);
-  float phase = 0.35 + 0.65 * (0.5 + 0.8 * pow(max(cosT, 0.0), 4.0));
-  vec3 sunC = uLight.rgb * 0.30 * phase, amb = mix(uHorizon.rgb, uZenith.rgb, 0.6) * 0.9;
-  for (int i = 0; i < 24; ++i) {
-    if (i >= steps || trans < 0.03) break;
-    vec3 p = uCamPos.xyz + d * (t0 + (float(i) + jitter) * dt);
-    float dens = CloudDensity(p, 4);
-    if (dens < 0.01) continue;
-    float lit = exp(-CloudDensity(p + L * (uCloud2.y * 0.3), 2) * 2.4) * (L.y > 0.0 ? 1.0 : 0.0); // its own shade towards the sun
-    vec3 scatter = sunC * lit + amb * (1.0 - 0.45 * dens);
-    float stepT = exp(-dens * dt * 0.0045);
-    col += scatter * trans * (1.0 - stepT);
-    trans *= stepT;
+  vec3 sunC = uLight.rgb * (L.y > -0.05 ? 1.0 : 0.0), skyC = mix(uHorizon.rgb, uZenith.rgb, 0.5);
+  const float sigma = 0.030; // extinction per metre at density 1
+  int fine = t0 < 5000.0 ? 2 : t0 < 14000.0 ? 1 : 0; // lumps smaller than the steps would only be noise
+  float t = t0 + jitter * dt;
+  for (int i = 0; i < 96; ++i) {
+    if (t > t1 || trans < 0.02) break;
+    vec3 p = uCamPos.xyz + d * t;
+    float f = CloudField(p, fine);
+    if (f <= 0.0) { t += clamp(-f * 0.45 * uCloud2.y, dt, dt * 4.0); continue; } // empty air: on by about the distance to the cloud
+    float h = clamp((p.y - base) / uCloud2.y, 0.0, 1.0);
+    float dens = smoothstep(0.0, 0.11, f) * smoothstep(1.0, 0.9, h) * uCloud2.z;
+    if (dens > 0.004) {
+      // the cloud between here and the sun, in growing steps
+      float od = 0.0, s0 = 0.0, len = 45.0, spread = fract(jitter * 5.31 + float(i) * 0.618); // no bands from the few steps
+      for (int k = 0; k < 4; ++k) {
+        od += CloudDensity(p + L * (s0 + spread * len), k < 2 ? 1 : 0) * len;
+        s0 += len;
+        len *= 2.1;
+      }
+      // light scattered once, and twice more that lost its way: weaker, but it reaches deeper and goes in every direction
+      float a = 1.0, b = 1.0, g = 0.72, sun = 0.0;
+      for (int o = 0; o < 3; ++o) {
+        float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cosT, 1.5);
+        sun += a * exp(-od * sigma * b) * mix(1.0, hg, 0.35);
+        a *= 0.55; b *= 0.22; g *= 0.4;
+      }
+      sun *= 0.62 + 0.38 * (1.0 - exp(-dens * 5.0 * (0.25 + h))); // creases and thin edges catch less light
+      vec3 scatter = sunC * 0.36 * sun + skyC * (0.34 + 0.42 * h);
+      float stepT = exp(-dens * dt * sigma);
+      col += scatter * trans * (1.0 - stepT);
+      trans *= stepT;
+    }
+    t += dt;
   }
-  float fade = smoothstep(0.02, 0.14, d.y); // far, low clouds melt into the haze
-  return vec4(mix(uHorizon.rgb * (1.0 - trans), col, fade), mix(1.0, trans, fade));
+  return vec4(col * seen, mix(1.0, trans, seen));
 }
 void main() {
   vec4 p = uInvViewProj * vec4(vNdc, 1.0, 1.0);
   vec3 d = normalize(p.xyz / p.w - uCamPos.xyz);
   // the sky in Lit and in the lighting modes (unlit, lighting only, detail lighting, reflections); data views: black
   bool sky = uCounts.w < 0.5 || (uCounts.w > 10.5 && uCounts.w < 14.5);
+#ifdef CLOUD_PASS // the clouds alone, at half size; the start of the march differs per pixel and per frame (TAA averages it)
+  oColor = sky ? Clouds(d, fract(uCloud2.w + 52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) : vec4(0.0, 0.0, 0.0, 1.0);
+  return;
+#else
   vec3 c = sky ? SkyColor(d, 0.0) : vec3(0.0);
-  vec4 cl = sky ? Clouds(d, fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) : vec4(0.0, 0.0, 0.0, 1.0);
+  vec4 cl = vec4(0.0, 0.0, 0.0, 1.0);
+  if (sky && uCloud.w > 0.5) { // a small tent over the half size picture: no blocks, and no pattern from the start of the march
+    vec2 uv = vNdc * 0.5 + 0.5, px = 1.0 / vec2(textureSize(uClouds, 0));
+    cl = 0.25 * (texture(uClouds, uv + px * vec2(-0.75, -0.25)) + texture(uClouds, uv + px * vec2(0.25, -0.75)) + texture(uClouds, uv + px * vec2(0.75, 0.25)) + texture(uClouds, uv + px * vec2(-0.25, 0.75)));
+  }
   if (uSun.x < 1.0 && uCounts.w < 0.5) { // sun disk with a soft rim
     float k = smoothstep(uSun.x - 0.00008, uSun.x + 0.00008, dot(d, normalize(uToLight.xyz)));
     c += uLight.rgb * 4.0 * k;
   }
   c = c * cl.a + cl.rgb;
   oColor = vec4(c, 1.0);
+#endif
 }
 )";
 // Image-based lighting (GI Tier 0): the sky into a cube face, then GGX prefiltering (Karis, filtered importance
@@ -1727,25 +1783,35 @@ void main() {
 // ---- Temporal anti-aliasing (round 6) ----
 // uCurVP / uInvCurVP: this frame without jitter; uPrevVP: the previous frame's (no jitter); uJitVP: what the scene
 // pass used. uTaa = (-, -, feedback, history valid), uTaa2 = (sharpen, -, -, -)
-#define TEMPORAL_UBO "layout(std140, binding = 9) uniform Temporal3D { mat4 uCurVP; mat4 uPrevVP; mat4 uJitVP; mat4 uInvCurVP; vec4 uTaa; vec4 uTaa2; };\n"
+#define TEMPORAL_UBO "layout(std140, binding = 9) uniform Temporal3D { mat4 uCurVP; mat4 uPrevVP; mat4 uJitVP; mat4 uInvCurVP; vec4 uTaa; vec4 uTaa2; vec4 uMotion; };\n"
 // Motion vectors: where each opaque surface point was on the previous frame's picture (its object's previous
 // placement, the previous camera), as a UV offset; alpha 1 marks surfaces (0: background, the camera alone).
 const char* kVelocityVS = "#version 450 core\n#OBJECTS_VS\n" TEMPORAL_UBO R"(
 layout(location = 0) in vec3 aPos;
 layout(std430, binding = 6) readonly buffer PrevModels { mat4 uPrevModel[]; };
-out vec4 vCur; out vec4 vPrev;
+#ifdef SKINNED
+layout(std430, binding = 14) readonly buffer PrevPose { float uPrevPose[]; }; // 14 floats per vertex (GFX-5)
+#endif
+out vec4 vCur; out vec4 vPrev; flat out float vSharp;
 void main() {
   vObject = int(aObject + 0.5);
   vec4 w = uModel * vec4(aPos, 1.0);
   vCur = uCurVP * w;
-  vPrev = uPrevVP * (uPrevModel[vObject] * vec4(aPos, 1.0));
+#ifdef SKINNED
+  uint i = uint(gl_VertexID) * 14u;
+  vec3 before = vec3(uPrevPose[i], uPrevPose[i + 1u], uPrevPose[i + 2u]);
+#else
+  vec3 before = aPos;
+#endif
+  vPrev = uPrevVP * (uPrevModel[vObject] * vec4(before, 1.0));
+  vSharp = uObjects[vObject].height.y;
   gl_Position = uJitVP * w;
 }
 )";
 const char* kVelocityFS = R"(#version 450 core
-in vec4 vCur; in vec4 vPrev;
+in vec4 vCur; in vec4 vPrev; flat in float vSharp;
 out vec4 oColor;
-void main() { oColor = vec4((vCur.xy / vCur.w - vPrev.xy / vPrev.w) * 0.5, 0.0, 1.0); }
+void main() { oColor = vec4((vCur.xy / vCur.w - vPrev.xy / vPrev.w) * 0.5, vSharp, 1.0); }
 )";
 // Resolve: this frame's pixel mixed with the history found through the motion vector; the history is clamped to the
 // colour range of the pixel's 3x3 neighbourhood (YCoCg, in a tone-mapped space so bright pixels do not dominate),
@@ -1793,12 +1859,118 @@ void main() {
   oColor = vec4(Unsquash(FromYCoCg(mix(cur, hist, fb))), 1.0);
 }
 )";
+// Motion blur (GFX-5). 1. Per pixel: the half length of the blur in pixels (the frame's motion x the shutter's share of
+// it, capped), the keep-sharp flag, and the view depth.
+const char* kBlurPrepFS = "#version 450 core\n" TEMPORAL_UBO R"(
+layout(binding = 0) uniform sampler2D uVel;
+layout(binding = 1) uniform sampler2D uGeo;
+in vec2 vUV;
+out vec4 oColor;
+void main() {
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  vec4 vel = texelFetch(uVel, px, 0);
+  vec2 motion = vel.xy;
+  if (vel.a < 0.5) { // background: the camera's motion at the far plane
+    vec4 wp = uInvCurVP * vec4(vUV * 2.0 - 1.0, 1.0, 1.0);
+    vec4 pp = uPrevVP * vec4(wp.xyz / wp.w, 1.0);
+    motion = vUV - (pp.xy / pp.w * 0.5 + 0.5);
+  }
+  vec2 h = motion * vec2(textureSize(uVel, 0)) * uMotion.x * 0.5;
+  float len = length(h);
+  if (len > uMotion.z) h *= uMotion.z / len;
+  float depth = texelFetch(uGeo, px, 0).w;
+  oColor = vec4(h, vel.a > 0.5 ? vel.z : 0.0, depth > 0.0 ? depth : 1e5);
+}
+)";
+// 2. The longest motion in each 20x20 tile; 3. the longest of the tile and its eight neighbours, so that a moving
+// thing's blur reaches over what stands still beside it.
+const char* kBlurTileFS = R"(#version 450 core
+layout(binding = 0) uniform sampler2D uPrep;
+out vec4 oColor;
+void main() {
+  ivec2 first = ivec2(gl_FragCoord.xy) * 20, size = textureSize(uPrep, 0);
+  vec2 best = vec2(0.0);
+  for (int y = 0; y < 20; ++y)
+    for (int x = 0; x < 20; ++x) {
+      vec4 v = texelFetch(uPrep, min(first + ivec2(x, y), size - 1), 0);
+      if (v.z < 0.5 && dot(v.xy, v.xy) > dot(best, best)) best = v.xy;
+    }
+  oColor = vec4(best, 0.0, 1.0);
+}
+)";
+const char* kBlurNeighborFS = R"(#version 450 core
+layout(binding = 0) uniform sampler2D uTiles;
+out vec4 oColor;
+void main() {
+  ivec2 at = ivec2(gl_FragCoord.xy), size = textureSize(uTiles, 0);
+  vec2 best = vec2(0.0);
+  for (int y = -1; y <= 1; ++y)
+    for (int x = -1; x <= 1; ++x) {
+      vec2 v = texelFetch(uTiles, clamp(at + ivec2(x, y), ivec2(0), size - 1), 0).xy;
+      if (dot(v, v) > dot(best, best)) best = v;
+    }
+  oColor = vec4(best, 0.0, 1.0);
+}
+)";
+// 4. Gather along the neighbourhood's motion (McGuire et al. 2012): a sample counts when it moves far enough to cover
+// this pixel and lies in front, or lies behind a pixel that moves. Where nothing nearby moves a pixel is untouched.
+const char* kBlurGatherFS = "#version 450 core\n" TEMPORAL_UBO R"(
+layout(binding = 0) uniform sampler2D uColor;
+layout(binding = 1) uniform sampler2D uPrep;
+layout(binding = 2) uniform sampler2D uNear;
+out vec4 oColor;
+float Cone(float d, float v) { return clamp(1.0 - d / v, 0.0, 1.0); }
+float Cylinder(float d, float v) { return 1.0 - smoothstep(0.95 * v, 1.05 * v, d); }
+void main() {
+  ivec2 px = ivec2(gl_FragCoord.xy), size = textureSize(uColor, 0);
+  vec4 center = texelFetch(uColor, px, 0), v = texelFetch(uPrep, px, 0);
+  vec2 reach = texelFetch(uNear, min(px / 20, textureSize(uNear, 0) - 1), 0).xy;
+  float len = length(reach);
+  if (len < 0.5 || v.z > 0.5) { oColor = center; return; }
+  float mine = max(length(v.xy), 0.5), weight = 1.0 / mine, soft = max(0.05 * v.w, 0.05);
+  vec3 sum = center.rgb * weight;
+  float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+  int n = int(uMotion.y + 0.5);
+  for (int i = 0; i < n; ++i) {
+    float t = (float(i) + 0.5 + jitter * 0.95) / float(n) * 2.0 - 1.0;
+    ivec2 at = clamp(ivec2(gl_FragCoord.xy + reach * t), ivec2(0), size - 1);
+    vec4 s = texelFetch(uPrep, at, 0);
+    if (s.z > 0.5) continue; // a sharp thing never smears outward
+    float theirs = max(length(s.xy), 0.5), d = abs(t) * len;
+    float front = clamp(1.0 - (s.w - v.w) / soft, 0.0, 1.0), behind = clamp(1.0 - (v.w - s.w) / soft, 0.0, 1.0);
+    float w = front * Cone(d, theirs) + behind * Cone(d, mine) + Cylinder(d, theirs) * Cylinder(d, mine) * 2.0;
+    sum += texelFetch(uColor, at, 0).rgb * w;
+    weight += w;
+  }
+  oColor = vec4(sum / weight, center.a);
+}
+)";
 // A plain copy (SSR without TAA keeps the previous frame's picture this way).
 const char* kCopyFS = R"(#version 450 core
 layout(binding = 0) uniform sampler2D uSrc;
 in vec2 vUV;
 out vec4 oColor;
 void main() { oColor = vec4(textureLod(uSrc, vUV, 0.0).rgb, 1.0); }
+)";
+// Upscaling (GFX-8): a low resolution picture (after tone mapping) enlarged to the target: Catmull-Rom through five bilinear
+// taps, then a light sharpening that keeps thin lines readable.
+const char* kUpscaleFS = R"(#version 450 core
+layout(binding = 0) uniform sampler2D uSrc;
+in vec2 vUV;
+out vec4 oColor;
+void main() {
+  vec2 size = vec2(textureSize(uSrc, 0)), pos = vUV * size, center = floor(pos - 0.5) + 0.5, f = pos - center;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = w1 + w2, t12 = (center + w2 / w12) / size, t0 = (center - 1.0) / size, t3 = (center + 2.0) / size;
+  vec3 c = textureLod(uSrc, vec2(t12.x, t0.y), 0.0).rgb * (w12.x * w0.y) + textureLod(uSrc, vec2(t0.x, t12.y), 0.0).rgb * (w0.x * w12.y) +
+           textureLod(uSrc, t12, 0.0).rgb * (w12.x * w12.y) + textureLod(uSrc, vec2(t3.x, t12.y), 0.0).rgb * (w3.x * w12.y) +
+           textureLod(uSrc, vec2(t12.x, t3.y), 0.0).rgb * (w12.x * w3.y);
+  c /= (w12.x * w0.y) + (w0.x * w12.y) + (w12.x * w12.y) + (w3.x * w12.y) + (w12.x * w3.y);
+  vec2 px = 1.0 / size;
+  vec3 blur = 0.25 * (textureLod(uSrc, vUV + vec2(px.x, 0.0), 0.0).rgb + textureLod(uSrc, vUV - vec2(px.x, 0.0), 0.0).rgb +
+                      textureLod(uSrc, vUV + vec2(0.0, px.y), 0.0).rgb + textureLod(uSrc, vUV - vec2(0.0, px.y), 0.0).rgb);
+  oColor = vec4(clamp(c + 0.25 * (c - blur), 0.0, 1.0), 1.0);
+}
 )";
 // Sharpen after the resolve (the blend softens a little): unsharp mask on the 4 neighbours, in the squashed space.
 const char* kSharpenFS = "#version 450 core\n" TEMPORAL_UBO R"(
@@ -1933,10 +2105,11 @@ struct PrefilterData { float p[4]; };
 void Put(float* dst, const glm::vec3& v, float w = 0) { dst[0] = v.x; dst[1] = v.y; dst[2] = v.z; dst[3] = w; }
 void Put(float* dst, Color c, float scale = 1) { dst[0] = c.r * scale; dst[1] = c.g * scale; dst[2] = c.b * scale; dst[3] = c.a; }
 
+constexpr float kStaggerPad = 1.15f; // far cascades (stagger on): the light box is this much wider than the slice
 // Orthographic light camera around the bounding sphere of the view slice [near, distance]; the centre snaps to
 // whole shadow texels so the map does not shimmer while the camera moves.
 glm::mat4 FitShadow(const Camera3D& cam, float aspect, const glm::vec3& toLight, float sliceNear, float distance, int mapSize,
-                    float& texelWorld, float& depthRange) {
+                    float& texelWorld, float& depthRange, float pad = 1.f) {
   float nearZ = std::max(cam.nearZ, sliceNear), farZ = std::min(cam.farZ, distance);
   float ty = std::tan(glm::radians(cam.fovY * 0.5f)), tx = ty * aspect;
   glm::vec3 f = glm::normalize(cam.target - cam.position), r = glm::normalize(glm::cross(f, glm::vec3(0, 1, 0)));
@@ -1950,7 +2123,7 @@ glm::mat4 FitShadow(const Camera3D& cam, float aspect, const glm::vec3& toLight,
   for (const glm::vec3& c : corners) center += c / 8.f;
   float radius = 0;
   for (const glm::vec3& c : corners) radius = std::max(radius, glm::distance(c, center));
-  radius = std::ceil(radius * 16.f) / 16.f; // steady size: no flicker from tiny changes
+  radius = std::ceil(radius * pad * 16.f) / 16.f; // steady size (pad: room around the slice, so an older picture still covers a slightly moved one): no flicker from tiny changes
   glm::vec3 L = glm::normalize(toLight), up = std::fabs(L.y) > 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
   texelWorld = 2.f * radius / (float)mapSize;
   glm::mat4 rot = glm::lookAt(glm::vec3(0), -L, up);
@@ -1964,7 +2137,7 @@ glm::mat4 FitShadow(const Camera3D& cam, float aspect, const glm::vec3& toLight,
   return glm::ortho(-radius, radius, -radius, radius, 0.f, depthRange) * view;
 }
 struct ObjectData { float model[16]; float baseColor[4], params[4], emissive[4], maps[4], extra[4], lightmap[4], kindA[4], kindB[4], kindC[4], height[4]; };
-struct TemporalData { float curVP[16], prevVP[16], jitVP[16], invCurVP[16], taa[4], taa2[4]; };
+struct TemporalData { float curVP[16], prevVP[16], jitVP[16], invCurVP[16], taa[4], taa2[4], motion[4]; };
 struct FogData { float grid[4], a[4], b[4], c[4], invVP[16]; };
 float Halton(uint32_t i, uint32_t base) {
   float f = 1, r = 0;
@@ -2188,6 +2361,14 @@ bool Renderer3D::Init(RHI& rhi) {
   gp.depthWrite = false;
   gp.debugName = "sky";
   sky_ = rhi.CreatePipeline(gp);
+  std::string cloudFS = skyFS;
+  if (const size_t eol = cloudFS.find('\n'); eol != std::string::npos) cloudFS.insert(eol + 1, "#define CLOUD_PASS 1\n");
+  {
+    PipelineDesc cp = gp;
+    cp.fragmentSource = cloudFS.c_str();
+    cp.depthTest = cp.depthWrite = false;
+    clouds_ = rhi.CreatePipeline(cp);
+  }
   pd.vertexSource = shadowVS.c_str();
   pd.fragmentSource = shadowFS.c_str();
   pd.depthTest = true;
@@ -2198,7 +2379,7 @@ bool Renderer3D::Init(RHI& rhi) {
   pd.depthBiasSlope = 2.5f;
   pd.debugName = "shadow";
   shadowPipe_ = rhi.CreatePipeline(pd);
-  if (!mask_.Valid() || !grid_.Valid() || !outline_.Valid() || !sky_.Valid() || !shadowPipe_.Valid()) return false;
+  if (!mask_.Valid() || !grid_.Valid() || !outline_.Valid() || !sky_.Valid() || !clouds_.Valid() || !shadowPipe_.Valid()) return false;
   {
     PipelineDesc wd;
     wd.vertexSource = vs.c_str();
@@ -2295,6 +2476,11 @@ bool Renderer3D::Init(RHI& rhi) {
     vd.depthBiasConstant = vd.depthBiasSlope = 0;
     vd.debugName = "taa.velocity";
     velocity_ = rhi.CreatePipeline(vd);
+    std::string skinVS = velVS; // the same with the pose before (GFX-5)
+    skinVS.insert(skinVS.find('\n') + 1, "#define SKINNED 1\n");
+    vd.vertexSource = skinVS.c_str();
+    vd.debugName = "motion.skinned";
+    velocitySkin_ = rhi.CreatePipeline(vd);
     pp.fragmentSource = kTaaFS;
     pp.debugName = "taa.resolve";
     taa_ = rhi.CreatePipeline(pp);
@@ -2304,6 +2490,15 @@ bool Renderer3D::Init(RHI& rhi) {
     pp.fragmentSource = kCopyFS;
     pp.debugName = "post.copy";
     copy_ = rhi.CreatePipeline(pp);
+    pp.fragmentSource = kUpscaleFS;
+    pp.debugName = "post.upscale";
+    upscale_ = rhi.CreatePipeline(pp);
+    for (auto [handle, source, name] : {std::tuple{&blurPrep_, kBlurPrepFS, "motion.prep"}, std::tuple{&blurTile_, kBlurTileFS, "motion.tiles"},
+                                        std::tuple{&blurNeighbor_, kBlurNeighborFS, "motion.neighbours"}, std::tuple{&blurGather_, kBlurGatherFS, "motion.blur"}}) {
+      pp.fragmentSource = source; // GFX-5
+      pp.debugName = name;
+      *handle = rhi.CreatePipeline(pp);
+    }
     pp.fragmentSource = kOverdrawHeatFS;
     pp.debugName = "view.overdraw_heat";
     overdrawHeat_ = rhi.CreatePipeline(pp);
@@ -2320,7 +2515,8 @@ bool Renderer3D::Init(RHI& rhi) {
     if (!fogApply_.Valid()) return false; // the froxel passes are compute: without them (web, ES 3.0) volumetric fog stays off
     if (rhi.SupportsCompute() && (!fogLight_.Valid() || !fogIntegrate_.Valid())) return false;
     fogUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(FogData), true);
-    if (!velocity_.Valid() || !taa_.Valid() || !sharpen_.Valid() || !copy_.Valid()) return false;
+    if (!velocity_.Valid() || !velocitySkin_.Valid() || !blurPrep_.Valid() || !blurTile_.Valid() || !blurNeighbor_.Valid() || !blurGather_.Valid() ||
+        !taa_.Valid() || !sharpen_.Valid() || !copy_.Valid() || !upscale_.Valid()) return false;
     temporalUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(TemporalData), true);
   }
   pp.fragmentSource = kBloomUpFS;
@@ -2393,7 +2589,12 @@ void Renderer3D::Shutdown() {
     if (p.Valid()) rhi_->DestroyPipeline(p);
   for (PipelineHandle p : {fogLight_, fogIntegrate_, fogApply_})
     if (p.Valid()) rhi_->DestroyPipeline(p);
-  for (PipelineHandle p : {velocity_, taa_, sharpen_, copy_})
+  for (RenderTargetHandle& t : blurRT_) {
+    rhi_->DestroyRenderTarget(t);
+    t = {};
+  }
+  blurW_ = blurH_ = 0;
+  for (PipelineHandle p : {velocity_, velocitySkin_, blurPrep_, blurTile_, blurNeighbor_, blurGather_, taa_, sharpen_, copy_, upscale_})
     if (p.Valid()) rhi_->DestroyPipeline(p);
   rhi_->DestroyBuffer(frameUbo_);
   rhi_->DestroyBuffer(objectBuffer_);
@@ -2408,7 +2609,7 @@ void Renderer3D::Shutdown() {
   for (PipelineHandle p : {lum_, adapt_, dof_, shafts_, skin_})
     if (p.Valid()) rhi_->DestroyPipeline(p);
   skin_ = {};
-  for (PipelineHandle p : {opaque_, twoSided_, blend_, grid_, mask_, outline_, sky_, shadowPipe_, toneMap_, fxaa_, bloomDown_, bloomUp_, wire_})
+  for (PipelineHandle p : {opaque_, twoSided_, blend_, grid_, mask_, outline_, sky_, clouds_, shadowPipe_, toneMap_, fxaa_, bloomDown_, bloomUp_, wire_})
     rhi_->DestroyPipeline(p);
   for (TimerFrame& t : timers_)
     for (uint32_t& q : t.q) rhi_->DestroyQuery(q);
@@ -2434,7 +2635,7 @@ void Renderer3D::Shutdown() {
       if (p.Valid()) rhi_->DestroyPipeline(p);
   graphPipes_.clear();
   rhi_->DestroyBuffer(matParamBuffer_);
-  for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1]}) rhi_->DestroyRenderTarget(t);
+  for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1], cloudRT_}) rhi_->DestroyRenderTarget(t);
   rhi_->DestroyBuffer(probesUbo_);
   rhi_->DestroyBuffer(prefilterUbo_);
   rhi_->DestroyTexture(envArray_);
@@ -2551,6 +2752,12 @@ bool Renderer3D::Skin(const SkinSource& s, BufferHandle joints, Mesh3D& target) 
     skin_ = rhi_->CreateComputePipeline(kSkinCS, "skinning");
     if (!skin_.Valid()) return false;
   }
+  const size_t bytes = (size_t)s.vertexCount * sizeof(Vertex3D);
+  if (keepPose_ && target.poseSerial) { // keep the pose this call replaces, for motion vectors (GFX-5)
+    if (!target.prevVertices.Valid()) target.prevVertices = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, bytes, true);
+    rhi_->CopyBuffer(target.vertices, target.prevVertices, bytes);
+  }
+  target.poseSerial = ++poseCounter_;
   rhi_->BindStorageBuffer(8, s.vertices);
   rhi_->BindStorageBuffer(9, s.skin);
   rhi_->BindStorageBuffer(10, joints);
@@ -2568,6 +2775,7 @@ void Renderer3D::DestroyMesh(Mesh3D& m) {
   if (!rhi_) return;
   rhi_->DestroyBuffer(m.vertices);
   rhi_->DestroyBuffer(m.indices);
+  rhi_->DestroyBuffer(m.prevVertices);
   m = {};
 }
 
@@ -2769,6 +2977,53 @@ void Renderer3D::DrawWater(const Light3D& light, const glm::vec3& eye, int w, in
 void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camera3D& camIn, const Light3D& light,
                         const std::vector<DrawItem3D>& itemsIn, Color clear, const RenderExtras* extras, const QualitySettings* quality) {
   if (!rhi_ || !rt.Valid() || w <= 0 || h <= 0) return;
+  if (quality && upscale_.Valid() && (quality->renderScale < 0.999f || quality->autoResolutionMs > 0.f) && w >= 64 && h >= 64 &&
+      !(extras && (extras->grid || extras->linearOutput || extras->wireframe || !extras->outlined.empty() || extras->view != DebugView::Lit))) {
+    // GFX-8: draw smaller, with TAA, and enlarge (editor overlays and debug views draw at the full size, without this)
+    float scale = std::clamp(quality->renderScale, 0.4f, 1.f);
+    if (quality->autoResolutionMs > 0.f) { // from the GPU time of the last finished frame, a step of 0.05 at most every 12 frames
+      if (++autoCount_ >= 12 && !stats_.passes.empty()) {
+        autoCount_ = 0;
+        double ms = 0;
+        for (const RenderStats::Pass& p : stats_.passes) ms += p.ms;
+        if (ms > quality->autoResolutionMs * 1.05) autoScale_ -= 0.05f;
+        else if (ms < quality->autoResolutionMs * 0.75) autoScale_ += 0.05f;
+      }
+      autoScale_ = std::clamp(autoScale_, 0.5f, scale);
+      scale = autoScale_;
+    }
+    const int32_t iw = std::max(32, (int32_t)std::lround(w * scale)), ih = std::max(32, (int32_t)std::lround(h * scale));
+    if (iw < w || ih < h) {
+      if (!upRT_.Valid() || upW_ != iw || upH_ != ih) {
+        rhi_->DestroyRenderTarget(upRT_);
+        upRT_ = rhi_->CreateRenderTarget(iw, ih, 1);
+        upW_ = iw;
+        upH_ = ih;
+      }
+      QualitySettings inner = *quality;
+      inner.renderScale = 1.f;
+      inner.autoResolutionMs = 0.f;
+      inner.taa = true; // the history is what makes the smaller picture sharp
+      RenderExtras innerExtras;
+      if (extras) {
+        innerExtras.transparent = extras->transparent;
+        innerExtras.needDepth = extras->needDepth;
+      }
+      Render(upRT_, iw, ih, camIn, light, itemsIn, clear, &innerExtras, &inner);
+      rhi_->BeginRenderTarget(rt, {0, 0, 0, 1});
+      rhi_->BindTexture(0, rhi_->RenderTargetColor(upRT_));
+      rhi_->Draw(upscale_, fullscreen_, 3);
+      ++draws_;
+      rhi_->EndRenderTarget();
+      TimerFrame& tf = timers_[(timerFrame_ + kTimerFrames - 1) % kTimerFrames];
+      if (tf.pending) Mark(tf, "upscale");
+      stats_.renderScale = (float)iw / (float)w;
+      stats_.outW = w;
+      stats_.outH = h;
+      stats_.draws = draws_;
+      return;
+    }
+  }
   // Lightmapped items draw their own mesh copy (atlas coordinates) while mesh and placement match the bake.
   std::vector<DrawItem3D> swapped;
   std::vector<uint8_t> usesLightmap;
@@ -2853,8 +3108,12 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   Temporal* temporal = nullptr;
   glm::vec2 jitter(0.f);
   const bool motionOn = view == DebugView::Motion && !(extras && extras->linearOutput); // the motion vector view
-  const bool velocityOn = taaOn || motionOn;
-  if (taaOn || ssrOn || motionOn) {
+  // Motion blur (GFX-5): where a post-process volume sets a shutter angle; never in the editing view, captures or debug views.
+  const bool blurOn = q.motionBlurSamples > 0 && light.post.motionBlur > 0.f && q.lighting == LightingMode::Pixel && view == DebugView::Lit &&
+                      !(extras && (extras->linearOutput || extras->noMotionBlur));
+  const bool velocityOn = taaOn || motionOn || blurOn;
+  keepPose_ = velocityOn;
+  if (taaOn || ssrOn || motionOn || blurOn) {
     Temporal& t = temporal_[rt.id];
     temporal = &t;
     const glm::vec3 fwd = glm::normalize(cam.target - cam.position);
@@ -2870,16 +3129,16 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       proj[2][1] -= jitter.y * 2.f / (float)h;
       vp = proj * cam.View();
     }
-    if (t.w != w || t.h != h || t.taaTargets != velocityOn) { // targets for this size and mode
+    const int targets = (taaOn ? 1 : 0) | (velocityOn ? 2 : 0);
+    if (t.w != w || t.h != h || t.targets != targets) { // targets for this size and mode
       ReleaseTemporal(t);
-      if (velocityOn) {
+      if (taaOn) {
         for (RenderTargetHandle& r : t.hist) r = rhi_->CreateRenderTargetEx(w, h, 1, true, false);
         t.out = rhi_->CreateRenderTargetEx(w, h, 1, true, false);
-        t.velocity = rhi_->CreateRenderTargetEx(w, h, 1, true, true);
-      } else {
+      } else
         t.prevColor = rhi_->CreateRenderTargetEx(w, h, 1, true, false);
-      }
-      t.taaTargets = velocityOn;
+      if (velocityOn) t.velocity = rhi_->CreateRenderTargetEx(w, h, 1, true, true);
+      t.targets = targets;
       t.w = w;
       t.h = h;
     }
@@ -2904,6 +3163,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     f.cloud2[0] = bg.cloudBase;
     f.cloud2[1] = std::max(bg.cloudThickness, 50.f);
     f.cloud2[2] = std::max(bg.cloudDensity, 0.f);
+    f.cloud2[3] = temporal && taaOn ? Halton(temporal->jitterIndex % 16 + 1, 5) : 0.f;
   } else { // no sky: the plain two-colour hemisphere
     Put(f.zenith, light.sky);
     Put(f.horizon, light.sky);
@@ -3126,6 +3386,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   const bool shaftsOn = shaftFade > 0.001f;
 
   const int cascades = std::clamp(q.shadowCascades, 1, 4);
+  bool tileReuse[4] = {};
   if (light.shadows && q.shadows && q.lighting == LightingMode::Pixel && light.intensity > 0) {
     // Cascades (3-5b): view depth split between uniform and logarithmic (practical split, lambda 0.8); more cascades
     // also reach further (2.5x). Each cascade is fitted to its slice, starting a blend band early.
@@ -3136,7 +3397,23 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       const float k = (float)(c + 1) / cascades;
       const float split = c == cascades - 1 ? farZ : 0.8f * nearZ * std::pow(farZ / nearZ, k) + 0.2f * (nearZ + (farZ - nearZ) * k);
       float texelWorld = 0, depthRange = 1;
-      cascadeVP_[c] = FitShadow(cam, aspect, light.toLight, prev * (1.f - band), split, q.shadowMapSize, texelWorld, depthRange);
+      cascadeVP_[c] = FitShadow(cam, aspect, light.toLight, prev * (1.f - band), split, q.shadowMapSize, texelWorld, depthRange, q.shadowStagger && c >= 1 ? kStaggerPad : 1.f);
+      tileReuse[c] = false;
+      if (q.shadowStagger && c >= 1 && shadowTilesOK_ && shadowSize_ == q.shadowMapSize && shadowTiles_ == cascades && shadowTileAge_[c] < c) {
+        // The far cascades change slowly: keep the last picture of this tile while the new fit is only a few texels away (and as big).
+        const glm::vec4 mid = glm::inverse(cascadeVP_[c]) * glm::vec4(0, 0, 0, 1);
+        const glm::vec4 inOld = shadowTileVP_[c] * glm::vec4(mid.x / mid.w, mid.y / mid.w, mid.z / mid.w, 1.f);
+        const float offNdc = std::max(std::abs(inOld.x), std::abs(inOld.y));
+        const float sizeRatio = cascadeVP_[c][0][0] / shadowTileVP_[c][0][0];
+        if (offNdc <= 1.f - 1.f / kStaggerPad - 0.02f && std::abs(sizeRatio - 1.f) < 0.01f) tileReuse[c] = true;
+      }
+      if (tileReuse[c]) {
+        cascadeVP_[c] = shadowTileVP_[c];
+        ++shadowTileAge_[c];
+      } else {
+        shadowTileVP_[c] = cascadeVP_[c];
+        shadowTileAge_[c] = 0;
+      }
       std::memcpy(f.cascadeVP[c], glm::value_ptr(cascadeVP_[c]), sizeof(f.cascadeVP[c]));
       f.cascadeSplit[c] = split;
       f.cascadeInfo[c][0] = 0.02f / depthRange;  // 2 cm in depth
@@ -3266,10 +3543,13 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         all.probesPerUpdate = (int)dynGI_->Probes();
         all.raysPerProbe = std::max(all.raysPerProbe, 64);
         const auto t0 = std::chrono::steady_clock::now();
+        int sweeps = 0;
         for (int i = 0; i < 3; ++i) { // up to three sweeps, but a big scene (slow rays) stops after about 150 ms
           dynGI_->Update(light, all);
+          ++sweeps;
           if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > 150.0) break;
         }
+        if (sweeps < 3) giBoost_ = 30; // cut short: the light has bounced once or twice only, so quick sweeps first (a long history would keep it too dark for seconds)
         giSettle_ = 400; // then refined for a few seconds: more rays and a longer history
       } else if (!dynGI_->Seeded()) { // a grid that moved: the new cells now, then a quicker round robin for a few frames
         DynamicGI::Settings fresh = gs;
@@ -3462,7 +3742,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       shadowReaches.assign(items.size(), 1);
       sweptLo.assign(items.size(), glm::vec3(0.f));
       sweptHi.assign(items.size(), glm::vec3(0.f));
-      const glm::mat4 invVP = glm::inverse(vp);
+      const glm::mat4 invVP = glm::inverse(vp0); // without the TAA jitter: the casters kept must not change from frame to frame (the shadow cache)
+      const Frustum camFrustum0 = Frustum::FromMatrix(vp0);
       const glm::vec3 fwd = glm::normalize(cam.target - cam.position);
       for (int c = 0; c < cascades; ++c) { // slice c: view depth from the last split (0 for the first) to this one
         const float d0 = c == 0 ? 0.f : f.cascadeSplit[c - 1], d1 = f.cascadeSplit[c];
@@ -3488,12 +3769,13 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         const glm::vec3 off = -L * len;
         sweptLo[i] = glm::min(worldLo[i], worldLo[i] + off) - glm::vec3(1.f);
         sweptHi[i] = glm::max(worldHi[i], worldHi[i] + off) + glm::vec3(1.f);
-        shadowReaches[i] = camFrustum.Intersects(sweptLo[i], sweptHi[i]) ? 1 : 0;
+        shadowReaches[i] = camFrustum0.Intersects(sweptLo[i], sweptHi[i]) ? 1 : 0;
       }
     }
   }
   if (f.shadow[0] > 0.5f) {
     for (int c = 0; c < cascades; ++c) {
+      if (tileReuse[c]) { shadowRuns[c].clear(); continue; } // this tile keeps its last picture
       const Frustum lightFrustum = Frustum::FromMatrix(cascadeVP_[c]);
       std::vector<size_t> casters;
       for (size_t i = 0; i < items.size(); ++i) {
@@ -3559,6 +3841,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     o.lightmap[0] = usesLightmap.empty() ? 0.f : (float)usesLightmap[k];
     o.lightmap[1] = (float)items[k].lod;
     o.lightmap[3] = glm::radians(m.anisotropyAngle); // (z: the graph parameter block, above)
+    o.height[1] = it.sharp ? 1.f : 0.f; // GFX-5: never motion blurred
     o.height[0] = m.heightMap.Valid() ? std::max(m.heightScale, 0.f) : 0.f;
     o.kindA[0] = m.clearCoat; o.kindA[1] = m.clearCoatRoughness; o.kindA[2] = m.subsurface; o.kindA[3] = m.sheen;
     o.kindB[0] = m.sheenColor.r; o.kindB[1] = m.sheenColor.g; o.kindB[2] = m.sheenColor.b; o.kindB[3] = m.sheenRoughness;
@@ -3590,7 +3873,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     prevModels.resize(std::max<size_t>(items.size(), 1), glm::mat4(1.f));
     std::unordered_map<const Mesh3D*, uint32_t> seen;
     for (size_t i = 0; i < items.size(); ++i) {
-      const uint64_t key = ((uint64_t)(uintptr_t)items[i].mesh * 1099511628211ull) ^ ((uint64_t)seen[items[i].mesh]++ * 0x9E3779B97F4A7C15ull);
+      const uint64_t nth = items[i].key ? items[i].key : (uint64_t)seen[items[i].mesh]++;
+      const uint64_t key = ((uint64_t)(uintptr_t)items[i].mesh * 1099511628211ull) ^ (nth * 0x9E3779B97F4A7C15ull);
       auto it = temporal->prevModels.find(key);
       prevModels[i] = it != temporal->prevModels.end() ? it->second : items[i].model;
       nextModels[key] = items[i].model;
@@ -3610,12 +3894,29 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     td.taa[2] = std::clamp(q.taaFeedback, 0.f, 0.98f);
     td.taa[3] = temporal->valid ? 1.f : 0.f;
     td.taa2[0] = std::clamp(q.taaSharpen, 0.f, 1.f);
+    td.motion[0] = blurOn ? std::clamp(light.post.motionBlur / 360.f, 0.f, 1.f) : 0.f;
+    td.motion[1] = (float)q.motionBlurSamples;
+    td.motion[2] = 32.f * (float)h / 1080.f; // the longest half blur, pixels
     rhi_->UpdateBuffer(temporalUbo_, &td, sizeof(td));
     rhi_->BindUniformBuffer(9, temporalUbo_);
     rhi_->BindStorageBuffer(6, prevModelBuffer_);
     rhi_->BeginRenderTarget(temporal->velocity, {0, 0, 0, 0}); // motion vectors of the opaque surfaces
-    for (size_t r = 0; r < opaqueRuns; ++r) drawRun(velocity_, runs[r]);
+    std::unordered_map<const Mesh3D*, uint64_t> poses;
+    for (size_t r = 0; r < opaqueRuns; ++r) {
+      // a skinned mesh whose pose changed since this view last drew it moves by its joints too (GFX-5)
+      const Mesh3D* m = items[runs[r].item].mesh;
+      bool posed = false;
+      if (m->poseSerial) {
+        auto it = temporal->poses.find(m);
+        posed = m->prevVertices.Valid() && temporal->valid && it != temporal->poses.end() && it->second != m->poseSerial;
+        poses[m] = m->poseSerial;
+        if (posed) rhi_->BindStorageBuffer(14, m->prevVertices);
+      }
+      drawRun(posed ? velocitySkin_ : velocity_, runs[r]);
+    }
+    temporal->poses = std::move(poses);
     rhi_->EndRenderTarget();
+    if (timing) Mark(timer, "velocity");
   }
   const float aniso = std::min((float)std::max(q.anisotropy, 1), rhi_->MaxAnisotropy());
   auto bindGraphTex = [&](const Material3D& m) { // a graph's texture parameters: units 12 and up
@@ -3662,6 +3963,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     uint64_t key = 1469598103934665603ull;
     auto fold = [&](const void* p, size_t n) { for (size_t b = 0; b < n; ++b) key = (key ^ ((const uint8_t*)p)[b]) * 1099511628211ull; };
     fold(cascadeVP_, sizeof(glm::mat4) * cascades);
+    const uint64_t keyCascades = key;
     fold(&q.shadowMapSize, sizeof(q.shadowMapSize));
     fold(&skinSerial_, sizeof(skinSerial_));
     for (int c = 0; c < cascades; ++c)
@@ -3676,6 +3978,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
           fold(&it.material.baseMap.id, sizeof(it.material.baseMap.id));
         }
       }
+    if (std::getenv("BDG_SHADOW_PROFILE")) {
+      static uint64_t lastCascades = 0;
+      LogInfo("shadow: key {} (cascades {}, same cascades {}), same {}", key, keyCascades, keyCascades == lastCascades, key == shadowKey_);
+      lastCascades = keyCascades;
+    }
     shadowSame = shadowRT_.Valid() && key == shadowKey_;
     shadowKey_ = key;
   } else shadowKey_ = 0;
@@ -3685,9 +3992,14 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       shadowRT_ = rhi_->CreateDepthTarget(q.shadowMapSize * cascades, q.shadowMapSize);
       shadowSize_ = q.shadowMapSize;
       shadowTiles_ = cascades;
+      shadowTilesOK_ = false;
     }
-    rhi_->BeginRenderTarget(shadowRT_, {0, 0, 0, 0});
+    const bool partial = shadowTilesOK_ && (tileReuse[0] || tileReuse[1] || tileReuse[2] || tileReuse[3]);
+    if (partial) rhi_->BeginRenderTargetKeep(shadowRT_);
+    else rhi_->BeginRenderTarget(shadowRT_, {0, 0, 0, 0});
     for (int c = 0; c < cascades; ++c) {
+      if (tileReuse[c]) continue;
+      if (partial) rhi_->ClearDepthRect(c * q.shadowMapSize, 0, q.shadowMapSize, q.shadowMapSize);
       rhi_->SetViewport(c * q.shadowMapSize, 0, q.shadowMapSize, q.shadowMapSize);
       rhi_->UpdateBuffer(shadowPassUbo_, glm::value_ptr(cascadeVP_[c]), sizeof(float) * 16);
       rhi_->BindUniformBuffer(2, shadowPassUbo_);
@@ -3699,7 +4011,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       }
     }
     rhi_->EndRenderTarget();
-  }
+    shadowTilesOK_ = true;
+  } else if (!(f.shadow[0] > 0.5f)) shadowTilesOK_ = false;
   uint32_t localCasters = 0;
   if (!tileVP.empty()) { // point / spot shadow atlas (3-4b)
     const int32_t aw = localCols * localTile, ah = localRows * localTile;
@@ -3782,7 +4095,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   // Water (GFX-2): the full look on the Medium tier and up in a camera's lit picture, a flat tinted sheet otherwise.
   const bool waterDraw = !light.waters.empty() && view == DebugView::Lit;
   const bool waterFull = waterDraw && q.water && q.lighting == LightingMode::Pixel && !(extras && extras->linearOutput);
-  if (waterFull || contactOn || ssaoOn || dofOn || shaftsOn || ssrOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
+  if (waterFull || blurOn || contactOn || ssaoOn || dofOn || shaftsOn || ssrOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
     const int aw = std::max(w / 2, 1), ah = std::max(h / 2, 1);
     if (!geoRT_.Valid() || geoW_ != w || geoH_ != h) {
       for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1]}) rhi_->DestroyRenderTarget(t);
@@ -3802,6 +4115,20 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->EndRenderTarget();
     ++draws_;
     geoDrawn_ = true;
+  }
+  if (bg.draw && f.cloud[3] > 0.5f && view != DebugView::Wireframe) { // the clouds, at half size
+    const int cw = std::max(w / 2, 1), ch = std::max(h / 2, 1);
+    if (!cloudRT_.Valid() || cloudW_ != cw || cloudH_ != ch) {
+      rhi_->DestroyRenderTarget(cloudRT_);
+      cloudRT_ = rhi_->CreateRenderTargetEx(cw, ch, 1, true, false);
+      cloudW_ = cw;
+      cloudH_ = ch;
+    }
+    rhi_->BeginRenderTarget(cloudRT_, {0, 0, 0, 1});
+    rhi_->Draw(clouds_, fullscreen_, 3);
+    rhi_->EndRenderTarget();
+    ++draws_;
+    if (timing) Mark(timer, "clouds");
   }
   if (ssaoOn) {
     SsaoData sd{{q.ssaoRadius, q.ssaoIntensity, 0, 0}, {0, 0, 0, 0}};
@@ -3840,6 +4167,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   uint32_t sceneDraws = 0;
   for (size_t r = 0; r <= runs.size(); ++r) {
     if (r == opaqueRuns && bg.draw && view != DebugView::Wireframe) { // sky where no surface was drawn
+      rhi_->BindTexture(0, f.cloud[3] > 0.5f && cloudRT_.Valid() ? rhi_->RenderTargetColor(cloudRT_) : white_);
       rhi_->Draw(sky_, fullscreen_, 3);
       ++draws_;
     }
@@ -3984,6 +4312,35 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->Draw(copy_, fullscreen_, 3);
     rhi_->EndRenderTarget();
     ++draws_;
+  }
+  if (blurOn) { // motion blur (GFX-5): after the anti-aliasing, before depth of field and bloom
+    if (blurW_ != w || blurH_ != h || !blurRT_[0].Valid()) {
+      for (RenderTargetHandle t : blurRT_) rhi_->DestroyRenderTarget(t);
+      const int tw = (w + 19) / 20, th = (h + 19) / 20;
+      blurRT_[0] = rhi_->CreateRenderTargetEx(w, h, 1, true, false);
+      blurRT_[1] = rhi_->CreateRenderTargetEx(tw, th, 1, true, false);
+      blurRT_[2] = rhi_->CreateRenderTargetEx(tw, th, 1, true, false);
+      blurRT_[3] = rhi_->CreateRenderTargetEx(w, h, 1, true, false);
+      blurW_ = w;
+      blurH_ = h;
+    }
+    rhi_->BindUniformBuffer(9, temporalUbo_); // water uses the same binding
+    auto pass = [&](int to, PipelineHandle p, TextureHandle a, TextureHandle b, TextureHandle c) {
+      rhi_->BeginRenderTarget(blurRT_[to], {0, 0, 0, 1});
+      rhi_->BindTexture(0, a);
+      rhi_->BindTexture(1, b);
+      rhi_->BindTexture(2, c);
+      rhi_->Draw(p, fullscreen_, 3);
+      rhi_->EndRenderTarget();
+      ++draws_;
+    };
+    pass(0, blurPrep_, rhi_->RenderTargetColor(temporal->velocity), rhi_->RenderTargetColor(geoRT_), white_);
+    pass(1, blurTile_, rhi_->RenderTargetColor(blurRT_[0]), white_, white_);
+    pass(2, blurNeighbor_, rhi_->RenderTargetColor(blurRT_[1]), white_, white_);
+    pass(3, blurGather_, hdr, rhi_->RenderTargetColor(blurRT_[0]), rhi_->RenderTargetColor(blurRT_[2]));
+    hdr = rhi_->RenderTargetColor(blurRT_[3]);
+    if (!taaOn) temporal->prevModels = std::move(nextModels);
+    if (timing) Mark(timer, "motionblur");
   }
   if (temporal) {
     temporal->valid = true;

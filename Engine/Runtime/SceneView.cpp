@@ -482,6 +482,7 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
         v.fx.fogAnisotropy = std::clamp(pv.fogAnisotropy, -0.95f, 0.95f);
         v.fx.fogDistance = std::max(pv.fogDistance, 4.f);
         v.fx.fogLight = std::max(pv.fogLightScattering, 0.f);
+        v.fx.motionBlur = std::clamp(pv.motionBlur, 0.f, 360.f);
         v.fx.dofBlur = pv.dofBlur;
         v.fx.dofFocus = pv.dofFocusDistance;
         v.fx.dofRange = pv.dofFocusRange;
@@ -517,6 +518,7 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
       }
       if (isSelected(id)) extras_.outlined.push_back(items_.size());
       items_.push_back({&be->mesh, world, bm});
+      items_.back().key = std::hash<std::string>{}(id) * 4 + 1; // the same object from frame to frame (motion vectors)
       info_.push_back({id, &be->cpu});
       info_.back().ownerWorld = world;
       bool any = false;
@@ -533,6 +535,7 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
         }
         if (isSelected(id)) extras_.outlined.push_back(items_.size());
         items_.push_back({&se->mesh, world, smat});
+        items_.back().key = std::hash<std::string>{}(id) * 4 + 2;
         info_.push_back({id, &se->cpu});
         info_.back().ownerWorld = world;
         bool any = false;
@@ -580,6 +583,8 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
         const bool posed = si && in.mesh < (int)si->targets.size() && si->targets[in.mesh].indexCount;
         items_.push_back({posed ? &si->targets[in.mesh] : &e->model.meshes[in.mesh], world * in.world, e->model.materials[in.mesh]});
         items_.back().lightmapped = mr->bakeLightmap && !posed;
+        items_.back().sharp = !mr->motionBlur;
+        items_.back().key = (std::hash<std::string>{}(id) ^ ((uint64_t)(&in - e->model.instances.data() + 1) * 0x9E3779B97F4A7C15ull)) * 4 + 3;
         info_.push_back({id, &e->cpuPrims[in.mesh]});
         info_.back().ownerWorld = world;
         if (posed) { // bounds of this pose: the joint boxes moved by the skin matrices (Renderer3D culls with them too)
@@ -602,6 +607,8 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
       if (sel) extras_.outlined.push_back(items_.size());
       items_.push_back({&e->mesh, world, MaterialFor(mr->material)});
       items_.back().lightmapped = mr->bakeLightmap;
+      items_.back().sharp = !mr->motionBlur;
+      items_.back().key = std::hash<std::string>{}(id) * 4 + 3;
       info_.push_back({id, &e->cpu});
       info_.back().ownerWorld = world;
       bool any = false;
@@ -805,6 +812,7 @@ void SceneView::Render(EditorModel& model, const AssetDatabase* assets, const Wi
   const size_t particleItems = items_.size(), particleLights = light_.locals.size(); // mesh and light particles
   AppendParticleScene(VfxWorld::Instance(), *r_, vfxMeshes_, items_, light_.locals);
   const auto tRender = std::chrono::steady_clock::now();
+  extras_.noMotionBlur = true; // the editing view stays sharp (GFX-5)
   r_->Render(rt_, pw_, ph_, camera.ToCamera(), light_, items_, {0.17f, 0.19f, 0.22f, 1}, &extras_, &quality);
   if (static const bool profile = std::getenv("BDG_CPU_PROFILE") != nullptr; profile && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > 16.0) {
     const auto tEnd = std::chrono::steady_clock::now();

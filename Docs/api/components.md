@@ -209,6 +209,7 @@
 | `mesh` | 메시 | string | — |
 | `material` | 머티리얼 | string | — |
 | `bakeLightmap` | 라이트맵 굽기 | bool | `false` |
+| `motionBlur` |  | bool | `true` |
 
 ## NetworkObject (네트워크 오브젝트)
 
@@ -274,6 +275,7 @@
 | `chromaticAberration` | 색수차 | float | `0` |
 | `filmGrain` | 필름 그레인 | float | `0` |
 | `lensFlare` | 렌즈 플레어 | float | `0` |
+| `motionBlur` |  | float | `0` |
 | `dofBlur` | 피사계 심도 흐림 | float | `0` |
 | `dofFocusDistance` | 초점 거리 | float | `10` |
 | `dofFocusRange` | 초점 범위 | float | `2` |

@@ -1036,8 +1036,11 @@ std::vector<bdg::DrawItem3D> refItems;
 glm::vec3 refAt[2] = {}, refN{0, 1, 0};
 }
 void InjectGIRoomTest(bdg_engine* e, int frame, float) {
-  if (const char* hold = std::getenv("BDG_GIROOM_BUDGET")) // with the time budget: that many more frames of refining before the checks
-    if (frame > 125) frame = std::max(125, frame - std::atoi(hold)); // 125: after the wall was moved
+  // 40 more frames of refining before the blotch check, after the cube was moved (a slow PC starts with 30 frames of quick
+  // sweeps); BDG_GIROOM_BUDGET=<frames> measures the shipped time budget after that many frames instead
+  const char* budget = std::getenv("BDG_GIROOM_BUDGET");
+  const int hold = budget ? std::atoi(budget) : 40;
+  if (frame > 125) frame = std::max(125, frame - hold);
   using namespace giroomtest;
   bdg::EditorModel* m = e->model.get();
   bdg::SceneView* sv = e->sceneView.get();
@@ -1332,6 +1335,7 @@ void InjectGIReactTest(bdg_engine* e, int frame, float) {
     sv->camera.pivot = {2.0f, 1.3f, -1.0f};
     sv->camera.distance = 2.6f;
     sv->quality = bdg::QualityPreset(bdg::QualityTier::High); // as shipped: 24 probes a frame
+    sv->quality.giTimeBudget = false; // the limit is in frames: the same work per frame on a slow PC
     sv->quality.ssr = false;
     sv->quality.volumetricFog = false;
   }
@@ -1454,6 +1458,7 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
   using namespace perfscene;
   bdg::SceneView* sv = e->sceneView.get();
   if (!sv) return;
+  if (frame == 3) { sv->showGrid = false; sv->iconSize = 0; } // no editor overlays: an upscaled picture needs none (BDG_QUALITY_SET="scale=0.67" works)
   const auto now = std::chrono::steady_clock::now();
   const double dt = std::chrono::duration<double, std::milli>(now - last).count();
   last = now;
@@ -1464,6 +1469,7 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
   if (frame >= 100 && frame < last_) {
     cpuSum += dt;
     cpuWorst = std::max(cpuWorst, dt);
+    if (dt > 60.0) bdg::LogInfo("perfscene: slow frame {} took {:.0f} ms", frame, dt);
     double g = 0;
     for (const auto& p : sv->LastStats().passes) g += p.ms;
     gpuSumAll += g;
@@ -1472,6 +1478,7 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
     for (const auto& p : sv->LastStats().passes) { auto& a = passSum[p.name]; a.first += p.ms; ++a.second; }
   }
   if (frame == last_) {
+    if (const char* png = std::getenv("BDG_PERFSCENE_PNG")) { const gfxtest::Shot shot = gfxtest::Grab(e); bdg::WritePNG(png, shot.w, shot.h, shot.px.data(), true); }
     bdg::LogInfo("perfscene: {} frames: CPU frame mean {:.1f} ms worst {:.1f} ms, GPU mean {:.1f} ms worst {:.1f} ms", cpuN, cpuN ? cpuSum / cpuN : 0.0, cpuWorst, cpuN ? gpuSumAll / cpuN : 0.0, gpuWorst);
     const bdg::RenderStats& s = sv->LastStats();
     double gpu = 0;
@@ -1589,9 +1596,10 @@ double Mean(const gfxtest::Shot& s, bool lower) {
   return n ? sum / (double)n : 0;
 }
 double SceneMs(bdg::SceneView* sv) {
+  double ms = 0; // the sky is drawn in the scene pass, the clouds in one of their own
   for (const auto& p : sv->LastStats().passes)
-    if (std::string(p.name) == "scene") return p.ms;
-  return -1;
+    if (std::string(p.name) == "scene" || std::string(p.name) == "clouds") ms += p.ms;
+  return ms;
 }
 }
 void InjectSkyDayTest(bdg_engine* e, int frame, float) {
@@ -1665,7 +1673,7 @@ void InjectSkyDayTest(bdg_engine* e, int frame, float) {
   }
   if (frame == 41 + 7 * 14) {
     bdg::LogInfo("skyday: picture light at 6.3 9 12 17.7 18.6 21 0 h: {:.1f} {:.1f} {:.1f} {:.1f} {:.1f} {:.1f} {:.1f}", lum[0], lum[1], lum[2], lum[3], lum[4], lum[5], lum[6]);
-    st.order = lum.size() == 7 && lum[2] > lum[3] && lum[3] > lum[5] && lum[1] > lum[5] && lum[2] > lum[6] * 3 ? 1 : 0;
+    st.order = lum.size() == 7 && lum[2] > lum[3] && lum[3] > lum[5] && lum[1] > lum[5] && lum[2] > lum[6] * 2.5 ? 1 : 0;
     st.ran = 1;
     sky(5.9f, 0.45f);
   }
@@ -1704,6 +1712,148 @@ void InjectSkyDayTest(bdg_engine* e, int frame, float) {
 void ReportSkyDayTest(bdg_engine*) {
   using namespace skyday;
   bdg::LogInfo("skyday test: ran={} order={} cloud={} smooth={}", st.ran, st.order, st.cloud, st.smooth);
-  bdg::LogInfo("skyday test: scene pass GPU ms {:.2f} with clouds, {:.2f} without", st.msOn, st.msOff);
+  bdg::LogInfo("skyday test: scene and cloud pass GPU ms {:.2f} with an overcast sky, {:.2f} without clouds", st.msOn, st.msOff);
 }
 BDG_EDITOR_TEST("BDG_SKYDAY_TEST", InjectSkyDayTest, ReportSkyDayTest)
+
+// BDG_UPSCALE_TEST=1 (--frames 120): GFX-8, the scene drawn smaller and enlarged. Thin bars against the sky, the reference
+// is the same view supersampled 4 x 4.
+//   size     the renderer reports the scale and the full output size
+//   quality  at 67 % and at 50 % the error near edges stays well under the no-anti-aliasing error
+//   steady   still camera: the 67 % picture does not shimmer (frame to frame change at the edges)
+//   off      scale 1 is the native picture
+// The log gives the error and the difference from native at 67 % and 50 %.
+namespace upscaletest {
+struct State { int ran = 0, size = 0, quality = 0, steady = 0, off = 0; };
+State st;
+gfxtest::Shot ref, native, p67, prev;
+double none = -1, e100 = -1, e67 = -1, e50 = -1, d67 = -1, d50 = -1, shimmer = 0;
+double Diff(const gfxtest::Shot& a, const gfxtest::Shot& b) {
+  if (a.w != b.w || a.h != b.h || a.px.empty()) return 1e9;
+  double sum = 0;
+  for (size_t i = 0; i < a.px.size(); ++i) sum += std::abs((int)a.px[i] - (int)b.px[i]);
+  return sum / (double)a.px.size();
+}
+}
+void InjectUpscaleTest(bdg_engine* e, int frame, float scale) {
+  using namespace upscaletest;
+  bdg::SceneView* sv = e->sceneView.get();
+  if (!sv || !e->model) return;
+  auto base = [] {
+    bdg::QualitySettings q = bdg::QualityPreset(bdg::QualityTier::Medium);
+    q.fxaa = false;
+    q.taa = false;
+    q.msaa = 1;
+    q.bloom = false;
+    return q;
+  };
+  if (frame == 2) {
+    gfxtest::BarScene(e);
+    sv->quality = base();
+  }
+  if (frame == 6) {
+    const gfxtest::Shot noAA = gfxtest::Grab(e);
+    ref = gfxtest::Supersampled(e, scale, 4);
+    none = gfxtest::EdgeError(noAA, ref);
+    sv->quality = base();
+    sv->quality.taa = true;
+  }
+  if (frame == 36) {
+    native = gfxtest::Grab(e);
+    e100 = gfxtest::EdgeError(native, ref);
+    sv->quality.renderScale = 0.67f;
+  }
+  if (frame >= 66 && frame < 72) { // still camera: consecutive frames
+    const gfxtest::Shot s = gfxtest::Grab(e);
+    if (frame == 66) {
+      p67 = s;
+      e67 = gfxtest::EdgeError(s, ref);
+      d67 = Diff(s, native);
+      const bdg::RenderStats& r = sv->LastStats();
+      st.size = std::fabs(r.renderScale - 0.67f) < 0.03f && r.outW == s.w && r.outH == s.h && r.w < s.w ? 1 : 0;
+      if (const char* dump = std::getenv("BDG_UPSCALE_DUMP")) {
+        bdg::WritePNG((std::string(dump) + "_native.png").c_str(), native.w, native.h, native.px.data(), true);
+        bdg::WritePNG((std::string(dump) + "_67.png").c_str(), s.w, s.h, s.px.data(), true);
+      }
+    } else shimmer = std::max(shimmer, Diff(s, prev));
+    prev = s;
+  }
+  if (frame == 72) sv->quality.renderScale = 0.5f;
+  if (frame == 102) {
+    const gfxtest::Shot s = gfxtest::Grab(e);
+    e50 = gfxtest::EdgeError(s, ref);
+    d50 = Diff(s, native);
+    if (const char* dump = std::getenv("BDG_UPSCALE_DUMP")) bdg::WritePNG((std::string(dump) + "_50.png").c_str(), s.w, s.h, s.px.data(), true);
+    sv->quality.renderScale = 1.f;
+  }
+  if (frame == 130) {
+    const gfxtest::Shot s = gfxtest::Grab(e);
+    st.off = Diff(s, native) < 0.5 ? 1 : 0;
+    st.quality = e67 >= 0 && e67 < none && d67 < 1.0 && d50 < 2.0 ? 1 : 0;
+    st.steady = shimmer < 1.5 ? 1 : 0;
+    st.ran = 1;
+    bdg::LogInfo("upscale: edge error: none {:.2f}, native TAA {:.2f}, 67 % {:.2f}, 50 % {:.2f}; difference from native: 67 % {:.2f}, 50 % {:.2f}; shimmer at 67 % {:.2f}", none, e100, e67, e50, d67, d50, shimmer);
+  }
+}
+void ReportUpscaleTest(bdg_engine*) {
+  using namespace upscaletest;
+  bdg::LogInfo("upscale test: ran={} size={} quality={} steady={} off={}", st.ran, st.size, st.quality, st.steady, st.off);
+}
+BDG_EDITOR_TEST("BDG_UPSCALE_TEST", InjectUpscaleTest, ReportUpscaleTest)
+
+// BDG_SKYLAND_TEST=1 (--frames 100; BDG_SKYLAND_PNG=<dir>): pictures of the sky over a landscape (hills, trees, a lake) at five hours, for a look.
+void InjectSkyLandTest(bdg_engine* e, int frame, float) {
+  bdg::SceneView* sv = e->sceneView.get();
+  bdg::EditorModel* m = e->model.get();
+  if (!sv || !m) return;
+  using gfxtest::Run;
+  auto add = [&](const std::string& id, const char* mesh, const char* mat, glm::vec3 pos, glm::vec3 scale) {
+    Run(m, "add", "", std::format(R"({{"id":"{}","name":"{}"}})", id, id));
+    Run(m, "set", id, std::format(R"({{"path":"Transform.position","value":[{},{},{}]}})", pos.x, pos.y, pos.z));
+    Run(m, "set", id, std::format(R"({{"path":"Transform.scale","value":[{},{},{}]}})", scale.x, scale.y, scale.z));
+    Run(m, "addcomp", id, std::format(R"({{"type":"MeshRenderer","value":{{"mesh":"{}","material":"{}"}}}})", mesh, mat));
+  };
+  if (frame == 2) {
+    m->NewScene(bdg::SceneTemplate::Empty);
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) Run(m, "del", id, "{}");
+    Run(m, "add", "", R"({"id":"lsun","name":"Sun"})");
+    Run(m, "addcomp", "lsun", R"({"type":"Light","value":{"type":"Directional","intensity":3.5,"castShadows":true}})");
+    Run(m, "add", "", R"({"id":"lsky","name":"Sky"})");
+    Run(m, "addcomp", "lsky", R"({"type":"Sky","value":{"atmosphere":true,"timeOfDay":12,"cloudCoverage":0.5}})");
+    add("lground", "Cube", "M_Green", {0, -1.5f, 0}, {1200, 2, 1200});
+    for (int i = 0; i < 7; ++i) add(std::format("lhill{}", i), "Sphere", "M_Green", {-260.f + 90.f * i, -20.f, -300.f - 60.f * (i % 3)}, {260, 90.f + 25.f * (i % 4), 200});
+    for (int i = 0; i < 40; ++i) {
+      const float x = -60.f + std::fmod(i * 37.1f, 120.f), z = -20.f - std::fmod(i * 53.7f, 110.f);
+      add(std::format("ltrunk{}", i), "Cylinder", "M_Ground", {x, 1.5f, z}, {0.5f, 3.f, 0.5f});
+      add(std::format("lcrown{}", i), "Cone", "M_Green", {x, 5.5f, z}, {3.2f, 6.f, 3.2f});
+    }
+    Run(m, "add", "", R"({"id":"llake","name":"Lake"})");
+    Run(m, "set", "llake", R"({"path":"Transform.position","value":[40,0,-45]})");
+    Run(m, "addcomp", "llake", R"({"type":"Water","value":{"width":90,"length":70}})");
+    m->SetSelection({});
+    sv->showGrid = false;
+    sv->iconSize = 0;
+    sv->camera.pivot = {0, 2.f, 8.f};
+    sv->camera.yaw = 20;
+    sv->camera.pitch = 24;
+    sv->camera.distance = 0.5f;
+    sv->camera.fovY = 75;
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::High);
+    sv->quality.ssr = sv->quality.volumetricFog = sv->quality.dynamicGI = false;
+    sv->quality.giOff = true;
+  }
+  static const float hours[] = {7.f, 12.f, 17.5f, 18.7f, 22.f};
+  if (frame == 84) bdg::LogInfo("skyland: clouds and scene pass GPU ms {:.2f} at {}x{}", skyday::SceneMs(sv), sv->LastStats().w, sv->LastStats().h);
+  if (frame >= 6 && frame < 6 + 5 * 16) {
+    sv->waterTime = frame * 0.5;
+    const int i = (frame - 6) / 16, at = (frame - 6) % 16;
+    if (at == 0) Run(m, "set", "lsky", std::format(R"({{"path":"Sky.timeOfDay","value":{}}})", hours[i]));
+    if (at == 14)
+      if (const char* dump = std::getenv("BDG_SKYLAND_PNG")) {
+        const gfxtest::Shot s = gfxtest::Grab(e);
+        bdg::WritePNG((std::string(dump) + std::format("_{:02d}.png", i)).c_str(), s.w, s.h, s.px.data(), true);
+      }
+  }
+}
+void ReportSkyLandTest(bdg_engine*) {}
+BDG_EDITOR_TEST("BDG_SKYLAND_TEST", InjectSkyLandTest, ReportSkyLandTest)

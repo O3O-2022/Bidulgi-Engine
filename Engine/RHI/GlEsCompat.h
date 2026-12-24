@@ -112,6 +112,11 @@ inline void glNamedBufferSubData(GLuint b, GLintptr off, GLsizeiptr size, const 
   bdgBufEdit e(b);
   glBufferSubData(e.target, off, size, data);
 }
+inline void glCopyNamedBufferSubData(GLuint from, GLuint to, GLintptr readOff, GLintptr writeOff, GLsizeiptr size) {
+  glBindBuffer(GL_COPY_READ_BUFFER, from);
+  glBindBuffer(GL_COPY_WRITE_BUFFER, to);
+  glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, readOff, writeOff, size);
+}
 #define GL_DYNAMIC_STORAGE_BIT 0x100
 
 // ---- textures ----

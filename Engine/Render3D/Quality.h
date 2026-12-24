@@ -70,11 +70,17 @@ struct QualitySettings {
   bool water = false;
   // Clouds (GFX-1): steps of the march through the cloud slab (0 = none; the sky's colours and glow stay). Medium 4, high 8, ultra 12.
   int cloudSteps = 0;
+  // Upscaling (GFX-8): the scene is drawn at renderScale (0.5..1) of the target's size with TAA, then enlarged (bicubic and a
+  // little sharpening). 1 = off. autoResolutionMs > 0 moves the scale between 0.5 and renderScale to keep the GPU under that many ms.
+  float renderScale = 1.f;
+  float autoResolutionMs = 0.f;
   int skyBakeInterval = 12; // frames between two bakes of the sky probe while the sun moves (high and ultra 1, medium 6)
   // Contact shadows (GFX-4) for the lights that ask for them: steps of the screen-space march, 0 = off.
   int contactSteps = 0;
   // Parallax occlusion mapping (GFX-6) for materials with a height map: most march steps per pixel, 0 = off.
   int parallaxSteps = 0;
+  // Motion blur (GFX-5): samples along the motion, 0 = off. How long the blur is comes from the post-process volume.
+  int motionBlurSamples = 0;
   // GI Tier 1 (round 6, Render3D/DynamicGI.h): a light probe volume is traced again while running, a share of probes
   // per frame (rays against the scene's triangles), with per-probe visibility against light leaks. Medium (cheaper), high and ultra.
   bool dynamicGI = false;
@@ -89,6 +95,7 @@ struct QualitySettings {
   bool giTimeBudget = true; // the quick and refining sweeps fit about 3 to 4 ms per frame; off = a fixed amount of work (checks)
   bool shadowSmallCull = false; // GFX-7: a caster smaller than 1.5 texels of a cascade is left out of it (flowers and bolts in the far cascades)
   bool shadowSweepCull = false; // GFX-7: a caster whose shadow cannot reach the camera frustum slice of the cascade is left out of it
+  bool shadowStagger = false; // the far cascades are redrawn every 2nd and 3rd frame while the camera moves slowly
   bool shadowCache = true;      // GFX-7: the shadow map is not drawn again while the cascades and the casters stay as they were (same picture)
   float giHysteresis = 0.5f;
   bool bloom = false;
