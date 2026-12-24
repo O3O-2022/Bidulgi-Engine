@@ -1469,6 +1469,7 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
   if (frame >= 100 && frame < last_) {
     cpuSum += dt;
     cpuWorst = std::max(cpuWorst, dt);
+    if (dt > 60.0) bdg::LogInfo("perfscene: slow frame {} took {:.0f} ms", frame, dt);
     double g = 0;
     for (const auto& p : sv->LastStats().passes) g += p.ms;
     gpuSumAll += g;

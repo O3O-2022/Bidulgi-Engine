@@ -83,6 +83,7 @@ QualitySettings QualityPreset(QualityTier t) {
       q.shadowCascades = 3;       // cascaded shadow maps (3-5b)
       q.shadowSmallCull = true;
       q.shadowSweepCull = true;
+      q.shadowStagger = true;
       q.water = true;             // GFX-2
       q.cloudSteps = t == QualityTier::Ultra ? 64 : 44; // GFX-1
       q.skyBakeInterval = 1;
@@ -242,6 +243,7 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
     else if (key == "girays") q.giRays = std::clamp((int)v, 8, 512);
     else if (key == "shsmall") q.shadowSmallCull = v != 0;
     else if (key == "shsweep") q.shadowSweepCull = v != 0;
+    else if (key == "shstagger") q.shadowStagger = v != 0;
     else if (key == "shcache") q.shadowCache = v != 0;
     else if (key == "giprobes") q.giProbesPerFrame = std::clamp((int)v, 1, 4096);
     else if (key == "fogslices") q.fogSlices = std::clamp((int)v, 8, 128);

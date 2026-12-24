@@ -121,6 +121,7 @@ public:
   TextureHandle RenderTargetColor(RenderTargetHandle rt) const;
   void          BeginRenderTarget(RenderTargetHandle rt, Color clear); // viewport = the whole target
   void          BeginRenderTargetKeep(RenderTargetHandle rt);           // same, keeping what is there
+  void          ClearDepthRect(int32_t x, int32_t y, int32_t w, int32_t h); // depth to the far plane inside a rectangle of the current target
   void          SetViewport(int32_t x, int32_t y, int32_t w, int32_t h); // part of the current target (atlas tiles)
   void          EndRenderTarget();                                     // resolve, back to the window
   void          ReadRenderTarget(RenderTargetHandle rt, int32_t& w, int32_t& h, std::vector<uint8_t>& rgba); // bottom-up rows
