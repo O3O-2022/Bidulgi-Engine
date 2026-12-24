@@ -22,7 +22,11 @@ struct EsShader {
   std::string source;
   std::vector<std::pair<std::string, int>> samplers; // uniform name -> texture unit (from layout(binding = N))
   std::vector<std::pair<std::string, int>> blocks;   // uniform block name -> binding point
+  std::vector<std::string> zeroed;                   // storage blocks switched off by the caller (reads give zeros)
   std::vector<EsStorage> storage;                    // data textures: slot, array name, sampler uniform name (unit = storageUnitBase + slot)
 };
 EsShader TranslateGlslToEs(const std::string& glsl450, int storageUnitBase);
+// zeroStorage: names of storage arrays (e.g. light probe volumes) the web build leaves out: no data texture, every read is zero.
+// samplerCubeArray declarations are removed and their reads give vec4(0).
+EsShader TranslateGlslToEs(const std::string& glsl450, int storageUnitBase, const std::vector<std::string>& zeroStorage);
 } // namespace bdg

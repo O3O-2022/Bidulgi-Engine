@@ -42,3 +42,23 @@ TEST_CASE("glsl es: what has no ES form says so") {
   CHECK(!TranslateGlslToEs("#version 450 core\nlayout(std430, binding = 1) writeonly buffer D { float dst[]; };\nvoid main() {}\n", 24).ok);
   CHECK(!TranslateGlslToEs("#version 460\nvoid main() {}\n", 24).ok);
 }
+
+TEST_CASE("glsl es: cubemap arrays and switched-off storage read as zero") {
+  const EsShader r = TranslateGlslToEs(
+      "#version 450 core\n"
+      "layout(binding = 5) uniform samplerCubeArray uEnv;\n"
+      "layout(binding = 2) uniform sampler2D uTex;\n"
+      "layout(std430, binding = 1) readonly buffer VolSH { vec4 uVolSH[]; };\n"
+      "layout(std430, binding = 3) readonly buffer Keep { vec4 uKeep[]; };\n"
+      "vec3 Probe(vec3 d, int p, float r) { return textureLod(uEnv, vec4(d, float(p)), r * (1.0 + float(p))).rgb + uVolSH[p].rgb + uKeep[p].rgb; }\n"
+      "void main() {}\n",
+      0, {"uVolSH"});
+  CHECK(r.ok);
+  CHECK(r.source.find("samplerCubeArray") == std::string::npos);
+  CHECK(r.source.find("vec4(0.0).rgb + uVolSH_Get(p).rgb + uKeep_Get(p).rgb") != std::string::npos);
+  CHECK(r.source.find("vec4 uVolSH_Get(int) { return vec4(0.0); }") != std::string::npos);
+  CHECK(r.source.find("uSB1") == std::string::npos);                 // switched off: no data texture
+  CHECK(r.source.find("uniform highp usampler2D uSB3;") != std::string::npos);
+  CHECK(r.storage.size() == 1 && r.storage[0].slot == 3);
+  CHECK(r.samplers.size() == 1 && r.samplers[0].first == "uTex");    // the removed sampler is not reported
+}

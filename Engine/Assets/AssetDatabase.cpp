@@ -13,9 +13,12 @@
 #include <format>
 #include <random>
 #include <unordered_set>
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#endif
+#include <chrono>
 
 namespace fs = std::filesystem;
 
@@ -27,6 +30,31 @@ std::string Registry_Quote(const std::string& s) { // JSON string literal
   return o + "\"";
 }
 
+#ifndef _WIN32 // web build: wchar_t is UTF-32 there
+std::wstring Wide(const std::string& s) {
+  std::wstring w;
+  for (size_t i = 0; i < s.size();) {
+    const unsigned char c = (unsigned char)s[i];
+    const int len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+    uint32_t cp = len == 1 ? c : c & (0xFF >> (len + 1));
+    for (int k = 1; k < len && i + (size_t)k < s.size(); ++k) cp = (cp << 6) | ((unsigned char)s[i + (size_t)k] & 0x3F);
+    w += (wchar_t)cp;
+    i += (size_t)len;
+  }
+  return w;
+}
+std::string Utf8(const wchar_t* w) {
+  std::string s;
+  for (; *w; ++w) {
+    const uint32_t cp = (uint32_t)*w;
+    if (cp < 0x80) s += (char)cp;
+    else if (cp < 0x800) { s += (char)(0xC0 | (cp >> 6)); s += (char)(0x80 | (cp & 0x3F)); }
+    else if (cp < 0x10000) { s += (char)(0xE0 | (cp >> 12)); s += (char)(0x80 | ((cp >> 6) & 0x3F)); s += (char)(0x80 | (cp & 0x3F)); }
+    else { s += (char)(0xF0 | (cp >> 18)); s += (char)(0x80 | ((cp >> 12) & 0x3F)); s += (char)(0x80 | ((cp >> 6) & 0x3F)); s += (char)(0x80 | (cp & 0x3F)); }
+  }
+  return s;
+}
+#else
 std::wstring Wide(const std::string& s) {
   if (s.empty()) return {};
   int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
@@ -40,6 +68,7 @@ std::string Utf8(const wchar_t* w) {
   WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
   return s;
 }
+#endif
 
 uint64_t HashFile(const fs::path& p) {
   uint64_t h = 1469598103934665603ull;
@@ -80,6 +109,20 @@ struct DiskTree {
   std::vector<DiskFile> files;
   std::unordered_map<std::string, long long> metas; // asset rel path -> .meta mtime
 };
+#ifndef _WIN32
+void ScanTree(const std::wstring& dir, const std::string& prefix, DiskTree& out) {
+  std::error_code ec;
+  for (fs::directory_iterator it(fs::path(Utf8(dir.c_str())), ec), end; !ec && it != end; it.increment(ec)) {
+    const std::string name = it->path().filename().string(), rel = prefix.empty() ? name : prefix + "/" + name;
+    if (name.empty() || name[0] == '.') continue;
+    if (it->is_directory(ec)) { ScanTree(Wide(it->path().string()), rel, out); continue; }
+    const long long mtime = MTime(it->path());
+    const uint64_t size = (uint64_t)it->file_size(ec);
+    if (rel.size() > 5 && rel.ends_with(".meta")) out.metas[rel.substr(0, rel.size() - 5)] = mtime;
+    else if (!rel.ends_with(".tmp")) out.files.push_back({rel, size, mtime});
+  }
+}
+#else
 void ScanTree(const std::wstring& dir, const std::string& prefix, DiskTree& out) {
   WIN32_FIND_DATAW fd;
   HANDLE h = FindFirstFileExW((dir + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
@@ -98,6 +141,7 @@ void ScanTree(const std::wstring& dir, const std::string& prefix, DiskTree& out)
   } while (FindNextFileW(h, &fd));
   FindClose(h);
 }
+#endif
 }
 
 std::string AssetDatabase::ImporterFor(const std::string& path) {
@@ -118,16 +162,20 @@ std::string AssetDatabase::ImporterFor(const std::string& path) {
 }
 
 std::string AssetDatabase::NewGuid() {
-  static std::mt19937_64 rng{std::random_device{}() ^ (uint64_t)GetTickCount64()};
+  static std::mt19937_64 rng{std::random_device{}() ^ (uint64_t)std::chrono::steady_clock::now().time_since_epoch().count()};
   std::string g;
   do { g = std::format("{:016x}", rng()); } while (byGuid_.count(g));
   return g;
 }
 
 fs::path AssetDatabase::Abs(const std::string& rel) const {
+#ifndef _WIN32
+  return fs::path(Utf8(rootW_.c_str()) + "/" + rel);
+#else
   std::wstring w = Wide(rel);
   for (wchar_t& c : w) if (c == L'/') c = L'\\';
   return fs::path(rootW_ + L"\\" + w);
+#endif
 }
 
 bool AssetDatabase::LoadCache() {
@@ -349,6 +397,10 @@ std::vector<std::string> AssetDatabase::OrphanMetas() const {
 }
 
 // ---- File watcher ---------------------------------------------------------------------------
+#ifndef _WIN32 // web: nothing changes on disk behind the player's back
+bool FileWatcher::Start(const std::string&, void (*)(void*), void*) { return false; }
+void FileWatcher::Stop() {}
+#else
 namespace {
 struct WatchArgs { std::wstring root; void (*cb)(void*); void* user; HANDLE stop; };
 DWORD WINAPI WatchThread(LPVOID p) {
@@ -388,4 +440,5 @@ void FileWatcher::Stop() {
   CloseHandle((HANDLE)stop_);
   thread_ = stop_ = nullptr;
 }
+#endif
 }

@@ -41,12 +41,20 @@ inline std::unordered_map<GLuint, Tex>& Texs() { static std::unordered_map<GLuin
 inline std::unordered_map<GLuint, Vao>& Vaos() { static std::unordered_map<GLuint, Vao> m; return m; }
 inline GLuint gDrawFbo = 0, gVao = 0;
 inline GLuint gScratchUnit = 15; // set by the RHI at Init (the last texture unit)
+struct Bound { GLenum target = 0; GLuint id = 0; };
+inline Bound gBound[32]; // what the RHI bound to each unit (BindTextureUnit): the edit unit is given back as it was
 inline GLenum TargetOf(GLuint t) { auto it = Texs().find(t); return it == Texs().end() ? GL_TEXTURE_2D : it->second.target; }
 // binds `t` on the scratch unit for an edit, restores the unit afterwards
 struct TexEdit {
   GLenum target;
   explicit TexEdit(GLuint t) : target(TargetOf(t)) { glActiveTexture(GL_TEXTURE0 + gScratchUnit); glBindTexture(target, t); }
-  ~TexEdit() { glBindTexture(target, 0); glActiveTexture(GL_TEXTURE0); }
+  ~TexEdit() {
+    const Bound& b = gBound[gScratchUnit];
+    if (b.target != target) glBindTexture(target, 0);
+    if (b.id) glBindTexture(b.target, b.id);
+    else glBindTexture(target, 0);
+    glActiveTexture(GL_TEXTURE0);
+  }
 };
 struct FboEdit { // the draw framebuffer, temporarily
   GLuint prev;
@@ -125,7 +133,13 @@ inline void glCompressedTextureSubImage2D(GLuint t, GLint level, GLint x, GLint 
   glCompressedTexSubImage2D(e.target, level, x, y, w, h, format, size, px);
 }
 inline void glGenerateTextureMipmap(GLuint t) { bdgesc::TexEdit e(t); glGenerateMipmap(e.target); }
-inline void glBindTextureUnit(GLuint unit, GLuint t) { glActiveTexture(GL_TEXTURE0 + unit); glBindTexture(bdgesc::TargetOf(t), t); glActiveTexture(GL_TEXTURE0); }
+inline void glBindTextureUnit(GLuint unit, GLuint t) {
+  const GLenum target = bdgesc::TargetOf(t);
+  if (unit < 32) bdgesc::gBound[unit] = {target, t};
+  glActiveTexture(GL_TEXTURE0 + unit);
+  glBindTexture(target, t);
+  glActiveTexture(GL_TEXTURE0);
+}
 inline void glGetTextureParameterfv(GLuint t, GLenum p, GLfloat* v) { bdgesc::TexEdit e(t); glGetTexParameterfv(e.target, p, v); }
 inline void glGetTextureParameteriv(GLuint t, GLenum p, GLint* v) { bdgesc::TexEdit e(t); glGetTexParameteriv(e.target, p, v); }
 inline void glGetTextureLevelParameteriv(GLuint, GLint, GLenum, GLint* v) { *v = 0; } // not in ES: callers treat 0 as "unknown"

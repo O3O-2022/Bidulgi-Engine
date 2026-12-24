@@ -6,13 +6,19 @@
 #include "RHI/GlslEs.h"
 #else
 #include <glad/gl.h>
+#include "RHI/GlslEs.h"
 #endif
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <string_view>
 
 namespace bdg {
 namespace {
+// features the web build leaves out (their storage arrays read as zero): light probe volumes
+const std::vector<std::string> kEsOff = {"uVolSH", "uVolVis"};
 #ifndef BDG_GLES
 GLADapiproc LoadProc(const char* name) { return (GLADapiproc)Window::GetGLProcAddress(name); }
 
@@ -167,6 +173,13 @@ BufferHandle RHI::CreateBuffer(BufferUsage usage, const void* data, size_t size,
   glCreateBuffers(1, &b);
 #ifdef BDG_GLES
   bdgesc::BufTargets()[b] = usage == BufferUsage::Index ? GL_ELEMENT_ARRAY_BUFFER : usage == BufferUsage::Uniform ? GL_UNIFORM_BUFFER : GL_ARRAY_BUFFER;
+  if (usage == BufferUsage::Storage) { // CPU copy; the data texture follows when a pipeline reads it
+    StorageGL& sg = storage_[b];
+    sg.cpu.assign(size, 0);
+    if (data) std::memcpy(sg.cpu.data(), data, size);
+    sg.dirtyLo = 0;
+    sg.dirtyHi = size;
+  }
 #else
   (void)usage;
 #endif
@@ -177,12 +190,29 @@ BufferHandle RHI::CreateBuffer(BufferUsage usage, const void* data, size_t size,
 }
 
 void RHI::UpdateBuffer(BufferHandle b, const void* data, size_t size, size_t offset) {
+#ifdef BDG_GLES
+  if (auto it = storage_.find(b.id); it != storage_.end()) {
+    StorageGL& sg = it->second;
+    if (sg.cpu.size() < offset + size) sg.cpu.resize(offset + size, 0);
+    std::memcpy(sg.cpu.data() + offset, data, size);
+    sg.dirtyLo = std::min(sg.dirtyLo, offset);
+    sg.dirtyHi = std::max(sg.dirtyHi, offset + size);
+    return;
+  }
+#endif
   glNamedBufferSubData(b.id, (GLintptr)offset, (GLsizeiptr)size, data);
 }
 
 void RHI::DestroyBuffer(BufferHandle b) {
   if (!b.Valid()) return;
   if (auto it = bufferBytes_.find(b.id); it != bufferBytes_.end()) { mem_.buffers -= it->second; bufferBytes_.erase(it); }
+#ifdef BDG_GLES
+  if (auto it = storage_.find(b.id); it != storage_.end()) {
+    if (it->second.tex) glDeleteTextures(1, &it->second.tex);
+    storage_.erase(it);
+    for (uint32_t& s : storageBound_) if (s == b.id) s = 0;
+  }
+#endif
   glDeleteBuffers(1, &b.id);
 }
 
@@ -191,7 +221,38 @@ void RHI::BindUniformBuffer(uint32_t slot, BufferHandle b) {
 }
 
 #ifdef BDG_GLES
-void RHI::BindStorageBuffer(uint32_t, BufferHandle) {} // storage buffers become data textures (GlslEs); the host side follows in the renderer step
+void RHI::BindStorageBuffer(uint32_t slot, BufferHandle b) { if (slot < 16) storageBound_[slot] = b.id; } // read when a pipeline is bound (Bind)
+
+void RHI::SyncStorage(uint32_t buffer, uint32_t unit) {
+  auto it = storage_.find(buffer);
+  if (it == storage_.end()) return;
+  StorageGL& sg = it->second;
+  const size_t texels = std::max<size_t>((sg.cpu.size() + 15) / 16, 1);
+  const int32_t rows = (int32_t)((texels + kStorageTexWidth - 1) / kStorageTexWidth);
+  const size_t rowBytes = (size_t)kStorageTexWidth * 16;
+  if (!sg.tex || rows > sg.rows) { // first use or grown: a new texture, everything uploaded
+    if (sg.tex) glDeleteTextures(1, &sg.tex);
+    glCreateTextures(GL_TEXTURE_2D, 1, &sg.tex);
+    glTextureStorage2D(sg.tex, 1, GL_RGBA32UI, kStorageTexWidth, rows);
+    glTextureParameteri(sg.tex, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(sg.tex, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTextureParameteri(sg.tex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(sg.tex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    sg.rows = rows;
+    sg.dirtyLo = 0;
+    sg.dirtyHi = sg.cpu.size();
+    mem_.buffers += (uint64_t)rows * rowBytes;
+  }
+  if (sg.dirtyLo < sg.dirtyHi) {
+    sg.cpu.resize((size_t)sg.rows * rowBytes, 0); // whole rows go up
+    const int32_t r0 = (int32_t)(sg.dirtyLo / rowBytes), r1 = (int32_t)std::min<size_t>((sg.dirtyHi + rowBytes - 1) / rowBytes, (size_t)sg.rows);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTextureSubImage2D(sg.tex, 0, 0, r0, kStorageTexWidth, r1 - r0, GL_RGBA_INTEGER, GL_UNSIGNED_INT, sg.cpu.data() + (size_t)r0 * rowBytes);
+    sg.dirtyLo = SIZE_MAX;
+    sg.dirtyHi = 0;
+  }
+  glBindTextureUnit(unit, sg.tex);
+}
 #else
 void RHI::BindStorageBuffer(uint32_t slot, BufferHandle b) { glBindBufferBase(GL_SHADER_STORAGE_BUFFER, slot, b.id); }
 #endif
@@ -632,15 +693,25 @@ void RHI::ReadRenderTarget(RenderTargetHandle rt, int32_t& w, int32_t& h, std::v
 // ---- Pipelines: program + vertex layout (VAO) + blend / depth / cull state ----
 PipelineHandle RHI::CreatePipeline(const PipelineDesc& d) {
 #ifdef BDG_GLES
-  EsShader evs = TranslateGlslToEs(d.vertexSource, 0), efs = TranslateGlslToEs(d.fragmentSource, 0);
+  EsShader evs = TranslateGlslToEs(d.vertexSource, 0, kEsOff), efs = TranslateGlslToEs(d.fragmentSource, 0, kEsOff);
   if (!evs.ok || !efs.ok) {
     LogError("pipeline '{}': GLSL ES translation failed: {}", d.debugName, evs.ok ? efs.error : evs.error);
     return {};
   }
-  if (!evs.storage.empty() || !efs.storage.empty()) LogWarn("pipeline '{}': storage buffers are not wired in the GLES backend yet", d.debugName);
   GLuint vs = CompileStage(GL_VERTEX_SHADER, evs.source.c_str(), d.debugName);
   GLuint fs = CompileStage(GL_FRAGMENT_SHADER, efs.source.c_str(), d.debugName);
 #else
+  if (const char* dump = std::getenv("BDG_DUMP_ES")) { // tooling: what the GLES backend would compile for this pipeline (web export work)
+    for (int stage = 0; stage < 2; ++stage) {
+      const char* src = stage ? d.fragmentSource : d.vertexSource;
+      const EsShader e = TranslateGlslToEs(src, 0, kEsOff);
+      const std::string base = std::string(dump) + "/" + d.debugName + (stage ? ".fs" : ".vs");
+      if (FILE* f = std::fopen((base + (e.ok ? ".es.glsl" : ".err.txt")).c_str(), "wb")) {
+        std::fputs((e.ok ? e.source : e.error).c_str(), f);
+        std::fclose(f);
+      }
+    }
+  }
   GLuint vs = CompileStage(GL_VERTEX_SHADER, d.vertexSource, d.debugName);
   GLuint fs = CompileStage(GL_FRAGMENT_SHADER, d.fragmentSource, d.debugName);
 #endif
@@ -669,6 +740,28 @@ PipelineHandle RHI::CreatePipeline(const PipelineDesc& d) {
     for (const auto& [name, binding] : e->blocks)
       if (GLuint idx = glGetUniformBlockIndex(prog, name.c_str()); idx != GL_INVALID_INDEX) glUniformBlockBinding(prog, idx, (GLuint)binding);
   }
+  // data textures of the storage buffers get the units the explicit sampler bindings leave free
+  std::vector<std::pair<int, int>> storageUnits;
+  {
+    bool used[32] = {};
+    for (const EsShader* e : {&evs, &efs})
+      for (const auto& sp : e->samplers) if (sp.second >= 0 && sp.second < 32) used[sp.second] = true;
+    GLint maxUnits = 16;
+    glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &maxUnits);
+    int next = std::min<int>(maxUnits, 32) - 1; // from the top: explicit bindings are low, and other programs expect their textures to stay bound
+    for (const EsShader* e : {&evs, &efs})
+      for (const EsStorage& st : e->storage) {
+        bool have = false;
+        for (const auto& su : storageUnits) have |= su.first == st.slot;
+        if (have) continue;
+        while (next >= 0 && used[next]) --next;
+        if (next < 0) { LogError("pipeline '{}': needs more than {} texture units (storage slot {})", d.debugName, maxUnits, st.slot); continue; }
+        used[next] = true;
+        storageUnits.push_back({st.slot, next});
+        if (GLint loc = glGetUniformLocation(prog, st.sampler.c_str()); loc >= 0) glUniform1i(loc, next);
+        --next;
+      }
+  }
   glUseProgram(0);
 #endif
 
@@ -683,6 +776,9 @@ PipelineHandle RHI::CreatePipeline(const PipelineDesc& d) {
   if (d.instanceStride) glVertexArrayBindingDivisor(vao, 1, 1); // binding 1 advances once per instance
   pipelines_.push_back({prog, vao, d.stride, d.alphaBlend, d.additive, d.wireframe, d.depthTest, d.depthWrite, d.cull, d.depthBiasConstant,
                         d.depthBiasSlope, d.instanceStride});
+#ifdef BDG_GLES
+  pipelines_.back().storage = std::move(storageUnits);
+#endif
   return {(uint32_t)pipelines_.size() - 1};
 }
 
@@ -735,6 +831,9 @@ const RHI::PipelineGL* RHI::Bind(PipelineHandle p, BufferHandle vertices) {
   if (!p.Valid() || p.id >= pipelines_.size() || !pipelines_[p.id].program) return nullptr;
   const PipelineGL& g = pipelines_[p.id];
   glUseProgram(g.program);
+#ifdef BDG_GLES
+  for (const auto& [slot, unit] : g.storage) SyncStorage(slot < 16 ? storageBound_[slot] : 0, (uint32_t)unit);
+#endif
   glVertexArrayVertexBuffer(g.vao, 0, vertices.id, 0, (GLsizei)g.stride);
   glBindVertexArray(g.vao);
   if (g.additive) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE); }

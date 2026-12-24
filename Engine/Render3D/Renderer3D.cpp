@@ -2240,7 +2240,8 @@ bool Renderer3D::Init(RHI& rhi) {
     pp.fragmentSource = fogApply.c_str();
     pp.debugName = "fog.apply";
     fogApply_ = rhi.CreatePipeline(pp);
-    if (!fogLight_.Valid() || !fogIntegrate_.Valid() || !fogApply_.Valid()) return false;
+    if (!fogApply_.Valid()) return false; // the froxel passes are compute: without them (web, ES 3.0) volumetric fog stays off
+    if (rhi.SupportsCompute() && (!fogLight_.Valid() || !fogIntegrate_.Valid())) return false;
     fogUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(FogData), true);
     if (!velocity_.Valid() || !taa_.Valid() || !sharpen_.Valid() || !copy_.Valid()) return false;
     temporalUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(TemporalData), true);
@@ -2753,7 +2754,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     contactOn = asked;
   }
   // Volumetric fog (round 6): where the post volumes ask for it, per-pixel tiers, not on captures or debug views.
-  const bool volFogOn = q.volumetricFog && light.post.fogDensity > 0.f && q.lighting == LightingMode::Pixel && view == DebugView::Lit &&
+  const bool volFogOn = q.volumetricFog && fogLight_.Valid() && fogIntegrate_.Valid() && light.post.fogDensity > 0.f && q.lighting == LightingMode::Pixel && view == DebugView::Lit &&
                         !(extras && extras->linearOutput);
   if (taaOn) {
     q.msaa = 1;

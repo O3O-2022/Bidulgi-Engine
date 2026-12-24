@@ -2,7 +2,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#ifndef __EMSCRIPTEN__
 #include <execution>
+#define BDG_PAR std::execution::par,
+#else
+#define BDG_PAR // the web build runs the probes in order (no threads)
+#endif
 #include <numeric>
 
 namespace bdg {
@@ -221,7 +226,7 @@ int DynamicGI::Update(const Light3D& light, const Settings& s) {
   const int chunk = std::max(todo / 32, std::min(todo, 8)); // at most 32 rounds, each at least 8 probes wide (a thin round does not fill the cores)
   for (int c0 = 0; c0 < todo; c0 += chunk) {
   const int c1 = std::min(todo, c0 + chunk);
-  std::for_each(std::execution::par, ks.begin() + c0, ks.begin() + c1, [&](int k) {
+  std::for_each(BDG_PAR ks.begin() + c0, ks.begin() + c1, [&](int k) {
     const size_t pi = pick[(size_t)k];
     Out& out = outs[(size_t)k];
     const int x = (int)(pi % count_.x), y = (int)((pi / count_.x) % count_.y), z = (int)(pi / ((size_t)count_.x * count_.y));
