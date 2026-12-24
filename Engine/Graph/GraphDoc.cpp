@@ -57,7 +57,7 @@ bool ApplyGraphCommand(Scene&, Command& cmd, Command& inv, std::string* error) {
     const std::string old = GraphDocs::VarsJson(*d->graph);
     d->graph->vars = parsed->vars;
     d->graph->Validate();
-    if (d->vfx) CheckVfxGraph(*d->graph);
+    if (d->vfx) CheckVfxGraph(*d->graph, d->key);
     else if (d->material) { RefreshMaterialPreamble(*d); CheckMaterialGraph(*d->graph, d->preamble); }
     ++d->rev;
     inv.name = "graph";
@@ -85,7 +85,7 @@ bool ApplyGraphCommand(Scene&, Command& cmd, Command& inv, std::string* error) {
     else g.nodes.insert(g.nodes.begin() + (index < 0 || index > (int)g.nodes.size() ? (int)g.nodes.size() : index), std::move(n));
   }
   g.Validate();
-  if (d->vfx) CheckVfxGraph(g);
+  if (d->vfx) CheckVfxGraph(g, d->key);
   else if (d->material) { RefreshMaterialPreamble(*d); CheckMaterialGraph(g, d->preamble); }
   ++d->rev;
   inv.name = "graph";
@@ -121,7 +121,7 @@ GraphDoc* GraphDocs::Open(const std::string& key, const std::string& file, bool 
   if (IsVfxGraphKey(key)) { // one module of an effect: no file of its own
     if (!ReadVfxGraph(key, doc.preamble, error)) return nullptr;
     doc.material = doc.vfx = true;
-    doc.graph = VfxGraphToNodes(doc.preamble);
+    doc.graph = VfxGraphToNodes(doc.preamble, key);
     docs_[key] = std::move(doc);
     return &docs_[key];
   }

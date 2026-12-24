@@ -1,11 +1,11 @@
-{"vfx":"Debris"}
+{"vfx":"Debris","params":{"tint":[0.36,0.27,0.2,1]}}
 {"emitter":"Chunks","max":64,"duration":0.3,"loop":false}
 {"stage":"emitter-update","module":"SpawnBurst","count":28}
 {"stage":"particle-spawn","module":"Lifetime","value":[1.4,2.4]}
 {"stage":"particle-spawn","module":"PositionSphere","radius":0.2}
 {"stage":"particle-spawn","module":"VelocityCone","angle":55,"speed":[2.5,6]}
 {"stage":"particle-spawn","module":"Size","value":[0.07,0.2]}
-{"stage":"particle-spawn","module":"Color","value":[0.36,0.27,0.2,1]}
+{"stage":"particle-spawn","module":"Color","value":"@tint"}
 {"stage":"particle-update","module":"Gravity","value":[0,-9.8,0]}
 {"stage":"particle-update","module":"Collision","plane":0,"bounce":0.35,"friction":0.4}
 {"stage":"particle-update","module":"SizeOverLife","curve":[[0,1],[0.8,1],[1,0]]}

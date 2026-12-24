@@ -88,6 +88,7 @@ void VfxWorld::Reset() {
   instances_.clear();
   owned_.clear();
   started_.clear();
+  objectParams_.clear();
   alive_ = 0;
   acc_ = 0;
   simTime_ = 0;
@@ -162,6 +163,11 @@ uint32_t VfxWorld::Play(std::shared_ptr<const vfx::EffectDef> def, const glm::ve
   in.rng = vfx::Rng(seed ? seed : 0x5EED0000u + nextSeed_++);
   in.loop = loop;
   in.emitters.resize(in.def->emitters.size());
+  if (auto it = objectParams_.find(object); !object.empty() && it != objectParams_.end()) {
+    in.overrides = it->second;
+    for (const auto& [name, value] : in.overrides) // set before the effect was known
+      if (in.def->ParamIndex(name) < 0) LogWarn("vfx: {}: no parameter \"{}\"", in.def->name, name);
+  }
   instances_.push_back(std::move(in));
   return instances_.back().id;
 }
@@ -179,6 +185,25 @@ const VfxWorld::Effect* VfxWorld::Get(uint32_t id) const {
   for (const Effect& i : instances_)
     if (i.id == id) return &i;
   return nullptr;
+}
+
+bool VfxWorld::SetParam(uint32_t id, const std::string& name, const glm::vec4& value) {
+  Effect* in = Get(id);
+  if (!in || in->def->ParamIndex(name) < 0) return false;
+  in->overrides[name] = value;
+  return true;
+}
+
+bool VfxWorld::SetObjectParam(const std::string& object, const std::string& name, const glm::vec4& value) {
+  objectParams_[object][name] = value;
+  const auto it = owned_.find(object);
+  return it == owned_.end() || !Get(it->second) || SetParam(it->second, name, value);
+}
+
+glm::vec4 VfxWorld::ParamValue(const Effect& in, int index) {
+  const vfx::Param& p = in.def->params[(size_t)index];
+  const auto it = in.overrides.find(p.name);
+  return it == in.overrides.end() ? p.value : it->second;
 }
 
 void VfxWorld::Stop(uint32_t id, bool clear) {
@@ -318,13 +343,16 @@ void VfxWorld::Spawn(Effect& in, const vfx::EmitterDef& e, EmitterState& st, int
     Particle p;
     for (const vfx::Module& m : e.modules) {
       if (m.stage != vfx::Stage::ParticleSpawn || !m.enabled) continue;
+      if (m.param >= 0 && m.kind == vfx::Kind::Color) { p.color = ParamValue(in, m.param); continue; }
+      if (m.param >= 0 && m.kind == vfx::Kind::Size) { p.size = ParamValue(in, m.param).x; continue; }
+      if (m.param >= 0 && m.kind == vfx::Kind::Lifetime) { p.life = std::max(ParamValue(in, m.param).x, 0.001f); continue; }
       switch (m.kind) {
         case vfx::Kind::Lifetime: p.life = std::max(m.value.Pick(in.rng), 0.001f); break;
         case vfx::Kind::PositionPoint: p.pos += m.vec; break;
         case vfx::Kind::PositionSphere: p.pos += InSphere(in.rng, m.surface) * m.value.Pick(in.rng); break;
         case vfx::Kind::PositionCone: p.pos += InCone(in.rng, m.vec, m.angle) * (m.value.Pick(in.rng) * in.rng.Unit()); break;
         case vfx::Kind::Velocity:
-          p.vel += m.vec + glm::vec3(in.rng.Range(-m.spread.x, m.spread.x), in.rng.Range(-m.spread.y, m.spread.y), in.rng.Range(-m.spread.z, m.spread.z));
+          p.vel += (m.param >= 0 ? glm::vec3(ParamValue(in, m.param)) : m.vec) + glm::vec3(in.rng.Range(-m.spread.x, m.spread.x), in.rng.Range(-m.spread.y, m.spread.y), in.rng.Range(-m.spread.z, m.spread.z));
           break;
         case vfx::Kind::VelocityCone: p.vel += InCone(in.rng, m.vec, m.angle) * m.speed.Pick(in.rng); break;
         case vfx::Kind::Size: p.size = m.value.Pick(in.rng); break;
@@ -412,9 +440,10 @@ void VfxWorld::StepInstance(Effect& in, float dt) {
         }
         for (const vfx::Module& m : e.modules) {
           if (!m.enabled) continue;
-          if (m.kind == vfx::Kind::SpawnBurst && m.time > st.cycleTime && m.time <= local) Spawn(in, e, st, m.count);
+          if (m.kind == vfx::Kind::SpawnBurst && m.time > st.cycleTime && m.time <= local)
+            Spawn(in, e, st, m.param >= 0 ? std::max((int)ParamValue(in, m.param).x, 0) : m.count);
           if (m.kind == vfx::Kind::SpawnRate) {
-            st.spawnAcc += m.value.Pick(in.rng) * dt;
+            st.spawnAcc += (m.param >= 0 ? std::max(ParamValue(in, m.param).x, 0.f) : m.value.Pick(in.rng)) * dt;
             const int n = (int)st.spawnAcc;
             st.spawnAcc -= (float)n;
             if (n > 0) Spawn(in, e, st, n);
@@ -430,6 +459,8 @@ void VfxWorld::StepInstance(Effect& in, float dt) {
     if (ribbon > 0) st.trails.resize(st.particles.size());
     else st.trails.clear();
     auto world = [&](const glm::vec3& v, bool point) { return !e.local ? v : point ? in.position + in.rotation * v : in.rotation * v; };
+    glm::vec4 values[vfx::kMaxParams]{}; // for the custom modules
+    for (size_t k = 0; k < in.def->params.size(); ++k) values[k] = ParamValue(in, (int)k);
     for (size_t i = 0; i < st.particles.size();) {
       Particle& p = st.particles[i];
       p.age += dt;
@@ -437,11 +468,12 @@ void VfxWorld::StepInstance(Effect& in, float dt) {
       if (!dead) {
         for (const vfx::Module& m : e.modules) {
           if (!m.enabled) continue;
-          if (m.kind == vfx::Kind::Gravity) p.vel += m.vec * dt;
+          if (m.kind == vfx::Kind::Gravity) p.vel += (m.param >= 0 ? glm::vec3(ParamValue(in, m.param)) : m.vec) * dt;
           else if (m.kind == vfx::Kind::Drag) p.vel *= std::max(0.f, 1.f - m.value.lo * dt);
           else if (m.kind == vfx::Kind::CurlNoise) p.vel += Curl(p.pos * m.frequency + glm::vec3(0, st.time * m.scroll, 0)) * (m.value.lo * dt);
           else if (m.kind == vfx::Kind::Custom && m.program) {
             vfx::ParticleValues v{p.pos, p.vel, p.color, p.size, p.age, p.life, SeedOf(p.serial), st.time, dt};
+            v.params = values;
             m.program->Run(v);
             p.pos = v.position, p.vel = v.velocity, p.color = v.color, p.size = v.size;
           }

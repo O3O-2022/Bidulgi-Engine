@@ -582,7 +582,7 @@ uint64_t UiPixels(bdg_engine* e, const char* id, float scale) {
 // The HUD (7-3): the score element's text goes from "점수 0" to "점수 1" and its pixels on screen change.
 // 6-5b / 6-VFX: the hit throws sparks (particles spawned), the best score goes to "최고 1" and is in the save file after
 // Stop (the slot is deleted first; the built game then starts with best 1, checked in CI).
-// Run with --frames 150 (the shot waits for the landing).
+// Run with --frames 220 (the shot waits for the landing, the report for the explosion).
 void InjectFpsTest(bdg_engine* e, int frame, float scale) {
   bdg::EditorModel* m = e->model.get();
   if (!m) return;
@@ -593,6 +593,9 @@ void InjectFpsTest(bdg_engine* e, int frame, float scale) {
   static bool targetMoved = false, playing = false;
   static std::string hudBefore, hudAfter, bestAfter;
   static uint64_t pixBefore = 0, pixAfter = 0, sparks = 0;
+  static std::set<std::string> played; // the effects seen playing after the shot: the trail, the chips, the blast
+  if (e->play.Playing())
+    for (const auto& in : bdg::VfxWorld::Instance().All()) played.insert(in.def->name);
   auto key = [&](bdg::Key k, bool down) {
     bdg::InputEvent ev{down ? T::KeyDown : T::KeyUp};
     ev.key = k;
@@ -647,17 +650,17 @@ void InjectFpsTest(bdg_engine* e, int frame, float scale) {
   }
   if (fired && frame == fired + 24)
     if (const auto* h = transform("head")) yaw1 = h->rotation.y;
-  if (fired && frame == fired + 26) TogglePlay(e);
-  if (fired && frame == fired + 28) {
+  if (fired && frame == fired + 104) TogglePlay(e); // after the hit target has gone (1.5 s), with its explosion
+  if (fired && frame == fired + 106) {
     bdg::SetLogHook({});
     const bool moved = z0 - z1 > 1.0f, jumped = yMax - y0 > 0.4f, hit = score.find("score: 1 (+1 Target)") != std::string::npos ||
                                                                          score.find("score: 1 ") != std::string::npos;
     const bool hud = hudBefore == "\"점수 0\"" && hudAfter == "\"점수 1\"" && pixBefore != 0 && pixAfter != 0 && pixBefore != pixAfter;
     std::string saved, err;
     const bool best = bestAfter == "\"최고 1\"" && bdg::ReadSaveSlot(bdg::GameSaveFolder(), "main", saved, &err) && saved.find("\"best\":1") != std::string::npos;
-    bdg::LogInfo("fps test: play={} moved={} jumped={} hit={} pushed={} look={} hud={} sparks={} best={} (z {:.2f} -> {:.2f}, jump {:.2f} m, shot at frame {}, yaw {:.1f} -> {:.1f}, hud {} -> {}, {} particles, best {} saved {}, last \"{}\")",
+    bdg::LogInfo("fps test: play={} moved={} jumped={} hit={} pushed={} look={} hud={} sparks={} best={} trail={} debris={} explosion={} (z {:.2f} -> {:.2f}, jump {:.2f} m, shot at frame {}, yaw {:.1f} -> {:.1f}, hud {} -> {}, {} particles, best {} saved {}, last \"{}\")",
                  playing ? 1 : 0, moved ? 1 : 0, jumped ? 1 : 0, hit ? 1 : 0, targetMoved ? 1 : 0, std::fabs(yaw1 - yaw0) > 1 ? 1 : 0, hud ? 1 : 0,
-                 sparks >= 10 ? 1 : 0, best ? 1 : 0, z0, z1, yMax - y0, fired, yaw0, yaw1, hudBefore, hudAfter, sparks, bestAfter, saved, score);
+                 sparks >= 10 ? 1 : 0, best ? 1 : 0, (int)played.count("BulletTrail"), (int)played.count("Debris"), (int)played.count("Explosion"), z0, z1, yMax - y0, fired, yaw0, yaw1, hudBefore, hudAfter, sparks, bestAfter, saved, score);
   }
 }
 BDG_EDITOR_TEST("BDG_FPS_TEST", InjectFpsTest, nullptr)

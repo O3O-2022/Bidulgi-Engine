@@ -25,7 +25,9 @@ const MatTarget& Target() {
 
 using V = std::array<float, 4>;
 
-V Input(const std::string& name, const ParticleValues& p) {
+V Input(const std::string& name, const ParticleValues& p, const std::vector<std::string>& params) {
+  for (size_t i = 0; i < params.size() && p.params; ++i)
+    if (params[i] == name) return {p.params[i].x, p.params[i].y, p.params[i].z, p.params[i].w};
   auto one = [](float x) { return V{x, 0, 0, 0}; };
   if (name == "age") return one(p.age);
   if (name == "life") return one(p.life);
@@ -40,8 +42,8 @@ V Input(const std::string& name, const ParticleValues& p) {
 }
 
 // The argument as the shader code sees it: source, swizzle, then the same widening / cutting as the GLSL.
-V Fetch(const MatArg& a, const std::vector<V>& steps, const ParticleValues& p) {
-  V v = a.step >= 0 ? steps[(size_t)a.step] : !a.input.empty() ? Input(a.input, p) : V{a.value[0], a.value[1], a.value[2], a.value[3]};
+V Fetch(const MatArg& a, const std::vector<V>& steps, const ParticleValues& p, const std::vector<std::string>& params) {
+  V v = a.step >= 0 ? steps[(size_t)a.step] : !a.input.empty() ? Input(a.input, p, params) : V{a.value[0], a.value[1], a.value[2], a.value[3]};
   if (!a.swizzle.empty()) {
     static const std::string names = "xyzwrgba";
     V s{0, 0, 0, 0};
@@ -69,7 +71,7 @@ void CustomProgram::Run(ParticleValues& p) const {
   for (size_t s = 0; s < body.steps.size(); ++s) {
     const MatStep& st = body.steps[s];
     V a[3]{};
-    for (size_t i = 0; i < st.args.size() && i < 3; ++i) a[i] = Fetch(st.args[i], regs, p);
+    for (size_t i = 0; i < st.args.size() && i < 3; ++i) a[i] = Fetch(st.args[i], regs, p, params);
     V r{0, 0, 0, 0};
     const std::string& n = st.node;
     if (n == "Time") r[0] = p.time;
@@ -108,7 +110,7 @@ void CustomProgram::Run(ParticleValues& p) const {
   }
   ParticleValues out = p; // every output reads the values the module started with
   for (const auto& [name, arg] : body.outArgs) {
-    const V v = Fetch(arg, regs, p);
+    const V v = Fetch(arg, regs, p, params);
     if (name == "Position") out.position = {v[0], v[1], v[2]};
     else if (name == "Velocity") out.velocity = {v[0], v[1], v[2]};
     else if (name == "Color") out.color = {v[0], v[1], v[2], v[3]};
@@ -128,7 +130,9 @@ std::string CustomProgram::GlslFunction(const std::string& name) const {
   return s + "}\n";
 }
 
-std::shared_ptr<const CustomProgram> CompileCustom(const std::string& graphLines, std::vector<MatCompileError>& errors) {
+bool IsReservedInput(const std::string& name) { return Target().inputs.count(name) > 0 || name == "uv"; }
+
+std::shared_ptr<const CustomProgram> CompileCustom(const std::string& graphLines, std::vector<MatCompileError>& errors, const std::vector<Param>& params) {
   MatGraph graph;
   std::string error;
   if (!ParseMatGraph(graphLines, graph, &error)) {
@@ -142,7 +146,13 @@ std::shared_ptr<const CustomProgram> CompileCustom(const std::string& graphLines
   }
   if (!errors.empty()) return nullptr;
   auto program = std::make_shared<CustomProgram>();
-  program->body = CompileMatBody(graph, Target());
+  MatTarget target = Target();
+  for (size_t i = 0; i < params.size(); ++i) {
+    static const char* const kSwizzle[] = {"", ".x", ".xy", ".xyz", ""};
+    target.inputs[params[i].name] = {std::format("uParam[{}]{}", i, kSwizzle[std::clamp(params[i].width, 1, 4)]), std::clamp(params[i].width, 1, 4)};
+    program->params.push_back(params[i].name);
+  }
+  program->body = CompileMatBody(graph, target);
   if (!program->body.ok) {
     errors = program->body.errors;
     return nullptr;

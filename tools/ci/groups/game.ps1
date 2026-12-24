@@ -294,11 +294,11 @@ Remove-Item -Recurse -Force $fps -ErrorAction SilentlyContinue
 & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" new $fps --template fps --name 'Range Test' | Out-String | Write-Host
 if (-not (Test-Path "$fps/.cache/Scripts/RangeTest.dll")) { $errors += 'fps template: scripts not built' }
 $env:BDG_FPS_TEST = '1'; $env:BDG_AUDIO_NULL = '1'
-$p = Start-Process "$env:GITHUB_WORKSPACE/build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 260 -WorkingDirectory $fps -PassThru -Wait
+$p = Start-Process "$env:GITHUB_WORKSPACE/build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 300 -WorkingDirectory $fps -PassThru -Wait
 Remove-Item Env:BDG_FPS_TEST
 $flog = Get-Content "$fps/Bidulgi.log" -Raw -Encoding utf8
 Write-Host "----- fps template in the editor (exit $($p.ExitCode))"; Write-Host $flog
-if ($p.ExitCode -ne 0 -or $flog -notmatch 'fps test: play=1 moved=1 jumped=1 hit=1 pushed=1 look=1 hud=1 sparks=1 best=1') { $errors += 'fps template play test failed' }
+if ($p.ExitCode -ne 0 -or $flog -notmatch 'fps test: play=1 moved=1 jumped=1 hit=1 pushed=1 look=1 hud=1 sparks=1 best=1 trail=1 debris=1 explosion=1') { $errors += 'fps template play test failed' }
 $fpsSave = "$env:APPDATA/My Studio/Range Test/Saves/main.save.json"
 if (-not (Test-Path $fpsSave) -or (Get-Content $fpsSave -Raw -Encoding utf8) -notmatch '"format":"bidulgi-save","version":1,"game":"Range Test".*"data":\{"best":1\}') { $errors += 'fps template: the best score is not in the default save folder' }
 Push-Location $fps
@@ -343,7 +343,7 @@ Remove-Item -Recurse -Force $tp -ErrorAction SilentlyContinue
 & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" new $tp --template thirdperson --name 'Hero Test' | Out-String | Write-Host
 if (-not (Test-Path "$tp/.cache/Scripts/HeroTest.dll") -or -not (Test-Path "$tp/Assets/Models/Hero.gltf")) { $errors += 'thirdperson template: scripts or model missing' }
 $env:BDG_THIRDPERSON_TEST = '1'; $env:BDG_AUDIO_NULL = '1'; $env:BDG_ASSETS = "$tp/Assets"
-$p = Start-Process "$env:GITHUB_WORKSPACE/build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 260 -WorkingDirectory $tp -PassThru -Wait
+$p = Start-Process "$env:GITHUB_WORKSPACE/build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 300 -WorkingDirectory $tp -PassThru -Wait
 Remove-Item Env:BDG_THIRDPERSON_TEST, Env:BDG_ASSETS
 $tlog = Get-Content "$tp/Bidulgi.log" -Raw -Encoding utf8
 Write-Host "----- thirdperson template in the editor (exit $($p.ExitCode))"; Write-Host $tlog
@@ -468,7 +468,7 @@ foreach ($mode in 'standard', 'graph', 'perf-standard', 'perf-graph') {
 if ((Test-Path "$mr/standard/shot.png") -and (Test-Path "$mr/graph/shot.png")) {
   $a = [System.Drawing.Bitmap]::FromFile("$mr/standard/shot.png"); $b = [System.Drawing.Bitmap]::FromFile("$mr/graph/shot.png")
   $diff = 0; $rounding = 0; $most = 0 # another shader for the same surface may round the last bits differently (software OpenGL): up to 2 of 255 is the same picture
-  $x0 = [int]($a.Width * 0.21); $x1 = [int]($a.Width * 0.74); $y0 = [int]($a.Height * 0.14); $y1 = [int]($a.Height * 0.67) # the Scene view
+  $x0 = [int]($a.Width * 0.21); $x1 = [int]($a.Width * 0.74); $y0 = [int]($a.Height * 0.2); $y1 = [int]($a.Height * 0.67) # the Scene view below its statistics text
   for ($y = $y0; $y -lt $y1; $y += 2) { for ($x = $x0; $x -lt $x1; $x += 2) { $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y)
     $d = [math]::Max([math]::Abs($p.R - $q.R), [math]::Max([math]::Abs($p.G - $q.G), [math]::Abs($p.B - $q.B)))
     if ($d -gt $most) { $most = $d }; if ($d -gt 2) { $diff++ } elseif ($d) { $rounding++ } } }
@@ -484,8 +484,8 @@ foreach ($meScale in '1', $narrowScale) {
   Remove-Item -Recurse -Force $me -ErrorAction SilentlyContinue
   & build/Release/bdg.exe new $me --name 'ME' | Out-Null
   $env:BDG_MATEDIT_TEST = '1'; $env:BDG_UI_SCALE = $meScale
-  $p = Start-Process 'build/Release/BidulgiEditor.exe' -ArgumentList '--frames', 260 -WorkingDirectory $me -PassThru -Wait
+  $p = Start-Process 'build/Release/BidulgiEditor.exe' -ArgumentList '--frames', 300 -WorkingDirectory $me -PassThru -Wait
   Remove-Item Env:BDG_MATEDIT_TEST, Env:BDG_UI_SCALE
   $melog = Get-Content "$me/Bidulgi.log" -Raw -Encoding utf8
-  if ($p.ExitCode -ne 0 -or $melog -notmatch 'matedit test: opened=1 red=1 node=1 link=1 saved=1 undo=1 error=1' -or $melog -notmatch 'matedit test: preview=1 details=1 follow=1' -or $melog -notmatch 'matedit test: param=1' -or $melog -notmatch 'matedit test: node=1' -or $melog -notmatch 'matedit test: selmesh=true') { $errors += "material graph editor test failed (scale $meScale)" }
+  if ($p.ExitCode -ne 0 -or $melog -notmatch 'matedit test: opened=1 red=1 node=1 link=1 saved=1 undo=1 error=1' -or $melog -notmatch 'matedit test: preview=1 details=1 follow=1' -or $melog -notmatch 'matedit test: param=1' -or $melog -notmatch 'matedit test: node=1' -or $melog -notmatch 'matedit test: selmesh=true' -or $melog -notmatch 'matedit test: ball=true') { $errors += "material graph editor test failed (scale $meScale)" }
 }

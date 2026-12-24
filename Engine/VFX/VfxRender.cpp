@@ -60,7 +60,7 @@ void main() {
 #define VFX_PARTICLE "struct P { vec4 posAge; vec4 velLife; vec4 color; float size; uint slot; float seed; float pad; };\n"
 #define VFX_SIM                                                                                                          \
   "layout(std140, binding = 11) uniform VfxSim { mat4 uModel; mat4 uViewProjS; vec4 uCamPosS; vec4 uCamFwdS;\n"         \
-  "  vec4 uStep; vec4 uPlane; ivec4 uCounts; vec4 uOps[8]; vec4 uColor[64]; vec4 uSize[16]; vec4 uClock; };\n"
+  "  vec4 uStep; vec4 uPlane; ivec4 uCounts; vec4 uOps[8]; vec4 uColor[64]; vec4 uSize[16]; vec4 uClock; vec4 uParam[8]; };\n"
 
 // New particles go to the slots the CPU chose.
 const char* kSpawnCs = "#version 450\nlayout(local_size_x = 64) in;\n" VFX_PARTICLE VFX_SIM R"(
@@ -180,6 +180,7 @@ struct Sim {
   glm::vec4 color[64]{};
   glm::vec4 size[16]{};
   glm::vec4 clock{0}; // x: emitter time of the step
+  glm::vec4 params[vfx::kMaxParams]{};
 };
 
 struct GpuBuffer {
@@ -307,6 +308,7 @@ size_t DrawGpu(RHI& rhi, VfxWorld& world, const glm::mat4& view, const glm::mat4
       sim.viewProj = proj * view;
       sim.camPos = frame.camPos;
       sim.camFwd = frame.camFwd;
+      for (size_t k = 0; k < in.def->params.size(); ++k) sim.params[k] = VfxWorld::ParamValue(in, (int)k);
       PipelineHandle update = s.updateCs;
       for (const vfx::Module& m : e.modules)
         if (m.enabled && m.kind == vfx::Kind::Custom && m.program) {
@@ -325,7 +327,7 @@ size_t DrawGpu(RHI& rhi, VfxWorld& world, const glm::mat4& view, const glm::mat4
         if (!m.enabled) continue;
         if (m.kind == vfx::Kind::ColorOverLife) gradient = &m.gradient;
         if (m.kind == vfx::Kind::SizeOverLife) curve = &m.curve;
-        if (m.kind == vfx::Kind::Gravity && ops < 8) sim.ops[ops++] = glm::vec4(m.vec, 0);
+        if (m.kind == vfx::Kind::Gravity && ops < 8) sim.ops[ops++] = glm::vec4(m.param >= 0 ? glm::vec3(VfxWorld::ParamValue(in, m.param)) : m.vec, 0);
         if (m.kind == vfx::Kind::Drag && ops < 8) sim.ops[ops++] = glm::vec4(m.value.lo, 0, 0, 1);
         if (m.kind == vfx::Kind::Custom && m.program && customs < 8 && ops < 8) sim.ops[ops++] = glm::vec4((float)customs++, 0, 0, 2);
         if (m.kind == vfx::Kind::Collision) {

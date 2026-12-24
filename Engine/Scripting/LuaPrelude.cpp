@@ -176,6 +176,20 @@ function Audio.SetGroupVolume(group, volume) call("audio.volume", { group = grou
 function Audio.GroupVolume(group) return call("audio.volume", { group = group }) end
 function Audio.StopAll() call("audio.stopall", {}) end
 
+)LUA" // one literal may hold 16380 bytes at most (MSVC C2026)
+         R"LUA(
+Vfx = {}
+local Effect = {}
+Effect.__index = Effect
+function Effect.Stop(self, clear) call("vfx.stop", { id = self.id, clear = clear or false }) end
+function Effect.Set(self, name, value) call("vfx.set", { effect = self.id, name = name, value = value }) return self end
+function Vfx.Play(effect, position, rotation, seed)
+  local id = call("vfx.play", { effect = effect, at = position, rotation = rotation, seed = seed or 0 })
+  return setmetatable({ id = id }, Effect)
+end
+-- target: an effect from Vfx.Play, or an object with a ParticleSystem
+function Vfx.Set(target, name, value) call("vfx.set", { effect = target.id, name = name, value = value }) end
+
 Physics = {}
 function Physics.Raycast(origin, direction, maxDistance, ...)
   local ignore = {}

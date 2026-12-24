@@ -185,6 +185,7 @@ bool GraphEditor::Save(EditorModel& model) {
   }
   error_.clear();
   if (model.assets) model.assets->Refresh(); // a new file gets its .meta and shows in the Project panel
+  if (model.materialFileChanged && Doc() && Doc()->material) model.materialFileChanged(); // (that Refresh took the change: the materials must hear it here)
   return true;
 }
 

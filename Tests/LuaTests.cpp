@@ -1,4 +1,7 @@
 // Lua (Luau) scripts: sandbox, limits, Behaviour{}, hot reload, easy API (queue 5-3, 5-3b).
+#include <fstream>
+#include <filesystem>
+#include "VFX/VfxWorld.h"
 #include "Scene/Components.h"
 #include "Scene/SampleComponents.h"
 #include "Scripting/LuaComponents.h"
@@ -199,4 +202,25 @@ TEST_CASE("lua: Spline.Evaluate / ClosestPoint / Length in world space (6-5c)") 
   CHECK(f.lua.Field("hero", "px") == "5" && f.lua.Field("hero", "py") == "1"); // world: the object is 1 m up
   CHECK(f.lua.Field("hero", "qx") == "3");
   f.lua.End();
+}
+
+TEST_CASE("lua Vfx: Play returns an effect whose parameters Set changes; an object's ParticleSystem takes them too (6-VFX P-5)") {
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "bdg-lua-vfx";
+  std::filesystem::create_directories(dir);
+  std::ofstream(dir / "Glow.vfx", std::ios::binary) << "{\"vfx\":\"Glow\",\"params\":{\"rate\":5,\"tint\":[1,1,1]}}\n{\"emitter\":\"E\"}\n";
+  LuaFixture f;
+  f.files["v.lua"] = "return Behaviour { Start = function(self) Vfx.Play('Glow', Vector3.new(0, 1, 0)):Set('rate', 90):Set('tint', Vector3.new(0, 1, 0)) end }\n";
+  f.Attach("v.lua");
+  VfxWorld& vfx = VfxWorld::Instance();
+  vfx.Begin({dir.string()});
+  f.lua.Begin(f.scene, f.bus, nullptr);
+  f.lua.Frame(f.scene, f.bus, 0.016);
+  CHECK(f.lua.Errors() == 0);
+  CHECK(vfx.All().size() == 1);
+  if (vfx.All().size() == 1) {
+    CHECK(VfxWorld::ParamValue(vfx.All()[0], 0).x == 90.f);
+    CHECK(VfxWorld::ParamValue(vfx.All()[0], 1) == glm::vec4(0, 1, 0, 1));
+  }
+  vfx.End();
+  std::filesystem::remove_all(dir);
 }

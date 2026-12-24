@@ -117,10 +117,10 @@ bool WriteVfxGraph(const std::string& key, const std::string& previous, const st
   return AnimAssets::Instance().Write(path, vfx::SaveEffect(d), error);
 }
 
-std::shared_ptr<Graph> VfxGraphToNodes(const std::string& graph) {
+std::shared_ptr<Graph> VfxGraphToNodes(const std::string& graph, const std::string& key) {
   auto g = MaterialTextToGraph(Lines(graph), nullptr);
   if (GraphNode* out = g->Find("out")) out->op = "Mat.Particle";
-  CheckVfxGraph(*g);
+  CheckVfxGraph(*g, key);
   return g;
 }
 
@@ -145,9 +145,13 @@ std::string NodesToVfxGraph(const Graph& g) {
   return "\"nodes\":[" + nodes + "],\"out\":{" + outs + "}" + (at.empty() ? "" : ",\"outPos\":" + at);
 }
 
-int CheckVfxGraph(Graph& g) {
+int CheckVfxGraph(Graph& g, const std::string& key) {
+  std::vector<vfx::Param> params; // the effect's parameters are inputs too
+  std::string path;
+  int emitter = 0, module = 0;
+  if (vfx::EffectDef d; Split(key, path, emitter, module) && Load(path, d, nullptr)) params = d.params;
   std::vector<MatCompileError> errors;
-  vfx::CompileCustom(GraphToMaterialText(g, ""), errors);
+  vfx::CompileCustom(GraphToMaterialText(g, ""), errors, params);
   for (const MatCompileError& e : errors) {
     GraphNode* node = g.Find(e.node.empty() ? "out" : e.node);
     if (!node) node = g.Find("out");
