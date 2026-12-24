@@ -4,6 +4,7 @@
 // lit by the sun (shadow rays) and the sky. Slow (seconds for a dozen points); for tests and checks only.
 #include "Render3D/Renderer3D.h"
 #include "Render3D/RayScene.h"
+#include <atomic>
 #include <functional>
 #include <random>
 #include <vector>
@@ -14,8 +15,13 @@ struct PathReference {
   std::vector<glm::vec3> albedo, normal;
   Light3D light;
   glm::vec3 L{0, 1, 0};
-  std::mt19937 rng{12345};
-  float U() { return std::uniform_real_distribution<float>(0.f, 1.f)(rng); }
+  // one generator per thread (a picture is traced in parallel); the first thread's is seeded the same every run
+  static std::mt19937& Rng() {
+    static std::atomic<unsigned> next{12345};
+    thread_local std::mt19937 r(next.fetch_add(7919));
+    return r;
+  }
+  float U() { return std::uniform_real_distribution<float>(0.f, 1.f)(Rng()); }
   void Build(const std::vector<DrawItem3D>& items) {
     std::vector<glm::vec3> corners;
     for (const DrawItem3D& it : items) {
