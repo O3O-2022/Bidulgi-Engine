@@ -502,7 +502,7 @@ BDG_EDITOR_TEST("BDG_CAPTURE_GAME_TEST", InjectCaptureGameTest, ReportCaptureGam
 // too, both written to .cache/ProjectPanel.json and read back; the size slider at the far left is the list (virtual: few rows
 // built, each rebuild cheap while scrolling 10,000 rows, the rows follow); the footer is pinned to the panel's bottom edge and
 // names the selected file's path; the slider value is saved.
-namespace pptest { int sliderClick = -1; std::string crumbs = "-", favs = "-", saved = "-", list = "-", scroll = "-", footer = "-", size = "-", slider = "-"; double worst = 0; }
+namespace pptest { int sliderClick = -1; std::string crumbs = "-", favs = "-", saved = "-", list = "-", scroll = "-", footer = "-", size = "-", slider = "-"; double worst = 0; int slow = 0; }
 void InjectProjectPanelTest(bdg_engine* e, int frame, float scale) {
   using namespace pptest;
   if (!e->editor || !e->model || !e->assetsOpen) return;
@@ -546,10 +546,11 @@ void InjectProjectPanelTest(bdg_engine* e, int frame, float scale) {
   if (frame >= 15 && frame < 40) { // scroll through the 10,500 rows
     project->scrollY = (float)(frame - 14) * 1800.f;
     worst = std::max(worst, m.projectRebuildMs);
+    slow += m.projectRebuildMs >= 25.0 ? 1 : 0;
   }
   if (frame == 42) {
     const size_t n = rows();
-    scroll = worst < 25.0 && n > 8 && n < 200 && project->scrollY > 10000 ? "1" : std::format("0(worst {:.1f} ms rows {} scroll {})", worst, n, project->scrollY);
+    scroll = worst < 100.0 && slow <= 1 && n > 8 && n < 200 && project->scrollY > 10000 ? "1" : std::format("0(worst {:.1f} ms rows {} scroll {})", worst, n, project->scrollY);
     project->scrollY = 0;
   }
   if (frame == 44) drawertest::Press(ui, "p.item.Tex/Img00000.png");

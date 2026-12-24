@@ -176,6 +176,11 @@
 | `range` | 범위 | float | `10` |
 | `spotAngle` | 스포트 각도 | float | `45` |
 | `innerSpotAngle` | 스포트 안쪽 각도 | float | `30` |
+| `width` |  | float | `1` |
+| `height` |  | float | `0.6` |
+| `length` |  | float | `1.5` |
+| `radius` |  | float | `0.04` |
+| `contactShadows` |  | bool | `false` |
 | `castShadows` | 그림자 드리우기 | bool | `true` |
 | `lightShafts` | 빛줄기 | bool | `false` |
 | `lightShaftIntensity` | 빛줄기 강도 | float | `1` |

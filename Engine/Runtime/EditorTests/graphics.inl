@@ -1036,6 +1036,8 @@ std::vector<bdg::DrawItem3D> refItems;
 glm::vec3 refAt[2] = {}, refN{0, 1, 0};
 }
 void InjectGIRoomTest(bdg_engine* e, int frame, float) {
+  if (const char* hold = std::getenv("BDG_GIROOM_BUDGET")) // with the time budget: that many more frames of refining before the checks
+    if (frame > 77) frame = std::max(77, frame - std::atoi(hold));
   using namespace giroomtest;
   bdg::EditorModel* m = e->model.get();
   bdg::SceneView* sv = e->sceneView.get();
@@ -1149,7 +1151,8 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
     if (frame == tierAt[t]) {
       sv->quality.giOff = t == 0;
       sv->quality.dynamicGI = t == 2;
-      sv->quality.giProbesPerFrame = bdg::QualityPreset(bdg::QualityTier::High).giProbesPerFrame; // the tier as shipped
+      sv->quality.giProbesPerFrame = bdg::QualityPreset(bdg::QualityTier::High).giProbesPerFrame; // the tier as shipped,
+      sv->quality.giTimeBudget = std::getenv("BDG_GIROOM_BUDGET") != nullptr; // but the same work on a slow PC as on a fast one
     }
     if (frame >= tierAt[t] + 4 && frame < tierAt[t] + 10)
       if (!sv->LastStats().passes.empty()) {

@@ -86,6 +86,8 @@ QualitySettings QualityPreset(QualityTier t) {
       q.water = true;             // GFX-2
       q.cloudSteps = t == QualityTier::Ultra ? 12 : 8; // GFX-1
       q.skyBakeInterval = 1;
+      q.contactSteps = t == QualityTier::Ultra ? 24 : 12; // GFX-4
+      q.parallaxSteps = t == QualityTier::Ultra ? 64 : t == QualityTier::High ? 48 : 24; // GFX-6
       q.shadowSoftness = 0.025f;  // rotated Poisson filter, the same width in every cascade
       q.ssao = true;
       q.localShadows = t == QualityTier::Ultra ? 8 : 4; // point / spot shadows (3-4b)
@@ -225,6 +227,8 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
     else if (key == "ssr") q.ssr = v != 0;
     else if (key == "water") q.water = v != 0;
     else if (key == "cloudsteps") q.cloudSteps = std::clamp((int)v, 0, 24);
+    else if (key == "parallax") q.parallaxSteps = std::clamp((int)v, 0, 128);
+    else if (key == "contact") q.contactSteps = std::clamp((int)v, 0, 64);
     else if (key == "volfog") q.volumetricFog = v != 0;
     else if (key == "dyngi") q.dynamicGI = v != 0;
     else if (key == "givis") q.giVisibility = v != 0;

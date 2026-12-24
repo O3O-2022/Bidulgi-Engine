@@ -97,7 +97,7 @@ float CloudShadow(vec3 w) {
 )";
 // Object constants (queue 3-9): one std430 array for the whole frame, indexed per instance, so a run of alike
 // objects is one instanced draw. The old uniform names stay as macros.
-const char* kObjectsCommon = R"(struct Object3D { mat4 model; vec4 baseColor; vec4 params; vec4 emissive; vec4 maps; vec4 extra; vec4 lightmap; vec4 kindA; vec4 kindB; vec4 kindC; };
+const char* kObjectsCommon = R"(struct Object3D { mat4 model; vec4 baseColor; vec4 params; vec4 emissive; vec4 maps; vec4 extra; vec4 lightmap; vec4 kindA; vec4 kindB; vec4 kindC; vec4 height; };
 layout(std430, binding = 0) readonly buffer Objects3D { Object3D uObjects[]; };
 )";
 const char* kObjectsVS = R"(layout(location = 4) in float aObject; // this instance's index into uObjects
@@ -112,6 +112,7 @@ const char* kObjectsFS = R"(flat in int vObject;
 #define uMaps uObjects[vObject].maps
 #define uExtra uObjects[vObject].extra
 #define uKindA uObjects[vObject].kindA
+#define uHeight uObjects[vObject].height
 #define uKindB uObjects[vObject].kindB
 #define uKindC uObjects[vObject].kindC
 )";
@@ -466,11 +467,18 @@ const char* kSurfaceStruct = R"(struct Surface { vec4 base; float metallic; floa
 // Material kinds (GFX-3): set from the material's values before EvalSurface(), which may override them (graph outputs).
 struct Kinds { float coat; float coatRough; float skin; vec3 skinColor; float sheen; vec3 sheenColor; float sheenRough; float aniso; float anisoAngle; };
 Kinds gKind;
+bool gParallax = false; // (GFX-6) vUV was moved to where the view ray meets the height surface
+vec2 gDuvx, gDuvy;      // the mesh UV's derivatives, so mip choice does not break at the height's own edges
 )";
 const char* kSurfaceDefault = R"(Surface EvalSurface() { // the standard PBR material: parameters x maps
   float bias = uCounts.z; // lower tiers read smaller mips (texture resolution setting)
   vec4 baseTex = texture(uBaseMap, vUV, bias), mr = texture(uMetalRoughMap, vUV, bias), nTex = texture(uNormalMap, vUV, bias);
   vec4 occ = texture(uOcclusionMap, vUV, bias), emTex = texture(uEmissiveMap, vUV, bias);
+  if (gParallax) {
+    vec2 gx = gDuvx * exp2(bias), gy = gDuvy * exp2(bias);
+    baseTex = textureGrad(uBaseMap, vUV, gx, gy); mr = textureGrad(uMetalRoughMap, vUV, gx, gy); nTex = textureGrad(uNormalMap, vUV, gx, gy);
+    occ = textureGrad(uOcclusionMap, vUV, gx, gy); emTex = textureGrad(uEmissiveMap, vUV, gx, gy);
+  }
   Surface s;
   s.base = uBaseColor * (uMaps.x > 0.5 ? baseTex : vec4(1.0));
   s.emissive = uEmissive.rgb * (uExtra.x > 0.5 ? emTex.rgb : vec3(1.0));
@@ -507,6 +515,27 @@ in vec3 vWorld; in vec3 vNormal; in vec2 vUV; in vec4 vTangent; in vec3 vLit; in
 out vec4 oColor;
 #LIGHT_FN
 vec3 Shade(vec3 N, vec3 V, vec3 L, vec3 diffuse, vec3 f0, float a); // after the surface hook (GFX-3)
+vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, vec3 V, vec3 diffuse, vec3 f0, float a);
+// Contact shadows (GFX-4): a short march toward the light over this frame's depth, for the small shadows where things
+// touch that a shadow map is too coarse to hold. 1 = lit.
+float ContactShadow(vec3 world, vec3 ng, vec3 L, float len) {
+  int steps = int(uFlags.w + 0.5);
+  if (steps <= 0 || dot(ng, L) <= 0.0) return 1.0;
+  float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float dist = length(world - uCamPos.xyz);
+  vec3 start = world + ng * (0.002 + dist * 0.0008);
+  for (int i = 0; i < steps; ++i) {
+    float t = len * (float(i) + 0.5 + noise * 0.5) / float(steps);
+    vec3 p = start + L * t;
+    vec4 c = uViewProj * vec4(p, 1.0);
+    if (c.w <= 0.0) break;
+    vec2 uv = c.xy / c.w * 0.5 + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
+    float behind = dot(p - uCamPos.xyz, uCamFwd.xyz) - textureLod(uGeoSSR, uv, 0.0).w;
+    if (behind > 0.004 + dist * 0.0008 && behind < len * 0.6) return smoothstep(0.6, 1.0, t / len); // softer at the far end
+  }
+  return 1.0;
+}
 // point and spot lights (storage buffers: the scene shader only)
 layout(binding = 9) uniform sampler2DShadow uLocalShadowMap;                  // point / spot shadow atlas (3-4b)
 layout(std430, binding = 4) readonly buffer LocalShadow3D { mat4 uLSM[]; }; // light-space matrix per atlas tile
@@ -536,6 +565,7 @@ float LocalShadow(int first, bool spot, vec3 lightPos, vec3 world, vec3 ng, floa
 }
 vec3 LocalLight(int i, vec3 world, vec3 ng, vec3 N, vec3 V, vec3 diffuse, vec3 f0, float a) { // light i of the light list
   vec4 lp = uLL[i * 4], lc = uLL[i * 4 + 1], ld = uLL[i * 4 + 2], lk = uLL[i * 4 + 3];
+  if (lk.y > 1.5) return AreaLight(lp, lc, ld, lk, world, ng, N, V, diffuse, f0, a); // rect or tube (GFX-4)
   vec3 toL = lp.xyz - world;
   float d2 = max(dot(toL, toL), 1e-4);
   float range = max(lp.w, 1e-3);
@@ -546,6 +576,7 @@ vec3 LocalLight(int i, vec3 world, vec3 ng, vec3 N, vec3 V, vec3 diffuse, vec3 f
   if (lk.y > 0.5) atten *= smoothstep(ld.w, lk.x, dot(-L, ld.xyz)); // spot cone
   if (atten <= 0.0) return vec3(0.0);
   if (lk.z > -0.5) atten *= LocalShadow(int(lk.z + 0.5), lk.y > 0.5, lp.xyz, world, ng, lk.w); // lk.z = first atlas tile
+  if (fract(lk.y) > 0.2) atten *= ContactShadow(world, ng, L, min(uFlags.z, sqrt(d2)));
   return Shade(N, V, L, diffuse, f0, a) * lc.rgb * atten;
 }
 void ClusterLights(vec3 world, out uint first, out uint count) { // this pixel's cluster (Forward+, 3-5b)
@@ -556,8 +587,69 @@ void ClusterLights(vec3 world, out uint first, out uint count) { // this pixel's
   first = uCl[c * 2];
   count = uCl[c * 2 + 1];
 }
+// Parallax (GFX-6): the material reads its textures where the view ray meets the height surface, not at the mesh's own
+// UV, so from here on vUV is that point.
+layout(binding = 20) uniform sampler2D uHeightMap;
+vec2 gUV;
+vec2 MeshUV() { return vUV; }
+#define vUV gUV
 #SURFACE_FN
-// Material kinds (GFX-3): clear coat, skin, cloth sheen and anisotropy on top of Brdf. A surface with none of them
+// Walks the view ray down into the height field (linear steps, more at grazing angles, then halving), and from the point
+// it meets, walks toward the sun to see whether the surface's own relief is in the way. The depth shrinks to nothing as
+// it gets close to a pixel in size, leaving the normal map.
+vec3 gParN; // the height field's own normal (used when there is no normal map)
+float gParSun = 1.0;
+void Parallax(vec2 uv0, vec3 dpx, vec3 dpy, vec2 duvx, vec2 duvy) {
+  float det = duvx.x * duvy.y - duvy.x * duvx.y;
+  if (abs(det) < 1e-14) return;
+  vec3 Pu = (dpx * duvy.y - dpy * duvx.y) / det, Pv = (dpy * duvx.x - dpx * duvy.x) / det; // metres per unit of UV
+  float footprint = max(min(length(dpx), length(dpy)), 1e-6);
+  float depth = uHeight.x * smoothstep(1.0, 3.0, uHeight.x / footprint);
+  if (depth <= 0.0) return;
+  vec3 n = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+  Pu -= n * dot(n, Pu);
+  Pv -= n * dot(n, Pv);
+  float uu = dot(Pu, Pu), uv = dot(Pu, Pv), vv = dot(Pv, Pv), g = uu * vv - uv * uv;
+  if (g <= 1e-20) return;
+  // UV moved per metre gone down, along a direction that points out of the surface
+  #define UV_PER_DEPTH(D) (vec2(vv * dot(D, Pu) - uv * dot(D, Pv), uu * dot(D, Pv) - uv * dot(D, Pu)) / (g * max(dot(D, n), 0.06)))
+  #define DEPTH_AT(X) ((1.0 - textureGrad(uHeightMap, X, duvx, duvy).r) * depth)
+  vec3 V = normalize(uCamPos.xyz - vWorld);
+  vec2 rate = -UV_PER_DEPTH(V);
+  int steps = int(mix(uFog2.y, max(uFog2.y * 0.25, 8.0), clamp(dot(V, n), 0.0, 1.0)) + 0.5);
+  float dz = depth / float(steps), z = 0.0, d = DEPTH_AT(uv0);
+  for (int i = 0; i < steps && z < d; ++i) {
+    z += dz;
+    d = DEPTH_AT(uv0 + rate * z);
+  }
+  float lo = max(z - dz, 0.0), hi = z; // the ray is above the field at lo, in it at hi
+  for (int i = 0; i < 6 && hi > 0.0; ++i) {
+    float mid = 0.5 * (lo + hi);
+    if (mid < DEPTH_AT(uv0 + rate * mid)) lo = mid;
+    else hi = mid;
+  }
+  gUV = uv0 + rate * hi;
+  gParallax = true;
+  vec2 e = max(abs(duvx) + abs(duvy), 1.0 / vec2(textureSize(uHeightMap, 0)));
+  float hu = (DEPTH_AT(gUV - vec2(e.x, 0.0)) - DEPTH_AT(gUV + vec2(e.x, 0.0))) / (2.0 * e.x);
+  float hv = (DEPTH_AT(gUV - vec2(0.0, e.y)) - DEPTH_AT(gUV + vec2(0.0, e.y))) / (2.0 * e.y);
+  gParN = normalize(n - (Pu * (vv * hu - uv * hv) + Pv * (uu * hv - uv * hu)) / g);
+  vec3 L = normalize(uToLight.xyz);
+  if (dot(L, n) > 0.0 && hi > 0.0) {
+    vec2 sun = UV_PER_DEPTH(L);
+    float blocked = 0.0;
+    for (int i = 0; i < 16; ++i) {
+      float up = (float(i) + 0.5) / 16.0, zr = hi * (1.0 - up); // the ray's depth
+      float over = (zr - DEPTH_AT(gUV + sun * (hi - zr))) / depth; // the field stands this far above the ray
+      blocked = max(blocked, over * (1.0 - up));
+    }
+    gParSun = 1.0 - clamp(blocked * 8.0, 0.0, 1.0);
+  }
+  #undef UV_PER_DEPTH
+  #undef DEPTH_AT
+}
+// (another literal: MSVC limits one to 16380 bytes)
+)" R"(// Material kinds (GFX-3): clear coat, skin, cloth sheen and anisotropy on top of Brdf. A surface with none of them
 // takes Brdf itself, so its picture is unchanged.
 bool gKinds = false;
 vec3 gT = vec3(1.0, 0.0, 0.0), gB = vec3(0.0, 0.0, 1.0), gNg = vec3(0.0, 1.0, 0.0); // tangent frame (turned), surface normal
@@ -604,12 +696,174 @@ vec3 Shade(vec3 N, vec3 V, vec3 L, vec3 diffuse, vec3 f0, float a) {
   }
   return c;
 }
-void main() {
+// (the shader text continues in a second literal: MSVC limits one to 16380 bytes)
+)" R"(// Area lights (GFX-4). `lc` is the whole emitter's intensity x colour. Diffuse light is integrated exactly (the part
+// of the emitter above the surface's horizon); the highlight is integrated numerically, with the few samples gathered
+// around the point of the emitter nearest the mirror direction (a Cauchy warp, about as wide as the lobe there). Far
+// away both are a point light of the same intensity, and like one the light ends smoothly at its range.
+vec3 RectIrradiance(vec3 n, vec3 corner[4]) { // x: polygon form factor of the clipped rectangle (projected solid angle)
+  vec3 poly[5];
+  int count = 0;
+  for (int i = 0; i < 4; ++i) {
+    vec3 p = corner[i], q = corner[(i + 1) % 4];
+    float dp = dot(p, n), dq = dot(q, n);
+    if (dp >= 0.0) poly[count++] = p;
+    if ((dp >= 0.0) != (dq >= 0.0)) poly[count++] = mix(p, q, dp / (dp - dq));
+  }
+  vec3 F = vec3(0.0);
+  for (int i = 0; i < count; ++i) {
+    vec3 p = normalize(poly[i]), q = normalize(poly[(i + 1) % count]);
+    vec3 cr = cross(p, q);
+    float len = length(cr);
+    if (len > 1e-6) F += cr / len * atan(len, dot(p, q));
+  }
+  return F * 0.5;
+}
+float LineIrradiance(vec3 n, vec3 p0, vec3 p1) { // integral of cos / r^2 along the segment, per metre of it
+  float h0 = dot(n, p0), h1 = dot(n, p1);
+  if (h0 <= 0.0 && h1 <= 0.0) return 0.0;
+  float len = max(length(p1 - p0), 1e-4);
+  vec3 u = (p1 - p0) / len;
+  float s0 = dot(p0, u), s1 = s0 + len, h2 = max(dot(p0, p0) - s0 * s0, 1e-4);
+  vec3 perp = p0 - u * s0;
+  float a0 = s0, b0 = s1; // the part above the surface's horizon
+  if (h0 < 0.0) a0 = s0 + len * h0 / (h0 - h1);
+  if (h1 < 0.0) b0 = s0 + len * h0 / (h0 - h1);
+  float ra = sqrt(h2 + a0 * a0), rb = sqrt(h2 + b0 * b0);
+  return (dot(n, perp) * (b0 / (h2 * rb) - a0 / (h2 * ra)) - dot(n, u) * (1.0 / rb - 1.0 / ra)) / len;
+}
+// Sample i of n on [-half, half], crowded around x0 with width w: x = position, y = its share of the length.
+vec2 LobeSample(int i, int n, float halfLen, float x0, float w) {
+  float u0 = atan((-halfLen - x0) / w), u1 = atan((halfLen - x0) / w);
+  float t = w * tan(mix(u0, u1, (float(i) + 0.5) / float(n)));
+  return vec2(x0 + t, (t * t + w * w) / w * (u1 - u0) / float(n));
+}
+// Highlight of one direction: GGX with the coat over it, per unit of intensity / distance^2.
+vec3 AreaSpec(vec3 N, vec3 V, vec3 L, vec3 f0, float a) {
+  float NoL = max(dot(N, L), 0.0);
+  vec3 H = normalize(V + L);
+  float VoH = max(dot(V, H), 0.0);
+  vec3 spec = D_GGX(max(dot(N, H), 0.0), a) * V_SmithGGX(max(dot(N, V), 1e-4), NoL, a) * F_Schlick(VoH, f0) * NoL;
+  if (gKinds && gKind.coat > 0.0) { // a softbox in car paint is the coat's highlight
+    float ac = max(gKind.coatRough * gKind.coatRough, 0.002), Fc = (0.04 + 0.96 * pow(1.0 - VoH, 5.0)) * gKind.coat;
+    spec = spec * (1.0 - Fc) + vec3(D_GGX(max(dot(gNg, H), 0.0), ac) * min(0.25 / max(VoH * VoH, 1e-4), 1.0) * Fc * max(dot(gNg, L), 0.0));
+  }
+  return spec;
+}
+vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, vec3 V, vec3 diffuse, vec3 f0, float a) {
+  float code = lk.y >= 8.0 ? lk.y - 8.0 : lk.y; // 2 rect, 3 tube, +2 reference; the fraction is the rect's turn
+  int kind = int(code);
+  bool rect = kind == 2 || kind == 4;
+  vec3 c = lp.xyz - world;
+  float dc2 = max(dot(c, c), 1e-4), range = max(lp.w, 1e-3);
+  if (dc2 >= range * range) return vec3(0.0);
+  float win = clamp(1.0 - pow(dc2 / (range * range), 2.0), 0.0, 1.0);
+  float window = win * win; // the 1 / (d^2 + 1) falloff is applied per point of the emitter, never by its centre
+  vec3 axis = ld.xyz, right = vec3(0.0), up = vec3(0.0);
+  float hw = ld.w, hh = lk.x;
+  if (rect) {
+    vec3 t = normalize(cross(abs(axis.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0), axis)), b = cross(axis, t);
+    float turn = fract(code) / 0.9 * 6.2831853;
+    right = t * cos(turn) + b * sin(turn);
+    up = cross(axis, right);
+    if (dot(-c, axis) <= 0.0) return vec3(0.0); // behind the panel
+  }
+  float shadow = lk.z > -0.5 ? LocalShadow(int(lk.z + 0.5), true, lp.xyz, world, ng, lk.w) : 1.0;
+  if (lk.y >= 8.0 && shadow > 0.0) shadow *= ContactShadow(world, ng, c * inversesqrt(dc2), min(uFlags.z, sqrt(dc2)));
+  if (kind >= 4) { // reference: the emitter as many small ones
+    vec3 sum = vec3(0.0);
+    int nx = rect ? 24 : 128, ny = rect ? 24 : 1;
+    for (int j = 0; j < ny; ++j)
+      for (int i = 0; i < nx; ++i) {
+        vec2 s = (vec2(i, j) + 0.5) / vec2(nx, ny) * 2.0 - 1.0;
+        vec3 p = rect ? c + right * (s.x * hw) + up * (s.y * hh) : c + axis * (s.x * hw);
+        float d2 = max(dot(p, p), 1e-4);
+        vec3 Ls = p * inversesqrt(d2);
+        float emit = rect ? max(dot(-Ls, axis), 0.0) : 1.0;
+        sum += Shade(N, V, Ls, diffuse, f0, a) * emit / (d2 + 1.0); // each sample is a point light
+      }
+    return sum / float(nx * ny) * lc.rgb * window * shadow;
+  }
+  vec3 R = reflect(-V, N);
+  if (gKinds && gKind.coat > 0.5) R = reflect(-V, gNg); // the coat's mirror is what one sees
+  float lobe = gKinds && gKind.coat > 0.5 ? gKind.coatRough * gKind.coatRough : a;
+  float irradiance; // per unit intensity
+  vec3 spec = vec3(0.0);
+  if (rect) {
+    vec3 corner[4] = vec3[](c - right * hw - up * hh, c + right * hw - up * hh, c + right * hw + up * hh, c - right * hw + up * hh);
+    irradiance = abs(dot(RectIrradiance(N, corner), N)) / max(4.0 * hw * hh, 1e-4);
+    if (irradiance <= 0.0) return vec3(0.0); // wholly below the surface's horizon: no samples to take
+    float facing = dot(R, axis);
+    vec3 hit = abs(facing) > 1e-4 ? R * (dot(c, axis) / facing) : c;
+    if (dot(hit, R) < 0.0) hit = R * sqrt(dc2); // the mirror direction leaves the plane behind: the nearest to where it looks
+    vec3 d = hit - c;
+    vec2 at = vec2(clamp(dot(d, right), -hw, hw), clamp(dot(d, up), -hh, hh));
+    float dr = length(c + right * at.x + up * at.y);
+    float w = max(2.0 * lobe * dr, 0.01);
+    // fewer samples where the lobe is wide, fewest where the panel looks smaller than the lobe
+    int n = max(hw, hh) < lobe * dr ? 2 : lobe > 0.12 ? 3 : 4;
+    for (int j = 0; j < n; ++j) {
+      vec2 sy = LobeSample(j, n, hh, at.y, w);
+      for (int i = 0; i < n; ++i) {
+        vec2 sx = LobeSample(i, n, hw, at.x, w);
+        vec3 p = c + right * sx.x + up * sy.x;
+        float d2 = max(dot(p, p), 1e-4);
+        vec3 L = p * inversesqrt(d2);
+        spec += AreaSpec(N, V, L, f0, a) * (max(dot(-L, axis), 0.0) * sx.y * sy.y / (d2 + 1.0));
+      }
+    }
+    spec /= max(4.0 * hw * hh, 1e-4);
+  } else {
+    vec3 p0 = c - axis * hw, p1 = c + axis * hw;
+    irradiance = LineIrradiance(N, p0, p1);
+    if (irradiance <= 0.0) return vec3(0.0);
+    float ra = dot(R, axis); // the point of the axis nearest the mirror ray
+    float x0 = clamp((dot(R, c) * ra - dot(c, axis)) / max(1.0 - ra * ra, 1e-4), -hw, hw);
+    float dn = max(length(c + axis * x0), 0.01);
+    float wide = clamp(a + hh / (2.0 * dn), 0.0, 1.0); // the tube's thickness
+    float w = max(2.0 * lobe * dn, 0.01);
+    int n = hw < lobe * dn ? 2 : lobe > 0.12 ? 4 : 7;
+    for (int i = 0; i < n; ++i) {
+      vec2 sx = LobeSample(i, n, hw, x0, w);
+      vec3 p = c + axis * sx.x;
+      float d2 = max(dot(p, p), 1e-4);
+      spec += AreaSpec(N, V, p * inversesqrt(d2), f0, wide) * (sx.y / (d2 + 1.0));
+    }
+    spec /= max(2.0 * hw, 1e-4);
+  }
+  // The exact integrals above fall off as 1 / d^2. A point light falls off as 1 / (d^2 + 1): the ratio of the two over
+  // the emitter, sampled around its point nearest the pixel.
+  vec2 near = vec2(clamp(-dot(c, rect ? right : axis), -hw, hw), rect ? clamp(-dot(c, up), -hh, hh) : 0.0);
+  float dm = max(length(c + (rect ? right : axis) * near.x + up * near.y), 0.01);
+  float hard = 0.0, soft = 0.0;
+  int ny = rect ? 2 : 1, nx = rect ? 2 : 4;
+  for (int j = 0; j < ny; ++j) {
+    vec2 sy = rect ? LobeSample(j, ny, hh, near.y, dm) : vec2(0.0, 1.0);
+    for (int i = 0; i < nx; ++i) {
+      vec2 sx = LobeSample(i, nx, hw, near.x, dm);
+      vec3 p = c + (rect ? right : axis) * sx.x + up * sy.x;
+      float d2 = max(dot(p, p), 1e-4), q = max(dot(N, p), 0.0) * inversesqrt(d2) * sx.y * sy.y;
+      if (rect) q *= max(dot(-p, axis), 0.0) * inversesqrt(d2);
+      hard += q / d2;
+      soft += q / (d2 + 1.0);
+    }
+  }
+  irradiance *= hard > 0.0 ? soft / hard : dm * dm / (dm * dm + 1.0);
+  vec3 Fd = F_Schlick(max(dot(N, V), 0.0), f0);
+  vec3 color = diffuse / PI * (1.0 - Fd) * irradiance + spec;
+  return color * lc.rgb * window * shadow;
+}
+)" R"(void main() {
   gKind = Kinds(uKindA.x, uKindA.y, uKindA.z, uKindC.rgb, uKindA.w, uKindB.rgb, uKindB.w, uKindC.w, uObjects[vObject].lightmap.w);
   // The surface and every derivative are taken before any branch (implicit LOD needs uniform control flow).
-  Surface surf = EvalSurface();
+  vec2 uv0 = MeshUV();
   vec3 dpx = dFdx(vWorld), dpy = dFdy(vWorld);
-  vec2 duvx = dFdx(vUV), duvy = dFdy(vUV);
+  vec2 duvx = dFdx(uv0), duvy = dFdy(uv0);
+  gUV = uv0;
+  gDuvx = duvx;
+  gDuvy = duvy;
+  if (uHeight.x > 0.0 && uFog2.y > 0.5) Parallax(uv0, dpx, dpy, duvx, duvy);
+  Surface surf = EvalSurface();
 
   vec4 base = surf.base;
   if (uParams.w > 0.5 && uParams.w < 1.5 && base.a < uExtra.z) discard; // alpha mask
@@ -646,7 +900,8 @@ void main() {
   vec3 N = ng;
   if (surf.hasNormal && view != 12) { // lighting only: the bare surface
     N = normalize(mat3(t, b, ng) * surf.normalTS);
-  }
+  } else if (gParallax && view != 12)
+    N = gParN;
 
   vec3 V = normalize(uCamPos.xyz - vWorld), L = normalize(uToLight.xyz), H = normalize(V + L);
   float NoV = max(dot(N, V), 1e-4), NoL = max(dot(N, L), 0.0), NoH = max(dot(N, H), 0.0), VoH = max(dot(V, H), 0.0);
@@ -703,6 +958,8 @@ void main() {
   float sunlit = ShadowFactor(vWorld, ng);
   if (gKinds && gKind.skin > 0.0) // where skin turns away from the sun the shadow map would only cut off the wrapped light
     sunlit = mix(sunlit, 1.0, gKind.skin * (1.0 - smoothstep(-0.1, 0.35, dot(ng, L))));
+  sunlit *= gParSun; // the relief shadows itself (GFX-6)
+  if (uFlags.y > 0.5 && sunlit > 0.0) sunlit *= ContactShadow(vWorld, ng, L, uFlags.z);
   vec3 color = Shade(N, V, L, diffuse, f0, a) * uLight.rgb * sunlit;
   if (uCluster2.z > 0.5)
     for (uint k = 0u; k < lightCount; ++k) color += LocalLight(int(uCl[lightFirst + k]), vWorld, ng, N, V, diffuse, f0, a);
@@ -825,10 +1082,15 @@ void main() {
   float sun = ShadowFactor(vWorld, vec3(0.0, 1.0, 0.0));
   vec3 skyLight = ProbeIrradiance(0, vec3(0.0, 1.0, 0.0));
   vec3 lit = skyLight + uLight.rgb * max(L.y, 0.0) * sun / PI;
-  // absorption: red goes first
-  vec3 keep = exp(-thick * vec3(1.6, 0.9, 0.75) / max(uWSize.z, 0.05));
+  // absorption: red goes first, on the way down to what is seen and on the way back to the eye
+  vec3 absorb = vec3(1.6, 0.9, 0.75) / max(uWSize.z, 0.05);
+  vec3 keep = exp(-thick * absorb);
+  float sunk = thick * abs(V.y); // metres the seen point lies under the surface
+  vec3 down = exp(-sunk * absorb);
   vec3 body = mix(uWShallow.rgb, uWDeep.rgb, 1.0 - keep.g) * lit * 2.0;
-  vec3 color = refracted * keep + body * (1.0 - keep);
+  // little water above scatters little: things just under the surface stay clear, deeper water keeps its full colour
+  float veil = mix(0.2, 1.0, smoothstep(0.0, uWSize.z * 0.75, sunk));
+  vec3 color = refracted * keep * down + body * (1.0 - keep) * veil;
   // light through the crests toward the sun
   float back = pow(max(dot(V, -vec3(L.x, 0.0, L.z)), 0.0), 3.0) * clamp(crest / max(height, 1e-3) * 0.5 + 0.5, 0.0, 1.0);
   color += uWShallow.rgb * uLight.rgb * back * 0.12 * sun * min(height * 4.0, 1.0);
@@ -1398,7 +1660,11 @@ void main() {
     if (d2 >= range * range) continue;
     float win = clamp(1.0 - pow(d2 / (range * range), 2.0), 0.0, 1.0);
     float atten = win * win / (d2 + 1.0);
-    if (lk.y > 0.5) atten *= smoothstep(ld.w, lk.x, dot(-toL * inversesqrt(d2), ld.xyz));
+    if (lk.y > 1.5) { // area lights (GFX-4): a panel lights what is in front of it
+      float code = lk.y >= 8.0 ? lk.y - 8.0 : lk.y;
+      if (int(code) == 2 || int(code) == 4) atten *= max(dot(-toL * inversesqrt(d2), ld.xyz), 0.0);
+    } else if (lk.y > 0.5)
+      atten *= smoothstep(ld.w, lk.x, dot(-toL * inversesqrt(d2), ld.xyz));
     light += lc.rgb * lc.w * atten * uFogB.z / (4.0 * PI);
   }
   uMedia[(id.z * uint(uGrid.y) + id.y) * uint(uGrid.x) + id.x] = vec4(uFogC.rgb * dens * light, dens);
@@ -1697,7 +1963,7 @@ glm::mat4 FitShadow(const Camera3D& cam, float aspect, const glm::vec3& toLight,
   glm::mat4 view = glm::lookAt(center + L * (radius + casterReach), center, up);
   return glm::ortho(-radius, radius, -radius, radius, 0.f, depthRange) * view;
 }
-struct ObjectData { float model[16]; float baseColor[4], params[4], emissive[4], maps[4], extra[4], lightmap[4], kindA[4], kindB[4], kindC[4]; };
+struct ObjectData { float model[16]; float baseColor[4], params[4], emissive[4], maps[4], extra[4], lightmap[4], kindA[4], kindB[4], kindC[4], height[4]; };
 struct TemporalData { float curVP[16], prevVP[16], jitVP[16], invCurVP[16], taa[4], taa2[4]; };
 struct FogData { float grid[4], a[4], b[4], c[4], invVP[16]; };
 float Halton(uint32_t i, uint32_t base) {
@@ -2556,6 +2822,13 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   const bool taaOn = q.taa && view == DebugView::Lit && !(extras && extras->linearOutput);
   // Screen-space reflections (round 6): per-pixel lighting on a camera's lit view; they read the previous frame.
   const bool ssrOn = q.ssr && q.lighting == LightingMode::Pixel && view == DebugView::Lit && !(extras && extras->linearOutput);
+  // Contact shadows (GFX-4): High and up, for the sun or lights that ask.
+  bool contactOn = q.contactSteps > 0 && q.lighting == LightingMode::Pixel && view == DebugView::Lit && !(extras && extras->linearOutput);
+  if (contactOn) {
+    bool asked = light.contactShadows;
+    for (const LocalLight3D& l : light.locals) asked = asked || l.contactShadows;
+    contactOn = asked;
+  }
   // Volumetric fog (round 6): where the post volumes ask for it, per-pixel tiers, not on captures or debug views.
   const bool volFogOn = q.volumetricFog && light.post.fogDensity > 0.f && q.lighting == LightingMode::Pixel && view == DebugView::Lit &&
                         !(extras && extras->linearOutput);
@@ -2664,7 +2937,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     std::vector<int> cand;
     for (int i = 0; i < locals; ++i) {
       const LocalLight3D& l = light.locals[i];
-      if (!l.castShadows || l.intensity <= 0 || l.range <= 0) continue;
+      if (!l.castShadows || l.area == 2 || l.intensity <= 0 || l.range <= 0) continue; // a tube casts none
       if (!viewFrustum.Intersects(l.position - glm::vec3(l.range), l.position + glm::vec3(l.range))) continue; // lights nothing on screen
       cand.push_back(i);
     }
@@ -2692,7 +2965,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         float fov = 0;
         lightTile[i] = (float)tileVP.size();
         if (l.spot) { // the cone plus a margin for the filter taps
-          fov = std::min(std::max(l.outerAngle, 1.f) + 4.f, 170.f);
+          fov = l.area == 1 ? 140.f : std::min(std::max(l.outerAngle, 1.f) + 4.f, 170.f); // a panel: one wide view
           const glm::vec3 d = glm::normalize(l.direction), up = std::fabs(d.y) > 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
           tileVP.push_back(glm::perspective(glm::radians(fov), 1.f, nearZ, l.range) * glm::lookAt(l.position, l.position + d, up));
         } else { // cube faces, a little wider than 90 degrees so the taps at a face's edge stay inside its tile
@@ -2720,6 +2993,16 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       Put(o + 8, glm::normalize(l.direction), std::cos(glm::radians(std::max(l.outerAngle, 0.1f) * 0.5f)));
       o[12] = std::cos(glm::radians(std::clamp(l.innerAngle, 0.f, l.outerAngle - 0.01f) * 0.5f));
       o[13] = l.spot ? 1.f : 0.f;
+      if (contactOn && l.contactShadows && !l.area) o[13] += 0.25f;
+      if (l.area) { // GFX-4: direction = the panel's facing or the tube's axis, then half sizes and the panel's turn
+        const glm::vec3 axis = glm::normalize(l.area == 1 ? l.direction : l.right);
+        const glm::vec3 t = glm::normalize(glm::cross(std::fabs(axis.y) < 0.99f ? glm::vec3(0, 1, 0) : glm::vec3(0, 0, 1), axis));
+        const float turn = std::atan2(glm::dot(l.right, glm::cross(axis, t)), glm::dot(l.right, t)) / 6.2831853f;
+        Put(o + 8, axis, (l.area == 1 ? l.width : l.length) * 0.5f);
+        o[12] = l.area == 1 ? l.height * 0.5f : l.radius;
+        o[13] = (float)(l.area == 1 ? 2 : 3) + (l.reference ? 2.f : 0.f) + (l.area == 1 ? (turn - std::floor(turn)) * 0.9f : 0.f) +
+                (contactOn && l.contactShadows ? 8.f : 0.f);
+      }
       o[14] = lightTile[i];   // first shadow atlas tile, -1 = no shadow (3-4b)
       o[15] = lightOffset[i]; // shadow normal offset per metre of distance
     }
@@ -2820,6 +3103,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   f.screen[3] = 1.f / h;
   const bool ssaoOn = q.ssao && q.lighting == LightingMode::Pixel;
   f.flags[0] = ssaoOn ? 1.f : 0.f;
+  f.fog2[1] = q.lighting == LightingMode::Pixel && view != DebugView::LightingOnly ? (float)q.parallaxSteps : 0.f;
+  f.flags[1] = contactOn && light.contactShadows ? 1.f : 0.f;
+  f.flags[2] = std::max(light.contactLength, 0.01f);
+  f.flags[3] = contactOn ? (float)q.contactSteps : 0.f;
   // depth of field (E-6b) needs the depth / normal prepass too; only on the lit view, never on captures
   const bool dofOn = light.post.dofBlur > 0.001f && !(extras && extras->linearOutput) && (!extras || extras->view == DebugView::Lit);
   // light shafts (E-7): where the sun is on the picture; faded out as it leaves the screen, off behind the camera
@@ -2991,23 +3278,35 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: moved grid, {} new probes in {:.1f} ms", fr, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tf).count());
         giBoost_ = 8;
       } else {
-        if (giBoost_ > 0) {
-          --giBoost_;
+        const bool boosting = giBoost_ > 0;
+        bool settling = false;
+        if (boosting) {
           gs.probesPerUpdate = std::max(gs.probesPerUpdate, (int)(dynGI_->Probes() / 3)); // a sweep every 3 frames
           gs.hysteresis = std::min(gs.hysteresis, 0.4f);
         } else if (giSettle_ > 0) { // after the quick sweeps: more rays and a long history until the light has been still for a while,
-          --giSettle_;               // so neighbouring probes stop disagreeing (blotches about one cell wide)
+                                     // so neighbouring probes stop disagreeing (blotches about one cell wide)
+          settling = true;
           gs.raysPerProbe = std::max(gs.raysPerProbe, 256);
           gs.probesPerUpdate = std::max(gs.probesPerUpdate, (int)(dynGI_->Probes() / 8));
           gs.hysteresis = std::max(gs.hysteresis, 0.9f);
         }
-        { // every sweep gets a time budget, not a probe count: a big scene's rays cost more (the steady state a little less than the quick and refining sweeps)
-          const float budgetUs = giBoost_ > 0 ? 4000.f : giSettle_ > 0 ? 3000.f : 1500.f;
+        const double fullWork = std::max((double)std::min<size_t>(gs.probesPerUpdate, dynGI_->Probes()) * gs.raysPerProbe, 1.0);
+        const int fullRays = gs.raysPerProbe;
+        if (q.giTimeBudget) { // every sweep gets a time budget, not a probe count: a big scene's rays cost more (the steady state a little less than the quick and refining sweeps)
+          const float budgetUs = boosting ? 4000.f : settling ? 3000.f : 1500.f;
           const int fits = (int)(budgetUs / std::max(giRayUs_ * (float)gs.raysPerProbe, 1.f));
           if (fits < std::min(q.giProbesPerFrame, gs.probesPerUpdate)) { // a slow scene: fewer probes per frame (at least 8), and the rays shrink to the budget below that
             gs.probesPerUpdate = std::max(fits, 8);
             gs.raysPerProbe = std::clamp((int)(budgetUs / std::max(giRayUs_ * (float)gs.probesPerUpdate, 1.f)), std::min(q.giRays, 32), gs.raysPerProbe);
           } else gs.probesPerUpdate = std::min(gs.probesPerUpdate, fits);
+        }
+        const double done = (double)gs.probesPerUpdate * gs.raysPerProbe / fullWork; // the part of a full frame's work this frame does
+        if (boosting) giBoost_ = std::max(giBoost_ - (float)std::clamp(done, 0.25, 1.0), 0.f); // a quarter at least: at most 4 times as many frames
+        if (settling) {
+          // fewer rays per update weigh less in the history, so the average still spans as many rays (or the blotches return)
+          if (gs.raysPerProbe < fullRays) gs.hysteresis = 1.f - (1.f - gs.hysteresis) * (float)gs.raysPerProbe / (float)fullRays;
+          // counted in work, not frames; a tenth of a frame at least, so a huge scene stops refining after some time too
+          giSettle_ = std::max(giSettle_ - (float)std::clamp(done, 0.1, 1.0), 0.f);
         }
         const auto t0 = std::chrono::steady_clock::now();
         const int traced = dynGI_->Update(light, gs);
@@ -3090,17 +3389,17 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   auto runKey = [&](size_t i) {
     const Material3D& m = items[i].material;
     if (graphOf(m))
-      return std::make_tuple(pipeOf(m).id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4));
+      return std::make_tuple(pipeOf(m).id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4), m.heightMap.id);
     return std::make_tuple(pipeOf(m).id, (uintptr_t)items[i].mesh, m.baseMap.id, m.metalRoughMap.id, m.normalMap.id, m.occlusionMap.id,
-                           m.emissiveMap.id);
+                           m.emissiveMap.id, m.heightMap.id);
   };
   auto shadowKey = [&](size_t i) { // depth only: the base map matters for alpha-masked holes alone (a graph's opacity: its own pipeline and textures)
     const Material3D& m = items[i].material;
     bool masked = m.alpha == Material3D::Alpha::Mask;
     if (masked && graphOf(m))
-      return std::make_tuple(graphOf(m)->shadow.id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4));
+      return std::make_tuple(graphOf(m)->shadow.id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4), (uint32_t)0);
     return std::make_tuple((uint32_t)0, (uintptr_t)items[i].mesh, masked ? m.baseMap.id : 0u, (uint32_t)0, (uint32_t)0, (uint32_t)0,
-                           (uint32_t)0); // same shape as runKey
+                           (uint32_t)0, (uint32_t)0); // same shape as runKey
   };
   std::vector<glm::vec3> worldLo(items.size()), worldHi(items.size());
   std::vector<bool> drawable(items.size(), false);
@@ -3253,6 +3552,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     o.lightmap[0] = usesLightmap.empty() ? 0.f : (float)usesLightmap[k];
     o.lightmap[1] = (float)items[k].lod;
     o.lightmap[3] = glm::radians(m.anisotropyAngle); // (z: the graph parameter block, above)
+    o.height[0] = m.heightMap.Valid() ? std::max(m.heightScale, 0.f) : 0.f;
     o.kindA[0] = m.clearCoat; o.kindA[1] = m.clearCoatRoughness; o.kindA[2] = m.subsurface; o.kindA[3] = m.sheen;
     o.kindB[0] = m.sheenColor.r; o.kindB[1] = m.sheenColor.g; o.kindB[2] = m.sheenColor.b; o.kindB[3] = m.sheenRoughness;
     o.kindC[0] = m.subsurfaceColor.r; o.kindC[1] = m.subsurfaceColor.g; o.kindC[2] = m.subsurfaceColor.b; o.kindC[3] = m.anisotropy;
@@ -3315,6 +3615,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     for (uint32_t i = 0; i < 8; ++i) rhi_->BindTexture(12 + i, m.graphTex[i].Valid() ? m.graphTex[i] : white_);
   };
   auto bindMaps = [&](const Material3D& m) {
+    if (m.heightMap.Valid()) rhi_->SetTextureAnisotropy(m.heightMap, aniso);
+    rhi_->BindTexture(20, m.heightMap.Valid() ? m.heightMap : white_); // GFX-6
     if (graphOf(m)) { bindGraphTex(m); return; }
     const TextureHandle maps[5] = {m.baseMap, m.metalRoughMap, m.normalMap, m.occlusionMap, m.emissiveMap};
     for (uint32_t slot = 0; slot < 5; ++slot) {
@@ -3473,7 +3775,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   // Water (GFX-2): the full look on the Medium tier and up in a camera's lit picture, a flat tinted sheet otherwise.
   const bool waterDraw = !light.waters.empty() && view == DebugView::Lit;
   const bool waterFull = waterDraw && q.water && q.lighting == LightingMode::Pixel && !(extras && extras->linearOutput);
-  if (waterFull || ssaoOn || dofOn || shaftsOn || ssrOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
+  if (waterFull || contactOn || ssaoOn || dofOn || shaftsOn || ssrOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
     const int aw = std::max(w / 2, 1), ah = std::max(h / 2, 1);
     if (!geoRT_.Valid() || geoW_ != w || geoH_ != h) {
       for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1]}) rhi_->DestroyRenderTarget(t);
@@ -3519,7 +3821,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->BindTexture(10, rhi_->RenderTargetColor(geoRT_));
     rhi_->BindTexture(11, rhi_->RenderTargetColor(taaOn ? temporal->hist[temporal->cur] : temporal->prevColor));
   } else {
-    rhi_->BindTexture(10, white_);
+    rhi_->BindTexture(10, contactOn ? rhi_->RenderTargetColor(geoRT_) : white_);
     rhi_->BindTexture(11, white_);
   }
   stats_.ssao = ssaoOn;
