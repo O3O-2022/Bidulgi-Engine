@@ -234,8 +234,13 @@ vec3 RayAt(vec2 uv) {
   return normalize(p.xyz / p.w - uCamPos.xyz);
 }
 )";
-std::string Src(const char* text) { // expands #FRAME_UBO, #SKY_FN, #OBJECTS_VS, #OBJECTS_FS, #PROBES_FN, #FACE_DIR
+const char* kSurfaceStructText();
+const char* kSurfaceDefaultText();
+std::string Src(const char* text, const std::string* surface = nullptr); // (kSurfaceStruct / kSurfaceDefault are defined below)
+std::string Src(const char* text, const std::string* surface) { // expands #FRAME_UBO, #SKY_FN, #OBJECTS_VS, #OBJECTS_FS, #PROBES_FN, #FACE_DIR, #SURFACE_FN
   std::string s = text;
+  if (size_t at = s.find("#SURFACE_FN"); at != std::string::npos) // the surface hook: the default PBR surface, or a material graph's
+    s.replace(at, std::strlen("#SURFACE_FN"), std::string(kSurfaceStructText()) + (surface ? *surface : std::string(kSurfaceDefaultText())));
   const std::string vsObjects = std::string(kObjectsCommon) + kObjectsVS, fsObjects = std::string(kObjectsCommon) + kObjectsFS;
   for (auto [token, body] : {std::pair{"#FRAME_UBO", kFrameUBO}, std::pair{"#SKY_FN", kSkyFn}, std::pair{"#OBJECTS_VS", vsObjects.c_str()},
                              std::pair{"#OBJECTS_FS", fsObjects.c_str()}, std::pair{"#PROBES_FN", kProbesFn}, std::pair{"#FACE_DIR", kFaceDir}, std::pair{"#SSR_FN", kSsrFn}, std::pair{"#VIEW_FN", kViewFn}, std::pair{"#FOG_COMMON", kFogCommon}})
@@ -285,6 +290,37 @@ void main() {
 // Object3D: params = (metallic, roughness, unlit, alpha mode 0 opaque / 1 mask / 2 blend),
 // emissive = (rgb, normal scale), maps = has (base, metal-rough, normal, occlusion), extra = (has emissive,
 // occlusion strength, alpha cutoff, -).
+// The surface hook (material graph, Docs/features/materials-and-textures.md §2): what the material says about one pixel. The lighting
+// in main() (lights, shadows, GI, reflections, decals, fog) only reads this struct; #SURFACE_FN is replaced by the default below or by
+// the code a material graph generates (Render3D/MaterialGraph). EvalSurface() is called once at the top of main(), in uniform control
+// flow, so any texture() inside it keeps implicit derivatives. A replacement must define `Surface EvalSurface()` and read only
+// vUV, vWorld, vNormal, vTangent, vObject (uObjects[vObject]) and the uniforms above it; it may add samplers at binding >= 12.
+//   base.rgb  linear albedo (or the colour of an unlit surface); base.a  opacity (alpha mask / blend read it)
+//   metallic, rough   before the clamp;   emissive   linear, may exceed 1
+//   hasNormal, normalTS   tangent-space normal (z up) when the material has one
+//   occlusion   1 = none; dims indirect light only
+const char* kSurfaceStruct = R"(struct Surface { vec4 base; float metallic; float rough; vec3 emissive; bool hasNormal; vec3 normalTS; float occlusion; };
+)";
+const char* kSurfaceDefault = R"(Surface EvalSurface() { // the standard PBR material: parameters x maps
+  float bias = uCounts.z; // lower tiers read smaller mips (texture resolution setting)
+  vec4 baseTex = texture(uBaseMap, vUV, bias), mr = texture(uMetalRoughMap, vUV, bias), nTex = texture(uNormalMap, vUV, bias);
+  vec4 occ = texture(uOcclusionMap, vUV, bias), emTex = texture(uEmissiveMap, vUV, bias);
+  Surface s;
+  s.base = uBaseColor * (uMaps.x > 0.5 ? baseTex : vec4(1.0));
+  s.emissive = uEmissive.rgb * (uExtra.x > 0.5 ? emTex.rgb : vec3(1.0));
+  s.metallic = uParams.x;
+  s.rough = uParams.y;
+  if (uMaps.y > 0.5) { s.rough *= mr.g; s.metallic *= mr.b; }
+  s.hasNormal = uMaps.z > 0.5;
+  s.normalTS.xy = nTex.xy * 2.0 - 1.0; // X and Y from the map; Z rebuilt so BC5 (two channel) maps work too
+  s.normalTS.z = sqrt(max(1.0 - dot(s.normalTS.xy, s.normalTS.xy), 0.0));
+  s.normalTS.xy *= uEmissive.w;
+  s.occlusion = uMaps.w > 0.5 ? 1.0 + uExtra.y * (occ.r - 1.0) : 1.0;
+  return s;
+}
+)";
+const char* kSurfaceStructText() { return kSurfaceStruct; }
+const char* kSurfaceDefaultText() { return kSurfaceDefault; }
 const char* kFS = R"(#version 450 core
 #FRAME_UBO
 #OBJECTS_FS
@@ -446,18 +482,17 @@ void ClusterLights(vec3 world, out uint first, out uint count) { // this pixel's
   first = uCl[c * 2];
   count = uCl[c * 2 + 1];
 }
+#SURFACE_FN
 void main() {
-  // Every map is sampled and every derivative taken before any branch (implicit LOD needs uniform control flow).
-  float bias = uCounts.z; // lower tiers read smaller mips (texture resolution setting)
-  vec4 baseTex = texture(uBaseMap, vUV, bias), mr = texture(uMetalRoughMap, vUV, bias), nTex = texture(uNormalMap, vUV, bias);
-  vec4 occ = texture(uOcclusionMap, vUV, bias), emTex = texture(uEmissiveMap, vUV, bias);
+  // The surface and every derivative are taken before any branch (implicit LOD needs uniform control flow).
+  Surface surf = EvalSurface();
   vec3 dpx = dFdx(vWorld), dpy = dFdy(vWorld);
   vec2 duvx = dFdx(vUV), duvy = dFdy(vUV);
 
-  vec4 base = uBaseColor * (uMaps.x > 0.5 ? baseTex : vec4(1.0));
+  vec4 base = surf.base;
   if (uParams.w > 0.5 && uParams.w < 1.5 && base.a < uExtra.z) discard; // alpha mask
   float alpha = uParams.w > 1.5 ? base.a : 1.0;
-  vec3 emissive = uEmissive.rgb * (uExtra.x > 0.5 ? emTex.rgb : vec3(1.0));
+  vec3 emissive = surf.emissive;
   // debug view (queue 3-8, DebugView): 0 lit, 1 albedo, 2 normal, 3 rough, 4 metal, 5 depth, 6 shadow, 7 indirect,
   // 8 cascades, 9 ao, 10 lights, 11 unlit, 12 lighting only, 13 detail lighting, 14 reflections, 15 emissive,
   // 16 wireframe, 17 overdraw, 18 texel density, 19 LOD, 20 motion (16, 17, 20: drawn by their own passes)
@@ -487,18 +522,13 @@ void main() {
   vec3 b = cross(ng, t) * w;
   if (!gl_FrontFacing) { t = -t; b = -b; ng = -ng; }
   vec3 N = ng;
-  if (uMaps.z > 0.5 && view != 12) { // lighting only: the bare surface
-    vec3 tn;
-    tn.xy = nTex.xy * 2.0 - 1.0; // X and Y from the map; Z rebuilt so BC5 (two channel) maps work too
-    tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.0));
-    tn.xy *= uEmissive.w;
-    N = normalize(mat3(t, b, ng) * tn);
+  if (surf.hasNormal && view != 12) { // lighting only: the bare surface
+    N = normalize(mat3(t, b, ng) * surf.normalTS);
   }
 
   vec3 V = normalize(uCamPos.xyz - vWorld), L = normalize(uToLight.xyz), H = normalize(V + L);
   float NoV = max(dot(N, V), 1e-4), NoL = max(dot(N, L), 0.0), NoH = max(dot(N, H), 0.0), VoH = max(dot(V, H), 0.0);
-  float metallic = uParams.x, rough = uParams.y;
-  if (uMaps.y > 0.5) { rough *= mr.g; metallic *= mr.b; }
+  float metallic = surf.metallic, rough = surf.rough;
   metallic = clamp(metallic, 0.0, 1.0);
   rough = clamp(rough, 0.045, 1.0);
   if (view == 12 || view == 13) { base.rgb = vec3(0.5); metallic = 0.0; emissive = vec3(0.0); } // grey: the light alone
@@ -547,7 +577,7 @@ void main() {
     env = mix(env, ssr.rgb, ssr.a);
   }
   vec2 ab = EnvBRDFApprox(NoV, rough);
-  float ao = (uMaps.w > 0.5 ? 1.0 + uExtra.y * (occ.r - 1.0) : 1.0) * ssao; // occlusion dims indirect light only
+  float ao = surf.occlusion * ssao; // occlusion dims indirect light only
   color += (diffuse * ambient + env * (f0 * ab.x + ab.y)) * ao;
   color += emissive;
   // Linear light; tone mapping and display encoding happen in post. Capped below the half-float maximum: a sharp
@@ -1311,6 +1341,9 @@ bool ProjectToPixel(const Camera3D& cam, int32_t w, int32_t h, const glm::vec3& 
   py = (c.y / c.w * 0.5f + 0.5f) * h;
   return true;
 }
+
+std::string Renderer3D::FragmentSource(const std::string& surfaceFn) { return surfaceFn.empty() ? Src(kFS) : Src(kFS, &surfaceFn); }
+std::string Renderer3D::DefaultSurfaceFn() { return kSurfaceDefaultText(); }
 
 bool Renderer3D::Init(RHI& rhi) {
   rhi_ = &rhi;
