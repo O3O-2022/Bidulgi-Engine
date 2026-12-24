@@ -1,0 +1,27 @@
+{"v":1,"defaults":"1.0","scene":"Level 1","mode":"3d"}
+{"id":"sun","name":"Sun","rot":[-40,-25,0],"Light":{"type":"Directional","intensity":3}}
+{"id":"sky","name":"Sky","Sky":{}}
+{"id":"world","name":"World Settings","WorldSettings":{}}
+{"id":"camera","name":"Main Camera","pos":[0,3,14],"rot":[-6,0,0],"Camera":{"fov":45},"AudioListener":{}}
+{"id":"plat1","name":"Ground A","pos":[-1.0,-0.5,0],"scale":[14,1,2],"MeshRenderer":{"mesh":"Cube","material":"Grass"}}
+{"id":"plat2","name":"Ground B","pos":[12.5,-0.5,0],"scale":[7,1,2],"MeshRenderer":{"mesh":"Cube","material":"Grass"}}
+{"id":"plat3","name":"Step","pos":[13.0,2.0,0],"scale":[2,1,2],"MeshRenderer":{"mesh":"Cube","material":"Grass"}}
+{"id":"plat4","name":"Ground C","pos":[25.5,-0.5,0],"scale":[13,1,2],"MeshRenderer":{"mesh":"Cube","material":"Grass"}}
+{"id":"plat5","name":"Float","pos":[24.5,2.0,0],"scale":[3,1,2],"MeshRenderer":{"mesh":"Cube","material":"Grass"}}
+{"id":"hero","name":"Hero","pos":[0,0.6,0],"scale":[0.8,1.2,0.8],"MeshRenderer":{"mesh":"Cube","material":"Hero"},"LuaBehaviour":{"script":"Runner.lua"}}
+{"id":"coin1","name":"coin1","pos":[2,1.2,0],"scale":[0.5,0.5,0.5],"MeshRenderer":{"mesh":"Sphere","material":"Gold"}}
+{"id":"coin2","name":"coin2","pos":[4,1.2,0],"scale":[0.5,0.5,0.5],"MeshRenderer":{"mesh":"Sphere","material":"Gold"}}
+{"id":"coin3","name":"coin3","pos":[7.5,3.5,0],"scale":[0.5,0.5,0.5],"MeshRenderer":{"mesh":"Sphere","material":"Gold"}}
+{"id":"coin4","name":"coin4","pos":[10,1.2,0],"scale":[0.5,0.5,0.5],"MeshRenderer":{"mesh":"Sphere","material":"Gold"}}
+{"id":"coin5","name":"coin5","pos":[13,3.7,0],"scale":[0.5,0.5,0.5],"MeshRenderer":{"mesh":"Sphere","material":"Gold"}}
+{"id":"coin6","name":"coin6","pos":[15,1.2,0],"scale":[0.5,0.5,0.5],"MeshRenderer":{"mesh":"Sphere","material":"Gold"}}
+{"id":"coin7","name":"coin7","pos":[20.5,1.2,0],"scale":[0.5,0.5,0.5],"MeshRenderer":{"mesh":"Sphere","material":"Gold"}}
+{"id":"coin8","name":"coin8","pos":[24.5,3.7,0],"scale":[0.5,0.5,0.5],"MeshRenderer":{"mesh":"Sphere","material":"Gold"}}
+{"id":"coin9","name":"coin9","pos":[28,1.2,0],"scale":[0.5,0.5,0.5],"MeshRenderer":{"mesh":"Sphere","material":"Gold"}}
+{"id":"coin10","name":"coin10","pos":[30,1.2,0],"scale":[0.5,0.5,0.5],"MeshRenderer":{"mesh":"Sphere","material":"Gold"}}
+{"id":"hud","name":"HUD","UICanvas":{}}
+{"id":"ui_score","name":"score","parent":"hud","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,28],"size":[360,70],"text":"점수 0","fontSize":46,"align":"Left","color":[0,0,0,0.35],"cornerRadius":12}}
+{"id":"ui_best","name":"best","parent":"hud","UIElement":{"kind":"Text","anchor":"TopRight","position":[-40,28],"size":[360,70],"text":"최고 0","fontSize":46,"align":"Right","color":[0,0,0,0.35],"cornerRadius":12}}
+{"id":"ui_left","name":"btnLeft","parent":"hud","UIElement":{"onClick":"Hero:OnLeft","kind":"Button","anchor":"BottomLeft","position":[40,-40],"size":[150,110],"text":"◀","fontSize":56}}
+{"id":"ui_right","name":"btnRight","parent":"hud","UIElement":{"onClick":"Hero:OnRight","kind":"Button","anchor":"BottomLeft","position":[210,-40],"size":[150,110],"text":"▶","fontSize":56}}
+{"id":"ui_jump","name":"btnJump","parent":"hud","UIElement":{"onClick":"Hero:OnJump","kind":"Button","anchor":"BottomRight","position":[-40,-40],"size":[220,110],"text":"점프","fontSize":48}}

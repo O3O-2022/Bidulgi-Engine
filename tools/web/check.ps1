@@ -9,7 +9,9 @@ param(
   [string]$Chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe',
   [string]$Bdg = '',
   [int]$Port = 8793,
-  [double]$Max2dDiff = 5.0
+  [double]$Max2dDiff = 5.0,
+  [string]$Game = '',     # 'webrunner': check Templates/webrunner instead (bdg new, web build, keys + touch + coins + saved best score)
+  [string]$Shot = ''      # webrunner: where to write a picture of the canvas (PNG)
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
@@ -37,6 +39,28 @@ function Invoke-Bdg($dir, [string[]]$arguments) {
   try { $out = & $Bdg @arguments 2>&1 | Out-String } finally { Pop-Location }
   if ($LASTEXITCODE -ne 0) { throw "bdg $($arguments -join ' ') failed in ${dir}:`n$out" }
   return $out
+}
+
+if ($Game -eq 'webrunner') {
+  try {
+    $dir = Join-Path $work 'WebRunner'
+    & $Bdg new $dir --template webrunner --name 'Web Runner' | Out-Null
+    Invoke-Bdg $dir @('build', '--platform', 'web') | Out-Null
+    $srv = Start-Process $Bdg -ArgumentList @('serve', (Join-Path $dir 'Builds/Web-Development'), '--port', $Port) -PassThru -WindowStyle Hidden
+    $started += $srv
+    $ch = Start-Process $Chrome -ArgumentList ($gpu + @('--remote-debugging-port=9333', "--user-data-dir=$(Join-Path $work 'chrome')", 'about:blank')) -PassThru
+    $started += $ch
+    Start-Sleep 3
+    $ErrorActionPreference = 'Continue'
+    $shotArgs = @(); if ($Shot) { $shotArgs = @('--shot', $Shot) }
+    $out = (& $python -I "$PSScriptRoot/check.py" --port 9333 --url "http://localhost:$Port/index.html" --game runner @shotArgs 2>&1 | Out-String).Trim()
+    $ErrorActionPreference = 'Stop'
+    Write-Host $out
+    $code = if ($out -match '^WEBCHECK RUNNER PASS') { 0 } else { 1 }
+  } finally {
+    foreach ($p in $started) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch {} }
+  }
+  exit $code
 }
 
 try {

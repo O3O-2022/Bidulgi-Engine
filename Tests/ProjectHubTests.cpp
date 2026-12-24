@@ -83,7 +83,7 @@ TEST_CASE("Hub: the templates offered, each with a picture") {
   const std::vector<HubTemplate> t = HubTemplates();
   std::vector<std::string> names;
   for (const HubTemplate& h : t) names.push_back(h.name);
-  for (const char* want : {"empty", "basic3d", "basic2d", "fps", "thirdperson", "platformer2d", "arena"}) {
+  for (const char* want : {"empty", "basic3d", "basic2d", "fps", "thirdperson", "platformer2d", "arena", "webrunner"}) {
     bool found = false;
     for (const HubTemplate& h : t)
       if (h.name == want) {
