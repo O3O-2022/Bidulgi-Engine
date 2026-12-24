@@ -25,6 +25,7 @@ public:
   BPROPERTY(Edit) std::string mesh;
   BPROPERTY(Edit) std::string material;
   BPROPERTY(Edit, Tooltip = "Static GI: bake its bounced light into a lightmap (Scene view: Bake GI)") bool bakeLightmap = false;
+  BPROPERTY(Edit, Tooltip = "Off: never motion blurred (a first-person weapon)") bool motionBlur = true;
 };
 
 BENUM()
@@ -163,6 +164,8 @@ public:
   BPROPERTY(Edit, Range = "0,1", Tooltip = "Red and blue split toward the edges") float chromaticAberration = 0.f;
   BPROPERTY(Edit, Range = "0,1") float filmGrain = 0.f;
   BPROPERTY(Edit, Range = "0,1", Tooltip = "Lens flare: ghosts and a halo from the brightest parts (needs bloom: High and up)") float lensFlare = 0.f;
+  BPROPERTY(Edit, Header = "Motion Blur", Range = "0,360", Tooltip = "Shutter angle in degrees (GFX-5): 0 = off, 180 = film-like. Game view only")
+  float motionBlur = 0.f;
   BPROPERTY(Edit, Header = "Depth of Field", Range = "0,1", Tooltip = "0 = off; how wide out-of-focus parts blur") float dofBlur = 0.f;
   BPROPERTY(Edit, Range = "0.1,1000", ShowIf = "dofBlur", Tooltip = "Metres from the camera that are sharp") float dofFocusDistance = 10.f;
   BPROPERTY(Edit, Range = "0,100", ShowIf = "dofBlur", Tooltip = "Depth around the focus distance that stays sharp (m)") float dofFocusRange = 2.f;

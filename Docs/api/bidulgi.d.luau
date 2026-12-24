@@ -192,6 +192,7 @@ export type MeshRenderer = {
   mesh: string,
   material: string,
   bakeLightmap: boolean,
+  motionBlur: boolean,
   [string]: any,
 }
 
@@ -250,6 +251,7 @@ export type PostProcessVolume = {
   chromaticAberration: number,
   filmGrain: number,
   lensFlare: number,
+  motionBlur: number,
   dofBlur: number,
   dofFocusDistance: number,
   dofFocusRange: number,

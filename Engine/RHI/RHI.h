@@ -64,6 +64,7 @@ public:
 
   BufferHandle CreateBuffer(BufferUsage usage, const void* data, size_t size, bool dynamic = false);
   void         UpdateBuffer(BufferHandle buffer, const void* data, size_t size, size_t offset = 0);
+  void         CopyBuffer(BufferHandle from, BufferHandle to, size_t size);
   void         DestroyBuffer(BufferHandle buffer);
   void         BindUniformBuffer(uint32_t slot, BufferHandle buffer); // GLSL: layout(std140, binding = slot)
   void         BindUniformBufferRange(uint32_t slot, BufferHandle buffer, size_t offset, size_t size);

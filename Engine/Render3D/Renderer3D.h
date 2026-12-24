@@ -25,6 +25,9 @@ struct Mesh3D {
   glm::vec3 boundsMin{0}, boundsMax{0}; // local box (culling); equal = unknown, never culled
   std::shared_ptr<const MeshData> source; // CPU copy (lightmap unwrap and ray casts); null for meshes made elsewhere
   uint64_t contentHash = 0;               // of the vertex and index data (baked GI cache keys)
+  // Skinned targets (GFX-5): the pose before the last Skin call, for motion vectors, and which call posed it.
+  BufferHandle prevVertices;
+  uint64_t poseSerial = 0;
 };
 
 struct Material3D {
@@ -63,6 +66,8 @@ struct DrawItem3D {
   Material3D material;
   uint8_t lod = 0;          // level of detail drawn (LOD coloration view); 0 = the full mesh
   bool lightmapped = false; // static GI (Tier 0-C): baked into a lightmap; used while mesh and placement stay the same
+  bool sharp = false;       // GFX-5: never motion blurred (a first-person weapon)
+  uint64_t key = 0;         // the same thing from frame to frame (motion vectors); 0 = found by mesh and order
 };
 
 struct Camera3D {
@@ -203,6 +208,7 @@ struct RenderExtras {
   DebugView view = DebugView::Lit;
   bool wireframe = false;        // triangle edges over the picture
   bool linearOutput = false;     // write linear light into an RGBA16F target (probe captures), no display curve
+  bool noMotionBlur = false;     // the editor's scene view (GFX-5)
   // Drawn inside the scene pass after the scene (particles, 6-VFX): the HDR target with its depth, linear light,
   // before bloom and tone mapping. Draws with depth test and no depth writes.
   std::function<void(const glm::mat4& view, const glm::mat4& proj)> transparent;
@@ -371,16 +377,22 @@ private:
   // objects' previous placements (by mesh and occurrence), and the jitter sequence.
   struct Temporal {
     RenderTargetHandle hist[2], out, velocity, prevColor; // prevColor: SSR without TAA
-    bool taaTargets = false;
+    int targets = 0; // 1: TAA history, 2: velocity (also motion blur)
     int cur = 0, w = 0, h = 0;
     glm::mat4 prevVP{1.f};
     glm::vec3 prevPos{0}, prevFwd{0, 0, -1};
     bool valid = false;
     uint32_t jitterIndex = 0;
     std::unordered_map<uint64_t, glm::mat4> prevModels;
+    std::unordered_map<const Mesh3D*, uint64_t> poses; // the skin pose this view drew last
   };
   std::unordered_map<uint32_t, Temporal> temporal_;
   PipelineHandle velocity_, taa_, sharpen_, copy_;
+  PipelineHandle velocitySkin_, blurPrep_, blurTile_, blurNeighbor_, blurGather_; // GFX-5
+  RenderTargetHandle blurRT_[4];                                                  // prepared velocity, tiles, neighbours, result
+  int32_t blurW_ = 0, blurH_ = 0;
+  uint64_t poseCounter_ = 0;
+  bool keepPose_ = false; // the last Render wanted motion vectors: Skin keeps the pose it replaces
   // GI Tier 1 (round 6): the traced probe grid and its visibility buffer
   std::shared_ptr<DynamicGI> dynGI_;
   std::shared_ptr<DynamicGI> bakedGI_; // the converged trace the baked volume came from (its visibility data, CPU lookups)
@@ -497,7 +509,7 @@ private:
   int lightmapInside_ = 0;
   void UploadProbes();
   // GPU timings: a few frames of timestamp queries in flight, read back when the GPU has finished them.
-  static constexpr int kTimerFrames = 4, kMarks = 16;
+  static constexpr int kTimerFrames = 4, kMarks = 20;
   struct TimerFrame { uint32_t q[kMarks] = {}; const char* names[kMarks] = {}; int marks = 0; bool pending = false; };
   TimerFrame timers_[kTimerFrames];
   int timerFrame_ = 0;
