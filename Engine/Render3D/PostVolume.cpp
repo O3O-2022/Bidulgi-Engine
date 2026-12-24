@@ -38,6 +38,7 @@ PostEffects3D BlendPostVolumes(const std::vector<PostVolume3D>& volumes, const g
     mix(out.vignetteSmooth, f.vignetteSmooth);
     mix(out.aberration, f.aberration);
     mix(out.grain, f.grain);
+    mix(out.motionBlur, f.motionBlur);
     mix(out.dofBlur, f.dofBlur);
     mix(out.dofFocus, f.dofFocus);
     mix(out.dofRange, f.dofRange);

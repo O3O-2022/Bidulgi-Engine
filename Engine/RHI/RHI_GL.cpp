@@ -204,6 +204,10 @@ void RHI::UpdateBuffer(BufferHandle b, const void* data, size_t size, size_t off
   glNamedBufferSubData(b.id, (GLintptr)offset, (GLsizeiptr)size, data);
 }
 
+void RHI::CopyBuffer(BufferHandle from, BufferHandle to, size_t size) {
+  glCopyNamedBufferSubData(from.id, to.id, 0, 0, (GLsizeiptr)size);
+}
+
 void RHI::DestroyBuffer(BufferHandle b) {
   if (!b.Valid()) return;
   if (auto it = bufferBytes_.find(b.id); it != bufferBytes_.end()) { mem_.buffers -= it->second; bufferBytes_.erase(it); }
@@ -817,7 +821,7 @@ void RHI::Dispatch(PipelineHandle p, uint32_t x, uint32_t y, uint32_t z) {
   glDispatchCompute(x, y, z);
 }
 
-void RHI::ComputeBarrier() { glMemoryBarrier(GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT | GL_ELEMENT_ARRAY_BARRIER_BIT); }
+void RHI::ComputeBarrier() { glMemoryBarrier(GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT | GL_ELEMENT_ARRAY_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT); }
 #endif
 
 void RHI::DestroyPipeline(PipelineHandle p) {

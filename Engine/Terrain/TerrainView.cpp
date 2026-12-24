@@ -5,6 +5,7 @@
 #include "Render3D/MeshGen.h"
 #include "Scene/Scene.h"
 #include "Terrain/TerrainComponents.h"
+#include <bit>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -305,6 +306,14 @@ void TerrainView::Sync(Entry& e, TerrainData& t, RHI& rhi, Renderer3D& r, const 
   }
 }
 
+// The same thing from frame to frame for motion vectors (GFX-5): what stands on the terrain is known by where it
+// stands, so that chunks coming into view do not shift which instance is which.
+static uint64_t PlaceKey(const glm::mat4& m) {
+  uint64_t h = 1469598103934665603ull;
+  for (int i = 0; i < 3; ++i) h = (h ^ std::bit_cast<uint32_t>(m[3][i])) * 1099511628211ull;
+  return h | 1;
+}
+
 void TerrainView::Append(const Scene& scene, const std::string& assetsRoot, RHI& rhi, Renderer3D& r, const Camera3D& cam, float aspect,
                          const QualitySettings& quality, std::vector<DrawItem3D>& items) {
   const auto start = std::chrono::steady_clock::now();
@@ -366,6 +375,7 @@ void TerrainView::Append(const Scene& scene, const std::string& assetsRoot, RHI&
         it.model = place;
         it.material = mat;
         it.lod = (uint8_t)lod; // LOD coloration view
+        it.key = PlaceKey(it.model);
         items.push_back(it);
         ++stats_.chunks;
         ++stats_.lodCount[std::min(lod, 7)];
@@ -426,6 +436,7 @@ void TerrainView::Append(const Scene& scene, const std::string& assetsRoot, RHI&
             it.model = glm::translate(glm::mat4(1.f), wp) * glm::rotate(glm::mat4(1.f), yaw, glm::vec3(0, 1, 0)) * glm::scale(glm::mat4(1.f), glm::vec3(s));
             it.material = card;
             it.lod = 2;
+            it.key = PlaceKey(it.model);
             items.push_back(it);
             ++stats_.impostors;
             ++count;
@@ -449,6 +460,7 @@ void TerrainView::Append(const Scene& scene, const std::string& assetsRoot, RHI&
             it.mesh = &grass_;
             it.model = m;
             it.material = fm;
+            it.key = PlaceKey(it.model);
             items.push_back(it);
           }
           ++count;

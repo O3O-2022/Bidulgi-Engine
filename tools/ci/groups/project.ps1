@@ -411,3 +411,8 @@ New-Item -ItemType Directory -Force "$ga/Parallax/Assets" | Out-Null
 $log = Invoke-Editor 'Release' @{ BDG_PARALLAX_TEST = '1'; BDG_ASSETS = "$ga/Parallax/Assets" } 12
 if ($log -notmatch 'parallax test: relief=1 layers=1 shadow=1 far=1 off=1 ran=1') { $errors += 'parallax test failed' }
 if ($log -match '(parallax test: relief=[^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# GFX-5 motion blur: a still picture unchanged, camera / object / skinned motion smears, sharp things stay, off = same pixels
+New-Item -ItemType Directory -Force "$ga/MotionBlur/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_MOTIONBLUR_TEST = '1'; BDG_ASSETS = "$ga/MotionBlur/Assets" } 12
+if ($log -notmatch 'motionblur test: still=1 camera=1 object=1 skinned=1 sharp=1 off=1 ran=1') { $errors += 'motion blur test failed' }
+if ($log -match '(motionblur test: still=[^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
