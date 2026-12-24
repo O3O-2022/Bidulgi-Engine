@@ -2391,6 +2391,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/matgraph.inl"       // material graph: every node compiles on the GPU
 #include "Runtime/EditorTests/vfxgpu.inl"      // 6-VFX P-3: GPU particles
 #include "Runtime/EditorTests/water.inl"       // GFX-2: water
+#include "Runtime/EditorTests/matkinds.inl"    // GFX-3: material kinds
 #include "Runtime/EditorTests/pytools.inl"     // 5-4: Python editor tools
 #include "Runtime/EditorTests/vfxgraph.inl"    // 6-VFX P-5: the Custom module graph screen
 #include "Runtime/EditorTests/matrender.inl"      // material graph in the renderer: same picture, 50 materials cost
@@ -2660,7 +2661,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
           else if (const bdg::MatNodeSpec* ms = bdg::FindMaterialNode(n->op.substr(4))) title = ms->korean + "  " + ms->name;
           insp.Add(bdg::MakeLabel("선택한 노드 · " + title)).variant = 2;
           std::vector<std::string> pins;
-          if (n->op == "Mat.Output") pins = {"BaseColor", "Metallic", "Roughness", "Normal", "Emissive", "Opacity", "AO"};
+          if (n->op == "Mat.Output") pins = {"BaseColor", "Metallic", "Roughness", "Normal", "Emissive", "Opacity", "AO", "ClearCoat", "ClearCoatRoughness", "Subsurface", "SubsurfaceColor",
+    "Sheen", "SheenColor", "SheenRoughness", "Anisotropy", "AnisotropyAngle"};
           else if (const bdg::MatNodeSpec* ms = bdg::FindMaterialNode(n->op.substr(4))) for (const auto& i : ms->in) pins.push_back(i.pin);
           for (const std::string& pin : pins) {
             const bdg::GraphNodeIn* in = n->Input(pin);

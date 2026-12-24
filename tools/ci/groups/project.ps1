@@ -396,3 +396,8 @@ New-Item -ItemType Directory -Force "$ga/Water/Assets" | Out-Null
 $log = Invoke-Editor 'Release' @{ BDG_WATER_TEST = '1'; BDG_ASSETS = "$ga/Water/Assets" } 400
 if ($log -notmatch 'water test: off=1 waves=1 refract=1 reflect=1 foam=1 under=1 tiers=1 float=1') { $errors += 'water test failed' }
 if ($log -match '(water test: off=[^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# GFX-3 material kinds: each changes its object, no energy gain in a white furnace, a graph with every kind matches
+New-Item -ItemType Directory -Force "$ga/MatKinds/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_MATKIND_TEST = '1'; BDG_ASSETS = "$ga/MatKinds/Assets" } 12
+if ($log -notmatch 'matkind test: each=1 furnace=1 graph=1 ran=1') { $errors += 'material kinds test failed' }
+if ($log -match '(matkind test: each=[^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }

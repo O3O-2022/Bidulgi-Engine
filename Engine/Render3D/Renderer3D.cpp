@@ -51,7 +51,7 @@ const char* kSkyFn = R"(vec3 SkyColor(vec3 d, float blur) {
 )";
 // Object constants (queue 3-9): one std430 array for the whole frame, indexed per instance, so a run of alike
 // objects is one instanced draw. The old uniform names stay as macros.
-const char* kObjectsCommon = R"(struct Object3D { mat4 model; vec4 baseColor; vec4 params; vec4 emissive; vec4 maps; vec4 extra; vec4 lightmap; };
+const char* kObjectsCommon = R"(struct Object3D { mat4 model; vec4 baseColor; vec4 params; vec4 emissive; vec4 maps; vec4 extra; vec4 lightmap; vec4 kindA; vec4 kindB; vec4 kindC; };
 layout(std430, binding = 0) readonly buffer Objects3D { Object3D uObjects[]; };
 )";
 const char* kObjectsVS = R"(layout(location = 4) in float aObject; // this instance's index into uObjects
@@ -65,6 +65,9 @@ const char* kObjectsFS = R"(flat in int vObject;
 #define uEmissive uObjects[vObject].emissive
 #define uMaps uObjects[vObject].maps
 #define uExtra uObjects[vObject].extra
+#define uKindA uObjects[vObject].kindA
+#define uKindB uObjects[vObject].kindB
+#define uKindC uObjects[vObject].kindC
 )";
 // Reflection probes (GI Tier 0): boxes, positions (w = intensity), SH9 irradiance / pi per probe. Probe 0 = sky.
 // Probe volume (GI Tier 0-B): box min (w = 1 when baked), box max, probe counts (w = intensity); SH9 per grid probe.
@@ -411,6 +414,9 @@ void main() {
 //   hasNormal, normalTS   tangent-space normal (z up) when the material has one
 //   occlusion   1 = none; dims indirect light only
 const char* kSurfaceStruct = R"(struct Surface { vec4 base; float metallic; float rough; vec3 emissive; bool hasNormal; vec3 normalTS; float occlusion; };
+// Material kinds (GFX-3): set from the material's values before EvalSurface(), which may override them (graph outputs).
+struct Kinds { float coat; float coatRough; float skin; vec3 skinColor; float sheen; vec3 sheenColor; float sheenRough; float aniso; float anisoAngle; };
+Kinds gKind;
 )";
 const char* kSurfaceDefault = R"(Surface EvalSurface() { // the standard PBR material: parameters x maps
   float bias = uCounts.z; // lower tiers read smaller mips (texture resolution setting)
@@ -451,6 +457,7 @@ layout(std430, binding = 3) readonly buffer Clusters3D { uint uCl[]; };  // per 
 in vec3 vWorld; in vec3 vNormal; in vec2 vUV; in vec4 vTangent; in vec3 vLit; in vec2 vLightUV;
 out vec4 oColor;
 #LIGHT_FN
+vec3 Shade(vec3 N, vec3 V, vec3 L, vec3 diffuse, vec3 f0, float a); // after the surface hook (GFX-3)
 // point and spot lights (storage buffers: the scene shader only)
 layout(binding = 9) uniform sampler2DShadow uLocalShadowMap;                  // point / spot shadow atlas (3-4b)
 layout(std430, binding = 4) readonly buffer LocalShadow3D { mat4 uLSM[]; }; // light-space matrix per atlas tile
@@ -490,7 +497,7 @@ vec3 LocalLight(int i, vec3 world, vec3 ng, vec3 N, vec3 V, vec3 diffuse, vec3 f
   if (lk.y > 0.5) atten *= smoothstep(ld.w, lk.x, dot(-L, ld.xyz)); // spot cone
   if (atten <= 0.0) return vec3(0.0);
   if (lk.z > -0.5) atten *= LocalShadow(int(lk.z + 0.5), lk.y > 0.5, lp.xyz, world, ng, lk.w); // lk.z = first atlas tile
-  return Brdf(N, V, L, diffuse, f0, a) * lc.rgb * atten;
+  return Shade(N, V, L, diffuse, f0, a) * lc.rgb * atten;
 }
 void ClusterLights(vec3 world, out uint first, out uint count) { // this pixel's cluster (Forward+, 3-5b)
   ivec2 tile = clamp(ivec2(gl_FragCoord.xy * uScreen.zw * uCluster.xy), ivec2(0), ivec2(uCluster.xy) - 1);
@@ -501,7 +508,55 @@ void ClusterLights(vec3 world, out uint first, out uint count) { // this pixel's
   count = uCl[c * 2 + 1];
 }
 #SURFACE_FN
+// Material kinds (GFX-3): clear coat, skin, cloth sheen and anisotropy on top of Brdf. A surface with none of them
+// takes Brdf itself, so its picture is unchanged.
+bool gKinds = false;
+vec3 gT = vec3(1.0, 0.0, 0.0), gB = vec3(0.0, 0.0, 1.0), gNg = vec3(0.0, 1.0, 0.0); // tangent frame (turned), surface normal
+// How much of a white environment the sheen lobe returns (fitted to the Charlie / Neubelt integral for roughness 0.4
+// to 1, never below it): the layer under it keeps only the rest, so no energy is added.
+float SheenAlbedo(float v, float r) {
+  float s = sqrt(v);
+  float e = 0.6354 - 0.5464 * r - 0.6051 * r * r + s * (-0.4674 - 8.9877 * r + 9.3372 * r * r) + v * (-2.5752 + 16.228 * r - 15.023 * r * r) +
+            v * v * (-5.6476 + 5.67 * r);
+  return min(exp(e) + 0.025, 1.0);
+}
+vec3 Shade(vec3 N, vec3 V, vec3 L, vec3 diffuse, vec3 f0, float a) {
+  if (!gKinds) return Brdf(N, V, L, diffuse, f0, a);
+  vec3 H = normalize(V + L);
+  float NoL = max(dot(N, L), 0.0), NoV = max(dot(N, V), 1e-4), NoH = max(dot(N, H), 0.0), VoH = max(dot(V, H), 0.0);
+  vec3 F = F_Schlick(VoH, f0);
+  vec3 wrapped = vec3(NoL); // skin: light reaches past the terminator, more so in the colour that travels under it
+  if (gKind.skin > 0.0) {
+    vec3 w = gKind.skin * gKind.skinColor * 0.5;
+    wrapped = clamp((vec3(dot(N, L)) + w) / ((1.0 + w) * (1.0 + w)), 0.0, 1.0);
+  }
+  float spec;
+  if (gKind.aniso != 0.0) { // Burley's anisotropic GGX with its height-correlated visibility
+    float at = max(a * (1.0 + gKind.aniso), 0.001), ab = max(a * (1.0 - gKind.aniso), 0.001), a2 = at * ab;
+    vec3 d = vec3(ab * dot(gT, H), at * dot(gB, H), a2 * NoH);
+    float w2 = a2 / max(dot(d, d), 1e-12);
+    float lv = NoL * length(vec3(at * dot(gT, V), ab * dot(gB, V), NoV)), ll = NoV * length(vec3(at * dot(gT, L), ab * dot(gB, L), NoL));
+    spec = a2 * w2 * w2 / PI * 0.5 / max(lv + ll, 1e-5);
+  } else
+    spec = D_GGX(NoH, a) * V_SmithGGX(NoV, NoL, a);
+  vec3 c = diffuse / PI * (1.0 - F) * wrapped + spec * F * NoL;
+  if (gKind.sheen > 0.0) {
+    float r = gKind.sheenRough, ia = 1.0 / (r * r);
+    float D = (2.0 + ia) * pow(max(1.0 - NoH * NoH, 0.0078125), ia * 0.5) / (2.0 * PI);
+    float Vs = 1.0 / max(4.0 * (NoL + NoV - NoL * NoV), 1e-4);
+    float peak = max(gKind.sheenColor.r, max(gKind.sheenColor.g, gKind.sheenColor.b));
+    c = c * (1.0 - gKind.sheen * peak * SheenAlbedo(NoV, r)) + gKind.sheenColor * (gKind.sheen * D * Vs * NoL);
+  }
+  if (gKind.coat > 0.0) { // a clear layer over everything, lit on the surface's own normal (not the normal map's)
+    float ac = gKind.coatRough * gKind.coatRough;
+    float Fc = (0.04 + 0.96 * pow(1.0 - VoH, 5.0)) * gKind.coat;
+    float NoLg = max(dot(gNg, L), 0.0);
+    c = c * (1.0 - Fc) + D_GGX(max(dot(gNg, H), 0.0), ac) * min(0.25 / max(VoH * VoH, 1e-4), 1.0) * Fc * NoLg;
+  }
+  return c;
+}
 void main() {
+  gKind = Kinds(uKindA.x, uKindA.y, uKindA.z, uKindC.rgb, uKindA.w, uKindB.rgb, uKindB.w, uKindC.w, uObjects[vObject].lightmap.w);
   // The surface and every derivative are taken before any branch (implicit LOD needs uniform control flow).
   Surface surf = EvalSurface();
   vec3 dpx = dFdx(vWorld), dpy = dFdy(vWorld);
@@ -556,6 +611,20 @@ void main() {
     return;
   }
   float a = rough * rough;
+  gNg = ng;
+  gKind.coat = clamp(gKind.coat, 0.0, 1.0);
+  gKind.coatRough = clamp(gKind.coatRough, 0.045, 1.0);
+  gKind.skin = clamp(gKind.skin, 0.0, 1.0);
+  gKind.sheen = clamp(gKind.sheen, 0.0, 1.0);
+  gKind.sheenColor = clamp(gKind.sheenColor, 0.0, 1.0);
+  gKind.sheenRough = clamp(gKind.sheenRough, 0.4, 1.0);
+  gKind.aniso = clamp(gKind.aniso, -0.98, 0.98);
+  gKinds = view != 12 && (gKind.coat > 0.0 || gKind.skin > 0.0 || gKind.sheen > 0.0 || gKind.aniso != 0.0);
+  if (gKinds && gKind.aniso != 0.0) {
+    vec3 turned = t * cos(gKind.anisoAngle) + b * sin(gKind.anisoAngle);
+    gT = normalize(turned - N * dot(N, turned));
+    gB = cross(N, gT) * w;
+  }
   int probe = int(uExtra.w + 0.5);
   vec3 ambient = ProbeIrradiance(probe, N);             // GI Tier 0: probe (or sky) light from every direction
   if (InVolume(vWorld)) {                               // inside a probe volume: blended per pixel, nudged off the surface
@@ -582,21 +651,51 @@ void main() {
     return;
   }
   vec3 f0 = mix(vec3(0.04), base.rgb, metallic), diffuse = base.rgb * (1.0 - metallic);
-  vec3 color = Brdf(N, V, L, diffuse, f0, a) * uLight.rgb * ShadowFactor(vWorld, ng);
+  float sunlit = ShadowFactor(vWorld, ng);
+  if (gKinds && gKind.skin > 0.0) // where skin turns away from the sun the shadow map would only cut off the wrapped light
+    sunlit = mix(sunlit, 1.0, gKind.skin * (1.0 - smoothstep(-0.1, 0.35, dot(ng, L))));
+  vec3 color = Shade(N, V, L, diffuse, f0, a) * uLight.rgb * sunlit;
   if (uCluster2.z > 0.5)
     for (uint k = 0u; k < lightCount; ++k) color += LocalLight(int(uCl[lightFirst + k]), vWorld, ng, N, V, diffuse, f0, a);
   else
     for (uint k = 0u; k < lightCount; ++k) color += LocalLight(int(k), vWorld, ng, N, V, diffuse, f0, a);
   vec3 R = reflect(-V, N);
   if (view == 14) { oColor = vec4(min(ProbeSpecular(probe, R, vWorld, 0.045), vec3(60000.0)), 1.0); return; } // a mirror
+  if (gKinds && gKind.aniso != 0.0) { // brushed metal and hair mirror the world stretched across the grain
+    vec3 grain = gKind.aniso >= 0.0 ? gB : gT;
+    vec3 across = cross(cross(grain, V), grain);
+    R = reflect(-V, normalize(mix(N, normalize(across), abs(gKind.aniso) * clamp(1.5 * sqrt(rough), 0.0, 1.0))));
+  }
   vec3 env = ProbeSpecular(probe, R, vWorld, rough);   // and what the surface mirrors, blurred by roughness
-  if (uSsr.x > 0.5 && view == 0) { // screen-space reflection where the ray finds the picture; the probe elsewhere
+  if (uSsr.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // (under a coat the march is the coat's) // screen-space reflection where the ray finds the picture; the probe elsewhere
     vec4 ssr = TraceSSR(vWorld, ng, R, rough);
     env = mix(env, ssr.rgb, ssr.a);
   }
   vec2 ab = EnvBRDFApprox(NoV, rough);
   float ao = surf.occlusion * ssao; // occlusion dims indirect light only
-  color += (diffuse * ambient + env * (f0 * ab.x + ab.y)) * ao;
+  if (!gKinds)
+    color += (diffuse * ambient + env * (f0 * ab.x + ab.y)) * ao;
+  else {
+    vec3 indirect = diffuse * ambient + env * (f0 * ab.x + ab.y);
+    if (gKind.sheen > 0.0) {
+      float k = gKind.sheen * SheenAlbedo(NoV, gKind.sheenRough);
+      indirect = indirect * (1.0 - k * max(gKind.sheenColor.r, max(gKind.sheenColor.g, gKind.sheenColor.b))) + gKind.sheenColor * ambient * k;
+    }
+    if (gKind.coat > 0.0) {
+      vec3 Rc = reflect(-V, ng);
+      vec3 mirrored = ProbeSpecular(probe, Rc, vWorld, gKind.coatRough);
+      if (uSsr.x > 0.5 && view == 0 && gKind.coat > 0.5) {
+        float jitter = gSsrJitter, thick = gSsrThick;
+        gSsrJitter = 0.0, gSsrThick = 3.0; // a sharp mirror shows the march's noise: none, and a thicker surface
+        vec4 ssr = TraceSSR(vWorld, ng, Rc, gKind.coatRough);
+        gSsrJitter = jitter, gSsrThick = thick;
+        mirrored = mix(mirrored, ssr.rgb, ssr.a);
+      }
+      float Fc = (0.04 + 0.96 * pow(1.0 - max(dot(ng, V), 0.0), 5.0)) * gKind.coat;
+      indirect = indirect * (1.0 - Fc) + mirrored * Fc;
+    }
+    color += indirect * ao;
+  }
   color += emissive;
   // Linear light; tone mapping and display encoding happen in post. Capped below the half-float maximum: a sharp
   // highlight of a point light (GGX on a mirror) would otherwise turn into inf in the RGBA16F target and its mips.
@@ -1519,7 +1618,7 @@ glm::mat4 FitShadow(const Camera3D& cam, float aspect, const glm::vec3& toLight,
   glm::mat4 view = glm::lookAt(center + L * (radius + casterReach), center, up);
   return glm::ortho(-radius, radius, -radius, radius, 0.f, depthRange) * view;
 }
-struct ObjectData { float model[16]; float baseColor[4], params[4], emissive[4], maps[4], extra[4], lightmap[4]; };
+struct ObjectData { float model[16]; float baseColor[4], params[4], emissive[4], maps[4], extra[4], lightmap[4], kindA[4], kindB[4], kindC[4]; };
 struct TemporalData { float curVP[16], prevVP[16], jitVP[16], invCurVP[16], taa[4], taa2[4]; };
 struct FogData { float grid[4], a[4], b[4], c[4], invVP[16]; };
 float Halton(uint32_t i, uint32_t base) {
@@ -2983,6 +3082,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     o.extra[0] = has(m.emissiveMap); o.extra[1] = m.occlusionStrength; o.extra[2] = m.alphaCutoff;
     o.lightmap[0] = usesLightmap.empty() ? 0.f : (float)usesLightmap[k];
     o.lightmap[1] = (float)items[k].lod;
+    o.lightmap[3] = glm::radians(m.anisotropyAngle); // (z: the graph parameter block, above)
+    o.kindA[0] = m.clearCoat; o.kindA[1] = m.clearCoatRoughness; o.kindA[2] = m.subsurface; o.kindA[3] = m.sheen;
+    o.kindB[0] = m.sheenColor.r; o.kindB[1] = m.sheenColor.g; o.kindB[2] = m.sheenColor.b; o.kindB[3] = m.sheenRoughness;
+    o.kindC[0] = m.subsurfaceColor.r; o.kindC[1] = m.subsurfaceColor.g; o.kindC[2] = m.subsurfaceColor.b; o.kindC[3] = m.anisotropy;
     glm::vec3 c = (worldLo[k] + worldHi[k]) * 0.5f; // GI Tier 0: the baked probe whose box holds the centre, else the sky
     for (int pi = 0; pi < bakedProbes_ && o.extra[3] == 0; ++pi)
       if (glm::all(glm::greaterThanEqual(c, probes_[pi].boxMin)) && glm::all(glm::lessThanEqual(c, probes_[pi].boxMax)))
@@ -3125,8 +3228,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   if (timing && (f.shadow[0] > 0.5f || !tileVP.empty())) Mark(timer, "shadow");
   rhi_->BindTexture(5, rhi_->RenderTargetDepth(f.shadow[0] > 0.5f ? shadowRT_ : noShadowRT_));
   rhi_->BindTexture(9, rhi_->RenderTargetDepth(!tileVP.empty() ? localShadowRT_ : noShadowRT_));
+  const size_t graphCount = stats_.graphMaterials, graphWaiting = stats_.graphPending; // counted above
   stats_ = RenderStats{w, h, std::clamp(q.msaa, 1, 8), f.shadow[0] > 0.5f ? q.shadowMapSize : 0, locals, stats_.shadowCasters, 0, 0,
                        q.toneMap, q.fxaa, q.bloom, view, stats_.passes};
+  stats_.graphMaterials = graphCount;
+  stats_.graphPending = graphWaiting;
   stats_.shafts = shaftsOn; // light shafts (E-7)
   stats_.sunU = sunU;
   stats_.sunV = sunV;
