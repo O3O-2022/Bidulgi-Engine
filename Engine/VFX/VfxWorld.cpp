@@ -345,13 +345,14 @@ void VfxWorld::Spawn(Effect& in, const vfx::EmitterDef& e, EmitterState& st, int
       if (m.stage != vfx::Stage::ParticleSpawn || !m.enabled) continue;
       if (m.param >= 0 && m.kind == vfx::Kind::Color) { p.color = ParamValue(in, m.param); continue; }
       if (m.param >= 0 && m.kind == vfx::Kind::Size) { p.size = ParamValue(in, m.param).x; continue; }
+      if (m.param >= 0 && m.kind == vfx::Kind::Lifetime) { p.life = std::max(ParamValue(in, m.param).x, 0.001f); continue; }
       switch (m.kind) {
         case vfx::Kind::Lifetime: p.life = std::max(m.value.Pick(in.rng), 0.001f); break;
         case vfx::Kind::PositionPoint: p.pos += m.vec; break;
         case vfx::Kind::PositionSphere: p.pos += InSphere(in.rng, m.surface) * m.value.Pick(in.rng); break;
         case vfx::Kind::PositionCone: p.pos += InCone(in.rng, m.vec, m.angle) * (m.value.Pick(in.rng) * in.rng.Unit()); break;
         case vfx::Kind::Velocity:
-          p.vel += m.vec + glm::vec3(in.rng.Range(-m.spread.x, m.spread.x), in.rng.Range(-m.spread.y, m.spread.y), in.rng.Range(-m.spread.z, m.spread.z));
+          p.vel += (m.param >= 0 ? glm::vec3(ParamValue(in, m.param)) : m.vec) + glm::vec3(in.rng.Range(-m.spread.x, m.spread.x), in.rng.Range(-m.spread.y, m.spread.y), in.rng.Range(-m.spread.z, m.spread.z));
           break;
         case vfx::Kind::VelocityCone: p.vel += InCone(in.rng, m.vec, m.angle) * m.speed.Pick(in.rng); break;
         case vfx::Kind::Size: p.size = m.value.Pick(in.rng); break;

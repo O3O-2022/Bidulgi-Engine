@@ -202,10 +202,10 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
         yyjson_val* value = yyjson_obj_get(o, mainKey);
         if (!value) value = yyjson_obj_get(o, "value");
         if (IsRef(value)) {
-          const bool takes = m.kind == Kind::SpawnRate || m.kind == Kind::SpawnBurst || m.kind == Kind::Color || m.kind == Kind::Size || m.kind == Kind::Gravity;
+          const bool takes = m.kind == Kind::SpawnRate || m.kind == Kind::SpawnBurst || m.kind == Kind::Lifetime || m.kind == Kind::Velocity || m.kind == Kind::Color || m.kind == Kind::Size || m.kind == Kind::Gravity;
           m.param = takes ? out.ParamIndex(yyjson_get_str(value) + 1) : -1;
           if (m.param >= 0) m.paramName = out.params[(size_t)m.param].name;
-          if (!takes) problem(lineNo, std::format("{}: a parameter works on SpawnRate, SpawnBurst, Color, Size and Gravity", mod));
+          if (!takes) problem(lineNo, std::format("{}: a parameter works on SpawnRate, SpawnBurst, Lifetime, Velocity, Color, Size and Gravity", mod));
           else if (m.param < 0) problem(lineNo, std::format("{}: no parameter \"{}\" in the vfx line; the default is used", mod, yyjson_get_str(value) + 1));
         }
         auto range = [&](const char* key, Range& r) {
@@ -330,10 +330,10 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
         }
         if (m.param >= 0) { // until a script says otherwise
           const glm::vec4 d = out.params[(size_t)m.param].value;
-          if (m.kind == Kind::SpawnRate || m.kind == Kind::Size) m.value = {d.x, d.x};
+          if (m.kind == Kind::SpawnRate || m.kind == Kind::Size || m.kind == Kind::Lifetime) m.value = {d.x, d.x};
           if (m.kind == Kind::SpawnBurst) m.count = std::max((int)d.x, 0);
           if (m.kind == Kind::Color) m.color = d;
-          if (m.kind == Kind::Gravity) m.vec = glm::vec3(d);
+          if (m.kind == Kind::Gravity || m.kind == Kind::Velocity) m.vec = glm::vec3(d);
         }
         out.emitters.back().modules.push_back(std::move(m));
       }

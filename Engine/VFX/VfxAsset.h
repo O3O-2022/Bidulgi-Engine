@@ -84,7 +84,7 @@ struct Module {
   // skipped) and the errors, each on its node (VfxGraph.h)
   std::string graph;
   std::string paramName;
-  int param = -1; // SpawnRate rate, SpawnBurst count, Color, Size, Gravity written as "@name": the parameter that gives it
+  int param = -1; // SpawnRate rate, SpawnBurst count, Lifetime, Velocity, Color, Size, Gravity written as "@name": the parameter that gives it
   std::shared_ptr<const CustomProgram> program;
   std::vector<std::pair<std::string, std::string>> graphErrors; // node id ("" = the graph), message
   float intensity = 1;        // Sprite: brightness factor (above 1 glows with bloom)

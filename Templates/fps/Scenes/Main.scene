@@ -25,10 +25,10 @@
 {"id":"ped2","name":"Pedestal","pos":[-5,0.6,-6],"scale":[0.6,1.2,0.6],"MeshRenderer":{"mesh":"Cube","material":"Steel"},"Collider":{}}
 {"id":"ped3","name":"Pedestal","pos":[4,0.6,-8],"scale":[0.6,1.2,0.6],"MeshRenderer":{"mesh":"Cube","material":"Steel"},"Collider":{}}
 {"id":"ped5","name":"Pedestal","pos":[0,0.6,-16],"scale":[0.6,1.2,0.6],"MeshRenderer":{"mesh":"Cube","material":"Steel"},"Collider":{}}
-{"id":"target1","name":"Target","pos":[0,1.6,-2],"scale":[0.8,0.8,0.8],"MeshRenderer":{"mesh":"Cube","material":"Gold"},"Rigidbody":{"mass":2},"Collider":{},"Target":{}}
+{"id":"target1","name":"Target","pos":[0,1.6,-2],"scale":[0.8,0.8,0.8],"MeshRenderer":{"mesh":"Cube","material":"Gold"},"Rigidbody":{"mass":2},"Collider":{},"Target":{"explodes":true}}
 {"id":"target2","name":"Target","pos":[-5,1.6,-6],"scale":[0.8,0.8,0.8],"MeshRenderer":{"mesh":"Cube","material":"Gold"},"Rigidbody":{"mass":2},"Collider":{},"Target":{}}
 {"id":"target3","name":"Target","pos":[4,1.6,-8],"scale":[0.8,0.8,0.8],"MeshRenderer":{"mesh":"Cube","material":"Gold"},"Rigidbody":{"mass":2},"Collider":{},"Target":{}}
-{"id":"target4","name":"Target","pos":[8,2.05,-9.5],"scale":[0.8,0.8,0.8],"MeshRenderer":{"mesh":"Cube","material":"Gold"},"Rigidbody":{"mass":2},"Collider":{},"Target":{"points":3}}
+{"id":"target4","name":"Target","pos":[8,2.05,-9.5],"scale":[0.8,0.8,0.8],"MeshRenderer":{"mesh":"Cube","material":"Gold"},"Rigidbody":{"mass":2},"Collider":{},"Target":{"points":3,"explodes":true}}
 {"id":"target5","name":"Target","pos":[0,1.6,-16],"scale":[0.8,0.8,0.8],"MeshRenderer":{"mesh":"Cube","material":"Gold"},"Rigidbody":{"mass":2},"Collider":{},"Target":{"points":2}}
 {"id":"player","name":"Player","pos":[0,0.9,8],"Rigidbody":{"type":"Character","mass":70,"freezeRotation":true,"linearDamping":0},"Collider":{"shape":"Capsule","radius":0.35,"height":1.8},"FPSController":{},"Weapon":{}}
 {"id":"head","name":"Head","parent":"player","pos":[0,0.7,0]}

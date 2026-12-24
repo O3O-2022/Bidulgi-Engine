@@ -298,7 +298,7 @@ $p = Start-Process "$env:GITHUB_WORKSPACE/build/Release/BidulgiEditor.exe" -Argu
 Remove-Item Env:BDG_FPS_TEST
 $flog = Get-Content "$fps/Bidulgi.log" -Raw -Encoding utf8
 Write-Host "----- fps template in the editor (exit $($p.ExitCode))"; Write-Host $flog
-if ($p.ExitCode -ne 0 -or $flog -notmatch 'fps test: play=1 moved=1 jumped=1 hit=1 pushed=1 look=1 hud=1 sparks=1 best=1') { $errors += 'fps template play test failed' }
+if ($p.ExitCode -ne 0 -or $flog -notmatch 'fps test: play=1 moved=1 jumped=1 hit=1 pushed=1 look=1 hud=1 sparks=1 best=1 trail=1 debris=1 explosion=1') { $errors += 'fps template play test failed' }
 $fpsSave = "$env:APPDATA/My Studio/Range Test/Saves/main.save.json"
 if (-not (Test-Path $fpsSave) -or (Get-Content $fpsSave -Raw -Encoding utf8) -notmatch '"format":"bidulgi-save","version":1,"game":"Range Test".*"data":\{"best":1\}') { $errors += 'fps template: the best score is not in the default save folder' }
 Push-Location $fps

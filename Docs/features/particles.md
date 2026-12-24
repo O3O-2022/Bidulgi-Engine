@@ -166,6 +166,6 @@ VfxSystem (.vfx 에셋)          ← 장면에 놓는 단위 (ParticleSystem 컴
 - **오류**: 해당 노드 id와 함께 보고하고 그 모듈만 건너뜁니다. 나머지 효과는 그대로 돕니다. VFX 편집기의 모듈 요약과 "상세"에도 표시됩니다.
 - **확인**: 단위 테스트, `BDG_VFX_GPU_TEST custom=1`(CPU·GPU 그림 비교).
 - **편집 화면**: VFX 탭에서 Custom 모듈을 고르고 **그래프 편집**. `.material`과 같은 그래프 화면에서 노드를 잇습니다(고를 수 있는 노드는 위 목록뿐). 컴파일되는 편집은 바로 `.vfx`에 저장되고 왼쪽 아래 **이펙트 미리보기**가 따라옵니다. 오류는 그 노드에 빨갛게 표시되며 파일은 마지막으로 되던 그래프를 유지합니다. 되돌리기 가능. 검사 `BDG_VFXGRAPH_TEST`.
-- **시스템 파라미터**: `"vfx"` 줄의 `"params":{"rate":60,"tint":[1,0,0,1]}`(이름은 영문·숫자·`_`, 값은 숫자 1~4개, 최대 8개). 모듈에서는 `"@rate"`로 씁니다(SpawnRate·SpawnBurst·Color·Size·Gravity). Custom 모듈에서는 이름이 그대로 입력입니다(`"b":"lift"`). 실행 중 효과 하나의 값 바꾸기: C# `smoke.Set("rate", 80)`, `Vfx.Set(오브젝트, "tint", 색)`, Graph 노드 `Vfx.Play`(이펙트 재생) → `Vfx.Set`(이펙트 값 바꾸기). 색 3개 값은 알파 1. CPU·GPU 에미터 모두 반영됩니다. 편집기에서 파라미터를 추가하는 화면은 없습니다(`.vfx`에서 적음). Lua도 같은 이름입니다(`Vfx.Play`, `효과:Set`, `Vfx.Set(오브젝트, …)`). C++ 모듈에는 아직 `vfx.*` 함수가 없습니다.
+- **시스템 파라미터**: `"vfx"` 줄의 `"params":{"rate":60,"tint":[1,0,0,1]}`(이름은 영문·숫자·`_`, 값은 숫자 1~4개, 최대 8개). 모듈에서는 `"@rate"`로 씁니다(SpawnRate·SpawnBurst·Lifetime·Velocity·Color·Size·Gravity). Custom 모듈에서는 이름이 그대로 입력입니다(`"b":"lift"`). 실행 중 효과 하나의 값 바꾸기: C# `smoke.Set("rate", 80)`, `Vfx.Set(오브젝트, "tint", 색)`, Graph 노드 `Vfx.Play`(이펙트 재생) → `Vfx.Set`(이펙트 값 바꾸기). 색 3개 값은 알파 1. CPU·GPU 에미터 모두 반영됩니다. 편집기에서 파라미터를 추가하는 화면은 없습니다(`.vfx`에서 적음). Lua도 같은 이름입니다(`Vfx.Play`, `효과:Set`, `Vfx.Set(오브젝트, …)`). C++ 모듈에는 아직 `vfx.*` 함수가 없습니다.
 - **남은 것**: 0 벡터의 `Normalize`는 GPU에서 정의되지 않음(CPU는 0).
 
