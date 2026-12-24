@@ -69,26 +69,44 @@ float CloudNoise(vec3 x) {
   return mix(mix(mix(CloudHash(i), CloudHash(i + vec3(1, 0, 0)), f.x), mix(CloudHash(i + vec3(0, 1, 0)), CloudHash(i + vec3(1, 1, 0)), f.x), f.y),
              mix(mix(CloudHash(i + vec3(0, 0, 1)), CloudHash(i + vec3(1, 0, 1)), f.x), mix(CloudHash(i + vec3(0, 1, 1)), CloudHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
-// Cumulus: a low frequency shape (where the clouds are and how tall), a flat base, a top that bulges, and a high frequency noise that
-// eats into the edges and the top (the eroded, billowing look). `detail` = 0: shape only (the light march and the ground shade).
+float CloudNoise2(vec2 x) {
+  vec2 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(CloudHash(vec3(i, 7.0)), CloudHash(vec3(i + vec2(1, 0), 7.0)), f.x), mix(CloudHash(vec3(i + vec2(0, 1), 7.0)), CloudHash(vec3(i + vec2(1, 1), 7.0)), f.x), f.y);
+}
+// Round lumps with sharp creases between them, the cauliflower look of a cumulus: the fold of a noise, 0 in a crease, 1 on a lump.
+float CloudBillow(vec3 x) { return abs(2.0 * CloudNoise(x) - 1.0); }
+// How deep a point is inside a cloud, in slab thicknesses (negative outside, then roughly the distance to it). A map of the
+// ground plan says where a cloud stands and how tall it grows from its flat base; lumps of three sizes shape its surface.
+// `detail`: 0 = the large lumps only (light march, shade on the ground), 1 = middle ones too, 2 = also the small ones.
+float CloudField(vec3 p, int detail) {
+  float h = (p.y - uCloud2.x) / uCloud2.y;
+  vec3 w = vec3(p.x + uCloud.x, p.y, p.z + uCloud.y);
+  vec2 q = w.xz / 3400.0;
+  float n = 0.58 * CloudNoise2(q) + 0.28 * CloudNoise2(q * 2.17 + vec2(5.1, 1.7)) + 0.14 * CloudNoise2(q * 4.6 + vec2(2.2, 7.4));
+  float c = (n - mix(0.80, 0.24, uCloud.z)) / 0.24;
+  float tall = c > 0.0 ? 0.92 * sqrt(min(c, 1.0)) : c; // steep sides, a domed top, taller in the middle of a wide cloud
+  float d = tall - h;
+  if (d < -0.45) return d;
+  float rough = 0.45 + 0.55 * smoothstep(0.0, 0.3, h); // the base stays flatter
+  float l1 = CloudBillow(w / 620.0), under = 0.13 * (1.0 - l1); // and hangs down a little under the lumps
+  d += (l1 - 0.42) * 0.62 * rough;
+  if (detail > 0) {
+    float l2 = CloudBillow(w / 235.0 + vec3(3.7, 8.1, 2.9));
+    d += (l2 - 0.42) * 0.26 * rough;
+    under += 0.08 * (1.0 - l2);
+  }
+  if (detail > 1) {
+    float l3 = CloudBillow(w / 88.0 + vec3(1.3, 4.4, 6.2));
+    d += (l3 - 0.42) * 0.12 * rough;
+    under += 0.035 * (1.0 - l3);
+  }
+  return min(d, (h - under) * 4.0);
+}
 float CloudDensity(vec3 p, int detail) {
   float h = (p.y - uCloud2.x) / uCloud2.y;
   if (h <= 0.0 || h >= 1.0) return 0.0;
-  vec3 w = vec3(p.x + uCloud.x, p.y, p.z + uCloud.y);
-  vec3 q = vec3(w.x, w.y * 0.5, w.z) / 4200.0;
-  float n = 0.55 * CloudNoise(q) + 0.30 * CloudNoise(q * 2.3 + vec3(5.1, 1.7, 3.3)) + 0.15 * CloudNoise(q * 5.1 + vec3(2.2, 7.4, 9.1));
-  float cover = n - (1.0 - uCloud.z);
-  if (cover <= 0.0) return 0.0;
-  float topH = clamp(0.30 + cover * 3.2, 0.0, 1.0); // taller where the cloud is thicker
-  float profile = smoothstep(0.0, 0.07, h) * (1.0 - smoothstep(topH * 0.55, topH, h));
-  float d = clamp(cover * 4.0, 0.0, 1.0) * profile;
-  if (detail > 0 && d > 0.0) {
-    vec3 e = w / 240.0;
-    float dn = 0.65 * CloudNoise(e) + 0.35 * CloudNoise(e * 2.7 + vec3(3.7, 8.1, 2.9));
-    float k = 0.75 * (0.30 + 0.7 * h);
-    d = clamp((d - dn * k) / (1.0 - k), 0.0, 1.0);
-  }
-  return smoothstep(0.0, 0.35, d) * uCloud2.z;
+  return smoothstep(0.0, 0.11, CloudField(p, detail)) * smoothstep(1.0, 0.9, h) * uCloud2.z;
 }
 // How much of the sun's light the clouds let through to a point on the ground (1 = all).
 float CloudShadow(vec3 w) {
@@ -1219,6 +1237,9 @@ const char* kSkyFS = R"(#version 450 core
 #FRAME_UBO
 in vec2 vNdc;
 out vec4 oColor;
+#ifndef CLOUD_PASS
+layout(binding = 0) uniform sampler2D uClouds;
+#endif
 #SKY_FN
 vec3 ToSrgb(vec3 c) {
   c = clamp(c, 0.0, 1.0);
@@ -1229,57 +1250,71 @@ vec4 Clouds(vec3 d, float jitter) {
   if (uCloud.w < 0.5 || uCloud.z <= 0.0 || d.y < 0.02) return vec4(0.0, 0.0, 0.0, 1.0);
   float base = uCloud2.x, top = uCloud2.x + uCloud2.y, camY = uCamPos.y;
   if (camY >= top) return vec4(0.0, 0.0, 0.0, 1.0);
-  float t0 = max((base - camY) / d.y, 0.0), t1 = (top - camY) / d.y;
-  t1 = min(t1, t0 + 9000.0); // a very low ray crosses kilometres of slab: only the near part is marched, the rest is haze
-  float fadeStart = 5000.0, fadeEnd = 15000.0;
-  if (t0 > fadeEnd) return vec4(uHorizon.rgb * 0.0, 1.0);
+  float t0 = max((base - camY) / d.y, 0.0), t1 = min((top - camY) / d.y, t0 + 12000.0);
+  float seen = exp(-pow(t0 / 17000.0, 1.6)); // far clouds melt into the sky behind them: no line where they end
+  if (seen < 0.01) return vec4(0.0, 0.0, 0.0, 1.0);
   vec3 L = normalize(uToLight.xyz);
-  int steps = int(uCloud.w + 0.5);
-  float dt = (t1 - t0) / float(steps), trans = 1.0;
+  float dt = max((t1 - t0) / uCloud.w, 24.0), trans = 1.0;
   vec3 col = vec3(0.0);
   float cosT = dot(d, L);
-  // phase: a little backscatter and a strong forward lobe (the silver edge of a cloud in front of the sun)
-  float g1 = -0.15, g2 = 0.7;
-  float phase = mix((1.0 - g1 * g1) / pow(1.0 + g1 * g1 - 2.0 * g1 * cosT, 1.5), (1.0 - g2 * g2) / pow(1.0 + g2 * g2 - 2.0 * g2 * cosT, 1.5), 0.3) * 0.55;
-  vec3 sunC = uLight.rgb * (L.y > -0.05 ? 1.0 : 0.0), skyC = mix(uHorizon.rgb, uZenith.rgb, 0.65);
-  float sigma = 0.011; // extinction per metre at density 1
-  for (int i = 0; i < 24; ++i) {
-    if (i >= steps || trans < 0.02) break;
-    float t = t0 + (float(i) + jitter) * dt;
+  vec3 sunC = uLight.rgb * (L.y > -0.05 ? 1.0 : 0.0), skyC = mix(uHorizon.rgb, uZenith.rgb, 0.5);
+  const float sigma = 0.030; // extinction per metre at density 1
+  int fine = t0 < 5000.0 ? 2 : t0 < 14000.0 ? 1 : 0; // lumps smaller than the steps would only be noise
+  float t = t0 + jitter * dt;
+  for (int i = 0; i < 96; ++i) {
+    if (t > t1 || trans < 0.02) break;
     vec3 p = uCamPos.xyz + d * t;
-    float dens = CloudDensity(p, t < fadeStart ? 1 : 0);
-    if (dens < 0.005) continue;
-    // light towards the sun: three samples, Beer's law, plus a powder term (the thin edges facing the sun are dark in a real cloud)
-    float od = 0.0, ls = uCloud2.y * 0.11;
-    for (int k = 1; k <= 3; ++k) od += CloudDensity(p + L * (ls * float(k * k) * 0.6), k == 1 ? 1 : 0) * ls * float(k) * 0.9;
-    float beer = exp(-od * sigma) + 0.55 * exp(-od * sigma * 0.2); // the second term: light that scattered several times inside
-    float powder = 1.0 - exp(-dens * dt * sigma * 2.0);
-    float hgt = clamp((p.y - base) / uCloud2.y, 0.0, 1.0);
-    vec3 amb = skyC * (0.40 + 0.60 * hgt); // darker underneath, bright on top
-    vec3 scatter = sunC * 0.42 * beer * phase * mix(1.0, powder * 1.6, 0.5) + amb * 0.8;
-    float stepT = exp(-dens * dt * sigma);
-    col += scatter * trans * (1.0 - stepT);
-    trans *= stepT;
+    float f = CloudField(p, fine);
+    if (f <= 0.0) { t += clamp(-f * 0.45 * uCloud2.y, dt, dt * 4.0); continue; } // empty air: on by about the distance to the cloud
+    float h = clamp((p.y - base) / uCloud2.y, 0.0, 1.0);
+    float dens = smoothstep(0.0, 0.11, f) * smoothstep(1.0, 0.9, h) * uCloud2.z;
+    if (dens > 0.004) {
+      // the cloud between here and the sun, in growing steps
+      float od = 0.0, s0 = 0.0, len = 45.0, spread = fract(jitter * 5.31 + float(i) * 0.618); // no bands from the few steps
+      for (int k = 0; k < 4; ++k) {
+        od += CloudDensity(p + L * (s0 + spread * len), k < 2 ? 1 : 0) * len;
+        s0 += len;
+        len *= 2.1;
+      }
+      // light scattered once, and twice more that lost its way: weaker, but it reaches deeper and goes in every direction
+      float a = 1.0, b = 1.0, g = 0.72, sun = 0.0;
+      for (int o = 0; o < 3; ++o) {
+        float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cosT, 1.5);
+        sun += a * exp(-od * sigma * b) * mix(1.0, hg, 0.35);
+        a *= 0.55; b *= 0.22; g *= 0.4;
+      }
+      sun *= 0.62 + 0.38 * (1.0 - exp(-dens * 5.0 * (0.25 + h))); // creases and thin edges catch less light
+      vec3 scatter = sunC * 0.36 * sun + skyC * (0.34 + 0.42 * h);
+      float stepT = exp(-dens * dt * sigma);
+      col += scatter * trans * (1.0 - stepT);
+      trans *= stepT;
+    }
+    t += dt;
   }
-  float far = smoothstep(fadeStart, fadeEnd, t0); // far clouds melt into the haze, and their detail is already gone
-  vec3 haze = uHorizon.rgb;
-  float horiz = 1.0 - smoothstep(0.02, 0.10, d.y);
-  float f = max(far, horiz);
-  return vec4(mix(col, haze * (1.0 - trans), f), mix(trans, 1.0, f));
+  return vec4(col * seen, mix(1.0, trans, seen));
 }
 void main() {
   vec4 p = uInvViewProj * vec4(vNdc, 1.0, 1.0);
   vec3 d = normalize(p.xyz / p.w - uCamPos.xyz);
   // the sky in Lit and in the lighting modes (unlit, lighting only, detail lighting, reflections); data views: black
   bool sky = uCounts.w < 0.5 || (uCounts.w > 10.5 && uCounts.w < 14.5);
+#ifdef CLOUD_PASS // the clouds alone, at half size; the start of the march differs per pixel and per frame (TAA averages it)
+  oColor = sky ? Clouds(d, fract(uCloud2.w + 52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) : vec4(0.0, 0.0, 0.0, 1.0);
+  return;
+#else
   vec3 c = sky ? SkyColor(d, 0.0) : vec3(0.0);
-  vec4 cl = sky ? Clouds(d, fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) : vec4(0.0, 0.0, 0.0, 1.0);
+  vec4 cl = vec4(0.0, 0.0, 0.0, 1.0);
+  if (sky && uCloud.w > 0.5) { // a small tent over the half size picture: no blocks, and no pattern from the start of the march
+    vec2 uv = vNdc * 0.5 + 0.5, px = 1.0 / vec2(textureSize(uClouds, 0));
+    cl = 0.25 * (texture(uClouds, uv + px * vec2(-0.75, -0.25)) + texture(uClouds, uv + px * vec2(0.25, -0.75)) + texture(uClouds, uv + px * vec2(0.75, 0.25)) + texture(uClouds, uv + px * vec2(-0.25, 0.75)));
+  }
   if (uSun.x < 1.0 && uCounts.w < 0.5) { // sun disk with a soft rim
     float k = smoothstep(uSun.x - 0.00008, uSun.x + 0.00008, dot(d, normalize(uToLight.xyz)));
     c += uLight.rgb * 4.0 * k;
   }
   c = c * cl.a + cl.rgb;
   oColor = vec4(c, 1.0);
+#endif
 }
 )";
 // Image-based lighting (GI Tier 0): the sky into a cube face, then GGX prefiltering (Karis, filtered importance
@@ -2325,6 +2360,14 @@ bool Renderer3D::Init(RHI& rhi) {
   gp.depthWrite = false;
   gp.debugName = "sky";
   sky_ = rhi.CreatePipeline(gp);
+  std::string cloudFS = skyFS;
+  if (const size_t eol = cloudFS.find('\n'); eol != std::string::npos) cloudFS.insert(eol + 1, "#define CLOUD_PASS 1\n");
+  {
+    PipelineDesc cp = gp;
+    cp.fragmentSource = cloudFS.c_str();
+    cp.depthTest = cp.depthWrite = false;
+    clouds_ = rhi.CreatePipeline(cp);
+  }
   pd.vertexSource = shadowVS.c_str();
   pd.fragmentSource = shadowFS.c_str();
   pd.depthTest = true;
@@ -2335,7 +2378,7 @@ bool Renderer3D::Init(RHI& rhi) {
   pd.depthBiasSlope = 2.5f;
   pd.debugName = "shadow";
   shadowPipe_ = rhi.CreatePipeline(pd);
-  if (!mask_.Valid() || !grid_.Valid() || !outline_.Valid() || !sky_.Valid() || !shadowPipe_.Valid()) return false;
+  if (!mask_.Valid() || !grid_.Valid() || !outline_.Valid() || !sky_.Valid() || !clouds_.Valid() || !shadowPipe_.Valid()) return false;
   {
     PipelineDesc wd;
     wd.vertexSource = vs.c_str();
@@ -2565,7 +2608,7 @@ void Renderer3D::Shutdown() {
   for (PipelineHandle p : {lum_, adapt_, dof_, shafts_, skin_})
     if (p.Valid()) rhi_->DestroyPipeline(p);
   skin_ = {};
-  for (PipelineHandle p : {opaque_, twoSided_, blend_, grid_, mask_, outline_, sky_, shadowPipe_, toneMap_, fxaa_, bloomDown_, bloomUp_, wire_})
+  for (PipelineHandle p : {opaque_, twoSided_, blend_, grid_, mask_, outline_, sky_, clouds_, shadowPipe_, toneMap_, fxaa_, bloomDown_, bloomUp_, wire_})
     rhi_->DestroyPipeline(p);
   for (TimerFrame& t : timers_)
     for (uint32_t& q : t.q) rhi_->DestroyQuery(q);
@@ -2591,7 +2634,7 @@ void Renderer3D::Shutdown() {
       if (p.Valid()) rhi_->DestroyPipeline(p);
   graphPipes_.clear();
   rhi_->DestroyBuffer(matParamBuffer_);
-  for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1]}) rhi_->DestroyRenderTarget(t);
+  for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1], cloudRT_}) rhi_->DestroyRenderTarget(t);
   rhi_->DestroyBuffer(probesUbo_);
   rhi_->DestroyBuffer(prefilterUbo_);
   rhi_->DestroyTexture(envArray_);
@@ -3119,6 +3162,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     f.cloud2[0] = bg.cloudBase;
     f.cloud2[1] = std::max(bg.cloudThickness, 50.f);
     f.cloud2[2] = std::max(bg.cloudDensity, 0.f);
+    f.cloud2[3] = temporal && taaOn ? Halton(temporal->jitterIndex % 16 + 1, 5) : 0.f;
   } else { // no sky: the plain two-colour hemisphere
     Put(f.zenith, light.sky);
     Put(f.horizon, light.sky);
@@ -4047,6 +4091,20 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     ++draws_;
     geoDrawn_ = true;
   }
+  if (bg.draw && f.cloud[3] > 0.5f && view != DebugView::Wireframe) { // the clouds, at half size
+    const int cw = std::max(w / 2, 1), ch = std::max(h / 2, 1);
+    if (!cloudRT_.Valid() || cloudW_ != cw || cloudH_ != ch) {
+      rhi_->DestroyRenderTarget(cloudRT_);
+      cloudRT_ = rhi_->CreateRenderTargetEx(cw, ch, 1, true, false);
+      cloudW_ = cw;
+      cloudH_ = ch;
+    }
+    rhi_->BeginRenderTarget(cloudRT_, {0, 0, 0, 1});
+    rhi_->Draw(clouds_, fullscreen_, 3);
+    rhi_->EndRenderTarget();
+    ++draws_;
+    if (timing) Mark(timer, "clouds");
+  }
   if (ssaoOn) {
     SsaoData sd{{q.ssaoRadius, q.ssaoIntensity, 0, 0}, {0, 0, 0, 0}};
     rhi_->UpdateBuffer(ssaoUbo_, &sd, sizeof(sd));
@@ -4084,6 +4142,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   uint32_t sceneDraws = 0;
   for (size_t r = 0; r <= runs.size(); ++r) {
     if (r == opaqueRuns && bg.draw && view != DebugView::Wireframe) { // sky where no surface was drawn
+      rhi_->BindTexture(0, f.cloud[3] > 0.5f && cloudRT_.Valid() ? rhi_->RenderTargetColor(cloudRT_) : white_);
       rhi_->Draw(sky_, fullscreen_, 3);
       ++draws_;
     }

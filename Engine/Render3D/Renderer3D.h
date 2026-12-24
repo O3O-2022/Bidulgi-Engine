@@ -109,7 +109,7 @@ struct SkyBackground3D {
   bool atmosphere = false;
   float cloudCoverage = 0.f, cloudDensity = 1.f;
   float cloudOffsetX = 0.f, cloudOffsetZ = 0.f; // metres the wind has carried the clouds
-  float cloudBase = 1500.f, cloudThickness = 700.f;
+  float cloudBase = 1100.f, cloudThickness = 1500.f;
 };
 
 struct Light3D {
@@ -360,7 +360,7 @@ private:
   uint32_t draws_ = 0;
   uint64_t triangles_ = 0;
   // Editor passes: grid plane, selection mask (own target) and the outline drawn from it.
-  PipelineHandle grid_, mask_, outline_, sky_, shadowPipe_;
+  PipelineHandle grid_, mask_, outline_, sky_, clouds_, shadowPipe_;
   BufferHandle lightsUbo_;
   RenderTargetHandle shadowRT_, noShadowRT_; // shadow atlas (one tile per cascade, size by tier); 1x1 stand-in when off
   int32_t shadowSize_ = 0, shadowTiles_ = 0;
@@ -434,6 +434,8 @@ private:
   int waterW_ = 0, waterH_ = 0;
   void DrawWater(const Light3D& light, const glm::vec3& eye, int w, int h, bool full, bool ssr);
   uint64_t skinnedVertices_ = 0;
+  RenderTargetHandle cloudRT_; // the clouds, half size
+  int cloudW_ = 0, cloudH_ = 0;
   RenderTargetHandle geoRT_, aoRT_[2];
   bool geoDrawn_ = false; // this Render() made geoRT_
   int32_t geoW_ = 0, geoH_ = 0;
