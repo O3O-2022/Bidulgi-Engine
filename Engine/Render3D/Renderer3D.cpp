@@ -1,5 +1,6 @@
 #include <meshoptimizer.h>
 #include "Render3D/Renderer3D.h"
+#include "Render3D/RtReflect.h"
 #include "Render3D/DynamicGI.h"
 #include "Core/DDS.h"
 #include "Assets/GltfImport.h"
@@ -42,6 +43,7 @@ const char* kFrameUBO = R"(layout(std140, binding = 1) uniform Frame3D {
   mat4 uPrevViewProj;                            // the previous frame's camera (round 6: SSR reads that frame's colour)
   vec4 uSsr;                                     // SSR (round 6): on (previous frame there), max distance m, thickness m, steps
   vec4 uCloud; vec4 uCloud2;                     // clouds (GFX-1): wind offset x, z, coverage, steps; base, thickness, density, -
+  vec4 uRt;                                      // reflections from rays (GFX-10): x = on
 };
 )";
 // Sky colour along a direction; blur widens the horizon (rough reflections). Used by the sky pass and shading.
@@ -531,6 +533,7 @@ layout(binding = 7) uniform sampler2D uLightmap;
 layout(binding = 8) uniform sampler2D uSSAO; // screen-space ambient occlusion, half resolution (3-5b)
 layout(binding = 10) uniform sampler2D uGeoSSR;   // SSR (round 6): this frame's prepass (normal, view depth)
 layout(binding = 11) uniform sampler2D uPrevColor; // SSR: the previous frame's resolved HDR picture
+layout(binding = 21) uniform sampler2D uRtRefl;    // GFX-10: reflections from rays, half size (rgb, a = how much to trust it)
 #SSR_FN
 #VIEW_FN
 layout(std430, binding = 2) readonly buffer LightList3D { vec4 uLL[]; }; // per light: pos + range, colour, dir + cos outer, cos inner + spot
@@ -990,13 +993,22 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
   else
     for (uint k = 0u; k < lightCount; ++k) color += LocalLight(int(k), vWorld, ng, N, V, diffuse, f0, a);
   vec3 R = reflect(-V, N);
-  if (view == 14) { oColor = vec4(min(ProbeSpecular(probe, R, vWorld, 0.045), vec3(60000.0)), 1.0); return; } // a mirror
+  if (view == 14) { // a mirror
+    vec3 mirror = ProbeSpecular(probe, R, vWorld, 0.045);
+    if (uRt.x > 0.5) { vec4 rtr = textureLod(uRtRefl, gl_FragCoord.xy * uScreen.zw, 0.0); mirror = uRt.y > 0.5 ? vec3(rtr.a) : mix(mirror, rtr.rgb, rtr.a); } // (uRt.y: BDG_RTREFLECT_ALPHA shows the confidence)
+    oColor = vec4(min(mirror, vec3(60000.0)), 1.0);
+    return;
+  }
   if (gKinds && gKind.aniso != 0.0) { // brushed metal and hair mirror the world stretched across the grain
     vec3 grain = gKind.aniso >= 0.0 ? gB : gT;
     vec3 across = cross(cross(grain, V), grain);
     R = reflect(-V, normalize(mix(N, normalize(across), abs(gKind.aniso) * clamp(1.5 * sqrt(rough), 0.0, 1.0))));
   }
   vec3 env = ProbeSpecular(probe, R, vWorld, rough);   // and what the surface mirrors, blurred by roughness
+  if (uRt.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // GFX-10: what rays found off screen, under the SSR below (where the picture has it, SSR wins; at its fading edge both mix)
+    vec4 rtr = textureLod(uRtRefl, gl_FragCoord.xy * uScreen.zw, 0.0);
+    env = mix(env, rtr.rgb, rtr.a * (1.0 - smoothstep(0.25, 0.32, rough)));
+  }
   if (uSsr.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // (under a coat the march is the coat's) // screen-space reflection where the ray finds the picture; the probe elsewhere
     vec4 ssr = TraceSSR(vWorld, ng, R, rough);
     env = mix(env, ssr.rgb, ssr.a);
@@ -1424,6 +1436,67 @@ void main() {
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
   oColor = vec4(n, dot(vWorld - uCamPos.xyz, uCamFwd.xyz));
+}
+)";
+// Reflections from rays (GFX-10): the accumulation of the half-size ray image. A pixel the tracer wrote this frame (|alpha| = the
+// frame's stamp; + a hit, - nothing there) joins the history that moves with the surface (reprojected by its depth), the rest keeps it.
+const char* kRtAccumFS = R"(#version 450 core
+layout(std140, binding = 8) uniform Rt3D { mat4 uInvVP; mat4 uPrevVP; vec4 uPos; vec4 uFwd; vec4 uP; vec4 uQ; }; // uP: size, new weight, stamp; uQ.x: history valid
+layout(binding = 0) uniform sampler2D uRays;
+layout(binding = 1) uniform sampler2D uHist;
+layout(binding = 2) uniform sampler2D uGeo;
+in vec2 vUV;
+out vec4 oColor;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec4 g = textureLod(uGeo, vUV, 0.0);
+  if (g.w > 60000.0) { oColor = vec4(0.0); return; }
+  vec4 fresh = texelFetch(uRays, p, 0);
+  vec4 hist = vec4(0.0);
+  if (uQ.x > 0.5) {
+    vec4 wp = uInvVP * vec4(vUV * 2.0 - 1.0, 1.0, 1.0);
+    vec3 ray = normalize(wp.xyz / wp.w - uPos.xyz);
+    vec3 P = uPos.xyz + ray * (g.w / dot(ray, uFwd.xyz));
+    vec4 pc = uPrevVP * vec4(P, 1.0);
+    if (pc.w > 0.0) {
+      vec2 puv = pc.xy / pc.w * 0.5 + 0.5;
+      if (all(greaterThanEqual(puv, vec2(0.0))) && all(lessThanEqual(puv, vec2(1.0)))) hist = textureLod(uHist, puv, 0.0);
+    }
+  }
+  if (abs(abs(fresh.a) - uP.w) < 0.5) {
+    if (fresh.a > 0.0) oColor = vec4(mix(hist.rgb, fresh.rgb, hist.a > 0.01 ? uP.z : 1.0), 1.0);
+    else oColor = vec4(hist.rgb, hist.a * 0.5);
+  } else {
+    oColor = hist;
+  }
+}
+)";
+// The small blur after it: 3 x 3 taps weighted by depth and normal (a reflection stays inside the surface it belongs to).
+const char* kRtBlurFS = R"(#version 450 core
+layout(binding = 0) uniform sampler2D uSrc;
+layout(binding = 2) uniform sampler2D uGeo;
+in vec2 vUV;
+out vec4 oColor;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy), sz = textureSize(uSrc, 0);
+  vec4 g0 = textureLod(uGeo, vUV, 0.0);
+  if (g0.w > 60000.0) { oColor = vec4(0.0); return; }
+  vec3 n0 = normalize(g0.xyz);
+  vec3 sum = vec3(0.0);
+  float csum = 0.0, wsum = 0.0;
+  for (int y = -1; y <= 1; ++y)
+    for (int x = -1; x <= 1; ++x) {
+      ivec2 q = clamp(p + ivec2(x, y), ivec2(0), sz - 1);
+      vec4 gq = textureLod(uGeo, (vec2(q) + 0.5) / vec2(sz), 0.0);
+      if (gq.w > 60000.0) continue;
+      float wg = exp(-abs(gq.w - g0.w) / max(0.05 * g0.w, 0.05)) * pow(max(dot(normalize(gq.xyz), n0), 0.0), 8.0);
+      float wk = (x == 0 && y == 0 ? 4.0 : (x == 0 || y == 0 ? 2.0 : 1.0)) * wg;
+      vec4 t = texelFetch(uSrc, q, 0);
+      sum += t.rgb * t.a * wk;
+      csum += t.a * wk;
+      wsum += wk;
+    }
+  oColor = vec4(csum > 1e-4 ? sum / csum : vec3(0.0), wsum > 1e-4 ? csum / wsum : 0.0);
 }
 )";
 // Graph materials with an alpha mask (material graph): the same depth passes with the graph's opacity in place of the base map's alpha.
@@ -2177,6 +2250,7 @@ struct FrameData {
   float prevViewProj[16];
   float ssr[4];
   float cloud[4], cloud2[4];
+  float rt[4];
 };
 struct SsaoData { float ao[4], ao2[4]; };
 struct WaterData { float rect[4], size[4], w[4][4], ws[4][4], shallow[4], deep[4], misc[4]; };
@@ -2548,7 +2622,14 @@ bool Renderer3D::Init(RHI& rhi) {
   pp.fragmentSource = kOccReduceFS;
   pp.debugName = "occlusion.reduce";
   occReduce_ = rhi.CreatePipeline(pp);
-  if (!ssao_.Valid() || !aoBlur_.Valid() || !occReduce_.Valid()) return false;
+  pp.fragmentSource = kRtAccumFS;
+  pp.debugName = "rtreflect.accum";
+  rtAccum_ = rhi.CreatePipeline(pp);
+  pp.fragmentSource = kRtBlurFS;
+  pp.debugName = "rtreflect.blur";
+  rtBlur_ = rhi.CreatePipeline(pp);
+  rtUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(float) * (16 * 2 + 4 * 4), true);
+  if (!ssao_.Valid() || !aoBlur_.Valid() || !occReduce_.Valid() || !rtAccum_.Valid() || !rtBlur_.Valid()) return false;
   ssaoUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(SsaoData), true);
   { // temporal anti-aliasing (round 6)
     const std::string velVS = Src(kVelocityVS);
@@ -2718,7 +2799,13 @@ void Renderer3D::Shutdown() {
   rhi_->DestroyTexture(blobTex_);
   DestroyMesh(blobQuad_);
   rhi_->DestroyBuffer(clusterBuffer_);
-  for (PipelineHandle p : {prepass_, prepassTwo_, ssao_, aoBlur_, occReduce_}) rhi_->DestroyPipeline(p);
+  for (PipelineHandle p : {prepass_, prepassTwo_, ssao_, aoBlur_, occReduce_, rtAccum_, rtBlur_}) rhi_->DestroyPipeline(p);
+  rhi_->DestroyBuffer(rtUbo_);
+  for (auto& [id, st] : rtRefl_) {
+    rhi_->DestroyTexture(st.rays);
+    for (RenderTargetHandle t : {st.acc[0], st.acc[1], st.blur}) rhi_->DestroyRenderTarget(t);
+  }
+  rtRefl_.clear();
   for (auto& [id, st] : occlusion_) {
     rhi_->DestroyRenderTarget(st.rt);
     for (uint32_t slot : st.slots) rhi_->DestroyReadback(slot);
@@ -3194,6 +3281,9 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   const bool taaOn = q.taa && view == DebugView::Lit && !(extras && extras->linearOutput);
   // Screen-space reflections (round 6): per-pixel lighting on a camera's lit view; they read the previous frame.
   const bool ssrOn = q.ssr && q.lighting == LightingMode::Pixel && view == DebugView::Lit && !(extras && extras->linearOutput);
+  // Reflections of what is off screen (GFX-10): rays traced on the CPU for now (Render3D/RtReflect), per-pixel lighting on a camera's lit view.
+  const bool rtOn = q.rtReflect > 0 && rtAccum_.Valid() && rtBlur_.Valid() && q.lighting == LightingMode::Pixel && (view == DebugView::Lit || view == DebugView::Reflections) &&
+                    !(extras && extras->linearOutput);
   // Contact shadows (GFX-4): High and up, for the sun or lights that ask.
   bool contactOn = q.contactSteps > 0 && q.lighting == LightingMode::Pixel && view == DebugView::Lit && !(extras && extras->linearOutput);
   if (contactOn) {
@@ -3475,6 +3565,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   }
   Put(f.camFwd, glm::normalize(cam.target - cam.position));
   std::memcpy(f.prevViewProj, glm::value_ptr(temporal && temporal->valid ? temporal->prevVP : vp0), sizeof(f.prevViewProj));
+  f.rt[0] = rtOn ? 1.f : 0.f;
+  f.rt[1] = std::getenv("BDG_RTREFLECT_ALPHA") ? 1.f : 0.f;
   f.ssr[0] = ssrOn && temporal && temporal->valid ? 1.f : 0.f;
   f.ssr[1] = std::max(q.ssrDistance, 1.f);
   f.ssr[2] = 0.2f; // thickness of what the depth buffer shows (m); thicker smears reflections of small things
@@ -4304,7 +4396,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   // Water (GFX-2): the full look on the Medium tier and up in a camera's lit picture, a flat tinted sheet otherwise.
   const bool waterDraw = !light.waters.empty() && view == DebugView::Lit;
   const bool waterFull = waterDraw && q.water && q.lighting == LightingMode::Pixel && !(extras && extras->linearOutput);
-  if (waterFull || blurOn || contactOn || ssaoOn || dofOn || shaftsOn || ssrOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
+  if (waterFull || blurOn || contactOn || ssaoOn || dofOn || shaftsOn || ssrOn || rtOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
     const int aw = std::max(w / 2, 1), ah = std::max(h / 2, 1);
     if (!geoRT_.Valid() || geoW_ != w || geoH_ != h) {
       for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1]}) rhi_->DestroyRenderTarget(t);
@@ -4391,6 +4483,74 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     if (timing) Mark(timer, "ssao");
   }
   gPhases.Mark("local shadows, fog, geo, ssao");
+  if (rtOn && geoDrawn_) { // GFX-10: trace the next rows, accumulate, blur; the scene pass reads the result at texture unit 21 (20 is the height map)
+    RtState& rs = rtRefl_[rt.id];
+    const int hw = std::max(w / 2, 1), hh = std::max(h / 2, 1);
+    const glm::vec3 fwdNow = glm::normalize(cam.target - cam.position);
+    if (rs.w != hw || rs.h != hh || !rs.rays.Valid()) {
+      rhi_->DestroyTexture(rs.rays);
+      for (RenderTargetHandle t : {rs.acc[0], rs.acc[1], rs.blur}) rhi_->DestroyRenderTarget(t);
+      const std::vector<float> zero((size_t)hw * hh * 4, 0.f);
+      TextureDesc td;
+      td.w = hw;
+      td.h = hh;
+      td.format = TextureFormat::RGBA16F; // (CreateTexture2D makes 8-bit textures of every format but R8 and SRGBA8)
+      td.nearest = true;
+      rs.rays = rhi_->CreateTexture(td, zero.data());
+      for (RenderTargetHandle* t : {&rs.acc[0], &rs.acc[1], &rs.blur}) *t = rhi_->CreateRenderTargetEx(hw, hh, 1, true, false);
+      rs.w = hw;
+      rs.h = hh;
+      rs.valid = false;
+    }
+    if (glm::distance(rs.prevPos, cam.position) > 2.f || glm::dot(rs.prevFwd, fwdNow) < 0.85f) rs.valid = false; // a camera cut starts again
+    if (!rtReflect_) rtReflect_ = std::make_shared<RtReflect>();
+    DynamicGI* world = q.dynamicGI && dynGI_ && dynGI_->Triangles() > 0 ? dynGI_.get() : nullptr;
+    if (!world) { // no GI grid tracing the scene: a scene of its own, checked every few frames
+      if (rs.sceneAge++ % 10 == 0) rtReflect_->Own().SetScene(itemsIn, [this](TextureHandle t) { return GITextureMean(t); });
+      world = &rtReflect_->Own();
+    }
+    RtReflect::Camera rc;
+    rc.pos = cam.position;
+    rc.invViewProj = glm::inverse(vp0);
+    RtReflect::Rows rows;
+    rtReflect_->Trace(*world, light, rc, hw, hh, rs.frame, q.rtReflect * 1000, rows);
+    for (size_t k = 0; k < rows.y.size(); ++k) rhi_->UpdateTexture2D(rs.rays, 0, rows.y[k], hw, 1, TextureFormat::RGBA16F, &rows.rgba[k * (size_t)hw * 4]);
+    struct RtData { float invVP[16], prevVP[16], pos[4], fwd[4], p[4], qq[4]; } rd{};
+    std::memcpy(rd.invVP, glm::value_ptr(rc.invViewProj), sizeof(rd.invVP));
+    std::memcpy(rd.prevVP, glm::value_ptr(rs.valid ? rs.prevVP : vp0), sizeof(rd.prevVP));
+    Put(rd.pos, cam.position);
+    Put(rd.fwd, fwdNow);
+    rd.p[0] = (float)hw;
+    rd.p[1] = (float)hh;
+    rd.p[2] = 0.3f; // weight of a new sample against the history
+    rd.p[3] = RtReflect::Stamp(rs.frame);
+    rd.qq[0] = rs.valid ? 1.f : 0.f;
+    rhi_->UpdateBuffer(rtUbo_, &rd, sizeof(rd));
+    rhi_->BindUniformBuffer(8, rtUbo_);
+    const int prev = rs.cur, next = 1 - rs.cur;
+    rhi_->BeginRenderTarget(rs.acc[next], {0, 0, 0, 0});
+    rhi_->BindTexture(0, rs.rays);
+    rhi_->BindTexture(1, rhi_->RenderTargetColor(rs.acc[prev]));
+    rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
+    rhi_->Draw(rtAccum_, fullscreen_, 3);
+    rhi_->EndRenderTarget();
+    rhi_->BeginRenderTarget(rs.blur, {0, 0, 0, 0});
+    rhi_->BindTexture(0, rhi_->RenderTargetColor(rs.acc[next]));
+    rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
+    rhi_->Draw(rtBlur_, fullscreen_, 3);
+    rhi_->EndRenderTarget();
+    draws_ += 2;
+    rs.cur = next;
+    rs.prevVP = vp0;
+    rs.prevPos = cam.position;
+    rs.prevFwd = fwdNow;
+    rs.valid = true;
+    ++rs.frame;
+    rhi_->BindTexture(21, rhi_->RenderTargetColor(rs.blur));
+    stats_.rtReflect = true;
+  } else {
+    stats_.rtReflect = false;
+  }
   rhi_->BindTexture(8, ssaoOn ? rhi_->RenderTargetColor(aoRT_[0]) : white_);
   if (ssrOn) { // SSR: this frame's depth / normals, the previous frame's picture
     rhi_->BindTexture(10, rhi_->RenderTargetColor(geoRT_));

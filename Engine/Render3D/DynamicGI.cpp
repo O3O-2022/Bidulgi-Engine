@@ -130,7 +130,7 @@ glm::vec3 DynamicGI::ProbePosition(int x, int y, int z) const {
 }
 
 namespace {
-struct SceneItem { std::shared_ptr<const MeshData> src; glm::mat4 model; glm::vec3 albedo, glow; };
+struct SceneItem { std::shared_ptr<const MeshData> src; glm::mat4 model; glm::vec3 albedo, glow; float rough = 1.f, metal = 0.f; };
 }
 
 static std::unique_ptr<DynamicGI::Built> BuildScene(const std::vector<SceneItem>& items, uint64_t key) {
@@ -150,6 +150,8 @@ static std::unique_ptr<DynamicGI::Built> BuildScene(const std::vector<SceneItem>
       b->normal.push_back(glm::length(n) > 1e-12f ? glm::normalize(n) : glm::vec3(0, 1, 0));
       b->albedo.push_back(it.albedo);
       b->emissive.push_back(it.glow);
+      b->rough.push_back(it.rough);
+      b->metal.push_back(it.metal);
     }
   }
   b->scene.Build(std::move(corners));
@@ -161,6 +163,8 @@ void DynamicGI::Install(Built& b) {
   albedo_ = std::move(b.albedo);
   emissive_ = std::move(b.emissive);
   normal_ = std::move(b.normal);
+  rough_ = std::move(b.rough);
+  metal_ = std::move(b.metal);
   sceneKey_ = b.key;
   maskDirty_.assign(Probes(), 1);
   lastInstall_ = std::chrono::steady_clock::now();
@@ -200,6 +204,8 @@ bool DynamicGI::SetScene(const std::vector<DrawItem3D>& items, const std::functi
     si.src = it.mesh->source;
     si.model = it.model;
     si.albedo = it.material.unlit ? glm::vec3(0.f) : base * (1.f - std::clamp(metal, 0.f, 1.f) * 0.8f);
+    si.rough = std::clamp(it.material.roughness * (it.material.metalRoughMap.Valid() && textureMean ? std::clamp(textureMean(it.material.metalRoughMap).y, 0.f, 1.f) : 1.f), 0.f, 1.f);
+    si.metal = std::clamp(metal, 0.f, 1.f);
     si.glow = V(it.material.emissive) * tint(it.material.emissiveMap) + (it.material.unlit ? base : glm::vec3(0.f));
     tris += si.src->indices.size() / 3;
     in.push_back(std::move(si));

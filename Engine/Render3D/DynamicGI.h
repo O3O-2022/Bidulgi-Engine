@@ -67,11 +67,15 @@ public:
   struct Built {
     RayScene scene;
     std::vector<glm::vec3> albedo, emissive, normal;
+    std::vector<float> rough, metal; // per triangle (the reflection tracer)
     uint64_t key = 0;
   };
   const RayScene& Scene() const { return scene_; }                    // what the probes trace (diagnostics, the path-trace reference)
   const std::vector<glm::vec3>& Albedos() const { return albedo_; }   // per triangle, as the tracer uses them
   const std::vector<glm::vec3>& Normals() const { return normal_; }
+  const std::vector<glm::vec3>& Emissives() const { return emissive_; }
+  const std::vector<float>& Roughs() const { return rough_; }
+  const std::vector<float>& Metals() const { return metal_; }
   // CPU version of the shader's lookup (tests, diagnostics, bounces): ambient (irradiance / pi) at a surface point
   // for normal n; pushed a quarter cell off the surface like the shader's call.
   glm::vec3 Irradiance(const glm::vec3& surface, const glm::vec3& n, bool visibility = true) const;
@@ -89,6 +93,7 @@ private:
   std::chrono::steady_clock::time_point lastInstall_{};
   void Install(Built& b);
   std::vector<glm::vec3> albedo_, emissive_, normal_; // per triangle
+  std::vector<float> rough_, metal_;
   uint64_t sceneKey_ = 0, version_ = 0, rays_ = 0;
   size_t next_ = 0;
   uint32_t frame_ = 0;

@@ -1,0 +1,39 @@
+#pragma once
+// Reflections of what is off screen (GFX-10, Docs/features/ray-reflections.md): a ray per pixel of a half-size grid along
+// the reflected direction, lit at its hit like the forward shader lights a diffuse surface (sun with a shadow ray, local
+// lights, the GI probes, the surface's colour and glow). A ray that finds nothing, or a surface rougher than the reflection
+// reaches, leaves the pixel to the probe / SSR.
+//
+// This is the CPU source of those rays (RayScene, the same triangles the GI probes trace): rows of the grid per frame, so the
+// reflection of a still camera is complete within a second and a moving one fills in behind it. The GPU tracer (lane B's
+// Vulkan ray queries, GFX-9) writes the same half-size image, so everything after it (accumulation, blur, blend) stays.
+#include "Render3D/DynamicGI.h"
+#include "Render3D/Renderer3D.h"
+#include <cstdint>
+#include <vector>
+
+namespace bdg {
+class RtReflect {
+public:
+  static constexpr float kMirrorBelow = 0.1f, kOffAbove = 0.3f; // roughness: one exact ray, no ray at all
+  struct Camera {
+    glm::vec3 pos{0};
+    glm::mat4 invViewProj{1.f};
+  };
+  // One row of the grid: x, y of the first texel is (0, y); rgba per texel, w floats * 4. alpha = +stamp (a ray found a lit
+  // surface: rgb is its radiance), -stamp (nothing to reflect there), where stamp = Stamp(frame) (1..256).
+  struct Rows {
+    std::vector<int> y;
+    std::vector<float> rgba;
+  };
+  static float Stamp(uint32_t frame) { return (float)(1 + (frame & 255)); }
+  // Traces `rays` pixels of the w x h grid (whole rows, at least one) and returns them. `world` supplies the triangles and
+  // the probes (its own scene when the GI is off: see Own()).
+  void Trace(const DynamicGI& world, const Light3D& light, const Camera& cam, int w, int h, uint32_t frame, int rays, Rows& out) const;
+  // What a surface at p with normal n, colour a and glow e sends back: the sun (shadow ray), local lights, the ambient.
+  static glm::vec3 ShadeHit(const DynamicGI& world, const Light3D& light, const glm::vec3& p, const glm::vec3& n, const glm::vec3& albedo, const glm::vec3& emissive);
+  DynamicGI& Own() { return own_; } // a scene of its own for when no GI grid is running
+private:
+  DynamicGI own_;
+};
+}

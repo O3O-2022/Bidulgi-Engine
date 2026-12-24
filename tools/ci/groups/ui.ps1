@@ -109,6 +109,9 @@ if ($log -notmatch 'occlusion test: ran=1 culled=1 nopop=1') { $errors += 'occlu
 # GI scene rebuild off the game thread: a big scene with a cube that moves every frame must not stop for the rebuild
 $log = Invoke-Editor 'Release' @{ BDG_GIMOVE_TEST = '1' } 150
 if ($log -notmatch 'gimove test: ran=1 smooth=1') { $errors += 'GI rebuild stalls the frame (moving cube in a big scene)' }
+# GFX-10 reflections of what is off screen: mirror floor and wall show boxes SSR cannot see, as the path trace has them; a rough panel and the setting off stay as they were
+$log = Invoke-Editor 'Release' @{ BDG_RTREFLECT_TEST = '1' } 12
+if ($log -notmatch 'rtreflect test: ran=1 floor=1 wall=1 rough=1 off=1 edge=1') { $errors += 'RT reflections differ from the path trace' }
 # The cached shadow map (GFX-7): moving, turning the sun and scaling a caster must each refresh the shadow in the same frame
 $log = Invoke-Editor 'Release' @{ BDG_SHADOWCACHE_TEST = '1' } 74
 if ($log -notmatch 'shadowcache test: ran=1 cube=1 sun=1 scale=1 changed=1') { $errors += 'shadow cache test failed' }

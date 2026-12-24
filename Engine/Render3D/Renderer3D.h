@@ -260,6 +260,7 @@ struct RenderStats {
   int localShadowSkipped = 0; // shadow-casting lights over the tier's limit (or off screen): lit without shadows
   bool taa = false;         // temporal anti-aliasing ran (round 6)
   bool taaHistory = false;  // ... and blended with an earlier frame (false right after a camera cut)
+  bool rtReflect = false;   // GFX-10: reflections from rays were blended in
   bool ssr = false;         // screen-space reflections were traced (round 6; not on the first frame after a cut)
   bool volumetricFog = false; // the froxel fog ran (round 6)
   bool dynamicGI = false;     // GI Tier 1 updated the probe volume this frame (round 6)
@@ -267,6 +268,7 @@ struct RenderStats {
 };
 
 class DynamicGI;
+class RtReflect;
 struct DdsImage;
 class Renderer3D {
 public:
@@ -388,6 +390,23 @@ private:
   std::unordered_map<uint32_t, OcclusionState> occlusion_;
   std::unordered_map<uint64_t, uint8_t> lodState_; // the level each object drew last frame (hysteresis)
   PipelineHandle occReduce_;
+  // Reflections of what is off screen (GFX-10): a half-size image of ray results (Render3D/RtReflect), accumulated over frames
+  // (reprojected by the surface's own motion) and blurred a little where depth and normal agree; the scene shader mixes it in
+  // between the SSR and the probe. One state per render target.
+  struct RtState {
+    TextureHandle rays;                // what the tracer wrote: rgb radiance, a = +-stamp of the frame (rows are updated one by one)
+    RenderTargetHandle acc[2], blur;
+    int32_t w = 0, h = 0;
+    int cur = 0;
+    glm::mat4 prevVP{1.f};
+    glm::vec3 prevPos{0.f}, prevFwd{0.f, 0.f, -1.f};
+    bool valid = false;
+    uint32_t frame = 0, sceneAge = 0;
+  };
+  std::unordered_map<uint32_t, RtState> rtRefl_;
+  PipelineHandle rtAccum_, rtBlur_;
+  BufferHandle rtUbo_;
+  std::shared_ptr<RtReflect> rtReflect_;
   int32_t shadowSize_ = 0, shadowTiles_ = 0;
   glm::mat4 shadowTileVP_[4];     // the matrix each cascade tile was last drawn with (the far tiles are redrawn every 2nd and 3rd frame)
   int shadowTileAge_[4] = {};
