@@ -486,7 +486,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [ ] **GFX-5. 모션 블러** — 카메라와 물체 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
 - [ ] **GFX-6. 입체 표면** — 높이 맵으로 파인 벽과 바닥 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
 - [ ] **GFX-7. 가려진 물체 안 그리기, 자동 LOD** — 큰 장면 속도 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
-- [ ] **GFX-8. 업스케일** — 낮은 해상도를 선명하게, 자동 해상도 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
+- [x] **GFX-8. 업스케일** — 낮은 해상도를 선명하게, 자동 해상도 [upscaling](features/upscaling.md) (2026-12-24; 67% 차이 0.93, Bistro High 멈춤 7.6→5.8ms; 웹·빌드한 게임은 미확인)
 - [ ] **Android·Web** (GLES 3.0 / WebGL2 백엔드, Emscripten)
 - [ ] **Halo GI Tier 0** — 라이트맵 + 프로브 + 반사 프로브 ([global-illumination](features/global-illumination.md))
 - [x] **애니메이션 보강** — 손 IK(손잡이·벽, 팔꿈치·무릎 한계), 리그 보기(IK 체인·목표·래그돌 몸체 겹쳐 그리기); 부분 래그돌·히트 리액션 블렌드는 7-1b가 이미 함 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)

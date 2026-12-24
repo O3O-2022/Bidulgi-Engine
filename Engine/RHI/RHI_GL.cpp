@@ -576,12 +576,12 @@ void RHI::CopyDepth(RenderTargetHandle from, RenderTargetHandle to) {
   if (!from.Valid() || !to.Valid() || from.id >= targets_.size() || to.id >= targets_.size()) return;
   const TargetGL& s = targets_[from.id];
   const TargetGL& d = targets_[to.id];
-  if (!s.depth || !d.depth || s.w != d.w || s.h != d.h) return;
+  if (!(s.depth || s.depthTex) || !(d.depth || d.depthTex) || s.w != d.w || s.h != d.h) return;
   glBlitNamedFramebuffer(s.samples > 1 ? s.msFbo : s.fbo, d.samples > 1 ? d.msFbo : d.fbo, 0, 0, s.w, s.h, 0, 0, d.w, d.h,
                          GL_DEPTH_BUFFER_BIT, GL_NEAREST);
 }
 
-RenderTargetHandle RHI::CreateRenderTargetEx(int32_t w, int32_t h, int32_t samples, bool hdr, bool withDepth) {
+RenderTargetHandle RHI::CreateRenderTargetEx(int32_t w, int32_t h, int32_t samples, bool hdr, bool withDepth, bool sampledDepth) {
   const GLenum colorFormat = hdr ? GL_RGBA16F : GL_RGBA8;
   TargetGL t;
   t.w = std::max(w, 1);
@@ -595,7 +595,8 @@ RenderTargetHandle RHI::CreateRenderTargetEx(int32_t w, int32_t h, int32_t sampl
   glTextureParameteri(t.color, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
   glCreateFramebuffers(1, &t.fbo);
   glNamedFramebufferTexture(t.fbo, GL_COLOR_ATTACHMENT0, t.color, 0);
-  if (withDepth) glCreateRenderbuffers(1, &t.depth);
+  sampledDepth = sampledDepth && withDepth && t.samples <= 1;
+  if (withDepth && !sampledDepth) glCreateRenderbuffers(1, &t.depth);
   if (t.samples > 1) { // draw into multisampled buffers, resolve into the texture
     glCreateRenderbuffers(1, &t.msColor);
     glNamedRenderbufferStorageMultisample(t.msColor, t.samples, colorFormat, t.w, t.h);
@@ -605,6 +606,14 @@ RenderTargetHandle RHI::CreateRenderTargetEx(int32_t w, int32_t h, int32_t sampl
       glNamedRenderbufferStorageMultisample(t.depth, t.samples, GL_DEPTH_COMPONENT24, t.w, t.h);
       glNamedFramebufferRenderbuffer(t.msFbo, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, t.depth);
     }
+  } else if (sampledDepth) {
+    glCreateTextures(GL_TEXTURE_2D, 1, &t.depthTex);
+    glTextureStorage2D(t.depthTex, 1, GL_DEPTH_COMPONENT24, t.w, t.h); // the format of the other targets: depth can be copied over
+    glTextureParameteri(t.depthTex, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTextureParameteri(t.depthTex, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTextureParameteri(t.depthTex, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(t.depthTex, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glNamedFramebufferTexture(t.fbo, GL_DEPTH_ATTACHMENT, t.depthTex, 0);
   } else if (withDepth) {
     glNamedRenderbufferStorage(t.depth, GL_DEPTH_COMPONENT24, t.w, t.h);
     glNamedFramebufferRenderbuffer(t.fbo, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, t.depth);
