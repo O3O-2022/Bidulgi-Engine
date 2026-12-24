@@ -3147,6 +3147,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         if (rebuilt) {
           ++giRebuilds_;
           giSceneAge_ = 0;
+          if (dynGI_->SeededProbes() > 0) giSettle_ = 400; // something moved: refine again (a probe whose light changed much drops its history by itself)
         }
       }
       { // a sudden change of the light (a switch, the sun jumping): every probe is traced again within about half a second,
@@ -3158,6 +3159,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         const glm::vec4 key(glm::normalize(light.toLight + glm::vec3(1e-6f)) * 1.f, strength);
         const float change = glm::length(glm::vec3(key) - glm::vec3(giLightKey_)) * 2.f + std::fabs(strength - giLightKey_.w) / std::max(std::max(strength, giLightKey_.w), 0.5f) +
                              std::fabs(skyNow - giLightSky_) / std::max(std::max(skyNow, giLightSky_), 0.5f);
+        if ((giLightKey_.w != 0.f || giLightSky_ != 0.f) && change > 1e-4f && change <= 0.25f && dynGI_->SeededProbes() > 0) giSettle_ = 400; // a slow change (time of day)
         if (giLightKey_.w != 0.f || giLightSky_ != 0.f)
           if (change > 0.25f && dynGI_->SeededProbes() == dynGI_->Probes()) {
             giBoost_ = 30;
@@ -3205,12 +3207,18 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
           gs.probesPerUpdate = std::max(gs.probesPerUpdate, (int)(dynGI_->Probes() / 8));
           gs.hysteresis = std::max(gs.hysteresis, 0.9f);
         }
+        if (!boosting && !settling) { // refined and nothing changes: the tier's rays go to fewer probes, 256 each. Few rays per probe are so
+          // noisy that a probe takes the noise for a change of the light and drops its history (the blotches return)
+          gs.probesPerUpdate = std::max(gs.probesPerUpdate * gs.raysPerProbe / 256, 1);
+          gs.raysPerProbe = 256;
+          gs.hysteresis = std::max(gs.hysteresis, 0.9f);
+        }
         const double fullWork = std::max((double)std::min<size_t>(gs.probesPerUpdate, dynGI_->Probes()) * gs.raysPerProbe, 1.0);
-        const int fullRays = gs.raysPerProbe;
         if (q.giTimeBudget) { // every sweep gets a time budget, not a probe count: a big scene's rays cost more (the steady state a little less than the quick and refining sweeps)
           const float budgetUs = boosting ? 4000.f : settling ? 3000.f : 1500.f;
           const int fits = (int)(budgetUs / std::max(giRayUs_ * (float)gs.raysPerProbe, 1.f));
-          if (fits < std::min(q.giProbesPerFrame, gs.probesPerUpdate)) { // a slow scene: fewer probes per frame (at least 8), and the rays shrink to the budget below that
+          if (!boosting) gs.probesPerUpdate = std::clamp(fits, 1, gs.probesPerUpdate); // fewer probes, never fewer rays
+          else if (fits < std::min(q.giProbesPerFrame, gs.probesPerUpdate)) { // a slow scene: fewer probes per frame (at least 8), and the rays shrink to the budget below that
             gs.probesPerUpdate = std::max(fits, 8);
             gs.raysPerProbe = std::clamp((int)(budgetUs / std::max(giRayUs_ * (float)gs.probesPerUpdate, 1.f)), std::min(q.giRays, 32), gs.raysPerProbe);
           } else gs.probesPerUpdate = std::min(gs.probesPerUpdate, fits);
@@ -3218,8 +3226,6 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         const double done = (double)gs.probesPerUpdate * gs.raysPerProbe / fullWork; // the part of a full frame's work this frame does
         if (boosting) giBoost_ = std::max(giBoost_ - (float)std::clamp(done, 0.25, 1.0), 0.f); // a quarter at least: at most 4 times as many frames
         if (settling) {
-          // fewer rays per update weigh less in the history, so the average still spans as many rays (or the blotches return)
-          if (gs.raysPerProbe < fullRays) gs.hysteresis = 1.f - (1.f - gs.hysteresis) * (float)gs.raysPerProbe / (float)fullRays;
           // counted in work, not frames; a tenth of a frame at least, so a huge scene stops refining after some time too
           giSettle_ = std::max(giSettle_ - (float)std::clamp(done, 0.1, 1.0), 0.f);
         }
@@ -3229,7 +3235,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
           const float us = (float)(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / ((double)traced * gs.raysPerProbe));
           giRayUs_ = giRayUs_ <= 0.f ? us : giRayUs_ * 0.8f + us * 0.2f;
         }
-        if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: traced {} probes, {} rays each, in {:.2f} ms", traced, gs.raysPerProbe, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: traced {} probes, {} rays each, history {:.3f}, boost {:.1f} settle {:.1f}, in {:.2f} ms", traced, gs.raysPerProbe, gs.hysteresis, giBoost_, giSettle_, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
       }
       const auto tUp = std::chrono::steady_clock::now();
       const std::vector<float>& sh = dynGI_->SH();
