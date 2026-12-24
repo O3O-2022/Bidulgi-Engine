@@ -1,7 +1,8 @@
 // Bidulgi Editor entry point. Uses the engine only through the C API (bdg_api.h).
 // Usage: BidulgiEditor [--frames N] [--size WxH] [--dump-tokens out.json]
 //   --frames N        quit after N frames (smoke test)
-//   --size WxH        window size in UI units (design parity test uses the browser's 800x600)
+//   --size WxH        window size in UI units (design parity test uses the browser's 800x600); BDG_WINDOW_SIZE=WxH is the
+//                     same for scripts that start the editor in many places (tools/ci/run.ps1), --size wins
 //   --dump-tokens P   write the design token values the engine uses
 //   --replay P        execute a command log (JSONL) after start-up
 //   --project DIR     open this project (its folder holds Assets/, Scenes/); without it and without a project in the
@@ -17,6 +18,11 @@ int main(int argc, char** argv) {
   desc.title = "Bidulgi Engine - Editor";
   desc.width = 1280;
   desc.height = 720;
+  if (const char* env = std::getenv("BDG_WINDOW_SIZE"); env && *env) {
+    char* end = nullptr;
+    long w = std::strtol(env, &end, 10), h = (end && *end == 'x') ? std::strtol(end + 1, nullptr, 10) : 0;
+    if (w > 0 && h > 0) { desc.width = (int32_t)w; desc.height = (int32_t)h; }
+  }
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) desc.max_frames = std::atoi(argv[++i]);
     else if (std::strcmp(argv[i], "--dump-tokens") == 0 && i + 1 < argc) desc.dump_tokens_path = argv[++i];

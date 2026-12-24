@@ -2931,6 +2931,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     e->window.GetDrawableSize(w, h);
     // UI works in logical units: drawable pixels / display scale (150% Windows scaling -> 1.5).
     float scale = e->window.GetDisplayScale();
+    if (const char* s = std::getenv("BDG_DISPLAY_SCALE")) scale = std::strtof(s, nullptr); // tools/ci/run.ps1: this PC as CI's (scale 1)
     if (const char* s = std::getenv("BDG_UI_SCALE")) scale = std::strtof(s, nullptr);
     if (scale < 0.5f) scale = 1.f;
     scale *= e->uiZoom; // the user's UI zoom (E-4)
@@ -3762,6 +3763,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
   bdg::LogInfo("frames: {} in {:.2f}s", frames, sec);
   if (!onDemand && frames > 1)
     bdg::LogInfo("perf: avg_frame_ms={:.3f} (target < 16.7 at 60 fps; editor idle UI)", sec * 1000.0 / frames);
+  bdg::LogInfo("perf: ram_mb={:.0f}", RamMB()); // tools/ci perf group records it
   if (idleMeasuring) {
     double idleSec = std::chrono::duration<double>(clock::now() - idleStart).count();
     double cpu = ProcessCpuMs() - idleCpu0;
