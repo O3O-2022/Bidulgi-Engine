@@ -290,7 +290,8 @@ add_library(BidulgiEngine STATIC
   Engine/Scene/Components.h Engine/Scene/SampleComponents.h
   Engine/Platform/Window.h Engine/Platform/Window.cpp
   Engine/Platform/Accessibility.h Engine/Platform/Accessibility_Win.cpp
-  Engine/RHI/RHI.h         Engine/RHI/RHI_GL.cpp Engine/RHI/GlslEs.cpp Engine/RHI/GlslEs.h
+  Engine/RHI/RHI.h         Engine/RHI/RHI_GL.cpp Engine/RHI/RHI_GL_Interop.cpp Engine/RHI/GlslEs.cpp Engine/RHI/GlslEs.h
+  Engine/RT/VulkanRT.h     Engine/RT/VulkanRT.cpp
   Engine/Render2D/Batch2D.h Engine/Render2D/Batch2D.cpp
   Engine/Render3D/MeshGen.h Engine/Render3D/MeshGen.cpp
   Engine/Render3D/MaterialGraph.h Engine/Render3D/MaterialGraph.cpp Engine/Render3D/MaterialGraphDoc.h Engine/Render3D/MaterialGraphDoc.cpp Engine/Render3D/Renderer3D.h Engine/Render3D/Renderer3D.cpp
@@ -327,7 +328,7 @@ if(EMSCRIPTEN)
   get_target_property(_srcs BidulgiEngine SOURCES)
   set(_web_skip Core/Guard.cpp Core/Crash.cpp Core/FreezeWatchdog.cpp Tools/Cli.cpp Tools/WebServe.cpp Tools/LiveLink.cpp Runtime/PackagesPanel.cpp
       Scripting/NativeModule.cpp Scripting/NativeBuild.cpp Platform/Accessibility_Win.cpp Runtime/ProjectPanel.cpp Runtime/Engine.cpp
-      Assets/Thumbnails.cpp Project/EngineVersions.cpp Build/Build.cpp)
+      Assets/Thumbnails.cpp Project/EngineVersions.cpp Build/Build.cpp RT/VulkanRT.cpp) # no Vulkan on the web
   list(TRANSFORM _web_skip PREPEND "Engine/")
   foreach(f ${_web_skip})
     list(REMOVE_ITEM _srcs ${f})
@@ -336,6 +337,9 @@ if(EMSCRIPTEN)
   target_compile_options(BidulgiEngine PRIVATE "SHELL:-include ${CMAKE_SOURCE_DIR}/Engine/Platform/WebCompat.h")
 endif()
 target_include_directories(BidulgiEngine PUBLIC Engine/include PRIVATE Engine ${CMAKE_SOURCE_DIR})
+if(NOT EMSCRIPTEN) # ray tracing (GFX-9): Vulkan's headers only, from SDL's sources; vulkan-1.dll is loaded at run time
+  target_include_directories(BidulgiEngine SYSTEM PRIVATE ${sdl3_SOURCE_DIR}/src/video/khronos)
+endif()
 bdg_reflect(BidulgiEngine Engine/Scene/Components.h Engine/Scene/SampleComponents.h Engine/Project/ProjectSettings.h Engine/Audio/AudioComponents.h Engine/GameUI/GameUIComponents.h Engine/VFX/VfxComponents.h Engine/Terrain/TerrainComponents.h Engine/Net/NetComponents.h Engine/Graph/GraphComponents.h Engine/Sequencer/SequenceComponents.h Engine/Scripting/LuaComponents.h Engine/Spline/SplineComponents.h)
 target_link_libraries(BidulgiEngine PRIVATE libzstd_static miniaudio SDL3::SDL3-static glad stb cgltf meshoptimizer bc7enc xatlas ufbx Jolt box2d enet glm::glm freetype yyjson Luau.VM Luau.Compiler $<$<NOT:$<BOOL:${EMSCRIPTEN}>>:OpenGL::GL> $<$<PLATFORM_ID:Windows>:psapi> $<$<PLATFORM_ID:Windows>:dbghelp> $<$<PLATFORM_ID:Windows>:uiautomationcore> $<$<PLATFORM_ID:Windows>:comctl32> $<$<PLATFORM_ID:Windows>:mfplat> $<$<PLATFORM_ID:Windows>:mfreadwrite> $<$<PLATFORM_ID:Windows>:mfuuid>)
 target_compile_definitions(BidulgiEngine PRIVATE $<$<CONFIG:Debug>:BDG_DEBUG=1> $<$<C_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS>)

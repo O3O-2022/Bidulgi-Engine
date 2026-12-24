@@ -56,6 +56,7 @@
 - [프로젝트 생성 · 열기 · 엔진 버전 · 템플릿](features/projects-and-templates.md): > **한눈에 보기** — 엔진을 프로젝트 없이 켜면 **프로젝트 허브**가 열립니다. 새 프로젝트에서 템플릿 카드를 고르고 이름·위치를 정해 만듭니다.
 - [Python 에디터 도구 (QUEUE 5-4)](features/python-tools.md): 프로젝트의 `Tools/*.py`가 에디터 메뉴와 검사를 더합니다. **PC에 이미 설치된 Python 3**을 자식 프로세스로 실행합니다.
 - [빠른 실행 (UX-1)](features/quick-actions.md): Scene 뷰에서 오브젝트를 고르면 그 위에 자주 하는 일을 버튼 한 줄로 띄우고, 명령 팔레트(Ctrl+K)도 지금 고른 것에 할 수 있는 일을 맨 위에 보여 줍니다.
+- [광선 추적 (Vulkan, GFX-9)](features/ray-tracing.md): 그리기는 OpenGL이 하고 **광선 추적만 Vulkan**(`VK_KHR_ray_query` 컴퓨트)이 합니다. 두 API가 텍스처와 세마포어를 공유합니다.
 - [시퀀서 (컷신·연출 타임라인)](features/sequencer.md): > **한눈에 보기** — 장면 오브젝트에 묶인 트랙으로 컷신과 연출을 만드는 타임라인입니다(언리얼 Level Sequencer 방식). 아래 패널의 **Sequencer** 탭에서 편집합니다.
 - [하늘과 구름 (GFX-1)](features/sky-and-clouds.md): `Sky` 컴포넌트의 **Atmosphere**를 켜면 하늘, 해, 달, 구름이 시간 값 하나(`timeOfDay`, 0~24시)로 정해집니다.
 - [스플라인 도구 (길·울타리·레일·카메라 경로)](features/spline.md): > **한눈에 보기** — 곡선을 그리고, 그 곡선을 따라 길을 깔고(SplineMesh), 물체를 뿌리고(SplineScatter), 움직입니다(SplineFollower). Scene 뷰의 **Spline 도구(N)** 로 그립니다.

@@ -494,3 +494,9 @@ foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScal
   $log = Invoke-Editor 'Release' @{ BDG_TOAST_TEST = '1'; BDG_UI_SCALE = $ui.v } 20
   if ($log -notmatch 'toast test: shown=1 count=1 clicked=1 gone=1') { $errors += "error toast test failed ($($ui.n))" }
 }
+# GFX-9: Vulkan beside OpenGL (shared texture and semaphores). The checked-in SPIR-V matches its sources; a machine
+# without a ray tracing GPU reports "unsupported" and passes.
+python tools/make_spirv.py --check
+if ($LASTEXITCODE -ne 0) { $errors += 'Engine/RT SPIR-V headers are out of date: run tools/make_spirv.py' }
+$log = Invoke-Editor 'Release' @{ BDG_RTX_TEST = '1' } 8
+if ($log -notmatch 'rtx test: (unsupported \(.*\) ran=1|share=1 unsynced=1 resize=1 lost=1 again=1 messages=0 ran=1)') { $errors += 'Vulkan sharing test (GFX-9) failed' }

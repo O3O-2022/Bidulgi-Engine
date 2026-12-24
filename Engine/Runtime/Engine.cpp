@@ -2397,6 +2397,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/parallax.inl"  // GFX-6: parallax surfaces
 #include "Runtime/EditorTests/motionblur.inl"  // GFX-5: motion blur
 #include "Runtime/EditorTests/upscale.inl"     // GFX-8: temporal upscaling
+#include "Runtime/EditorTests/rtx.inl"         // GFX-9: Vulkan ray tracing beside OpenGL
 #include "Runtime/EditorTests/pytools.inl"     // 5-4: Python editor tools
 #include "Runtime/EditorTests/vfxgraph.inl"    // 6-VFX P-5: the Custom module graph screen
 #include "Runtime/EditorTests/matrender.inl"      // material graph in the renderer: same picture, 50 materials cost
