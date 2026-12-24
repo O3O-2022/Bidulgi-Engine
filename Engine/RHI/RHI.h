@@ -171,6 +171,8 @@ private:
   bool nvxMemory_ = false;
   bool offscreenFrame_ = false;
   uint32_t mainFbo_ = 0, mainColor_ = 0, mainDepth_ = 0; // offscreen frame (0 = the window)
+  void* frameFences_[2] = {};  // GLsync of the last two frames (EndFrame waits for the older one)
+  uint32_t frameIndex_ = 0;
   int32_t mainW_ = 0, mainH_ = 0;
   float maxAniso_ = 1;
   std::unordered_map<uint32_t, float> texAniso_;

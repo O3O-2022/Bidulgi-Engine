@@ -7,6 +7,7 @@
 //   --replay P        execute a command log (JSONL) after start-up
 //   --project DIR     open this project (its folder holds Assets/, Scenes/); without it and without a project in the
 //                     working folder the editor starts on the project hub
+#define _CRT_SECURE_NO_WARNINGS // getenv
 #include <bdg/bdg_api.h>
 #include <cstdio>
 #include <cstdlib>
