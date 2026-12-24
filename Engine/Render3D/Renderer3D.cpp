@@ -3184,23 +3184,35 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         dynGI_->Update(light, fresh);
         giBoost_ = 8;
       } else {
-        if (giBoost_ > 0) {
-          --giBoost_;
+        const bool boosting = giBoost_ > 0;
+        bool settling = false;
+        if (boosting) {
           gs.probesPerUpdate = std::max(gs.probesPerUpdate, (int)(dynGI_->Probes() / 3)); // a sweep every 3 frames
           gs.hysteresis = std::min(gs.hysteresis, 0.4f);
         } else if (giSettle_ > 0) { // after the quick sweeps: more rays and a long history until the light has been still for a while,
-          --giSettle_;               // so neighbouring probes stop disagreeing (blotches about one cell wide)
+                                     // so neighbouring probes stop disagreeing (blotches about one cell wide)
+          settling = true;
           gs.raysPerProbe = std::max(gs.raysPerProbe, 256);
           gs.probesPerUpdate = std::max(gs.probesPerUpdate, (int)(dynGI_->Probes() / 8));
           gs.hysteresis = std::max(gs.hysteresis, 0.9f);
         }
-        if (giBoost_ > 0 || giSettle_ > 0) { // the quick and refining sweeps get a time budget, not a probe count: a big scene's rays cost more
-          const float budgetUs = (giBoost_ > 0 ? 4000.f : 3000.f);
+        const double fullWork = std::max((double)std::min<size_t>(gs.probesPerUpdate, dynGI_->Probes()) * gs.raysPerProbe, 1.0);
+        const int fullRays = gs.raysPerProbe;
+        if (q.giTimeBudget && (boosting || settling)) { // the quick and refining sweeps get a time budget, not a probe count: a big scene's rays cost more
+          const float budgetUs = boosting ? 4000.f : 3000.f;
           const int fits = (int)(budgetUs / std::max(giRayUs_ * (float)gs.raysPerProbe, 1.f));
           if (fits < q.giProbesPerFrame) { // a slow scene: the tier's probe count stays, the rays per probe shrink to the budget
             gs.probesPerUpdate = q.giProbesPerFrame;
             gs.raysPerProbe = std::clamp((int)(budgetUs / std::max(giRayUs_ * (float)q.giProbesPerFrame, 1.f)), std::min(q.giRays, 64), gs.raysPerProbe);
           } else gs.probesPerUpdate = std::min(gs.probesPerUpdate, fits);
+        }
+        const double done = (double)gs.probesPerUpdate * gs.raysPerProbe / fullWork; // the part of a full frame's work this frame does
+        if (boosting) giBoost_ = std::max(giBoost_ - (float)std::clamp(done, 0.25, 1.0), 0.f); // a quarter at least: at most 4 times as many frames
+        if (settling) {
+          // fewer rays per update weigh less in the history, so the average still spans as many rays (or the blotches return)
+          if (gs.raysPerProbe < fullRays) gs.hysteresis = 1.f - (1.f - gs.hysteresis) * (float)gs.raysPerProbe / (float)fullRays;
+          // counted in work, not frames; a tenth of a frame at least, so a huge scene stops refining after some time too
+          giSettle_ = std::max(giSettle_ - (float)std::clamp(done, 0.1, 1.0), 0.f);
         }
         const auto t0 = std::chrono::steady_clock::now();
         const int traced = dynGI_->Update(light, gs);

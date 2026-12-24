@@ -241,6 +241,7 @@ void Pictures(bdg::RHI& rhi) {
       Stage s(rhi);
       BuildLake(s);
       s.q.water = i == 0;
+      s.q.dynamicGI = false; // its sweeps are sized by measured time, so two runs never trace the same rays
       px[i] = s.Shot();
     }
     // Two renderers with the same settings already differ in some hundred pixels of this scene (coinciding surfaces

@@ -83,6 +83,7 @@ struct QualitySettings {
   bool giAutoVolume = false;
   int giDensity = 1; // probes per axis of the scene's own volume are multiplied by this while Tier 1 traces it (up to 32 per axis)
   int giRays = 64, giProbesPerFrame = 24;
+  bool giTimeBudget = true; // the quick and refining sweeps fit about 3 to 4 ms per frame; off = a fixed amount of work (checks)
   bool shadowSmallCull = false; // GFX-7: a caster smaller than 1.5 texels of a cascade is left out of it (flowers and bolts in the far cascades)
   bool shadowSweepCull = false; // GFX-7: a caster whose shadow cannot reach the camera frustum slice of the cascade is left out of it
   bool shadowCache = true;      // GFX-7: the shadow map is not drawn again while the cascades and the casters stay as they were (same picture)

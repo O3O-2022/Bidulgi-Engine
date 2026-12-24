@@ -1149,7 +1149,8 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
     if (frame == tierAt[t]) {
       sv->quality.giOff = t == 0;
       sv->quality.dynamicGI = t == 2;
-      sv->quality.giProbesPerFrame = bdg::QualityPreset(bdg::QualityTier::High).giProbesPerFrame; // the tier as shipped
+      sv->quality.giProbesPerFrame = bdg::QualityPreset(bdg::QualityTier::High).giProbesPerFrame; // the tier as shipped,
+      sv->quality.giTimeBudget = std::getenv("BDG_GIROOM_BUDGET") != nullptr; // but the same work on a slow PC as on a fast one
     }
     if (frame >= tierAt[t] + 4 && frame < tierAt[t] + 10)
       if (!sv->LastStats().passes.empty()) {
