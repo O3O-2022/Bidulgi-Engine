@@ -502,7 +502,8 @@ void VfxEditor::DrawView(Widget& w, UIContext& ui) {
   if (rt_.Valid() && rhi_) b.Image(w.x, w.y + kBar, w.w, w.h - kBar, rhi_->RenderTargetColor(rt_), 0, 1, 1, 0);
   b.Rect(w.x, w.y, w.w, kBar, t.C("sunk"));
   float x = w.x + 6;
-  const float y = w.y + 4, h = kBar - 8;
+  float y = w.y + 4;
+  const float h = kBar - 8;
   auto button = [&](const std::string& name, const std::string& tip, float bw, bool on) {
     b.Rect(x, y, bw, h, on ? t.C("focus") : hover_ == name ? t.C("raise-hover") : t.C("raise"), 4);
     controls_.push_back({name, tip, x, y, bw, h});
@@ -520,7 +521,8 @@ void VfxEditor::DrawView(Widget& w, UIContext& ui) {
   const std::string sp = "×" + Num(speed);
   at = button("view.speed", "시간 배율", ui.Measure(fs, "×0.25") + 16, false);
   ui.Text(at + 8, y + (h - fs) * 0.5f - 1, fs, t.C("fg"), sp);
-  if (w.w > 320) {
+  { // a narrow view has no room in the bar: the toggle drops below it (that is when hiding the panel matters most)
+    if (x + ui.Measure(fs, "상세") + 16 > w.x + w.w) x = w.x + 6, y = w.y + kBar + 4;
     at = button("view.details", "상세 패널 보기·숨기기", ui.Measure(fs, "상세") + 16, details_ && !details_->hidden);
     ui.Text(at + 8, y + (h - fs) * 0.5f - 1, fs, details_ && !details_->hidden ? t.C("on-accent") : t.C("fg"), "상세");
   }
