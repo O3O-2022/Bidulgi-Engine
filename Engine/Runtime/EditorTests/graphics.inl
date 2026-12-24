@@ -1250,7 +1250,9 @@ void InjectGIReactTest(bdg_engine* e, int frame, float) {
   };
   if (frame == 230 && trace.size() >= 203) {
     ran = e->r3d->TracedGI() && sv->LastStats().dynamicGI ? "1" : "0";
+    if (std::getenv("BDG_GIREACT_VERBOSE")) for (size_t i = 0; i < 100; i += 3) bdg::LogInfo("gireact trace {}: {:.3f} {:.3f} {:.3f}", i + 28, trace[i].x, trace[i].y, trace[i].z);
     const int d5 = settle(5, 100, 0.05f), d10 = settle(5, 100, 0.10f), u5 = settle(105, 202, 0.05f), u10 = settle(105, 202, 0.10f);
+    bdg::LogInfo("gireact: within 25 %: down {} frames, up {} frames", settle(5, 100, 0.25f), settle(105, 202, 0.25f));
     bdg::LogInfo("gireact: sun dropped: within 10 % after {} frames, within 5 % after {}; sun back: within 10 % after {}, within 5 % after {} (at 60 fps)", d10, d5, u10, u5);
     down = d10 <= 60 ? "1" : std::format("0({} frames)", d10);
     up = u10 <= 60 ? "1" : std::format("0({} frames)", u10);
