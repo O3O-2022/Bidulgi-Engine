@@ -72,6 +72,8 @@ struct QualitySettings {
   bool giVisibility = true;
   // a scene without a light probe volume gets one fitted to its geometry (high and ultra; medium traces only a volume
   // the scene has, with fewer rays)
+  // no indirect light but the sky's (viewport "GI 없음"): baked probes, volumes and lightmaps are left out, nothing is traced
+  bool giOff = false;
   bool giAutoVolume = false;
   int giDensity = 1; // probes per axis of the scene's own volume are multiplied by this while Tier 1 traces it (up to 32 per axis)
   int giRays = 64, giProbesPerFrame = 24;

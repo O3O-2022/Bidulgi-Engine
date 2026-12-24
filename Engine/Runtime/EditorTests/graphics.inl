@@ -894,10 +894,12 @@ void ReportToolbarTest(bdg_engine*) {
 }
 BDG_EDITOR_TEST("BDG_TOOLBAR_TEST", InjectToolbarTest, ReportToolbarTest)
 
-// BDG_GITIER_TEST=1: the viewport's GI tier chip (Tier 0 baked values / Tier 1 traced probes), real clicks. On high the chip
-// reads "GI 추적"; picking "구운 값만" stops the tracing in the picture, picking "실행 중 추적" starts it again.
+// BDG_GITIER_TEST=1: the viewport's GI tier chip, real clicks, wide (the chip in the bar) or narrow (behind the "»" menu, one
+// more click). Starts at Tier 0 (nothing traced); picking "실행 중 추적" starts the tracing in the picture, "구운 값만" stops
+// it, "GI 없음" leaves the baked and traced light out ("GI 없음" label, flag set). Each result comes from its click only.
 namespace gitiertest {
-std::string chip = "-", baked = "-", traced = "-", label = "-";
+std::string chip = "-", baked = "-", traced = "-", label = "-", none = "-", start = "-";
+bool viaMore = false;
 }
 void InjectGITierTest(bdg_engine* e, int frame, float scale) {
   using namespace gitiertest;
@@ -922,10 +924,16 @@ void InjectGITierTest(bdg_engine* e, int frame, float scale) {
     }
     return false;
   };
-  auto openChip = [&] {
-    bdg::SceneView::LegendRect r{};
-    if (!sv->ChipArea("gimode", r)) return false;
-    click(r.x + r.w * 0.5f, r.y + r.h * 0.5f);
+  // Choosing a row takes up to three steps (2 frames apart): the chip (or "»"), the "GI" row of the overflow menu, the row.
+  auto choose = [&](int base, int f, const char* row) {
+    if (f == base) {
+      bdg::SceneView::LegendRect r{};
+      viaMore = !sv->ChipArea("gimode", r);
+      if (viaMore && !sv->ChipArea("more", r)) return false;
+      click(r.x + r.w * 0.5f, r.y + r.h * 0.5f);
+    }
+    if (f == base + 2 && viaMore && !pick("GI ")) return false;
+    if (f == base + (viaMore ? 4 : 2) && !pick(row)) return false;
     return true;
   };
   if (frame == 2) {
@@ -944,22 +952,29 @@ void InjectGITierTest(bdg_engine* e, int frame, float scale) {
     sv->quality = bdg::QualityPreset(bdg::QualityTier::High);
     sv->quality.ssr = false;
     sv->quality.volumetricFog = false;
+    sv->quality.dynamicGI = false; // Tier 0 to begin with: whatever turns tracing on is the click
   }
-  if (frame == 8) {
-    chip = sv->LastStats().dynamicGI && sv->ToolbarLabelFor("gimode") == "GI 추적" ? "1" : "0";
-    if (!openChip()) chip = "0";
+  if (frame == 8) start = !sv->LastStats().dynamicGI && sv->ToolbarLabelFor("gimode") == "GI 구움" ? "1" : "0";
+  // 1. traced
+  if (frame >= 10 && frame <= 14 && !choose(10, frame, "실행 중 추적")) traced = "0(no row)";
+  if (frame == 18) {
+    traced = traced == "-" && sv->quality.dynamicGI && !sv->quality.giOff && sv->LastStats().dynamicGI ? "1" : "0";
+    chip = sv->ToolbarLabelFor("gimode") == "GI 추적" ? "1" : "0";
   }
-  if (frame == 10 && !pick("구운 값만")) baked = "0(no row)";
-  if (frame == 14) {
-    baked = !sv->quality.dynamicGI && !sv->LastStats().dynamicGI ? "1" : "0";
+  // 2. baked
+  if (frame >= 20 && frame <= 24 && !choose(20, frame, "구운 값만")) baked = "0(no row)";
+  if (frame == 28) {
+    baked = baked == "-" && !sv->quality.dynamicGI && !sv->LastStats().dynamicGI ? "1" : "0";
     label = sv->ToolbarLabelFor("gimode") == "GI 구움" ? "1" : "0";
-    openChip();
   }
-  if (frame == 16 && !pick("실행 중 추적")) traced = "0(no row)";
-  if (frame == 20) traced = sv->quality.dynamicGI && sv->LastStats().dynamicGI ? "1" : "0";
+  // 3. none
+  if (frame >= 30 && frame <= 34 && !choose(30, frame, "GI 없음")) none = "0(no row)";
+  if (frame == 38) {
+    none = none == "-" && sv->quality.giOff && !sv->LastStats().dynamicGI && sv->ToolbarLabelFor("gimode") == "GI 없음" ? "1" : "0";
+  }
 }
 void ReportGITierTest(bdg_engine*) {
   using namespace gitiertest;
-  bdg::LogInfo("gitier test: chip={} baked={} traced={} label={}", chip, baked, traced, label);
+  bdg::LogInfo("gitier test: start={} chip={} baked={} traced={} label={} none={} via={}", start, chip, baked, traced, label, none, viaMore ? "more" : "chip");
 }
 BDG_EDITOR_TEST("BDG_GITIER_TEST", InjectGITierTest, ReportGITierTest)

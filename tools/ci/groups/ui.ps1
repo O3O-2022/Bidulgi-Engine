@@ -84,9 +84,11 @@ if ($log -notmatch 'gi1 test: ran=1 leak=1 react=1 tiers=1') { $errors += 'realt
 # follows the camera in a big scene (probes that stay keep their value), medium traces only a volume the scene has
 $log = Invoke-Editor 'Release' @{ BDG_GI2_TEST = '1' } 50
 if ($log -notmatch 'gi2 test: ran=1 auto=1 dark=1 dense=1 follow=1 scroll=1 medium=1') { $errors += 'realtime GI (Tier 1 rest) test failed' }
-# The viewport's GI tier chip (Tier 0 baked values / Tier 1 traced probes), real clicks
-$log = Invoke-Editor 'Release' @{ BDG_GITIER_TEST = '1'; BDG_UI_SCALE = $wideScale } 24 # wide: in a narrower view the chip is behind »
-if ($log -notmatch 'gitier test: chip=1 baked=1 traced=1 label=1') { $errors += 'GI tier chip test failed' }
+# The viewport's GI tier chip (none / baked Tier 0 / traced Tier 1), real clicks: in the bar when wide, behind » when narrow
+$log = Invoke-Editor 'Release' @{ BDG_GITIER_TEST = '1'; BDG_UI_SCALE = $wideScale } 42
+if ($log -notmatch 'gitier test: start=1 chip=1 baked=1 traced=1 label=1 none=1 via=chip') { $errors += 'GI tier chip test failed (wide)' }
+$log = Invoke-Editor 'Release' @{ BDG_GITIER_TEST = '1'; BDG_UI_SCALE = $narrowScale } 42
+if ($log -notmatch 'gitier test: start=1 chip=1 baked=1 traced=1 label=1 none=1 via=more') { $errors += 'GI tier chip test failed (narrow, »)' }
 # DDS textures (Bistro): BC1 / BC3 / BC5 / BC7 files uploaded as blocks where the driver has them, and with
 # BDG_NO_BLOCK_TEXTURES=1 decoded on the CPU first; each keeps its colour on the GPU
 $log = Invoke-Editor 'Release' @{ BDG_DDS_TEST = '1' } 5

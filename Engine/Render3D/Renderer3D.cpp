@@ -2052,11 +2052,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   const QualitySettings& tierIn = quality ? *quality : ReferenceQuality();
   const bool blobs = tierIn.blobShadows && light.shadows && light.intensity > 0 && tierIn.lighting != LightingMode::Unlit &&
                      !(tierIn.shadows && tierIn.lighting == LightingMode::Pixel);
-  if (!lightmaps_.empty() || blobs) {
+  if ((!lightmaps_.empty() && !tierIn.giOff) || blobs) {
     swapped = itemsIn;
     usesLightmap.assign(swapped.size(), 0);
     for (size_t i = 0; i < swapped.size(); ++i) {
-      if (!swapped[i].lightmapped) continue;
+      if (!swapped[i].lightmapped || tierIn.giOff) continue;
       auto found = lightmapIndex_.find(LightmapKey(swapped[i].mesh, swapped[i].model));
       if (found == lightmapIndex_.end()) continue;
       const LightmapInstance& li = lightmaps_[found->second];
@@ -2403,7 +2403,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     f.shadow2[2] = band;
   }
   { // GI Tier 1 (round 6): the probe volume traced again, a share of probes per frame, with visibility
-    const bool giOk = q.dynamicGI && q.lighting == LightingMode::Pixel && !(extras && extras->linearOutput);
+    if (q.giOff != giOff_) {
+      giOff_ = q.giOff;
+      UploadProbes();
+    }
+    const bool giOk = q.dynamicGI && !q.giOff && q.lighting == LightingMode::Pixel && !(extras && extras->linearOutput);
     if (giOk && q.giAutoVolume && (!hasVolume_ || autoVolume_)) {
       // no LightProbeVolume in the scene: a grid over its opaque geometry (2 m cells, at most 16 per axis); a scene
       // bigger than that gets a 32 x 16 x 32 m grid that follows the camera in whole cells (probes that stay keep their value)
@@ -3273,7 +3277,7 @@ bool Renderer3D::ComputeSHFrom(TextureHandle cube, int level, float out[9][3]) {
 void Renderer3D::UploadProbes() {
   ProbesData d{};
   d.pos[0][3] = 1; // the sky: everywhere, no box
-  for (int i = 0; i < bakedProbes_; ++i) {
+  for (int i = 0; i < (giOff_ ? 0 : bakedProbes_); ++i) {
     const ReflectionProbe3D& p = probes_[i];
     Put(d.min[i + 1], p.boxMin, p.boxProjection ? 1.f : 0.f);
     Put(d.max[i + 1], p.boxMax);
@@ -3283,7 +3287,7 @@ void Renderer3D::UploadProbes() {
     for (int k = 0; k < 9; ++k)
       for (int ch = 0; ch < 3; ++ch) d.sh[i * 9 + k][ch] = probeSH_[i][k][ch];
   d.info[0] = (float)(kEnvLevels - 1);
-  if (hasVolume_ && volumeBaked_) {
+  if (hasVolume_ && volumeBaked_ && !giOff_) {
     Put(d.volMin, volume_.boxMin, 1);
     Put(d.volMax, volume_.boxMax, dynamicGIOn_ ? 1.f : 0.f); // w: Tier 1 visibility data bound
     Put(d.volCount, glm::vec3(volume_.count), volume_.intensity);

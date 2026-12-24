@@ -219,6 +219,7 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
     else if (key == "dyngi") q.dynamicGI = v != 0;
     else if (key == "givis") q.giVisibility = v != 0;
     else if (key == "gidensity") q.giDensity = std::clamp((int)v, 1, 4);
+    else if (key == "gioff") q.giOff = v != 0;
     else if (key == "giauto") q.giAutoVolume = v != 0;
     else if (key == "girays") q.giRays = std::clamp((int)v, 8, 512);
     else if (key == "giprobes") q.giProbesPerFrame = std::clamp((int)v, 1, 4096);
