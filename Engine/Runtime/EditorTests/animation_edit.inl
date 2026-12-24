@@ -10,7 +10,8 @@
 // and the effect start; StopMontage while they are active: every state ends (interrupted), nothing keeps running.
 namespace animedittest {
 std::string select = "-", gizmo = "-", key = "-", undo = "-", notifies = "-", montage = "-", menu = "-", stack = "-", fit = "-", begin = "-", end = "-", sound = "-",
-            effect = "-", interrupted = "-", csharp = "-";
+            effect = "-", interrupted = "-", csharp = "-", rig = "-";
+int rigWait = 0;
 int phase = 0, phaseFrame = 0, sub = 0;
 bool csBegin = false, csEnd = false, csMontage = false;
 }
@@ -36,6 +37,7 @@ void InjectAnimEditTest(bdg_engine* e, int frame, float scale) {
     ev(T::MouseUp, x, y, 1);
   };
   auto next = [&] { ++phase; phaseFrame = frame; sub = 0; };
+  if (rigWait && frame > rigWait + 5 && rig == "-") rig = ed.RigChains() >= 4 && ed.RigTargets() >= 1 && ed.RigBodies() >= 8 ? "1" : std::format("0({} {} {})", ed.RigChains(), ed.RigTargets(), ed.RigBodies());
   auto clickMenu = [&](const std::string& label) { // an item of the open popup menu, by its label
     const auto& items = e->editor->Menu();
     for (size_t i = 0; i < items.size(); ++i) {
@@ -185,6 +187,13 @@ void InjectAnimEditTest(bdg_engine* e, int frame, float scale) {
       const bool back = afterRedo && !afterRedo->layers.empty() && afterRedo->layers[0].Track("Head");
       undo = u && gone && r && back ? "1" : "0";
       (void)shown;
+      // the rig overlay: IK chains (feet, hands), a handle target and the ragdoll bodies over the model (checked a few frames on)
+      if (!ed.object.empty()) {
+        run("add", "", R"({"id":"knob","name":"Knob"})");
+        run("addcomp", ed.object, R"({"type":"AnimatorIK","value":{"handIK":true,"leftHandle":"knob"}})");
+        run("addcomp", ed.object, R"({"type":"Ragdoll"})");
+        rigWait = frame;
+      }
       next();
       break;
     }
@@ -297,7 +306,7 @@ void InjectAnimEditTest(bdg_engine* e, int frame, float scale) {
 void ReportAnimEditTest(bdg_engine*) {
   using namespace animedittest;
   bdg::SetLogHook(nullptr);
-  bdg::LogInfo("animedit test: select={} gizmo={} key={} undo={} notifies={} montage={} menu={} stack={} fit={} begin={} end={} sound={} effect={} interrupted={} csharp={}", select,
-               gizmo, key, undo, notifies, montage, menu, stack, fit, begin, end, sound, effect, interrupted, csharp);
+  bdg::LogInfo("animedit test: select={} gizmo={} key={} undo={} notifies={} montage={} menu={} stack={} fit={} begin={} end={} sound={} effect={} interrupted={} csharp={} rig={}", select,
+               gizmo, key, undo, notifies, montage, menu, stack, fit, begin, end, sound, effect, interrupted, csharp, rig);
 }
 BDG_EDITOR_TEST("BDG_ANIMEDIT_TEST", InjectAnimEditTest, ReportAnimEditTest)

@@ -38,6 +38,7 @@ public:
   std::string montage; // a .montage open on the timeline ("" = the clip)
   float time = 0;      // seconds on the timeline (clip time, or montage time)
   bool playing = false, loop = true;
+  bool showRig = true; // 리그: the IK chains and targets and the ragdoll's bodies over the model (Docs/features/animation.md)
   int bone = -1;       // selected joint
   int layer = 0;       // the key layer keys go into
   int notify = -1;     // selected notify (of the clip's .animedit or the montage)
@@ -107,6 +108,9 @@ public:
   bool NotifyCenter(int index, float& x, float& y) const;
   int SubRowOf(int index) const;               // the stacked sub-row a notify got (-1: not drawn)
   bool Fits(std::string* why = nullptr) const; // the toolbar and the panels fit their space (nothing clipped)
+  int RigChains() const { return rigIK_; }   // IK chains drawn in the last frame
+  int RigTargets() const { return rigTargets_; }
+  int RigBodies() const { return rigBodies_; } // ragdoll bodies drawn in the last frame
   const std::vector<glm::mat4>& PoseModel() const { return poseModel_; }
 
 private:
@@ -168,6 +172,8 @@ private:
   void OpenTrackMenu(EditorModel& model, UIContext& ui, float x, float y, int trackIndex, float t, int onNotify);
   void LayoutStacks();                          // sub-rows of overlapping states, per track
   void DrawSkeleton(Widget& w, UIContext& ui);
+  void DrawRig(Batch2D& b, UIContext& ui, const Theme& t, EditorModel& model); // IK chains / targets, ragdoll bodies
+  int rigIK_ = 0, rigTargets_ = 0, rigBodies_ = 0; // drawn in the last frame (tests)
   void DrawTimeline(Widget& w, UIContext& ui);
   void DrawTooltip(UIContext& ui);
   void BuildDetails(EditorModel& model, UIContext& ui);

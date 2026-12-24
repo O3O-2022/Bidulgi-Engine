@@ -721,6 +721,7 @@ void AnimationSystem::ApplyIK(Inst& in, Scene& scene, const std::string& id, Ani
     fs.smoothing = ik.smoothing;
     fs.align = ik.alignFeet;
     fs.maxTilt = ik.maxFootTilt;
+    fs.kneeMin = ik.kneeMin;
     float lift[2], tilt[2];
     FootPlace(in, scene, id, fs, pose, model, dt, physics, lift, tilt);
     ik.liveLeftLift = lift[0];
@@ -733,8 +734,14 @@ void AnimationSystem::ApplyIK(Inst& in, Scene& scene, const std::string& id, Ani
   glm::vec3 target;
   if (ik.reachWeight > 0 && targetOf(ik.reachTarget, target)) {
     const std::vector<int> arm = JointChain(sk, sk.Find(ik.hand), 3);
-    if (arm.size() == 3) TwoBoneIK(sk, pose, model, arm[0], arm[1], arm[2], target, glm::vec3(0, -0.3f, -1.f), ik.reachWeight);
+    if (arm.size() == 3) TwoBoneIK(sk, pose, model, arm[0], arm[1], arm[2], target, glm::vec3(0, -0.3f, -1.f), ik.reachWeight, ik.elbowMin);
   }
+  if (ik.handIK) {
+    float live[2] = {0, 0};
+    HandPlace(in, scene, id, ik, pose, model, dt, physics, live);
+    ik.liveLeftHand = live[0];
+    ik.liveRightHand = live[1];
+  } else ik.liveLeftHand = ik.liveRightHand = 0.f;
   // FABRIK chain
   if (targetOf(ik.chainTarget, target) && !ik.chainEnd.empty()) {
     const std::vector<int> chain = JointChain(sk, sk.Find(ik.chainEnd), std::max(ik.chainLength, 2));
@@ -751,6 +758,55 @@ void AnimationSystem::ApplyIK(Inst& in, Scene& scene, const std::string& id, Ani
       const glm::vec3 forward = glm::inverse(ModelRotation(in.restModel[head])) * glm::vec3(0, 0, 1); // models face +Z (glTF)
       ik.liveLookError = LookAt(sk, pose, model, chain, forward, target, ik.lookWeight, ik.maxLookAngle);
     }
+  }
+}
+
+void AnimationSystem::HandPlace(Inst& in, Scene& scene, const std::string& id, const AnimatorIK& ik, LocalPose& pose, std::vector<glm::mat4>& model,
+                                float dt, PhysicsWorld* physics, float live[2]) {
+  const Skeleton& sk = in.data->skeleton;
+  live[0] = live[1] = 0;
+  const glm::mat4 world = scene.WorldMatrix(id), inv = glm::inverse(world);
+  glm::vec3 forward = glm::vec3(world * glm::vec4(0, 0, 1, 0)); // models face +Z (glTF)
+  forward = glm::length(forward) > 1e-5f ? glm::normalize(forward) : glm::vec3(0, 0, 1);
+  const float k = std::clamp(dt * 14.f, 0.f, 1.f);
+  std::vector<std::string> ignore; // the object itself and its parents (a character's capsule)
+  for (const SceneObject* o = scene.Find(id); o; o = o->parent.empty() ? nullptr : scene.Find(o->parent)) ignore.push_back(o->id);
+  const std::string* handle[2] = {&ik.leftHandle, &ik.rightHandle};
+  const int hands[2] = {sk.Find(ik.leftHand), sk.Find(ik.rightHand)};
+  for (int f = 0; f < 2; ++f) {
+    const std::vector<int> arm = hands[f] >= 0 ? JointChain(sk, hands[f], 3) : std::vector<int>{};
+    if (arm.size() != 3) continue;
+    const glm::vec3 shoulder = glm::vec3(world * model[arm[0]][3]);
+    const float armLen = glm::length(glm::vec3(model[arm[1]][3]) - glm::vec3(model[arm[0]][3])) + glm::length(glm::vec3(model[arm[2]][3]) - glm::vec3(model[arm[1]][3]));
+    float want = 0;
+    glm::vec3 targetWorld{0};
+    if (!handle[f]->empty() && scene.Find(*handle[f])) { // a handle object: gripped when it is within the arm's reach
+      targetWorld = glm::vec3(scene.WorldMatrix(*handle[f])[3]);
+      const float dist = glm::length(targetWorld - shoulder);
+      want = std::clamp((armLen * 1.1f - dist) / (0.25f * armLen), 0.f, 1.f);
+    } else if (ik.wallHands && physics) { // the nearest thing in front of the shoulder
+      const float reach = ik.handReach > 0 ? ik.handReach : armLen;
+      PhysicsWorld::RayResult hit;
+      if (physics->Raycast(shoulder, forward, reach + 0.05f, hit, ignore)) {
+        const glm::vec3 n = glm::length(hit.normal) > 0.5f ? glm::normalize(hit.normal) : -forward;
+        targetWorld = hit.point + n * ik.handOffset;
+        want = std::clamp((reach - hit.distance) / (0.25f * reach), 0.f, 1.f);
+      }
+    }
+    want *= ik.handWeight;
+    const glm::vec3 targetModel = glm::vec3(inv * glm::vec4(targetWorld, 1.f));
+    if (want > 0.f) {
+      in.handPos[f] = in.handHave[f] ? glm::mix(in.handPos[f], targetModel, k) : targetModel; // the first grab snaps to the spot
+      in.handHave[f] = true;
+    }
+    in.handW[f] += (want - in.handW[f]) * k;
+    if (in.handW[f] < 0.002f) {
+      in.handW[f] = 0.f;
+      in.handHave[f] = false;
+      continue;
+    }
+    TwoBoneIK(sk, pose, model, arm[0], arm[1], arm[2], in.handPos[f], glm::vec3(0, -0.3f, -1.f), in.handW[f], ik.elbowMin);
+    live[f] = in.handW[f];
   }
 }
 
@@ -798,7 +854,7 @@ void AnimationSystem::FootPlace(Inst& in, Scene& scene, const std::string& id, c
     if (leg.size() != 3) continue;
     const glm::quat footRot = ModelRotation(model[leg[2]]); // the clip's foot rotation, kept through the leg IK
     const glm::vec3 target = glm::vec3(model[leg[2]][3]) + inv3 * glm::vec3(0, in.lift[f] - in.hipDrop, 0);
-    TwoBoneIK(sk, pose, model, leg[0], leg[1], leg[2], target, glm::vec3(0, 0, 1));
+    TwoBoneIK(sk, pose, model, leg[0], leg[1], leg[2], target, glm::vec3(0, 0, 1), 1.f, fs.kneeMin);
     if (!fs.align || fs.maxTilt <= 0) continue;
     // the foot turns with the ground: the rotation from straight up to the surface normal, limited to maxTilt
     const glm::vec3 n = glm::normalize(inv3 * in.footNormal[f]);

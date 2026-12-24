@@ -150,6 +150,20 @@ void HubScreen::Attach(UIContext& ui, RHI& rhi) {
 void HubScreen::Refresh() {
   recents.Load();
   templates_ = HubTemplates();
+  versions_.clear();
+  for (const RecentProject& r : recents.List()) {
+    ProjectFile pf;
+    versions_[r.path] = ReadProjectFile(r.path, pf) ? pf.engine : std::string();
+  }
+  engines_ = EngineRegistry().List();
+  if (ui_)
+    if (Widget* v = ui_->Find("hub.version")) { // the engines installed side by side
+      v->text = std::format("엔진 버전 {} · 설치된 엔진 {}개", CurrentEngineVersion(), engines_.size());
+      std::string tip = "이 편집기의 비둘기 엔진 버전. 설치된 엔진:";
+      for (const InstalledEngine& e : engines_) tip += std::format("\n  {}{}  {}", e.version, e.current ? " (이 엔진)" : "", e.folder);
+      tip += "\n(내려받기는 서버가 필요해 아직 없음: bdg engine add <폴더>로 등록)";
+      v->tooltip = tip;
+    }
   if (ui_)
     if (Widget* b = ui_->Find("hub.back")) { // without a project: the editor with the engine's sample scene
       b->hidden = false;
@@ -308,6 +322,13 @@ void HubScreen::DrawList(Widget& w, UIContext& ui) {
     ui.Text(textX, y + 14, fs + 1, there ? t.C("fg") : t.C("fg-faint"), ui.FitText(fs + 1, r.name.empty() ? ProjectName(r.path) : r.name, room));
     ui.Text(textX, y + 18 + fs + 2, small, t.C("fg-dim"), ui.FitText(small, there ? r.path : "폴더 없음 · " + r.path, room));
     ui.Text(x + rw - removeW - ago, y + 14, small, t.C("fg-dim"), RecentProjects::Ago(r.lastOpened, now));
+    if (const std::string pv = ProjectVersion(r.path); !pv.empty()) { // the engine this project is for: dim when it is this one, warm when it is not installed
+      const bool same = EngineVer::Parse(pv).Compare(EngineVer::Parse(CurrentEngineVersion())) == 0;
+      bool have = same;
+      for (const InstalledEngine& en : engines_) have = have || EngineVer::Parse(en.version).Compare(EngineVer::Parse(pv)) == 0;
+      const std::string tag = "엔진 " + pv;
+      ui.Text(x + rw - removeW - 12 - ui.Measure(small, tag), y + 18 + fs + 2, small, same ? t.C("fg-faint") : have ? t.C("fg-dim") : t.C("warn"), tag);
+    }
     const Rect rm{x + rw - removeW - 4, y + (kRowH - 24) * 0.5f, removeW - 4, 24};
     removes_.push_back(rm);
     const bool rmHot = mouseX_ >= rm.x && mouseY_ >= rm.y && mouseX_ < rm.x + rm.w && mouseY_ < rm.y + rm.h;

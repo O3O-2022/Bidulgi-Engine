@@ -399,7 +399,22 @@ public:
   BPROPERTY(Edit, Range = "1,40", Tooltip = "How fast the feet and hips follow the ground (per second)") float smoothing = 14.f;
   BPROPERTY(Edit, Tooltip = "Feet turn to lie flat on slopes (the ground's normal)") bool alignFeet = true;
   BPROPERTY(Edit, Range = "0,60", Tooltip = "Largest foot tilt towards the slope (degrees)") float maxFootTilt = 35.f;
+  // Joint limits for the limbs the IK bends: the angle between the two bones at the elbow / knee (180 = straight).
+  BPROPERTY(Edit, Range = "0,170", Tooltip = "Smallest elbow angle (degrees): the arm cannot fold flatter than this") float elbowMin = 15.f;
+  BPROPERTY(Edit, Range = "0,170", Tooltip = "Smallest knee angle (degrees)") float kneeMin = 12.f;
+  // Hand placement (hands on a wall, a door handle, a ladder rung): each hand reaches for the nearest thing in front of its
+  // shoulder (a physics raycast along the body's forward), or for a handle object; it fades in as the thing comes within reach.
+  BPROPERTY(Edit, Tooltip = "Hands reach for walls in front of them and for the handle objects below") bool handIK = false;
+  BPROPERTY(Edit) std::string leftHand = "LeftHand";
+  BPROPERTY(Edit) std::string rightHand = "RightHand";
+  BPROPERTY(Edit, Tooltip = "Object the left hand grips (empty: none)") std::string leftHandle;
+  BPROPERTY(Edit, Tooltip = "Object the right hand grips (empty: none)") std::string rightHandle;
+  BPROPERTY(Edit, Tooltip = "Hands also reach for walls found by a raycast along the body's forward") bool wallHands = true;
+  BPROPERTY(Edit, Range = "0,2", Tooltip = "How far from the shoulder a wall is looked for (m); 0 = the arm's length") float handReach = 0.f;
+  BPROPERTY(Edit, Range = "0,0.2", Tooltip = "Hand distance from the surface (m)") float handOffset = 0.03f;
+  BPROPERTY(Edit, Range = "0,1") float handWeight = 1.f;
   float liveLeftLift = 0.f, liveRightLift = 0.f, liveHipDrop = 0.f, liveLookError = 0.f; // not saved: last frame (tests)
+  float liveLeftHand = 0.f, liveRightHand = 0.f;                                          // not saved: how much each hand is placed (0..1)
   float liveLeftTilt = 0.f, liveRightTilt = 0.f;                                         // not saved: foot tilt (degrees)
 };
 

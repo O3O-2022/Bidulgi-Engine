@@ -472,11 +472,11 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 ## 1.0 준비
 
 - [x] **허브·시작 화면** — 프로젝트 없이 켜면 허브: 최근 프로젝트(그림·폴더·마지막으로 연 때, 열기·빼기), 열기…, 새 프로젝트(템플릿 카드 7개·이름·위치), 엔진 버전 표시, `--project`, File > 프로젝트 허브, 첫 실행 튜토리얼 6단계. `BDG_HUB_TEST` + 단위 테스트 6개 → CI (레인 C) [projects-and-templates](features/projects-and-templates.md#구현-현황--허브시작-화면-2026-12-11-10-레인-c)
-- [ ] **엔진 버전 관리** — 여러 버전 나란히 설치, `.bdgproject`, 런처 ([projects-and-templates](features/projects-and-templates.md#2-엔진-버전))
+- [x] **엔진 버전 관리** (로컬만: 내려받기·변환 도구·런처 exe는 아직 없음) — 여러 버전 나란히, `.bdgproject`, 허브·`bdg open`이 프로젝트의 엔진으로 엶, `bdg engine` ([projects-and-templates](features/projects-and-templates.md#2-엔진-버전))
 - [x] **템플릿**: 빈, 기본 3D·2D, 1인칭 슈팅, 3인칭, 2D 플랫포머(+ 멀티플레이 아레나), 템플릿마다 그림 `Templates/thumbnails/` (레인 C, 2026-12-11)
 - [ ] **Android·Web** (GLES 3.0 / WebGL2 백엔드, Emscripten)
 - [ ] **Halo GI Tier 0** — 라이트맵 + 프로브 + 반사 프로브 ([global-illumination](features/global-illumination.md))
-- [ ] **애니메이션 보강** — 손 IK·IK 리그 편집기, 부분 래그돌·히트 리액션 블렌드 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)
+- [x] **애니메이션 보강** — 손 IK(손잡이·벽, 팔꿈치·무릎 한계), 리그 보기(IK 체인·목표·래그돌 몸체 겹쳐 그리기); 부분 래그돌·히트 리액션 블렌드는 7-1b가 이미 함 [animation](features/animation.md#ik와-물리-애니메이션-2026-11-23-보강)
 - [x] **패키지 시스템** — `bdgpkg.json`, `Packages/manifest.json`·`lock.json`, 출처(폴더·.bdgpkg·git·정적 레지스트리), semver resolver, 사용자 캐시·해시 확인, `bdg pkg`, Package Manager 패널, 읽기 전용 패키지 에셋·embed, 모드용 겹치는 폴더 층 ([packages](features/packages.md)) (레인 C, 2026-12-11)
 - [x] **디자인 일치 검사 CI**, 성능 회귀 CI — 디자인 일치는 이미 CI에 있었고(`compare.py`: 토큰 + 부품 8개 레이아웃) 이제 `unit` 그룹으로 분리. 성능은 `perf` 그룹(고정 장면의 프레임 시간·시작 시간·메모리·그래프 속도를 `tools/ci/perf-baseline.json`과 비교, 1.5배 경고·2배 실패). CI는 빌드 1회(Debug·Release 병렬) 뒤 검사 6그룹 병렬 [tools/ci/README.md](../tools/ci/README.md)
 - [x] **게임 기본 기능** — 설정 메뉴(품질·해상도·키 재설정·음량·언어·자막), 게임 접근성(자막·색각 필터·글자 크기), 원클릭 빌드 프로필, CI 템플릿 [convenience-features](planning/convenience-features.md)

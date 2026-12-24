@@ -104,6 +104,9 @@ private:
     Pose pose;
     float lift[2] = {0, 0}, hipDrop = 0;           // foot IK, smoothed
     glm::vec3 footNormal[2] = {{0, 1, 0}, {0, 1, 0}}; // ground normal under each foot (world), smoothed
+    float handW[2] = {0, 0};                          // hand IK: how much each hand is placed, smoothed
+    glm::vec3 handPos[2] = {{0, 0, 0}, {0, 0, 0}};    // where it is placed (model space), smoothed
+    bool handHave[2] = {false, false};
     int ragdoll = -1;                              // PhysicsWorld handle
     RagdollBuild rag;                              // bodies <-> joints of the ragdoll
     float ragWeight = 0, ragTarget = 0, ragRate = 0; // physics share now, where it is going, per second
@@ -174,10 +177,14 @@ private:
     std::string left = "LeftFoot", right = "RightFoot";
     float maxStep = 0.45f, footHeight = 0.f, smoothing = 14.f, maxTilt = 35.f, alpha = 1.f;
     bool align = true;
+    float kneeMin = 0.f;
   };
   // Feet on the ground under them (raycasts), hips lowered for the lower foot, feet turned to the slope. tilt: degrees.
   void FootPlace(Inst& in, Scene& scene, const std::string& id, const FootSettings& fs, LocalPose& pose, std::vector<glm::mat4>& model, float dt,
                  PhysicsWorld* physics, float lift[2], float tilt[2]);
+  // Hand IK: each hand onto a handle object or the wall in front of its shoulder; live[f] = how much it is placed.
+  void HandPlace(Inst& in, Scene& scene, const std::string& id, const AnimatorIK& ik, LocalPose& pose, std::vector<glm::mat4>& model, float dt,
+                 PhysicsWorld* physics, float live[2]);
   bool ApplyRagdoll(Inst& in, Scene& scene, const std::string& id, Ragdoll& rag, const LocalPose& pose, std::vector<glm::mat4>& model,
                     float dt, PhysicsWorld* physics);
   void ApplySprings(Inst& in, Scene& scene, const std::string& id, SpringBones& sb, LocalPose& pose, std::vector<glm::mat4>& model, float dt);

@@ -9,6 +9,7 @@
 // It is its own UI screen (like the component gallery); the editor decides what opening / making a project does
 // (Engine.cpp: in this editor when none is open yet, else a new editor for it).
 #include "Platform/Window.h"
+#include "Project/EngineVersions.h"
 #include "Project/Projects.h"
 #include "RHI/RHI.h"
 #include <functional>
@@ -47,6 +48,8 @@ public:
   bool RemoveCenter(size_t row, float& x, float& y) const;
   bool CardCenter(const std::string& templ, float& x, float& y) const;
   const std::vector<HubTemplate>& Templates() const { return templates_; }
+  const std::vector<InstalledEngine>& Engines() const { return engines_; }
+  std::string ProjectVersion(const std::string& dir) const { auto it = versions_.find(dir); return it == versions_.end() ? std::string() : it->second; }
   bool Fits(std::string* why = nullptr) const;
 
 private:
@@ -54,6 +57,8 @@ private:
   UIContext* ui_ = nullptr;
   RHI* rhi_ = nullptr;
   std::vector<HubTemplate> templates_;
+  std::map<std::string, std::string> versions_; // project folder -> the engine version its .bdgproject records ("" = none)
+  std::vector<InstalledEngine> engines_;        // the engines installed side by side (shown at the bottom left, tooltip)
   std::vector<Rect> rows_, removes_;
   std::vector<std::pair<std::string, Rect>> cards_;
   std::map<std::string, TextureHandle> textures_; // picture path -> texture (empty handle: could not be read)

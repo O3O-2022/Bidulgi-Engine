@@ -1,4 +1,5 @@
 #include "Tools/Cli.h"
+#include "Project/EngineVersions.h"
 #include "Project/Projects.h"
 #include "Tools/Mcp.h"
 #include <sstream>
@@ -885,6 +886,96 @@ int CmdPkg(Ctx& c) {
   return 0;
 }
 
+fs::path SelfDir();
+
+// The folder of the project that holds `from`: that folder or a parent with a .bdgproject (like rustup finds a toolchain file).
+fs::path ProjectFolderFor(const fs::path& from) {
+  std::error_code ec;
+  fs::path p = fs::absolute(from, ec);
+  if (fs::is_regular_file(p, ec) && p.extension() == ".bdgproject") return p.parent_path();
+  for (; !p.empty(); p = p.parent_path()) {
+    ProjectFile pf;
+    if (ReadProjectFile(Utf8(p), pf)) return p;
+    if (p == p.parent_path()) break;
+  }
+  return {};
+}
+
+// bdg engine ...: the engines installed side by side (local only: downloading one needs a server).
+int CmdEngine(Ctx& c) {
+  EngineRegistry reg;
+  const std::string sub = c.pos.empty() ? "list" : c.pos[0];
+  if (sub == "list") {
+    for (const InstalledEngine& e : reg.List()) c.out += std::format("{}{}  {}\n", e.version, e.current ? " (이 엔진)" : e.registered ? " (등록)" : "", e.folder);
+    c.out += std::format("엔진 폴더: {}   (내려받기는 서버가 필요해 아직 지원하지 않습니다 — 가진 엔진은 bdg engine add <폴더>)\n", reg.Root());
+    return 0;
+  }
+  if (sub == "add") {
+    if (c.pos.size() < 2) { c.err += "사용법: bdg engine add <BidulgiEditor.exe가 있는 폴더> [--version 1.2.3]\n"; return 2; }
+    std::string err;
+    const fs::path dir = U8(c.pos[1]).is_absolute() ? U8(c.pos[1]) : c.cwd / U8(c.pos[1]);
+    if (!reg.Add(Utf8(dir), c.Opt("version"), &err)) { c.err += "오류: " + err + "\n"; return 1; }
+    c.out += std::format("등록했습니다: {}\n", Utf8(dir));
+    return 0;
+  }
+  if (sub == "remove") {
+    if (c.pos.size() < 2) { c.err += "사용법: bdg engine remove <버전>\n"; return 2; }
+    std::string err;
+    if (!reg.Remove(c.pos[1], &err)) { c.err += "오류: " + err + "\n"; return 1; }
+    c.out += "등록을 뺐습니다 (파일은 그대로)\n";
+    return 0;
+  }
+  if (sub == "which" || sub == "install") {
+    const bool install = sub == "install";
+    if (install && !c.Has("from-project")) { c.err += "사용법: bdg engine install --from-project [프로젝트 폴더]   (버전을 내려받으려면 서버가 필요해 아직 지원하지 않습니다)\n"; return 2; }
+    const fs::path from = c.pos.size() > 1 ? (U8(c.pos[1]).is_absolute() ? U8(c.pos[1]) : c.cwd / U8(c.pos[1])) : c.cwd;
+    const fs::path dir = ProjectFolderFor(from);
+    ProjectFile pf;
+    if (dir.empty() || !ReadProjectFile(Utf8(dir), pf)) { c.out += "프로젝트 파일(.bdgproject)이 없습니다: 이 엔진으로 엽니다\n"; return 0; }
+    if (pf.engine.empty()) { c.out += std::format("{}: 엔진 버전이 기록되어 있지 않습니다: 이 엔진({})으로 엽니다\n", pf.name, CurrentEngineVersion()); return 0; }
+    const OpenDecision d = DecideOpen(pf.engine, CurrentEngineVersion(), reg.List());
+    c.out += std::format("{}: 엔진 {} — {}\n", pf.name, pf.engine, d.kind == OpenDecision::Kind::Launch ? d.editor : d.kind == OpenDecision::Kind::Open ? "이 엔진으로 엽니다" : d.message);
+    if (install && (d.kind == OpenDecision::Kind::Choose || d.kind == OpenDecision::Kind::Blocked)) {
+      c.err += std::format("오류: 엔진 {}가 설치되어 있지 않습니다 → 엔진을 내려받으려면 서버가 필요해 아직 지원하지 않습니다. 가진 엔진은 bdg engine add <폴더>\n", pf.engine);
+      return 1;
+    }
+    return 0;
+  }
+  c.err += "사용법: bdg engine list | add <폴더> | remove <버전> | which [프로젝트] | install --from-project [프로젝트]\n";
+  return 2;
+}
+
+// bdg open [folder | file.bdgproject]: the project's own engine opens it.
+int CmdOpen(Ctx& c) {
+  const fs::path from = c.pos.empty() ? c.cwd : (U8(c.pos[0]).is_absolute() ? U8(c.pos[0]) : c.cwd / U8(c.pos[0]));
+  fs::path dir = ProjectFolderFor(from);
+  std::error_code ec;
+  if (dir.empty()) dir = fs::is_directory(from, ec) ? from : from.parent_path(); // no project file: as before
+  if (!fs::is_directory(dir / "Assets", ec)) { c.err += std::format("오류: Assets 폴더가 있는 프로젝트가 아닙니다: {}\n", Utf8(dir)); return 1; }
+  ProjectFile pf;
+  EngineRegistry reg;
+  OpenDecision d;
+  if (ReadProjectFile(Utf8(dir), pf) && !pf.engine.empty()) d = DecideOpen(pf.engine, CurrentEngineVersion(), reg.List());
+  fs::path editor = SelfDir() / "BidulgiEditor.exe";
+  if (d.kind == OpenDecision::Kind::Launch) editor = U8(d.editor);
+  if (d.kind == OpenDecision::Kind::Blocked) { c.err += "오류: " + d.message + "\n"; return 1; }
+  if (d.kind == OpenDecision::Kind::Choose && !c.Has("force")) {
+    c.err += "오류: " + d.message + " → 그래도 이 엔진으로 열려면 --force\n";
+    return 1;
+  }
+  c.out += std::format("{} — 엔진 {}\n", Utf8(dir), d.kind == OpenDecision::Kind::Launch ? d.version : CurrentEngineVersion());
+  if (c.Has("dry-run")) { c.out += "(--dry-run: 편집기를 시작하지 않았습니다) " + Utf8(editor) + "\n"; return 0; }
+  if (!fs::exists(editor, ec)) { c.err += std::format("오류: 편집기를 찾지 못함: {}\n", Utf8(editor)); return 1; }
+  std::wstring cmdline = L"\"" + editor.wstring() + L"\" --project \"" + dir.wstring() + L"\"";
+  STARTUPINFOW si{};
+  si.cb = sizeof si;
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(editor.c_str(), cmdline.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) { c.err += "오류: 편집기를 시작하지 못함\n"; return 1; }
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return 0;
+}
+
 int CmdNew(Ctx& c) {
   if (c.pos.empty()) { c.err += "사용법: bdg new <dir> [--template basic3d|basic2d|empty|fps|platformer2d|thirdperson|arena] [--name 게임 이름] [--multiplayer]\n"; return 2; }
   const bool multiplayer = c.Has("multiplayer"); // N-5 "멀티플레이 기본"
@@ -1075,6 +1166,8 @@ const char* kHelp =
     "  csharp-bindings [file]  (C# 클래스 생성)\n"
     "  table import <csv> [out] | export <table.jsonl> [out] | check <file>  (데이터 테이블)\n"
     "  pkg add <폴더|.bdgpkg|git URL#태그|이름@범위> | remove | update | install | list | embed | why | pack  (패키지, --offline)\n"
+    "  engine list | add <폴더> [--version 1.2.3] | remove <버전> | which [프로젝트] | install --from-project [프로젝트]   (엔진 버전 여러 개: 로컬만, 내려받기는 서버가 필요해 아직 없음)\n"
+    "  open [폴더 | 파일.bdgproject] [--dry-run] [--force]   (프로젝트가 기록한 엔진 버전으로 편집기를 엶)\n"
     "  sdk <폴더>                       게임 C++ 모듈 SDK (헤더, CMakeLists.txt, 예제)\n"
     "  native build [--clean]           Native/의 C++ 모듈을 에디터처럼 빌드 (걸린 시간)\n"
     "  build [--check] [--out <dir>] [--config Debug|Development|Shipping] [--zip] [--scripts a.dll;b.dll]  (게임 빌드)\n"
@@ -1097,7 +1190,7 @@ int RunCli(const std::vector<std::string>& args, std::string& out, std::string& 
   for (size_t i = 1; i < args.size(); ++i) {
     const std::string& a = args[i];
     if (a == "--dry-run" || a == "--check" || a == "--zip" || a == "--bookmarks" || a == "--json" || a == "--offline" || a == "--fix" || a == "--clean" ||
-        a == "--multiplayer" || a == "--all") c.flags.insert(a.substr(2));
+        a == "--multiplayer" || a == "--all" || a == "--force" || a == "--from-project") c.flags.insert(a.substr(2));
     else if ((a.rfind("--", 0) == 0 || a == "-f") && i + 1 < args.size()) c.opt[a.substr(a[1] == '-' ? 2 : 1)].push_back(args[++i]);
     else c.pos.push_back(a);
   }
@@ -1176,7 +1269,16 @@ static int Dispatch(Ctx& c, const std::string& cmd) {
   if (cmd == "doctor") return CmdDoctor(c);
   if (cmd == "refs") return CmdRefs(c, false);
   if (cmd == "unused") return CmdRefs(c, true);
-  if (cmd == "new") return CmdNew(c);
+  if (cmd == "new") {
+    const int r = CmdNew(c);
+    if (r == 0 && !c.pos.empty()) { // the project records the engine that made it (§2)
+      const fs::path dir = U8(c.pos[0]).is_absolute() ? U8(c.pos[0]) : c.cwd / U8(c.pos[0]);
+      WriteProjectFile(Utf8(dir), c.Opt("name"), CurrentEngineVersion());
+    }
+    return r;
+  }
+  if (cmd == "engine") return CmdEngine(c);
+  if (cmd == "open") return CmdOpen(c);
   if (cmd == "nodes") return CmdNodes(c);
   if (cmd == "call") return CmdCall(c);
   if (cmd == "csharp-bindings") return CmdCSharpBindings(c);

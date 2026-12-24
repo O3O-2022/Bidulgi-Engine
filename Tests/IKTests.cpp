@@ -287,3 +287,98 @@ TEST_CASE("third-person template: generated character, its graph, files (queue 7
     CHECK(fs::exists(dir / f));
   fs::remove_all(dir, ec);
 }
+
+TEST_CASE("hand IK: hands onto a wall and a handle, fading with the distance; elbow limits (queue 7-1b+)") {
+  auto data = Humanoid();
+  if (!data) return;
+  RememberSkinnedModel("Tests/Hero.gltf", 0, data);
+  const Skeleton& sk = data->skeleton;
+  // elbow limit: a target much closer than the arm can fold; with a minimum angle the elbow stays open
+  {
+    LocalPose pose;
+    std::vector<glm::mat4> model;
+    RestPose(sk, pose);
+    PoseToModel(sk, pose, model);
+    const std::vector<int> arm = JointChain(sk, sk.Find("RightHand"), 3);
+    const glm::vec3 near = P(model[arm[0]]) + glm::vec3(0, -0.05f, 0.08f);
+    auto bend = [&](float minBend) {
+      LocalPose p2 = pose;
+      std::vector<glm::mat4> m2 = model;
+      TwoBoneIK(sk, p2, m2, arm[0], arm[1], arm[2], near, glm::vec3(0, -0.3f, -1.f), 1.f, minBend);
+      const glm::vec3 a = P(m2[arm[0]]), b = P(m2[arm[1]]), c = P(m2[arm[2]]);
+      return glm::degrees(std::acos(std::clamp(glm::dot(glm::normalize(a - b), glm::normalize(c - b)), -1.f, 1.f)));
+    };
+    CHECK(bend(0.f) < 40.f);          // folded tight
+    CHECK(bend(60.f) > 58.f);          // kept open (and the bones are intact: no NaN)
+  }
+  Scene scene;
+  std::string err;
+  auto add = [&](const char* id, Vec3 pos, Vec3 scale) {
+    scene.Create(id, id);
+    CHECK(scene.AddComponent(id, Transform::StaticType(), "", &err));
+    Transform& t = *static_cast<Transform*>(scene.Find(id)->Find("Transform")->data);
+    t.position = pos;
+    t.scale = scale;
+  };
+  // the arm's length and the shoulder, from the rest pose: the wall is a bit inside the reach, in front of the left shoulder
+  LocalPose rest;
+  std::vector<glm::mat4> rm;
+  RestPose(sk, rest);
+  PoseToModel(sk, rest, rm);
+  const std::vector<int> larm = JointChain(sk, sk.Find("LeftHand"), 3);
+  const glm::vec3 sh = P(rm[larm[0]]);
+  const float armLen = glm::length(P(rm[larm[1]]) - P(rm[larm[0]])) + glm::length(P(rm[larm[2]]) - P(rm[larm[1]]));
+  const float wallZ = sh.z + armLen * 0.8f; // the surface
+  add("ground", {0, -0.5f, 0}, {20, 1, 20});
+  CHECK(scene.AddComponent("ground", Collider::StaticType(), R"({"shape":"Box"})", &err));
+  add("wall", {0, 1.5f, wallZ + 0.1f}, {4, 4, 0.2f});
+  CHECK(scene.AddComponent("wall", Collider::StaticType(), R"({"shape":"Box"})", &err));
+  add("hero", {0, 0, 0}, {1, 1, 1});
+  CHECK(scene.AddComponent("hero", MeshRenderer::StaticType(), R"({"mesh":"Tests/Hero.gltf"})", &err));
+  CHECK(scene.AddComponent("hero", Animator::StaticType(), R"({"clip":"Idle"})", &err));
+  CHECK(scene.AddComponent("hero", AnimatorIK::StaticType(), R"({"footIK":false,"handIK":false})", &err));
+  AnimatorIK& ik = *static_cast<AnimatorIK*>(scene.Find("hero")->Find("AnimatorIK")->data);
+  PhysicsWorld physics;
+  physics.Begin(scene, {}, nullptr);
+  AnimationSystem sys;
+  sys.Begin(nullptr);
+  std::vector<AnimationSystem::Event> events;
+  const int lh = sk.Find("LeftHand"), rh = sk.Find("RightHand");
+  auto handWorld = [&](int j) { return P(sys.PoseOf("hero")->model[j]); };
+  auto run = [&](int n) {
+    for (int i = 0; i < n; ++i) {
+      physics.Step(scene, 1.f / 60);
+      sys.Tick(scene, 1.f / 60, events, &physics);
+    }
+  };
+  run(2);
+  const glm::vec3 free0 = handWorld(lh); // the clip's own hand (hand IK is still off)
+  ik.handIK = true;
+  run(60);
+  // both hands are on the wall's surface (offset 3 cm), placed (weight near 1), the arms still their length
+  CHECK(ik.liveLeftHand > 0.5f && ik.liveRightHand > 0.5f);
+  CHECK(Near(handWorld(lh).z, wallZ - ik.handOffset, 0.03f));
+  CHECK(Near(handWorld(rh).z, wallZ - ik.handOffset, 0.03f));
+  CHECK(Near(glm::length(handWorld(lh) - P(sys.PoseOf("hero")->model[larm[1]])), glm::length(P(rm[larm[2]]) - P(rm[larm[1]])), 0.01f));
+  // the wall moves away: the weight fades out and the hand returns to the clip's pose
+  Transform& wt = *static_cast<Transform*>(scene.Find("wall")->Find("Transform")->data);
+  wt.position.z = wallZ + 3.f;
+  physics.End();
+  physics.Begin(scene, {}, nullptr);
+  run(90);
+  CHECK(ik.liveLeftHand < 0.01f && ik.liveRightHand < 0.01f);
+  CHECK(glm::length(handWorld(lh) - free0) < 0.03f);
+  // a handle: the left hand grips an object in front of the left shoulder, within reach; the right hand has none (and no wall now)
+  add("knob", {sh.x, sh.y - 0.25f, sh.z + armLen * 0.6f}, {0.05f, 0.05f, 0.05f});
+  ik.leftHandle = "knob";
+  run(60);
+  CHECK(ik.liveLeftHand > 0.5f && ik.liveRightHand < 0.01f);
+  CHECK(glm::length(handWorld(lh) - glm::vec3(scene.WorldMatrix("knob")[3])) < 0.03f);
+  // switched off: back to the clip
+  ik.handIK = false;
+  run(2);
+  CHECK(ik.liveLeftHand == 0.f);
+  sys.End();
+  physics.End();
+  ForgetSkinnedModels();
+}

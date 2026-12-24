@@ -102,7 +102,7 @@ foreach ($aeScale in '1', $narrowScale) {
   Remove-Item -Recurse -Force $ae -ErrorAction SilentlyContinue
   & "$PWD/build/Release/bdg.exe" new $ae | Out-Null
   $log = Invoke-Editor 'Release' @{ BDG_ANIMEDIT_TEST = '1'; BDG_ASSETS = "$ae/Assets"; BDG_UI_SCALE = $aeScale } 170 # BDG_SCRIPT_ASSEMBLIES: set above
-  if ($log -notmatch 'animedit test: select=1 gizmo=1 key=1 undo=1 notifies=1 montage=1 menu=1 stack=1 fit=1 begin=1 end=1 sound=1 effect=1 interrupted=1 csharp=1') { $errors += "animation editing test failed (scale $aeScale)" }
+  if ($log -notmatch 'animedit test: select=1 gizmo=1 key=1 undo=1 notifies=1 montage=1 menu=1 stack=1 fit=1 begin=1 end=1 sound=1 effect=1 interrupted=1 csharp=1 rig=1') { $errors += "animation editing test failed (scale $aeScale)" }
 }
 # 7-1 Anim Graph editor: a new graph from the Anim Graph tab's menu, open its state machine, two states from the
 # canvas menu, a transition dragged from Idle's rim, rules (Speed > 0.5, Speed > 3, the Stop trigger); Play
@@ -134,6 +134,15 @@ foreach ($hbScale in '1', $narrowScale) {
   $log = Invoke-Editor 'Release' @{ BDG_HUB_TEST = '1'; BDG_HUB = '1'; BDG_RECENTS = "$hb/recents.jsonl"; BDG_HUB_DIR = $hb; BDG_HUB_NOLAUNCH = '1'; BDG_TUTORIAL = '1'; BDG_UI_SCALE = $hbScale } 160
   if ($log -notmatch 'hub test: hub=1 created=1 opened=1 tutorial=1 thumb=1 recent=1 reopen=1 relaunch=1 removed=1 fit=1') { $errors += "project hub test failed (scale $hbScale)" }
 }
+# engine versions side by side (§2): the hub opens each project with the engine it records: another installed engine is started,
+# a newer one that is not installed is refused, an older one asks (and can record this version); the log ends up in the opened project
+$ev = Join-Path $env:RUNNER_TEMP 'bdg-enginever'
+Remove-Item -Recurse -Force $ev -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $ev | Out-Null
+Remove-Item -Recurse -Force "$env:TEMP/bdg-enginever-check" -ErrorAction SilentlyContinue
+$null = Invoke-Editor 'Release' @{ BDG_ENGINEVER_TEST = '1'; BDG_HUB = '1'; BDG_HUB_NOLAUNCH = '1'; BDG_RECENTS = "$ev/recents.jsonl"; BDG_ENGINES = "$ev/engines"; BDG_ENGINE_VERSION = '1.2.3'; BDG_TUTORIAL = '0' } 40
+$elog = Get-Content "$env:TEMP/bdg-enginever-check/VerOld/Bidulgi.log" -Raw -Encoding utf8
+if ($elog -notmatch 'enginever test: badge=1 launch=1 blocked=1 ask=1 record=1') { $errors += 'engine version test failed' }
 # --project <dir> opens that project directly (the log is written in the project folder)
 $p = Start-Process 'build/Release/BidulgiEditor.exe' -ArgumentList '--project', "$hb/HubFps", '--frames', 30 -WorkingDirectory $PWD -PassThru -Wait
 $plog = Get-Content "$hb/HubFps/Bidulgi.log" -Raw -Encoding utf8

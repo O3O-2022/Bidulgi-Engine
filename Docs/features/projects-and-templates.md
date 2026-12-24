@@ -76,6 +76,14 @@ foreach ($n in 'empty','basic3d','basic2d','fps','thirdperson','platformer2d','a
 - 씬 형식 버전(`"defaults":"1.0"`)은 엔진 버전과 따로 관리합니다. 형식이 그대로면 엔진을 업데이트해도 파일이 바뀌지 않습니다.
 - CI: `bdg engine install --from-project`
 
+### 구현 현황 — 엔진 버전 (2026-12, 레인 C, 로컬만)
+
+- **설치된 엔진**: `%LOCALAPPDATA%\Bidulgi\Engines\<버전>\BidulgiEditor.exe`(`BDG_ENGINES`로 다른 폴더), `bdg engine add <폴더> [--version 1.2.3]`로 등록한 엔진(소스로 빌드했거나 압축을 푼 폴더. 파일은 건드리지 않고 `Engines\registered.jsonl`에만 적음), 지금 실행 중인 엔진. `bdg engine list | add | remove | which [프로젝트] | install --from-project`.
+- **`<이름>.bdgproject`**: `{"name","engine"}`. 새 프로젝트(허브 · `bdg new`)가 만든 엔진 버전을 적습니다. 파일이 없거나 버전이 없으면 **예전처럼** 지금 엔진으로 엽니다.
+- **열 때** (허브의 프로젝트 클릭, `bdg open [폴더|파일.bdgproject]`; 프로젝트 폴더 안에서는 위쪽 폴더의 `.bdgproject`를 찾음): 같은 버전 → 그냥 엶 · 그 버전의 엔진이 설치됨 → **그 엔진의 편집기를 시작**(허브는 닫힘) · 패치만 낮음 → 그냥 엶 · 더 낮은 마이너/메이저 또는 더 높은 패치(설치 안 됨) → **묻기**(이 엔진으로 열기 / 열고 프로젝트 버전도 바꾸기 / 취소; CLI는 `--force`) · 이 엔진보다 높은 버전(설치 안 됨) → **막음**. 허브 목록에는 프로젝트마다 "엔진 x.y.z"(없는 엔진이면 주황)가 보이고, 왼쪽 아래에 설치된 엔진 수와 목록(툴팁).
+- **하지 않은 것**: 엔진 내려받기(서버가 필요함 — 설치되지 않은 엔진은 메시지로 알리고 `bdg engine add`를 안내), 마이너/메이저 변환 도구와 `bdg upgrade`, `bdg`가 프로젝트 폴더에서 엔진을 자동으로 고르는 프록시(지금은 `bdg open`), `.bdgproject` 더블클릭용 `bdg-launcher`, 허브만 따로 도는 exe.
+- 시험: 단위 테스트 4개(`Tests/EngineVersionTests.cpp`), `BDG_ENGINEVER_TEST`(CI). 검사용 `BDG_ENGINE_VERSION`은 엔진 버전을 다르게 가장합니다.
+
 ## 3. 새 프로젝트 만들기
 
 ```
