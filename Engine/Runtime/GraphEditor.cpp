@@ -291,6 +291,9 @@ GraphEditor::Spec GraphEditor::MakeSpec(const GraphNode& n) const {
     if (std::find(s.in.begin(), s.in.end(), i.pin) == s.in.end()) s.in.push_back(i.pin);
   for (const std::string& p : s.in) s.inType.push_back(PinType(n, p, true));
   for (const std::string& p : s.out) s.outType.push_back(PinType(n, p, false));
+  size_t longest = 0;
+  for (const std::string& p : s.in) longest = std::max(longest, p.size());
+  if (!s.compact && longest > 8) s.extraW = std::ceil((float)(longest - 8) * 6.5f);
   return s;
 }
 
@@ -318,7 +321,7 @@ float GraphEditor::NodeHeight(const Spec& s, const GraphNode& n) const {
 bool GraphEditor::PinGraph(const GraphNode& n, const Spec& s, PartKind kind, const std::string& pin, float& x, float& y) const {
   const bool moving = Moving(n.id);
   const float nx = n.x + (moving ? dragDx_ : 0), ny = n.y + (moving ? dragDy_ : 0);
-  const float w = s.compact ? kOpW : kNodeW, head = s.compact ? 4.f : kHead;
+  const float w = (s.compact ? kOpW : kNodeW + s.extraW), head = s.compact ? 4.f : kHead;
   auto rowY = [&](int i) { return ny + head + kPad * 0.5f + (float)i * kRow + kRow * 0.5f; };
   const bool rightHeader = s.execOut.size() == 1 && s.execOut[0] == "then";
   switch (kind) {
@@ -348,7 +351,7 @@ bool GraphEditor::PinGraph(const GraphNode& n, const Spec& s, PartKind kind, con
     case PartKind::InField: {
       auto it = std::find(s.in.begin(), s.in.end(), pin);
       if (it == s.in.end()) return false;
-      x = kind == PartKind::InDot ? nx : nx + (s.compact ? 30.f : 14 + kNameW + 40);
+      x = kind == PartKind::InDot ? nx : nx + (s.compact ? 30.f : 14 + kNameW + s.extraW + 40);
       y = rowY((int)(it - s.in.begin()));
       return true;
     }
@@ -389,9 +392,9 @@ void GraphEditor::Layout(const Widget& view) {
       continue;
     }
     // cheap cull before the spec (the widest node is kNodeW)
-    if (sy > viewY_ + viewH_ || sx > viewX_ + viewW_ || sx + kNodeW * zoom < viewX_) continue;
+    if (sy > viewY_ + viewH_ || sx > viewX_ + viewW_ || sx + (kNodeW + 80) * zoom < viewX_) continue;
     const Spec& s = SpecOf(n);
-    const float w = (s.compact ? kOpW : kNodeW) * zoom, h = NodeHeight(s, n) * zoom;
+    const float w = (s.compact ? kOpW : kNodeW + s.extraW) * zoom, h = NodeHeight(s, n) * zoom;
     if (sy + h < viewY_ || sx + w < viewX_) continue;
     vis_.push_back({&n, &s, sx, sy, w, h, (int)s.in.size()});
   }
@@ -425,7 +428,7 @@ GraphEditor::Hit GraphEditor::HitTest(float x, float y) const {
       if (PinScreen(l, p, PartKind::ExecOut, px, py) && near(px, py)) return {PartKind::ExecOut, l.node->id, p};
     for (const std::string& p : s.out)
       if (PinScreen(l, p, PartKind::OutDot, px, py) && near(px, py)) return {PartKind::OutDot, l.node->id, p};
-    const float fx0 = l.x + (s.compact ? 8.f : 10 + kNameW) * zoom, fx1 = l.x + (s.compact ? 66.f : l.w / zoom - 10) * zoom;
+    const float fx0 = l.x + (s.compact ? 8.f : 10 + kNameW + s.extraW) * zoom, fx1 = l.x + (s.compact ? 66.f : l.w / zoom - 10) * zoom;
     for (const std::string& p : s.in) {
       if (PinScreen(l, p, PartKind::InDot, px, py) && near(px, py)) return {PartKind::InDot, l.node->id, p};
       if (PinScreen(l, p, PartKind::InField, px, py) && x >= fx0 && x < fx1 && std::fabs(y - py) <= kRow * 0.5f * zoom) return {PartKind::InField, l.node->id, p};
@@ -841,6 +844,7 @@ void GraphEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& vi
     bool used = false;
     if (ui.MenuOpen() && mouse && drag_ == Drag::None) { ++i; continue; } // an open list owns the mouse
     if (open && ListEvent(e, view, model, ui)) { events.erase(events.begin() + (std::ptrdiff_t)i); continue; } // GX-2: the node list on the left
+    if (open && mouse && ui.MenuOpen() == false && PreviewEvent(e)) { events.erase(events.begin() + (std::ptrdiff_t)i); continue; }
     if (open && mouse && ui.MenuOpen() == false) { // GX-3: the small map: a press or a drag in it moves the view
       const MiniMap mm = Mini();
       bool took = false;
@@ -1416,7 +1420,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
       const bool wired = in && d->graph->Find(in->text.substr(0, in->text.find('.'))) != nullptr;
       dataDot(px, py, wired, pi < s.inType.size() ? s.inType[pi] : "any");
       if (!s.compact) ui.Text(l.x + 12 * zoom, py - nfs * 0.5f - 1, nfs, t.C("fg-dim"), p);
-      const float fx = l.x + (s.compact ? 8.f : 10 + kNameW) * zoom, fw = s.compact ? 58.f * zoom : l.w - (20 + kNameW) * zoom;
+      const float fx = l.x + (s.compact ? 8.f : 10 + kNameW + s.extraW) * zoom, fw = s.compact ? 58.f * zoom : l.w - (20 + kNameW + s.extraW) * zoom;
       if (wired) continue;
       const bool editing = edit_.active && edit_.node == n.id && edit_.pin == p;
       b.Rect(fx, py - kRow * 0.5f * zoom + 2, fw, (kRow - 4) * zoom, t.C("sunk"), 2 * zoom, 1, editing ? t.C("focus") : t.C("line-input"));
@@ -1446,6 +1450,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
   }
   DrawLive(b, ui, t, nfs); // GX-1b: breakpoints, values, where it stopped
   DrawMinimap(b, ui, t);    // GX-3: the small map
+  DrawPreview(b, ui, t, ui.Scale()); // 5-2b: the material on a sphere / cube
   DrawGhost(b, ui, t, nfs); // GX-2: where the hot item of the link list (or a row dragged from the node list) will land
   // a wire being dragged, and the selection box
   if (drag_ == Drag::Wire) {

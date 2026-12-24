@@ -6,7 +6,7 @@
 void InjectMatEditTest(bdg_engine* e, int frame, float scale) {
   bdg::EditorModel* m = e->model.get();
   if (!m || !e->editor) return;
-  static int stage = 0, stageFrame = 0, opened = 0, red = 0, link = 0, saved = 0, undo = 0, error = 0, node = 0;
+  static int stage = 0, stageFrame = 0, opened = 0, red = 0, link = 0, saved = 0, undo = 0, error = 0, node = 0, follow = 0, details = 0, drawn = 0, param = 0;
   static std::string newId;
   const char* which = std::getenv("BDG_MATEDIT_TEST");
   const bool beforeOnly = which && std::string(which) == "before";
@@ -85,8 +85,35 @@ void InjectMatEditTest(bdg_engine* e, int frame, float scale) {
       next(4);
     }
     break;
-  case 4: // the picture for the shot: fitted
-    if (since == 1) g.fitPending_ = true;
+  case 4: // an edit that compiles reaches the file by itself (the preview and Details follow), the preview is drawn, Details shows the material
+    if (since == 1) { g.fitPending_ = true; g.SetInput(*m, "c1", "b", "0.5"); }
+    if (since == 12) {
+      follow = readFile().find("\"b\":0.5") != std::string::npos;
+      details = m->InspectedAsset() == rel;
+      float px, py, pw, ph;
+      drawn = g.PreviewDrawn() || !g.PreviewRect(px, py, pw, ph); // (a small canvas has no preview panel)
+      bdg::LogInfo("matedit test: preview={} details={} follow={}", drawn, details, follow);
+      next(5);
+    }
+    break;
+  case 5: // Details lists the parameters; a value typed there reaches the file, and a later graph edit does not put the old one back
+    if (since == 2) {
+      bdg::Widget* f = e->editor->Find("insp.mp.Rough");
+      if (f && f->onCommit) { f->text2 = "0.3"; f->onCommit(*f); }
+      else bdg::LogInfo("matedit test: no Rough field in Details");
+    }
+    if (since == 6) g.SetInput(*m, "c1", "b", "0.6");
+    if (since == 14) {
+      const std::string text = readFile();
+      const size_t at = text.find("\"param\":\"Rough\"");
+      const size_t end = at == std::string::npos ? at : text.find('\n', at);
+      param = at != std::string::npos && text.substr(at, end - at).find("0.3") != std::string::npos && text.find("\"b\":0.6") != std::string::npos;
+      bdg::LogInfo("matedit test: param={}", param);
+      if (!param) { std::string t2 = text; for (char& ch : t2) if (ch == '\n') ch = '|'; bdg::LogInfo("matedit file: {}", t2); }
+      next(6);
+    }
+    break;
+  case 6:
     if (since == 4) next(9);
     break;
   default: break;

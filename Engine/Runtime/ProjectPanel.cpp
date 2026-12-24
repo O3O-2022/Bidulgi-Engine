@@ -2,6 +2,7 @@
 // C++ classes show as one item ("Weapon · C++ class") with their .h and .cpp nested under it; renaming the
 // item renames both files (GUIDs kept, references updated). Part of EditorModel.
 #include "Assets/AssetDatabase.h"
+#include "Assets/MaterialFile.h"
 #include "Packages/Packages.h"
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
@@ -704,6 +705,70 @@ void EditorModel::BuildAssetInspector() {
   const std::string e = Ext(r->path);
   if (r->importer == "model" || e == ".material" || e == ".matinst")
     inspector_->Add(MakeLabel("끌어서 돌리기 · 휠로 확대")).variant = 1;
+  if (e == ".material" || e == ".matinst") BuildMaterialParams(*r);
+}
+
+// The parameters of a material (or an instance: its parent's, with its own overrides first): name and value, edited in place; the file is
+// written (instances write only what they override) and the preview and the renderer follow (5-2b).
+void EditorModel::BuildMaterialParams(const AssetRecord& r) {
+  const std::filesystem::path root = std::filesystem::path(std::u8string((const char8_t*)assets->Root().c_str()));
+  auto load = [root](const std::string& rel, MaterialDef& out) { // (by value: the field's commit runs later)
+    std::ifstream f(root / std::filesystem::path(std::u8string((const char8_t*)rel.c_str())), std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return f && ParseMaterial(ss.str(), out);
+  };
+  MaterialDef own;
+  if (!load(r.path, own)) return;
+  MaterialDef shown;
+  auto lookup = [&](const std::string& ref) -> const MaterialDef* {
+    static thread_local std::vector<std::unique_ptr<MaterialDef>> keep;
+    const AssetRecord* a = assets->ByPath(ref);
+    if (!a) a = assets->ByGuid(ref);
+    auto d = std::make_unique<MaterialDef>();
+    if (!a || !load(a->path, *d)) return nullptr;
+    keep.push_back(std::move(d));
+    if (keep.size() > 16) keep.erase(keep.begin());
+    return keep.back().get();
+  };
+  if (!ResolveMaterial(own, lookup, shown)) shown = own;
+  if (shown.params.empty()) return;
+  inspector_->Add(MakeLabel("파라미터")).variant = 2;
+  auto hex = [](float v) { // linear -> sRGB byte
+    const float s = v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f;
+    return (int)std::lround(std::clamp(s, 0.f, 1.f) * 255.f);
+  };
+  for (const auto& [name, p] : shown.params) {
+    if (p.type == MaterialParam::Type::Bool) continue;
+    std::string value = p.type == MaterialParam::Type::Float ? std::format("{:g}", p.f)
+                      : p.type == MaterialParam::Type::Color ? std::format("#{:02x}{:02x}{:02x}", hex(p.c.r), hex(p.c.g), hex(p.c.b))
+                                                              : p.texture;
+    auto& f = inspector_->Add(MakeField("insp.mp." + name, name, value));
+    f.onCommit = [this, path = r.path, name, type = p.type, load](Widget& w) {
+      MaterialDef d;
+      if (!load(path, d)) return;
+      MaterialParam np = d.params.count(name) ? d.params[name] : MaterialParam{};
+      np.type = type;
+      if (type == MaterialParam::Type::Float) {
+        char* end = nullptr;
+        const float v = std::strtof(w.text2.c_str(), &end);
+        if (end == w.text2.c_str()) return;
+        np.f = v;
+      } else if (type == MaterialParam::Type::Color) {
+        bool ok = false;
+        const Color c = ParseColorValue(w.text2, ok);
+        if (!ok) return;
+        np.c = c;
+      } else np.texture = w.text2;
+      d.params[name] = np;
+      const std::filesystem::path file = std::filesystem::path(std::u8string((const char8_t*)assets->Root().c_str())) / std::filesystem::path(std::u8string((const char8_t*)path.c_str()));
+      std::ofstream out(file, std::ios::binary | std::ios::trunc);
+      out << SaveMaterial(d);
+      out.close();
+      assets->Refresh();
+      LogInfo("material: {}: {} = {}", path, name, w.text2);
+    };
+  }
 }
 
 std::vector<AssetIssue> EditorModel::CheckAssetRules(const std::vector<std::string>* only) {

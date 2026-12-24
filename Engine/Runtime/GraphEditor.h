@@ -24,6 +24,8 @@
 #include "Platform/Window.h"
 #include "Core/Math.h"
 #include "Scene/GraphLibrary.h"
+#include <functional>
+#include "RHI/RHI.h"
 #include <map>
 #include <set>
 #include <string>
@@ -96,6 +98,18 @@ public:
   bool MinimapRect(float& x, float& y, float& w, float& h) const; // the small map's place (UI units); false = not shown
   int MinimapNodes() const { return mmNodes_; }                   // nodes drawn in it in the last Draw
   bool MinimapClickPoint(const std::string& node, float& x, float& y) const; // where that node is inside the map (test hook)
+  // The material preview (GraphEditorPreview.cpp). Engine renders it before the frame's 2D drawing (PreviewWant), hands the picture back in
+  // previewTex, and Draw shows it: the material file on a sphere / cube, turned by dragging.
+  TextureHandle previewTex;
+  bool previewFlip = false;
+  bool previewOn = false; // Engine has previews to give
+  struct PreviewAsk { std::string path; int w = 0, h = 0, shape = 0; float yaw = 0, pitch = 0, zoom = 1; };
+  bool PreviewWant(float scale, PreviewAsk& ask) const; // the picture to render now; false = none shown
+  bool PreviewRect(float& x, float& y, float& w, float& h) const; // false = not shown (not a material, too small, no callback)
+  bool PreviewDrawn() const { return pvDrawn_; }                 // a picture was drawn in the last Draw (test hook)
+  bool PreviewDragging() const { return pvDrag_; }
+  int PreviewShape() const { return pvShape_; }
+  float PreviewYaw() const { return pvYaw_; }
   bool listOpen = true; // on by default when the view is wide enough (>= 760 units), until the toolbar button is used
   void SetListOpen(bool on) { listOpen = on; listUser_ = true; }
   const std::set<std::string>& Favorites() const { return favorites_; }
@@ -111,6 +125,8 @@ public:
       if (x >= l.x - margin && y >= l.y - margin && x < l.x + l.w + margin && y < l.y + l.h + margin) return true;
     for (const NoteL& n : notes_)
       if (x >= n.x - margin && y >= n.y - margin && x < n.x + n.w + margin && y < n.y + n.h + margin) return true;
+    float px, py, pw, ph;
+    if (PreviewRect(px, py, pw, ph) && x >= px - margin && y >= py - margin && x < px + pw + margin && y < py + ph + margin) return true;
     float mx, my, mw, mh;
     return MinimapRect(mx, my, mw, mh) && x >= mx - margin && y >= my - margin && x < mx + mw + margin && y < my + mh + margin;
   }
@@ -159,6 +175,7 @@ private:
     int kind = 2;            // 0 event, 1 flow, 2 function, 3 value
     bool execIn = false, plus = false, compact = false; // compact: an operator node (small, the symbol in the middle)
     std::string symbol;
+    float extraW = 0; // the node is this much wider (graph units): its pin names are longer than the name column holds
     std::vector<std::string> execOut, in, out;
     std::vector<std::string> inType, outType; // per pin: "number", "bool", ... (colours)
   };
@@ -228,6 +245,11 @@ private:
   std::set<std::string> foldedSections_;
   std::string listFilter_, favPath_;
   bool listFocus_ = false, listUser_ = false, mmDrag_ = false;
+  bool pvDrag_ = false, pvShown_ = false, pvDrawn_ = false;
+  float pvX_ = 0, pvY_ = 0, pvYaw_ = 35, pvPitch_ = -25, pvZoom_ = 1;
+  int pvShape_ = 0;
+  bool PreviewEvent(const InputEvent& e);
+  void DrawPreview(Batch2D& b, UIContext& ui, const Theme& t, float scale);
   int mmNodes_ = 0;
   struct MiniMap { float x = 0, y = 0, w = 0, h = 0, ox = 0, oy = 0, sc = 1; bool on = false; };
   MiniMap Mini() const;

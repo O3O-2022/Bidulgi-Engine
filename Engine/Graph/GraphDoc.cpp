@@ -7,6 +7,18 @@
 #include <yyjson.h>
 
 namespace bdg {
+namespace {
+// The header and parameter lines of a material may change outside the graph (the Details panel edits parameter values in the file): the document
+// takes them from the file again before it checks or writes, so an edit of the graph never puts old values back.
+void RefreshMaterialPreamble(GraphDoc& d) {
+  std::string text;
+  if (d.file.empty() || !ReadTextU8(d.file, text)) return;
+  std::string pre;
+  MaterialTextToGraph(text, &pre);
+  if (!pre.empty()) d.preamble = pre;
+}
+} // namespace
+
 
 namespace {
 std::string Q(const std::string& s) {
@@ -44,7 +56,7 @@ bool ApplyGraphCommand(Scene&, Command& cmd, Command& inv, std::string* error) {
     const std::string old = GraphDocs::VarsJson(*d->graph);
     d->graph->vars = parsed->vars;
     d->graph->Validate();
-    if (d->material) CheckMaterialGraph(*d->graph, d->preamble);
+    if (d->material) { RefreshMaterialPreamble(*d); CheckMaterialGraph(*d->graph, d->preamble); }
     ++d->rev;
     inv.name = "graph";
     inv.target = cmd.target;
@@ -71,7 +83,7 @@ bool ApplyGraphCommand(Scene&, Command& cmd, Command& inv, std::string* error) {
     else g.nodes.insert(g.nodes.begin() + (index < 0 || index > (int)g.nodes.size() ? (int)g.nodes.size() : index), std::move(n));
   }
   g.Validate();
-  if (d->material) CheckMaterialGraph(g, d->preamble);
+  if (d->material) { RefreshMaterialPreamble(*d); CheckMaterialGraph(g, d->preamble); }
   ++d->rev;
   inv.name = "graph";
   inv.target = cmd.target;
@@ -164,6 +176,7 @@ bool GraphDocs::Save(const std::string& key, std::string* error) {
     if (error) *error = "safe mode: this graph is read-only";
     return false;
   }
+  if (d->material) RefreshMaterialPreamble(*d);
   const std::string text = d->material ? GraphToMaterialText(*d->graph, d->preamble) : d->graph->Write();
   std::error_code ec;
   if (d->loadProblems > 0 && std::filesystem::exists(PathU8(d->file), ec)) { // the file had unreadable or wrong parts: keep what was there

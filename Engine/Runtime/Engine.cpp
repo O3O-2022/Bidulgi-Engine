@@ -293,6 +293,8 @@ struct bdg_engine {
   bool previewFlip = false, previewDrag = false;
   float previewYaw = 35, previewPitch = -25, previewZoom = 1, previewLastX = 0, previewLastY = 0;
   std::string previewPath;
+  std::string matAutoKey;   // 5-2b: the open material graph and the revision last written to its file (the preview and Details follow edits)
+  uint64_t matAutoRev = 0;
   bool previewTest = false;
   std::string previewTestValues[8];
   bool materialTest = false, qualityTest = false, refSceneTest = false, giTest = false;
@@ -3433,6 +3435,28 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           e->previewTex = e->previews.Live(path, (int32_t)((pv->w - 16) * scale), (int32_t)(pv->h * scale), e->previewYaw, e->previewPitch,
                                            e->previewZoom, e->previewFlip);
           if (e->previews.LiveAnimating()) pending = std::max(pending, 2); // 7-1: a skinned model plays its clip
+        }
+      }
+      if (&ui == e->editor.get()) { // 5-2b: the material graph's preview (and the Details of the material while its graph is open)
+        if (const bdg::GraphDoc* md = e->model && Workspace(e) == 1 ? e->graphEditor.Doc() : nullptr; md && md->material) {
+          if (e->matAutoKey != e->graphEditor.DocKey()) { // a material graph came up: Details shows that material
+            e->matAutoKey = e->graphEditor.DocKey();
+            e->matAutoRev = md->rev;
+            if (e->assetsOpen && e->assets.ByPath(e->matAutoKey)) e->model->InspectAsset(e->matAutoKey);
+          } else if (md->rev != e->matAutoRev && e->graphEditor.ErrorNodes() == 0) { // an edit that compiles: the file follows, so preview and Details do too
+            e->matAutoRev = md->rev;
+            e->graphEditor.Save(*e->model);
+            e->assetsChanged = true;
+          }
+        } else e->matAutoKey.clear();
+        e->graphEditor.previewOn = e->previewsReady;
+        e->graphEditor.previewTex = {};
+        bdg::GraphEditor::PreviewAsk ask;
+        if (e->previewsReady && Workspace(e) == 1 && e->graphEditor.PreviewWant(scale, ask)) {
+          e->previews.SetShape(ask.shape);
+          e->graphEditor.previewTex = e->previews.Live(ask.path, ask.w, ask.h, ask.yaw, ask.pitch, ask.zoom, e->graphEditor.previewFlip);
+          e->previews.SetShape(0);
+          if (e->graphEditor.previewTex.Valid() && e->graphEditor.PreviewDragging()) pending = std::max(pending, 2);
         }
       }
       ui.Draw();
