@@ -364,6 +364,12 @@
 | `ground` | 땅 색 | color | `0.2,0.18,0.16,1` |
 | `intensity` | 강도 | float | `1` |
 | `sunSize` | 해 크기 | float | `1.5` |
+| `atmosphere` |  | bool | `false` |
+| `timeOfDay` |  | float | `12` |
+| `cloudCoverage` |  | float | `0.45` |
+| `cloudDensity` |  | float | `1` |
+| `cloudSpeed` |  | float | `6` |
+| `windDirection` |  | float | `60` |
 
 ## Spline
 

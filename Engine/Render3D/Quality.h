@@ -68,6 +68,9 @@ struct QualitySettings {
   int fogGridX = 64, fogGridY = 36, fogSlices = 48;
   // Water (GFX-2): refraction, depth colour, foam, reflections and underwater fog. Off: a flat tinted sheet.
   bool water = false;
+  // Clouds (GFX-1): steps of the march through the cloud slab (0 = none; the sky's colours and glow stay). Medium 4, high 8, ultra 12.
+  int cloudSteps = 0;
+  int skyBakeInterval = 12; // frames between two bakes of the sky probe while the sun moves (high and ultra 1, medium 6)
   // Contact shadows (GFX-4) for the lights that ask for them: steps of the screen-space march, 0 = off.
   int contactSteps = 0;
   // Parallax occlusion mapping (GFX-6) for materials with a height map: most march steps per pixel, 0 = off.

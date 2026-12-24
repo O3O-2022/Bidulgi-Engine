@@ -40,13 +40,59 @@ const char* kFrameUBO = R"(layout(std140, binding = 1) uniform Frame3D {
   vec4 uLocalShadow;                             // point / spot shadow atlas (3-4b): tiles across, tiles up, tile size (px), -
   mat4 uPrevViewProj;                            // the previous frame's camera (round 6: SSR reads that frame's colour)
   vec4 uSsr;                                     // SSR (round 6): on (previous frame there), max distance m, thickness m, steps
+  vec4 uCloud; vec4 uCloud2;                     // clouds (GFX-1): wind offset x, z, coverage, steps; base, thickness, density, -
 };
 )";
 // Sky colour along a direction; blur widens the horizon (rough reflections). Used by the sky pass and shading.
 const char* kSkyFn = R"(vec3 SkyColor(vec3 d, float blur) {
   vec3 up = mix(uHorizon.rgb, uZenith.rgb, pow(clamp(d.y, 0.0, 1.0), 0.5));
   float b = 0.03 + blur * 0.5;
-  return mix(uGround.rgb, up, smoothstep(-b, b, d.y));
+  vec3 c = mix(uGround.rgb, up, smoothstep(-b, b, d.y));
+  if (uSun.y > 0.5) { // GFX-1: a glow round the sun (or moon), widest low over the horizon
+    float k = max(dot(d, normalize(uToLight.xyz)), 0.0);
+    c += uLight.rgb * (0.012 * pow(k, 8.0) + 0.05 * pow(k, 64.0)) * (1.0 - 0.6 * clamp(uToLight.y, 0.0, 1.0));
+  }
+  return c;
+}
+
+// Clouds (GFX-1): one slab of cloud above the camera, uCloud2 = (base height m, thickness m, density, -), uCloud = (wind offset x,
+// z in metres, coverage 0..1 (0 = none), steps of the sky march (0 = no clouds drawn)). The same density function shades the
+// ground (CloudShadow) and is marched by the sky pass (Clouds).
+float CloudHash(vec3 p) {
+  p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float CloudNoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(CloudHash(i), CloudHash(i + vec3(1, 0, 0)), f.x), mix(CloudHash(i + vec3(0, 1, 0)), CloudHash(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(CloudHash(i + vec3(0, 0, 1)), CloudHash(i + vec3(1, 0, 1)), f.x), mix(CloudHash(i + vec3(0, 1, 1)), CloudHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+float CloudDensity(vec3 p, int octaves) {
+  float h = (p.y - uCloud2.x) / uCloud2.y;
+  if (h <= 0.0 || h >= 1.0) return 0.0;
+  vec3 q = vec3(p.x + uCloud.x, p.y * 0.6, p.z + uCloud.y) / 2200.0;
+  float n = 0.0, a = 0.55, sum = 0.0;
+  for (int i = 0; i < 4; ++i) {
+    if (i >= octaves) break;
+    n += a * CloudNoise(q);
+    sum += a;
+    q = q * 2.07 + vec3(1.7, 9.2, 3.1);
+    a *= 0.5;
+  }
+  n /= sum;
+  float shape = smoothstep(0.0, 0.2, h) * (1.0 - smoothstep(0.55, 1.0, h)); // flat bottom, rounded top
+  return clamp((n - (1.0 - uCloud.z)) * 3.5, 0.0, 1.0) * shape * uCloud2.z;
+}
+// How much of the sun's light the clouds let through to a point on the ground (1 = all).
+float CloudShadow(vec3 w) {
+  if (uCloud.w < 0.5 || uCloud.z <= 0.0) return 1.0;
+  vec3 L = normalize(uToLight.xyz);
+  if (L.y < 0.08) return 1.0;
+  float tm = (uCloud2.x + 0.4 * uCloud2.y - w.y) / L.y;
+  if (tm <= 0.0) return 1.0;
+  return exp(-CloudDensity(w + L * tm, 3) * 2.2);
 }
 )";
 // Object constants (queue 3-9): one std430 array for the whole frame, indexed per instance, so a run of alike
@@ -328,7 +374,7 @@ int ShadowCascade(vec3 world) {
     if (i < count - 1 && z > CascadeSplit(i)) c = i + 1;
   return c;
 }
-float ShadowFactor(vec3 world, vec3 n) { // 1 = lit
+float MapShadow(vec3 world, vec3 n) { // 1 = lit
   if (uShadow.x < 0.5) return 1.0;
   int count = int(uShadow2.x + 0.5), c = ShadowCascade(world);
   float s = CascadeShadow(c, world, n, c == count - 1);
@@ -339,6 +385,7 @@ float ShadowFactor(vec3 world, vec3 n) { // 1 = lit
   }
   return s;
 }
+float ShadowFactor(vec3 world, vec3 n) { return MapShadow(world, n) * CloudShadow(world); } // the shadow map and the clouds
 )";
 // Water (graphics upgrades GFX-2, Render3D/Water.h has the CPU twin of the waves): a grid laid over the rectangle,
 // denser near the camera, moved by four Gerstner waves. uW: x the wave's direction, y its direction z, z wave number,
@@ -1172,16 +1219,45 @@ vec3 ToSrgb(vec3 c) {
   c = clamp(c, 0.0, 1.0);
   return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
 }
+// The clouds seen from the camera: light scattered towards the eye (rgb) and how much of what is behind still shows (a).
+vec4 Clouds(vec3 d, float jitter) {
+  if (uCloud.w < 0.5 || uCloud.z <= 0.0 || d.y < 0.02) return vec4(0.0, 0.0, 0.0, 1.0);
+  float base = uCloud2.x, top = uCloud2.x + uCloud2.y, camY = uCamPos.y;
+  if (camY >= top) return vec4(0.0, 0.0, 0.0, 1.0);
+  float t0 = max((base - camY) / d.y, 0.0), t1 = (top - camY) / d.y;
+  vec3 L = normalize(uToLight.xyz);
+  int steps = int(uCloud.w + 0.5);
+  float dt = (t1 - t0) / float(steps), trans = 1.0;
+  vec3 col = vec3(0.0);
+  float cosT = dot(d, L);
+  float phase = 0.35 + 0.65 * (0.5 + 0.8 * pow(max(cosT, 0.0), 4.0));
+  vec3 sunC = uLight.rgb * 0.30 * phase, amb = mix(uHorizon.rgb, uZenith.rgb, 0.6) * 0.9;
+  for (int i = 0; i < 24; ++i) {
+    if (i >= steps || trans < 0.03) break;
+    vec3 p = uCamPos.xyz + d * (t0 + (float(i) + jitter) * dt);
+    float dens = CloudDensity(p, 4);
+    if (dens < 0.01) continue;
+    float lit = exp(-CloudDensity(p + L * (uCloud2.y * 0.3), 2) * 2.4) * (L.y > 0.0 ? 1.0 : 0.0); // its own shade towards the sun
+    vec3 scatter = sunC * lit + amb * (1.0 - 0.45 * dens);
+    float stepT = exp(-dens * dt * 0.0045);
+    col += scatter * trans * (1.0 - stepT);
+    trans *= stepT;
+  }
+  float fade = smoothstep(0.02, 0.14, d.y); // far, low clouds melt into the haze
+  return vec4(mix(uHorizon.rgb * (1.0 - trans), col, fade), mix(1.0, trans, fade));
+}
 void main() {
   vec4 p = uInvViewProj * vec4(vNdc, 1.0, 1.0);
   vec3 d = normalize(p.xyz / p.w - uCamPos.xyz);
   // the sky in Lit and in the lighting modes (unlit, lighting only, detail lighting, reflections); data views: black
   bool sky = uCounts.w < 0.5 || (uCounts.w > 10.5 && uCounts.w < 14.5);
   vec3 c = sky ? SkyColor(d, 0.0) : vec3(0.0);
+  vec4 cl = sky ? Clouds(d, fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) : vec4(0.0, 0.0, 0.0, 1.0);
   if (uSun.x < 1.0 && uCounts.w < 0.5) { // sun disk with a soft rim
     float k = smoothstep(uSun.x - 0.00008, uSun.x + 0.00008, dot(d, normalize(uToLight.xyz)));
     c += uLight.rgb * 4.0 * k;
   }
+  c = c * cl.a + cl.rgb;
   oColor = vec4(c, 1.0);
 }
 )";
@@ -1845,6 +1921,7 @@ struct FrameData {
   float localShadow[4];
   float prevViewProj[16];
   float ssr[4];
+  float cloud[4], cloud2[4];
 };
 struct SsaoData { float ao[4], ao2[4]; };
 struct WaterData { float rect[4], size[4], w[4][4], ws[4][4], shallow[4], deep[4], misc[4]; };
@@ -2819,6 +2896,14 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     Put(f.horizon, bg.horizon, bg.intensity);
     Put(f.ground, bg.ground, bg.intensity);
     f.sun[0] = bg.sunSize > 0 ? std::cos(glm::radians(bg.sunSize * 0.5f)) : 1.f;
+    f.sun[1] = bg.atmosphere ? 1.f : 0.f;
+    f.cloud[0] = bg.cloudOffsetX;
+    f.cloud[1] = bg.cloudOffsetZ;
+    f.cloud[2] = bg.atmosphere ? std::clamp(bg.cloudCoverage, 0.f, 1.f) : 0.f;
+    f.cloud[3] = bg.atmosphere && bg.cloudCoverage > 0.f ? (float)q.cloudSteps : 0.f;
+    f.cloud2[0] = bg.cloudBase;
+    f.cloud2[1] = std::max(bg.cloudThickness, 50.f);
+    f.cloud2[2] = std::max(bg.cloudDensity, 0.f);
   } else { // no sky: the plain two-colour hemisphere
     Put(f.zenith, light.sky);
     Put(f.horizon, light.sky);
@@ -3553,9 +3638,16 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     uint64_t key = 1469598103934665603ull;
     for (const float* v : {f.zenith, f.horizon, f.ground})
       for (int k = 0; k < 3; ++k) { uint32_t bits; std::memcpy(&bits, &v[k], 4); key = (key ^ bits) * 1099511628211ull; }
+    const bool atmosphere = f.sun[1] > 0.5f; // GFX-1: the glow round the sun is part of the probe too
+    if (atmosphere)
+      for (const float* v : {f.toLight, f.light})
+        for (int k = 0; k < 3; ++k) { uint32_t bits; std::memcpy(&bits, &v[k], 4); key = (key ^ bits) * 1099511628211ull; }
     if (key != skyKey_) {
-      skyKey_ = key;
-      BakeSky();
+      if (!atmosphere || skyBakeWait_ <= 0) { // a day running: the probe follows the sun every `skyBakeInterval` frames (high: every frame, about 2 ms)
+        skyKey_ = key;
+        skyBakeWait_ = atmosphere ? std::max(q.skyBakeInterval - 1, 0) : 0;
+        BakeSky();
+      } else --skyBakeWait_;
     }
   }
   rhi_->BindUniformBuffer(5, probesUbo_);

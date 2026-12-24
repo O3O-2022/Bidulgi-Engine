@@ -1569,3 +1569,141 @@ void ReportShadowCacheTest(bdg_engine*) {
   bdg::LogInfo("shadowcache test: ran={} cube={} sun={} scale={} changed={}", st.ran, st.cube, st.sun, st.scale, st.changed == 3 ? 1 : 0);
 }
 BDG_EDITOR_TEST("BDG_SHADOWCACHE_TEST", InjectShadowCacheTest, ReportShadowCacheTest)
+
+// BDG_SKYDAY_TEST=1 (--frames 260; BDG_SKYDAY_PNG=<dir> saves a picture per hour): GFX-1, the sky from the hour.
+//   order   noon is brighter than the evening, the evening than the night (mean light of the picture)
+//   cloud   clouds change the sky and shade the ground; with coverage 0 the picture is the cloudless one
+//   smooth  sunrise and sunset stepped by 0.01 h per frame (a day in about 15 minutes): no frame differs from the next by more than a little (no flicker)
+// The log also gives the scene pass GPU ms with and without clouds.
+namespace skyday {
+struct State { int ran = 0, order = 0, cloud = 0, smooth = 0; double msOn = -1, msOff = -1, worstStep = 0, frameMs = 0; int frameN = 0; };
+State st;
+std::vector<double> lum;
+gfxtest::Shot last;
+double Mean(const gfxtest::Shot& s, bool lower) {
+  double sum = 0;
+  size_t n = 0;
+  for (int y = lower ? 0 : s.h * 2 / 3; y < (lower ? s.h / 4 : s.h); ++y)
+    for (int x = 0; x < s.w; ++x)
+      for (int c = 0; c < 3; ++c) { sum += s.px[((size_t)y * s.w + x) * 4 + c]; ++n; }
+  return n ? sum / (double)n : 0;
+}
+double SceneMs(bdg::SceneView* sv) {
+  for (const auto& p : sv->LastStats().passes)
+    if (std::string(p.name) == "scene") return p.ms;
+  return -1;
+}
+}
+void InjectSkyDayTest(bdg_engine* e, int frame, float) {
+  using namespace skyday;
+  bdg::SceneView* sv = e->sceneView.get();
+  bdg::EditorModel* m = e->model.get();
+  if (!sv || !m) return;
+  const char* dump = std::getenv("BDG_SKYDAY_PNG");
+  static gfxtest::Shot noCloud, cloudy;
+  static double floorNo = 0, floorYes = 0, skyNo = 0, skyYes = 0;
+  auto sky = [&](float hour, float coverage) {
+    gfxtest::Run(m, "set", "skysky", std::format(R"({{"path":"Sky.timeOfDay","value":{}}})", hour));
+    gfxtest::Run(m, "set", "skysky", std::format(R"({{"path":"Sky.cloudCoverage","value":{}}})", coverage));
+  };
+  if (frame == 2) {
+    m->NewScene(bdg::SceneTemplate::Empty);
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) gfxtest::Run(m, "del", id, "{}");
+    gfxtest::Run(m, "add", "", R"({"id":"skysun","name":"Sun"})");
+    gfxtest::Run(m, "addcomp", "skysun", R"({"type":"Light","value":{"type":"Directional","intensity":2.5,"castShadows":true}})");
+    gfxtest::Run(m, "add", "", R"({"id":"skysky","name":"Sky"})");
+    gfxtest::Run(m, "addcomp", "skysky", R"({"type":"Sky","value":{"atmosphere":true,"timeOfDay":12,"cloudCoverage":0}})");
+    gfxtest::Run(m, "add", "", R"({"id":"skyfloor","name":"floor"})");
+    gfxtest::Run(m, "set", "skyfloor", R"({"path":"Transform.position","value":[0,-0.1,0]})");
+    gfxtest::Run(m, "set", "skyfloor", R"({"path":"Transform.scale","value":[400,0.2,400]})");
+    gfxtest::Run(m, "addcomp", "skyfloor", R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_White"}})");
+    for (int i = 0; i < 3; ++i) {
+      const std::string id = std::format("skybox{}", i);
+      gfxtest::Run(m, "add", "", std::format(R"({{"id":"{}","name":"{}"}})", id, id));
+      gfxtest::Run(m, "set", id, std::format(R"({{"path":"Transform.position","value":[{},{},{}]}})", 8 + 6 * i, 1.5, -4 + 4 * i));
+      gfxtest::Run(m, "set", id, R"({"path":"Transform.scale","value":[3,3,3]})");
+      gfxtest::Run(m, "addcomp", id, R"({"type":"MeshRenderer","value":{"mesh":"Cube","material":"M_White"}})");
+    }
+    m->SetSelection({});
+    sv->showGrid = false;
+    sv->iconSize = 0;
+    sv->camera.pivot = {0, 1.6f, 0};
+    sv->camera.yaw = -90;   // looks along +X, towards the sunrise
+    sv->camera.pitch = 12;
+    sv->camera.distance = 0.5f;
+    sv->camera.fovY = 70;
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::High);
+    sv->quality.ssr = sv->quality.volumetricFog = sv->quality.dynamicGI = false;
+    sv->quality.giOff = true;
+    sv->waterTime = 0;
+  }
+  if (frame >= 2 && frame < 300) sv->waterTime = frame * 0.5; // clouds drift 3 m per frame at 6 m/s
+  // clouds off / on at noon
+  if (frame == 6) sky(12.f, 0.f);
+  if (frame == 22) { noCloud = gfxtest::Grab(e); floorNo = Mean(noCloud, true); skyNo = Mean(noCloud, false); st.msOff = SceneMs(sv); }
+  if (frame == 23) sky(12.f, 1.f); // overcast: the ground shade is the same everywhere, so it can be measured
+  if (frame == 40) {
+    cloudy = gfxtest::Grab(e);
+    floorYes = Mean(cloudy, true);
+    skyYes = Mean(cloudy, false);
+    st.msOn = SceneMs(sv);
+    st.cloud = std::fabs(skyYes - skyNo) > 1.0 && std::fabs(floorYes - floorNo) > 0.2 ? 1 : 0;
+    bdg::LogInfo("skyday: clouds change the sky mean {:.1f} -> {:.1f}, the floor mean {:.1f} -> {:.1f}", skyNo, skyYes, floorNo, floorYes);
+    if (dump) bdg::WritePNG((std::string(dump) + "_noon_cloudless.png").c_str(), noCloud.w, noCloud.h, noCloud.px.data(), true);
+    sky(6.3f, 0.45f);
+  }
+  // the hours: 6.3 sunrise, 9, 12, 17.7, 18.6 sunset, 21, 0
+  static const float hours[] = {6.3f, 9.f, 12.f, 17.7f, 18.6f, 21.f, 0.f};
+  if (frame >= 41 && frame < 41 + 7 * 14) {
+    const int i = (frame - 41) / 14, at = (frame - 41) % 14;
+    if (at == 0) sky(hours[i], 0.45f);
+    if (at == 12) {
+      const gfxtest::Shot s = gfxtest::Grab(e);
+      lum.push_back(Mean(s, false) + Mean(s, true));
+      if (dump) bdg::WritePNG((std::string(dump) + std::format("_{:02d}h.png", (int)hours[i] * 10 + (int)((hours[i] - (int)hours[i]) * 10))).c_str(), s.w, s.h, s.px.data(), true);
+    }
+  }
+  if (frame == 41 + 7 * 14) {
+    bdg::LogInfo("skyday: picture light at 6.3 9 12 17.7 18.6 21 0 h: {:.1f} {:.1f} {:.1f} {:.1f} {:.1f} {:.1f} {:.1f}", lum[0], lum[1], lum[2], lum[3], lum[4], lum[5], lum[6]);
+    st.order = lum.size() == 7 && lum[2] > lum[3] && lum[3] > lum[5] && lum[1] > lum[5] && lum[2] > lum[6] * 3 ? 1 : 0;
+    st.ran = 1;
+    sky(5.9f, 0.45f);
+  }
+  // sunrise 5.9 -> 6.5 and sunset 18.4 -> 19.0 at 0.01 h a frame (the quickest part of the day)
+  const int s0 = 41 + 7 * 14 + 4;
+  if (frame >= s0 && frame < s0 + 122) {
+    const int k = frame - s0;
+    const float hour = k < 61 ? 5.9f + 0.01f * k : 18.4f + 0.01f * (k - 61); // 36 s per hour at 60 frames a second: a day in about 15 minutes
+    { // frame time over the window (a bake of the sky probe every frame is part of it)
+      static auto t = std::chrono::steady_clock::now();
+      const auto nowT = std::chrono::steady_clock::now();
+      if (k > 3) { st.frameMs += std::chrono::duration<double, std::milli>(nowT - t).count(); ++st.frameN; }
+      t = nowT;
+    }
+    if (k == 61) sky(18.4f, 0.45f), last = gfxtest::Shot();
+    else sky(hour, 0.45f);
+    if (k == 0) last = gfxtest::Shot();
+    if (k > 1 && k != 61 && k != 62) {
+      const gfxtest::Shot now = gfxtest::Grab(e);
+      if (!last.px.empty() && now.px.size() == last.px.size()) {
+        double sum = 0;
+        for (size_t i = 0; i < now.px.size(); i += 4 * 7) sum += std::abs((int)now.px[i] - (int)last.px[i]) + std::abs((int)now.px[i + 1] - (int)last.px[i + 1]) + std::abs((int)now.px[i + 2] - (int)last.px[i + 2]);
+        const double step = sum / (double)(now.px.size() / 28 * 3);
+        if (step > 1.0 || std::getenv("BDG_SKYDAY_VERBOSE")) bdg::LogInfo("skyday: hour {:.2f}: change since the last frame {:.2f}", hour, step);
+        st.worstStep = std::max(st.worstStep, step);
+      }
+      last = now;
+    }
+    if (k == 121) {
+      bdg::LogInfo("skyday: worst change between two frames while the hour runs {:.2f} (of 255)", st.worstStep);
+      st.smooth = st.worstStep < 3.5 ? 1 : 0;
+      bdg::LogInfo("skyday: mean frame time over the run {:.1f} ms", st.frameMs / std::max(st.frameN, 1));
+    }
+  }
+}
+void ReportSkyDayTest(bdg_engine*) {
+  using namespace skyday;
+  bdg::LogInfo("skyday test: ran={} order={} cloud={} smooth={}", st.ran, st.order, st.cloud, st.smooth);
+  bdg::LogInfo("skyday test: scene pass GPU ms {:.2f} with clouds, {:.2f} without", st.msOn, st.msOff);
+}
+BDG_EDITOR_TEST("BDG_SKYDAY_TEST", InjectSkyDayTest, ReportSkyDayTest)

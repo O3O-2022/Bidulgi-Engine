@@ -27,6 +27,7 @@
 #include <format>
 #include <glm/gtc/matrix_transform.hpp>
 #include "VFX/VfxRender.h"
+#include "Render3D/Atmosphere.h"
 #include "Spline/SplineCurve.h"
 #include "Spline/SplineTool.h"
 #include "Terrain/TerrainTool.h"
@@ -285,6 +286,7 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
   light_.shadows = true;
   light_.background.draw = true; // default sky until a Sky component says otherwise
   bool sun = false, skySet = false, worldSet = false;
+  const Sky* atmosphereSky = nullptr; // GFX-1: a Sky with `atmosphere` on, applied after the whole scene was read
   postVolumes_.clear();
   hasGrading_ = false;
   const Scene& scene = model.scene;
@@ -501,6 +503,7 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
         light_.background.ground = sky.ground;
         light_.background.intensity = sky.intensity;
         light_.background.sunSize = sky.sunSize;
+        if (sky.atmosphere) atmosphereSky = &sky;
       }
     }
     if (bo) { // greybox block (3-3c)
@@ -604,6 +607,28 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
       bool any = false;
       Bounds(e->cpu, world, info_.back().lo, info_.back().hi, any);
     }
+  }
+  if (atmosphereSky) { // GFX-1: the hour gives the sun, the moon and the colours of the sky; clouds drift with the wind
+    const AtmosphereSky at = EvaluateAtmosphere(atmosphereSky->timeOfDay);
+    light_.toLight = at.toLight;
+    if (at.moon) {
+      light_.color = {at.lightColor.x, at.lightColor.y, at.lightColor.z, 1};
+      light_.intensity = kMoonIntensity * at.lightScale;
+    } else {
+      light_.color = {at.lightColor.x, at.lightColor.y, at.lightColor.z, 1};
+      light_.intensity = (sun ? light_.intensity : 6.f) * at.lightScale;
+    }
+    SkyBackground3D& bg = light_.background;
+    bg.zenith = {at.zenith.x, at.zenith.y, at.zenith.z, 1};
+    bg.horizon = {at.horizon.x, at.horizon.y, at.horizon.z, 1};
+    bg.ground = {at.ground.x, at.ground.y, at.ground.z, 1};
+    bg.atmosphere = true;
+    bg.cloudCoverage = atmosphereSky->cloudCoverage;
+    bg.cloudDensity = atmosphereSky->cloudDensity;
+    const float wind = glm::radians(atmosphereSky->windDirection), travel = (float)std::fmod(waterTime * atmosphereSky->cloudSpeed, 1.0e6);
+    bg.cloudOffsetX = std::cos(wind) * travel;
+    bg.cloudOffsetZ = std::sin(wind) * travel;
+    if (!sun) light_.shadows = true; // a day without a placed sun still casts shadows
   }
   if (skinnedThisBuild) r_->SkinBarrier(); // the posed vertices are written before any pass reads them
   for (auto it = splineMeshes_.begin(); it != splineMeshes_.end();) { // spline meshes no longer drawn (6-5c)
