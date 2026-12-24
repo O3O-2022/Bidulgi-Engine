@@ -1,11 +1,12 @@
-// GFX-8 temporal upscaling (BDG_UPSCALE_TEST=1, --frames 12). Its own renderer and 1920x1080 target.
+// GFX-8 temporal upscaling, the picture itself (BDG_TAAU_TEST=1, --frames 12; BDG_UPSCALE_TEST checks it through the
+// editor). Its own renderer and 1920x1080 target.
 //   close    at 67% the rebuilt picture is nearer the native one than the same small picture only stretched
 //   half     the same at 50%
 //   steady   thin rails and posts do not flicker from frame to frame at 67%
 //   glass    a moving pane (no motion vectors) leaves no long trail
 //   dynamic  a tight target frame time drops the share to 50%, a loose one brings it back to 100%
 //   off      scale 1 and no target: the same picture as the tier's own
-// BDG_UPSCALE_PNG=<dir> saves native, 67%, 50% and the stretched 67%.
+// BDG_TAAU_PNG=<dir> saves native, 67%, 50% and the stretched 67%.
 namespace edtest_upscale {
 struct Out {
   int close = 0, half = 0, steady = 0, glass = 0, dynamic = 0, off = 0, ran = 0;
@@ -87,7 +88,7 @@ struct Stage {
 };
 
 void Save(const std::vector<uint8_t>& px, int w, int h, const char* name) {
-  const char* dir = std::getenv("BDG_UPSCALE_PNG");
+  const char* dir = std::getenv("BDG_TAAU_PNG");
   if (!dir) return;
   std::vector<uint8_t> png;
   bdg::EncodePNG(w, h, px.data(), true, png);
@@ -178,13 +179,13 @@ void Checks(bdg::RHI& rhi) {
   }
   { // dynamic resolution
     s.q.renderScale = 1;
-    s.q.targetFrameMs = 0.01f;
+    s.q.autoResolutionMs = 0.01f;
     for (int i = 0; i < 200; ++i) {
       s.Frame();
       s.Read(); // waits for the GPU, so that its timers come back
     }
     const float low = s.r.Stats().renderScale;
-    s.q.targetFrameMs = 1000;
+    s.q.autoResolutionMs = 1000;
     for (int i = 0; i < 260; ++i) {
       s.Frame();
       s.Read();
@@ -192,13 +193,13 @@ void Checks(bdg::RHI& rhi) {
     const float high = s.r.Stats().renderScale;
     out.dynamic = low < 0.51f && high > 0.99f;
     if (!out.dynamic) bdg::LogInfo("upscale test: dynamic low {} high {}", low, high);
-    s.q.targetFrameMs = 0;
+    s.q.autoResolutionMs = 0;
   }
   {
     Stage a(rhi), b(rhi);
     const auto own = a.Settled(4);
     b.q.renderScale = 1;
-    b.q.targetFrameMs = 0;
+    b.q.autoResolutionMs = 0;
     out.off = Mean(own, b.Settled(4)) < 0.02;
   }
 }
@@ -245,14 +246,14 @@ void Run(bdg::RHI& rhi) {
 }
 } // namespace edtest_upscale
 
-void InjectUpscaleTest(bdg_engine* e, int frame, float) {
+void InjectTaauTest(bdg_engine* e, int frame, float) {
   if (frame == 3) edtest_upscale::Run(e->rhi);
 }
-void ReportUpscaleTest(bdg_engine*) {
+void ReportTaauTest(bdg_engine*) {
   const auto& o = edtest_upscale::out;
   bdg::LogInfo("upscale test: close={} half={} steady={} glass={} dynamic={} off={} ran={}", o.close, o.half, o.steady, o.glass, o.dynamic, o.off, o.ran);
   bdg::LogInfo("upscale test: mean difference from native: 67% {:.2f} (stretched {:.2f}), 50% {:.2f} (stretched {:.2f}); flicker {:.3f} (native {:.3f}), trail {:.2f}",
                o.up67, o.plain67, o.up50, o.plain50, o.flicker, o.flickerNative, o.trail);
   bdg::LogInfo("upscale test: GPU ms at 1920x1080 High: native {:.2f}, 67% {:.2f} (resolve {:.2f}), 50% {:.2f}", o.msNative, o.ms67, o.msResolve, o.ms50);
 }
-BDG_EDITOR_TEST("BDG_UPSCALE_TEST", InjectUpscaleTest, ReportUpscaleTest)
+BDG_EDITOR_TEST("BDG_TAAU_TEST", InjectTaauTest, ReportTaauTest)

@@ -1455,6 +1455,7 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
   using namespace perfscene;
   bdg::SceneView* sv = e->sceneView.get();
   if (!sv) return;
+  if (frame == 3) { sv->showGrid = false; sv->iconSize = 0; } // no editor overlays: an upscaled picture needs none (BDG_QUALITY_SET="scale=0.67" works)
   const auto now = std::chrono::steady_clock::now();
   const double dt = std::chrono::duration<double, std::milli>(now - last).count();
   last = now;
@@ -1473,6 +1474,7 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
     for (const auto& p : sv->LastStats().passes) { auto& a = passSum[p.name]; a.first += p.ms; ++a.second; }
   }
   if (frame == last_) {
+    if (const char* png = std::getenv("BDG_PERFSCENE_PNG")) { const gfxtest::Shot shot = gfxtest::Grab(e); bdg::WritePNG(png, shot.w, shot.h, shot.px.data(), true); }
     bdg::LogInfo("perfscene: {} frames: CPU frame mean {:.1f} ms worst {:.1f} ms, GPU mean {:.1f} ms worst {:.1f} ms", cpuN, cpuN ? cpuSum / cpuN : 0.0, cpuWorst, cpuN ? gpuSumAll / cpuN : 0.0, gpuWorst);
     const bdg::RenderStats& s = sv->LastStats();
     double gpu = 0;
@@ -1708,3 +1710,88 @@ void ReportSkyDayTest(bdg_engine*) {
   bdg::LogInfo("skyday test: scene pass GPU ms {:.2f} with clouds, {:.2f} without", st.msOn, st.msOff);
 }
 BDG_EDITOR_TEST("BDG_SKYDAY_TEST", InjectSkyDayTest, ReportSkyDayTest)
+
+// BDG_UPSCALE_TEST=1 (--frames 120): GFX-8, the scene drawn smaller and enlarged. Thin bars against the sky, the reference
+// is the same view supersampled 4 x 4.
+//   size     the renderer reports the scale and the full output size
+//   quality  at 67 % and at 50 % the error near edges stays well under the no-anti-aliasing error
+//   steady   still camera: the 67 % picture does not shimmer (frame to frame change at the edges)
+//   off      scale 1 is the native picture
+// The log gives the error and the difference from native at 67 % and 50 %.
+namespace upscaletest {
+struct State { int ran = 0, size = 0, quality = 0, steady = 0, off = 0; };
+State st;
+gfxtest::Shot ref, native, p67, prev;
+double none = -1, e100 = -1, e67 = -1, e50 = -1, d67 = -1, d50 = -1, shimmer = 0;
+double Diff(const gfxtest::Shot& a, const gfxtest::Shot& b) {
+  if (a.w != b.w || a.h != b.h || a.px.empty()) return 1e9;
+  double sum = 0;
+  for (size_t i = 0; i < a.px.size(); ++i) sum += std::abs((int)a.px[i] - (int)b.px[i]);
+  return sum / (double)a.px.size();
+}
+}
+void InjectUpscaleTest(bdg_engine* e, int frame, float scale) {
+  using namespace upscaletest;
+  bdg::SceneView* sv = e->sceneView.get();
+  if (!sv || !e->model) return;
+  auto base = [] {
+    bdg::QualitySettings q = bdg::QualityPreset(bdg::QualityTier::Medium);
+    q.fxaa = false;
+    q.taa = false;
+    q.msaa = 1;
+    q.bloom = false;
+    return q;
+  };
+  if (frame == 2) {
+    gfxtest::BarScene(e);
+    sv->quality = base();
+  }
+  if (frame == 6) {
+    const gfxtest::Shot noAA = gfxtest::Grab(e);
+    ref = gfxtest::Supersampled(e, scale, 4);
+    none = gfxtest::EdgeError(noAA, ref);
+    sv->quality = base();
+    sv->quality.taa = true;
+  }
+  if (frame == 36) {
+    native = gfxtest::Grab(e);
+    e100 = gfxtest::EdgeError(native, ref);
+    sv->quality.renderScale = 0.67f;
+  }
+  if (frame >= 66 && frame < 72) { // still camera: consecutive frames
+    const gfxtest::Shot s = gfxtest::Grab(e);
+    if (frame == 66) {
+      p67 = s;
+      e67 = gfxtest::EdgeError(s, ref);
+      d67 = Diff(s, native);
+      const bdg::RenderStats& r = sv->LastStats();
+      st.size = std::fabs(r.renderScale - 0.67f) < 0.03f && r.outW == s.w && r.outH == s.h && r.w < s.w ? 1 : 0;
+      if (const char* dump = std::getenv("BDG_UPSCALE_DUMP")) {
+        bdg::WritePNG((std::string(dump) + "_native.png").c_str(), native.w, native.h, native.px.data(), true);
+        bdg::WritePNG((std::string(dump) + "_67.png").c_str(), s.w, s.h, s.px.data(), true);
+      }
+    } else shimmer = std::max(shimmer, Diff(s, prev));
+    prev = s;
+  }
+  if (frame == 72) sv->quality.renderScale = 0.5f;
+  if (frame == 102) {
+    const gfxtest::Shot s = gfxtest::Grab(e);
+    e50 = gfxtest::EdgeError(s, ref);
+    d50 = Diff(s, native);
+    if (const char* dump = std::getenv("BDG_UPSCALE_DUMP")) bdg::WritePNG((std::string(dump) + "_50.png").c_str(), s.w, s.h, s.px.data(), true);
+    sv->quality.renderScale = 1.f;
+  }
+  if (frame == 130) {
+    const gfxtest::Shot s = gfxtest::Grab(e);
+    st.off = Diff(s, native) < 0.5 ? 1 : 0;
+    st.quality = e67 >= 0 && e67 < none && d67 < 1.0 && d50 < 2.0 ? 1 : 0;
+    st.steady = shimmer < 1.5 ? 1 : 0;
+    st.ran = 1;
+    bdg::LogInfo("upscale: edge error: none {:.2f}, native TAA {:.2f}, 67 % {:.2f}, 50 % {:.2f}; difference from native: 67 % {:.2f}, 50 % {:.2f}; shimmer at 67 % {:.2f}", none, e100, e67, e50, d67, d50, shimmer);
+  }
+}
+void ReportUpscaleTest(bdg_engine*) {
+  using namespace upscaletest;
+  bdg::LogInfo("upscale test: ran={} size={} quality={} steady={} off={}", st.ran, st.size, st.quality, st.steady, st.off);
+}
+BDG_EDITOR_TEST("BDG_UPSCALE_TEST", InjectUpscaleTest, ReportUpscaleTest)

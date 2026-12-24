@@ -56,10 +56,6 @@ struct QualitySettings {
   bool taa = false;
   float taaSharpen = 0.2f;     // 0 = off .. 1 = strong
   float taaFeedback = 0.9f;    // share of the history kept each frame
-  // Upscaling (GFX-8): the scene is drawn at this share of the output's width and height (0.5 .. 1) and rebuilt at full
-  // size from the TAA history; 1 = native. A target frame time (GPU ms, 0 = off) picks the share by itself, up to it.
-  float renderScale = 1.f;
-  float targetFrameMs = 0.f;
   // Screen-space reflections (round 6): smooth surfaces mirror what is on screen (traced against the depth prepass,
   // coloured from the previous frame), fading with roughness, at the edges and with distance into the probe / sky
   // reflection. High and ultra.
@@ -74,6 +70,10 @@ struct QualitySettings {
   bool water = false;
   // Clouds (GFX-1): steps of the march through the cloud slab (0 = none; the sky's colours and glow stay). Medium 4, high 8, ultra 12.
   int cloudSteps = 0;
+  // Upscaling (GFX-8): the scene is drawn at renderScale (0.4..1) of the target's size and rebuilt at full size from the TAA
+  // history. 1 = off. autoResolutionMs > 0 moves the scale between 0.5 and renderScale to keep the GPU under that many ms.
+  float renderScale = 1.f;
+  float autoResolutionMs = 0.f;
   int skyBakeInterval = 12; // frames between two bakes of the sky probe while the sun moves (high and ultra 1, medium 6)
   // Contact shadows (GFX-4) for the lights that ask for them: steps of the screen-space march, 0 = off.
   int contactSteps = 0;

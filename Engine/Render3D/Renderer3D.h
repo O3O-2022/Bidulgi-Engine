@@ -230,6 +230,8 @@ struct RenderStats {
   DebugView view = DebugView::Lit;
   struct Pass { const char* name; double ms; };
   std::vector<Pass> passes; // GPU time per pass of the newest finished frame (empty until one is ready)
+  float renderScale = 1.f;  // GFX-8: share of the target's size the scene was drawn at (w, h above are that size)
+  int32_t outW = 0, outH = 0;
   uint32_t sceneDraws = 0;  // draw calls of the scene pass (with instancing: one per run of alike objects)
   size_t objects = 0;       // objects drawn in the scene pass
   size_t graphMaterials = 0, graphPending = 0; // distinct material graphs drawn / still being built (drawn with the standard surface meanwhile)
@@ -254,7 +256,6 @@ struct RenderStats {
   bool volumetricFog = false; // the froxel fog ran (round 6)
   bool dynamicGI = false;     // GI Tier 1 updated the probe volume this frame (round 6)
   float jitterX = 0, jitterY = 0; // this frame's sub-pixel offset (pixels)
-  float renderScale = 1;    // GFX-8: share of the output size the scene was drawn at
 };
 
 class DynamicGI;

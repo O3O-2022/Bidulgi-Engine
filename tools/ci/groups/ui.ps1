@@ -93,6 +93,13 @@ if ($log -notmatch 'gitier test: start=1 chip=1 baked=1 traced=1 label=1 none=1 
 # from the shade into the patch, a wall taken away and baked again; GPU and frame times are logged
 $log = Invoke-Editor 'Release' @{ BDG_GIROOM_TEST = '1' } 146
 if ($log -notmatch 'giroom test: ran=1 tiers=1 baked=1 lightmap=1 traced=1 blotch=1 moving=1 rebake=1') { $errors += 'indoor GI test failed' }
+# Upscaling (GFX-8): the scene drawn at 67 % and 50 % and enlarged stays close to native, thin lines do not shimmer, scale 1 is native
+$log = Invoke-Editor 'Release' @{ BDG_UPSCALE_TEST = '1' } 134
+if ($log -notmatch 'upscale test: ran=1 size=1 quality=1 steady=1 off=1') { $errors += 'upscale test failed' }
+# the rebuilt picture itself: nearer native than a stretched one at 67 % and 50 %, thin lines steady, glass leaves no trail
+$log = Invoke-Editor 'Release' @{ BDG_TAAU_TEST = '1' } 12
+if ($log -notmatch 'upscale test: close=1 half=1 steady=1 glass=1 dynamic=1 off=1 ran=1') { $errors += 'temporal upscale test failed' }
+if ($log -match '(upscale test: mean difference[^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 # The cached shadow map (GFX-7): moving, turning the sun and scaling a caster must each refresh the shadow in the same frame
 $log = Invoke-Editor 'Release' @{ BDG_SHADOWCACHE_TEST = '1' } 74
 if ($log -notmatch 'shadowcache test: ran=1 cube=1 sun=1 scale=1 changed=1') { $errors += 'shadow cache test failed' }

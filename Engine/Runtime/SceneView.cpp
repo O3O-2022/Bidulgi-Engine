@@ -2070,8 +2070,8 @@ void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, cons
   const size_t particleItems = items_.size(), particleLights = light_.locals.size(); // mesh and light particles
   AppendParticleScene(VfxWorld::Instance(), *r_, vfxMeshes_, items_, light_.locals);
   QualitySettings game = quality; // the project's upscaling settings apply to the game, not the editing view (GFX-8)
-  if (renderScalePercent > 0) game.renderScale = std::clamp(renderScalePercent, 50, 100) / 100.f;
-  if (targetFps > 0) game.targetFrameMs = 1000.f / (float)targetFps;
+  if (renderScalePercent > 0) game.renderScale = std::clamp(renderScalePercent, 40, 100) / 100.f;
+  if (targetFps > 0) game.autoResolutionMs = 1000.f / (float)targetFps;
   r_->Render(gameRT_, pw, ph, c, light_, items_, {0.17f, 0.19f, 0.22f, 1}, &gameExtras, &game);
   items_.resize(particleItems);
   light_.locals.resize(particleLights);

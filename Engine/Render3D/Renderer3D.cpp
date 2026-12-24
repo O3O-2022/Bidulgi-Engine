@@ -3025,33 +3025,29 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     q.exposure = 1;
   }
   CollectTimers();
-  // Upscaling (GFX-8): the scene is drawn at a share of the output's size and rebuilt from the TAA history. Only on a
-  // camera's per-pixel lit view; with a target frame time the share follows the measured GPU time.
+  // Upscaling (GFX-8): the scene is drawn at 0.4..1 of the output's size and rebuilt at full size from the TAA history.
+  // Editor overlays and debug views draw at the full size, without this. Automatic resolution: from this target's last
+  // finished frame, a step of 0.05 at most every 12 frames, between 0.5 and the set scale.
   const int32_t outW = w, outH = h;
-  const bool upOn = view == DebugView::Lit && q.lighting == LightingMode::Pixel && !(extras && extras->linearOutput) &&
-                    (q.renderScale < 0.999f || q.targetFrameMs > 0.f);
+  const bool upOn = (q.renderScale < 0.999f || q.autoResolutionMs > 0.f) && w >= 64 && h >= 64 && view == DebugView::Lit &&
+                    !(extras && (extras->grid || extras->linearOutput || extras->wireframe || !extras->outlined.empty()));
   float scale = 1.f;
   if (upOn) {
-    const float most = std::clamp(q.renderScale, 0.5f, 1.f);
-    scale = most;
-    if (q.targetFrameMs > 0.f) {
+    scale = std::clamp(q.renderScale, 0.4f, 1.f);
+    if (q.autoResolutionMs > 0.f) {
       Temporal& t = temporal_[rt.id];
-      if (t.scale <= 0.f) t.scale = most;
-      if (++t.since >= 8 && t.gpuMs > 0.f) {
-        if (t.gpuMs > q.targetFrameMs * 1.05f || t.gpuMs < q.targetFrameMs * 0.8f) { // the cost follows the pixel count
-          const float want = t.scale * std::sqrt(q.targetFrameMs / t.gpuMs);
-          const float step = std::clamp(want - t.scale, -0.1f, 0.05f);
-          t.scale = std::round((t.scale + step) * 20.f) / 20.f;
-        }
+      if (t.scale <= 0.f) t.scale = scale;
+      if (++t.since >= 12 && t.gpuMs > 0.f) {
         t.since = 0;
-        t.gpuMs = 0;
+        if (t.gpuMs > q.autoResolutionMs * 1.05f) t.scale -= 0.05f;
+        else if (t.gpuMs < q.autoResolutionMs * 0.75f) t.scale += 0.05f;
       }
-      t.scale = std::clamp(t.scale, 0.5f, most);
+      t.scale = std::clamp(t.scale, std::min(0.5f, scale), scale);
       scale = t.scale;
     }
-    w = std::max(1, (int32_t)std::lround((float)outW * scale));
-    h = std::max(1, (int32_t)std::lround((float)outH * scale));
-    q.taa = true;
+    w = std::max(32, (int32_t)std::lround((float)outW * scale));
+    h = std::max(32, (int32_t)std::lround((float)outH * scale));
+    q.taa = true; // the history is what rebuilds the full size
   }
   // Temporal anti-aliasing (round 6): on the lit view of a camera only (not captures or debug views); it replaces
   // MSAA and FXAA. The state (history, previous camera and placements) belongs to the output target.
@@ -3706,7 +3702,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       shadowReaches.assign(items.size(), 1);
       sweptLo.assign(items.size(), glm::vec3(0.f));
       sweptHi.assign(items.size(), glm::vec3(0.f));
-      const glm::mat4 invVP = glm::inverse(vp);
+      const glm::mat4 invVP = glm::inverse(vp0); // without the TAA jitter: the casters kept must not change from frame to frame (the shadow cache)
+      const Frustum camFrustum0 = Frustum::FromMatrix(vp0);
       const glm::vec3 fwd = glm::normalize(cam.target - cam.position);
       for (int c = 0; c < cascades; ++c) { // slice c: view depth from the last split (0 for the first) to this one
         const float d0 = c == 0 ? 0.f : f.cascadeSplit[c - 1], d1 = f.cascadeSplit[c];
@@ -3732,7 +3729,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         const glm::vec3 off = -L * len;
         sweptLo[i] = glm::min(worldLo[i], worldLo[i] + off) - glm::vec3(1.f);
         sweptHi[i] = glm::max(worldHi[i], worldHi[i] + off) + glm::vec3(1.f);
-        shadowReaches[i] = camFrustum.Intersects(sweptLo[i], sweptHi[i]) ? 1 : 0;
+        shadowReaches[i] = camFrustum0.Intersects(sweptLo[i], sweptHi[i]) ? 1 : 0;
       }
     }
   }
@@ -3932,6 +3929,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     uint64_t key = 1469598103934665603ull;
     auto fold = [&](const void* p, size_t n) { for (size_t b = 0; b < n; ++b) key = (key ^ ((const uint8_t*)p)[b]) * 1099511628211ull; };
     fold(cascadeVP_, sizeof(glm::mat4) * cascades);
+    const uint64_t keyCascades = key;
     fold(&q.shadowMapSize, sizeof(q.shadowMapSize));
     fold(&skinSerial_, sizeof(skinSerial_));
     for (int c = 0; c < cascades; ++c)
@@ -3946,6 +3944,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
           fold(&it.material.baseMap.id, sizeof(it.material.baseMap.id));
         }
       }
+    if (std::getenv("BDG_SHADOW_PROFILE")) {
+      static uint64_t lastCascades = 0;
+      LogInfo("shadow: key {} (cascades {}, same cascades {}), same {}", key, keyCascades, keyCascades == lastCascades, key == shadowKey_);
+      lastCascades = keyCascades;
+    }
     shadowSame = shadowRT_.Valid() && key == shadowKey_;
     shadowKey_ = key;
   } else shadowKey_ = 0;
@@ -4028,11 +4031,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   stats_.clustersUsed = clustersUsed;
   bool outline = extras && !extras->outlined.empty();
   if (outline) { // selection mask first (its own target, no depth: the outline shows through other objects)
-    if (!maskRT_.Valid() || maskW_ != outW || maskH_ != outH) { // the outline is drawn on the full-size picture
+    if (!maskRT_.Valid() || maskW_ != w || maskH_ != h) {
       rhi_->DestroyRenderTarget(maskRT_);
-      maskRT_ = rhi_->CreateRenderTarget(outW, outH, 1);
-      maskW_ = outW;
-      maskH_ = outH;
+      maskRT_ = rhi_->CreateRenderTarget(w, h, 1);
+      maskW_ = w;
+      maskH_ = h;
     }
     rhi_->BeginRenderTarget(maskRT_, {0, 0, 0, 0});
     for (const Run& r : maskRuns) drawRun(mask_, r);
@@ -4463,6 +4466,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   stats_.draws = draws_;
   stats_.triangles = triangles_;
   stats_.renderScale = scale;
+  stats_.outW = outW;
+  stats_.outH = outH;
 }
 
 // ---- Image-based lighting (GI Tier 0) ----
