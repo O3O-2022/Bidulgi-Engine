@@ -1332,6 +1332,7 @@ void InjectGIReactTest(bdg_engine* e, int frame, float) {
     sv->camera.pivot = {2.0f, 1.3f, -1.0f};
     sv->camera.distance = 2.6f;
     sv->quality = bdg::QualityPreset(bdg::QualityTier::High); // as shipped: 24 probes a frame
+    sv->quality.giTimeBudget = false; // the limit is in frames: the same work per frame on a slow PC
     sv->quality.ssr = false;
     sv->quality.volumetricFog = false;
   }
