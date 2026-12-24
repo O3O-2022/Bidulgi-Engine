@@ -2394,6 +2394,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/water.inl"       // GFX-2: water
 #include "Runtime/EditorTests/matkinds.inl"    // GFX-3: material kinds
 #include "Runtime/EditorTests/arealights.inl"  // GFX-4: area lights, contact shadows
+#include "Runtime/EditorTests/rtreflect.inl"  // GFX-10: reflections from rays
 #include "Runtime/EditorTests/parallax.inl"  // GFX-6: parallax surfaces
 #include "Runtime/EditorTests/motionblur.inl"  // GFX-5: motion blur
 #include "Runtime/EditorTests/upscale.inl"     // GFX-8: temporal upscaling

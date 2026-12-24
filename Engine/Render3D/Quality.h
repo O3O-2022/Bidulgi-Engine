@@ -96,6 +96,7 @@ struct QualitySettings {
   bool shadowSmallCull = false; // GFX-7: a caster smaller than 1.5 texels of a cascade is left out of it (flowers and bolts in the far cascades)
   bool shadowSweepCull = false; // GFX-7: a caster whose shadow cannot reach the camera frustum slice of the cascade is left out of it
   float lodPixelError = 0.f;  // GFX-7: a coarser level is drawn while its error stays under this many pixels (0 = always the full mesh)
+  int rtReflect = 0;          // GFX-10: reflections of what is off screen from rays (0 = off; N = CPU rays per frame in thousands until the GPU tracer is in); mirror below roughness 0.1, off above 0.6
   bool occlusionCull = false; // GFX-7: objects hidden behind others in the previous frames' depth are not drawn (read back a frame late, tested on the CPU)
   bool shadowStagger = false; // the far cascades are redrawn every 2nd and 3rd frame while the camera moves slowly
   bool shadowCache = true;      // GFX-7: the shadow map is not drawn again while the cascades and the casters stay as they were (same picture)

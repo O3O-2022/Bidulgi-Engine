@@ -249,6 +249,7 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
     else if (key == "shsweep") q.shadowSweepCull = v != 0;
     else if (key == "lodpx") q.lodPixelError = std::clamp((float)v, 0.f, 16.f);
     else if (key == "occcull") q.occlusionCull = v != 0;
+    else if (key == "rtrefl") q.rtReflect = (int)v;
     else if (key == "shstagger") q.shadowStagger = v != 0;
     else if (key == "shcache") q.shadowCache = v != 0;
     else if (key == "giprobes") q.giProbesPerFrame = std::clamp((int)v, 1, 4096);
