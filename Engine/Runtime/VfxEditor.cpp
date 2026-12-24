@@ -73,6 +73,10 @@ std::string Summary(const vfx::Module& m) {
     case Kind::PositionSphere: return "r " + RangeText(m.value);
     case Kind::VelocityCone: return RangeText(m.speed) + " m/s";
     case Kind::Sprite: return m.blend == vfx::Blend::Additive ? "additive" : "alpha";
+    case Kind::CurlNoise: return RangeText(m.value) + " m/s²";
+    case Kind::Mesh: return m.shape == vfx::MeshShape::Cube ? "cube" : m.shape == vfx::MeshShape::Sphere ? "sphere" : "cone";
+    case Kind::Ribbon: return Num(m.length) + " s";
+    case Kind::Light: return Num(m.radius) + " m";
     default: return "";
   }
 }
@@ -371,6 +375,7 @@ void VfxEditor::Render(RHI& rhi, float scale) {
   extras.grid = true;
   extras.needDepth = preview_.NeedsDepth();
   extras.transparent = [this, &rhi](const glm::mat4& v, const glm::mat4& p) { DrawParticles(rhi, preview_, v, p, r3d_->SceneGeometry()); };
+  AppendParticleScene(preview_, *r3d_, meshes_, items, light.locals);
   r3d_->Render(rt_, w, h, cam, light, items, {0.05f, 0.055f, 0.065f, 1}, &extras);
 }
 
@@ -379,6 +384,7 @@ void VfxEditor::Shutdown(RHI& rhi) {
   rt_ = {};
   if (r3d_) {
     r3d_->DestroyMesh(ground_);
+    DestroyVfxMeshes(*r3d_, meshes_);
     r3d_->Shutdown();
     r3d_.reset();
   }
@@ -650,6 +656,20 @@ void VfxEditor::BuildDetails(EditorModel& model, UIContext& ui) {
       editE([](vfx::EmitterDef& x) { x.gpu = !x.gpu; }, "Emitter sim");
       Restart(); // the running emitter has already picked its path
     });
+    field("from", "From", em.from, "서브 에미터: 이 이름의 에미터 파티클에서 터짐 (SpawnBurst 개수만큼). 비우면 보통 에미터", [this, editE](const std::string& v) {
+      editE([v](vfx::EmitterDef& x) { x.from = v; }, "Emitter from");
+      Restart();
+    });
+    if (!em.from.empty()) {
+      auto& on = details_->Add(MakeSegmented("vfx.d.on", "On", {"death", "collision"}, em.onCollision ? "collision" : "death"));
+      on.onChange = [editE](Widget& w) {
+        const bool hit = w.text2 == "collision";
+        editE([hit](vfx::EmitterDef& x) { x.onCollision = hit; }, "Emitter event");
+      };
+      field("inherit", "Inherit", Num(em.inherit), "부모 파티클 속도를 물려받는 비율 0..1", [editE](const std::string& v) {
+        editE([v](vfx::EmitterDef& x) { x.inherit = std::clamp(ToF(v, x.inherit), 0.f, 1.f); }, "Emitter inherit");
+      });
+    }
     button("del", "에미터 삭제", [this, md, e] { RemoveEmitter(*md, e); });
     ui.ForgetRemovedWidgets();
     return;
@@ -755,6 +775,34 @@ void VfxEditor::BuildDetails(EditorModel& model, UIContext& ui) {
       numberField("soft", "Soft", m->soft, "벽과 닿는 곳을 부드럽게: 이 거리(m) 안에서 옅어짐 (0 = 끔)", &vfx::Module::soft, 0, 100);
       break;
     }
+    case Kind::CurlNoise:
+      rangeField("value", "Strength", m->value, "휘젓는 가속도 (m/s²)", &vfx::Module::value);
+      numberField("frequency", "Frequency", m->frequency, "소용돌이 크기: 클수록 잘게 (1/m)", &vfx::Module::frequency, 0.01f, 100);
+      numberField("scroll", "Scroll", m->scroll, "노이즈가 흐르는 속도", &vfx::Module::scroll, -100, 100);
+      break;
+    case Kind::Mesh: {
+      auto& c = details_->Add(MakeSegmented("vfx.d.shape", "Shape", {"cube", "sphere", "cone"}, Summary(*m)));
+      c.onChange = [editM](Widget& w) {
+        const vfx::MeshShape shape = w.text2 == "sphere" ? vfx::MeshShape::Sphere : w.text2 == "cone" ? vfx::MeshShape::Cone : vfx::MeshShape::Cube;
+        editM([shape](vfx::Module& x) { x.shape = shape; }, "Mesh shape");
+      };
+      numberField("spin", "Spin", m->spin, "회전 (도/초)", &vfx::Module::spin, -3600, 3600);
+      break;
+    }
+    case Kind::Ribbon: {
+      auto& c = details_->Add(MakeSegmented("vfx.d.blend", "Blend", {"alpha", "additive"}, m->blend == vfx::Blend::Additive ? "additive" : "alpha"));
+      c.onChange = [editM](Widget& w) {
+        const bool add = w.text2 == "additive";
+        editM([add](vfx::Module& x) { x.blend = add ? vfx::Blend::Additive : vfx::Blend::Alpha; }, "Blend");
+      };
+      numberField("intensity", "Intensity", m->intensity, "밝기", &vfx::Module::intensity, 0, 100);
+      numberField("length", "Length", m->length, "꼬리에 남는 시간 (초)", &vfx::Module::length, 0.02f, 5);
+      break;
+    }
+    case Kind::Light:
+      numberField("radius", "Radius", m->radius, "빛이 닿는 거리 (m); 색은 파티클 색", &vfx::Module::radius, 0.1f, 200);
+      numberField("intensity", "Intensity", m->intensity, "밝기 (알파를 따라 꺼짐); 에미터당 8개까지", &vfx::Module::intensity, 0, 1000);
+      break;
   }
   button("del", "모듈 삭제", [this, md, e, mi] { RemoveModule(*md, e, mi); });
   ui.ForgetRemovedWidgets();

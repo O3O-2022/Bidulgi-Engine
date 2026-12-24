@@ -3,6 +3,7 @@
 #include "VFX/VfxWorld.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include "Render3D/MeshGen.h"
 #include <algorithm>
 #include <cstdlib>
 #include <map>
@@ -207,6 +208,26 @@ bool Init(RHI& rhi) {
 
 struct Sorted { float depth; size_t first; };
 
+// What an emitter's "over life" modules give a particle of age t (0..1).
+struct Look {
+  const std::vector<std::pair<float, glm::vec4>>* gradient = nullptr;
+  const std::vector<std::pair<float, float>>* curve = nullptr;
+  const vfx::Module *mesh = nullptr, *ribbon = nullptr, *light = nullptr;
+  explicit Look(const vfx::EmitterDef& e) {
+    for (const vfx::Module& m : e.modules) {
+      if (!m.enabled) continue;
+      if (m.kind == vfx::Kind::ColorOverLife) gradient = &m.gradient;
+      if (m.kind == vfx::Kind::SizeOverLife) curve = &m.curve;
+      if (m.kind == vfx::Kind::Mesh) mesh = &m;
+      if (m.kind == vfx::Kind::Ribbon) ribbon = &m;
+      if (m.kind == vfx::Kind::Light) light = &m;
+    }
+  }
+  float T(const VfxWorld::Particle& p) const { return std::clamp(p.age / p.life, 0.f, 1.f); }
+  glm::vec4 Colour(const VfxWorld::Particle& p) const { return p.color * (gradient ? vfx::SampleGradient(*gradient, T(p)) : glm::vec4(1)); }
+  float Size(const VfxWorld::Particle& p) const { return p.size * (curve ? vfx::SampleCurve(*curve, T(p)) : 1.f); }
+};
+
 bool InitGpu(RHI& rhi) {
   State& s = S();
   if (s.gpuTried) return s.gpuOk;
@@ -336,18 +357,38 @@ size_t DrawParticles(RHI& rhi, VfxWorld& world, const glm::mat4& view, const glm
     for (size_t ei = 0; ei < in.def->emitters.size(); ++ei) {
       const vfx::EmitterDef& e = in.def->emitters[ei];
       const std::vector<VfxWorld::Particle>& ps = in.emitters[ei].particles;
-      const std::vector<std::pair<float, glm::vec4>>* gradient = nullptr;
-      const std::vector<std::pair<float, float>>* curve = nullptr;
-      for (const vfx::Module& m : e.modules) {
-        if (!m.enabled) continue;
-        if (m.kind == vfx::Kind::ColorOverLife) gradient = &m.gradient;
-        if (m.kind == vfx::Kind::SizeOverLife) curve = &m.curve;
+      const Look look(e);
+      if (look.ribbon) { // a camera-facing strip along each particle's trail, fading and narrowing to its tail
+        const vfx::Module& r = *look.ribbon;
+        std::vector<Vertex>& strip = r.blend == vfx::Blend::Additive ? s.addVerts : s.alphaVerts;
+        const std::vector<VfxWorld::Trail>& trails = in.emitters[ei].trails;
+        for (size_t i = 0; i < ps.size() && i < trails.size(); ++i) {
+          const VfxWorld::Trail& tr = trails[i];
+          const glm::vec4 c = look.Colour(ps[i]);
+          const float half = look.Size(ps[i]) * 0.5f;
+          if (tr.count < 2 || half <= 0 || c.a <= 0) continue;
+          auto edge = [&](int k, float side, float v) {
+            const glm::vec3 along = tr.point[std::min(k + 1, tr.count - 1)] - tr.point[std::max(k - 1, 0)];
+            glm::vec3 across = glm::cross(along, glm::vec3(inv[3]) - tr.point[k]);
+            const float len = glm::length(across);
+            across = len > 1e-6f ? across / len : right;
+            const float f = (float)k / (float)(tr.count - 1); // 0 = tail, 1 = head
+            const glm::vec3 at = tr.point[k] + across * (side * half * (0.25f + 0.75f * f));
+            return Vertex{{at.x, at.y, at.z}, {0.5f, v, 0}, {c.r * r.intensity, c.g * r.intensity, c.b * r.intensity, std::min(c.a, 1.f) * f}};
+          };
+          for (int k = 0; k + 1 < tr.count; ++k) {
+            const Vertex q[4] = {edge(k, -1, 0), edge(k + 1, -1, 0), edge(k + 1, 1, 1), edge(k, 1, 1)};
+            if (&strip == &s.alphaVerts) order.push_back({(view * glm::vec4(tr.point[k], 1)).z, strip.size()});
+            for (int n : {0, 1, 2, 0, 2, 3}) strip.push_back(q[n]);
+          }
+          ++drawn;
+        }
       }
+      if (!e.sprite) continue; // only meshes, lights or ribbons
       std::vector<Vertex>& out = e.blend == vfx::Blend::Additive ? s.addVerts : s.alphaVerts;
       for (const VfxWorld::Particle& p : ps) {
-        const float t = std::clamp(p.age / p.life, 0.f, 1.f);
-        glm::vec4 c = p.color * (gradient ? vfx::SampleGradient(*gradient, t) : glm::vec4(1));
-        const float size = p.size * (curve ? vfx::SampleCurve(*curve, t) : 1.f);
+        glm::vec4 c = look.Colour(p);
+        const float size = look.Size(p);
         if (size <= 0 || c.a <= 0) continue;
         c = glm::vec4(glm::vec3(c) * e.intensity, std::min(c.a, 1.f));
         const glm::vec3 center = e.local ? in.position + in.rotation * p.pos : p.pos;
@@ -391,6 +432,64 @@ size_t DrawParticles(RHI& rhi, VfxWorld& world, const glm::mat4& view, const glm
     drawn += DrawGpu(rhi, world, view, proj, geo, f);
   }
   return drawn;
+}
+
+void AppendParticleScene(const VfxWorld& world, Renderer3D& renderer, VfxMeshes& meshes, std::vector<DrawItem3D>& items,
+                         std::vector<LocalLight3D>& lights) {
+  if (!world.Active() || world.Alive() == 0) return;
+  int meshLeft = 500, lightLeft = 32; // one draw call / one clustered light each
+  for (const VfxWorld::Effect& in : world.All())
+    for (size_t ei = 0; ei < in.def->emitters.size(); ++ei) {
+      const vfx::EmitterDef& e = in.def->emitters[ei];
+      const std::vector<VfxWorld::Particle>& ps = in.emitters[ei].particles;
+      const Look look(e);
+      auto centre = [&](const VfxWorld::Particle& p) { return e.local ? in.position + in.rotation * p.pos : p.pos; };
+      if (look.mesh) {
+        if (!meshes.made) {
+          meshes.shape[0] = renderer.CreateMesh(MakeBox(1, 1, 1));
+          meshes.shape[1] = renderer.CreateMesh(MakeSphere(0.5f, 12, 8));
+          meshes.shape[2] = renderer.CreateMesh(MakeCone(0.5f, 1, 12));
+          meshes.made = true;
+        }
+        for (const VfxWorld::Particle& p : ps) {
+          const glm::vec4 c = look.Colour(p);
+          const float size = look.Size(p);
+          if (size <= 0 || meshLeft <= 0) continue;
+          // a tumble axis of its own, from the spawn order
+          const float k = (float)p.serial * 2.399963f;
+          const glm::vec3 axis = glm::normalize(glm::vec3(std::sin(k), std::cos(k * 1.7f), std::sin(k * 0.6f + 1)) + glm::vec3(1e-3f));
+          DrawItem3D item;
+          item.mesh = &meshes.shape[(int)look.mesh->shape];
+          item.model = glm::translate(glm::mat4(1), centre(p)) *
+                       glm::mat4_cast(glm::angleAxis(glm::radians(look.mesh->spin) * p.age + k, axis)) * glm::scale(glm::mat4(1), glm::vec3(size));
+          item.material.baseColor = {c.r, c.g, c.b, 1};
+          item.material.roughness = 0.8f;
+          items.push_back(item);
+          --meshLeft;
+        }
+      }
+      if (look.light && !ps.empty()) {
+        const size_t count = std::min<size_t>(ps.size(), 8);
+        for (size_t i = 0; i < count && lightLeft > 0; ++i) {
+          const VfxWorld::Particle& p = ps[i * ps.size() / count];
+          const glm::vec4 c = look.Colour(p);
+          if (c.a <= 0) continue;
+          LocalLight3D l;
+          l.position = centre(p);
+          l.color = {c.r, c.g, c.b, 1};
+          l.intensity = look.light->intensity * std::min(c.a, 1.f);
+          l.range = look.light->radius;
+          lights.push_back(l);
+          --lightLeft;
+        }
+      }
+    }
+}
+
+void DestroyVfxMeshes(Renderer3D& renderer, VfxMeshes& meshes) {
+  if (!meshes.made) return;
+  for (Mesh3D& m : meshes.shape) renderer.DestroyMesh(m);
+  meshes.made = false;
 }
 
 void ShutdownParticleRenderer(RHI& rhi) {

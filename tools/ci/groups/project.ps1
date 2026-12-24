@@ -365,3 +365,7 @@ if ($log -notmatch 'vfx gpu test: compute=1 same=1 depth=1 soft=1') { $errors +=
 if ($log -match '(vfx gpu test: compute=[^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 $log = Invoke-Editor 'Release' @{ BDG_VFX_GPU_TEST = '1'; BDG_VFX_GPU = '0'; BDG_ASSETS = "$ga/VfxGpu/Assets" } 12
 if ($log -notmatch 'vfx gpu test: compute=0 same=1 depth=0 soft=1') { $errors += 'particle CPU fallback test failed' }
+# 6-VFX P-4: the three example effects (bullet trail ribbon, mesh debris with dust from its hits, explosion flash light)
+$log = Invoke-Editor 'Release' @{ BDG_VFX_P4_TEST = '1'; BDG_ASSETS = "$ga/VfxGpu/Assets" } 12
+if ($log -notmatch 'vfx p4 test: bullet=1 debris=1 explosion=1') { $errors += 'particle renderer / event example test failed' }
+if ($log -match '(vfx p4 test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }

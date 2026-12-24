@@ -262,3 +262,48 @@ TEST_CASE("vfx: a GPU emitter counts like the CPU one, falls back below Medium o
   b.Stop(b.All()[0].id, true);
   CHECK(b.Alive() == 0);
 }
+
+TEST_CASE("vfx: sub-emitters fire on death and collision, curl noise stirs, ribbons keep a trail (6-VFX P-4)") {
+  const char* text = R"({"vfx":"E"}
+{"emitter":"A","max":16,"loop":false}
+{"stage":"emitter-update","module":"SpawnBurst","count":4}
+{"stage":"particle-spawn","module":"Lifetime","value":1.5}
+{"stage":"particle-update","module":"Gravity","value":[0,-9.8,0]}
+{"stage":"particle-update","module":"Collision","plane":0,"bounce":0.4}
+{"stage":"render","module":"Ribbon","length":0.3}
+{"emitter":"Dust","max":200,"from":"A","on":"collision","inherit":0.25,"sim":"gpu"}
+{"stage":"emitter-update","module":"SpawnBurst","count":3}
+{"stage":"particle-spawn","module":"Lifetime","value":5}
+{"stage":"particle-update","module":"CurlNoise","value":4,"frequency":1.5,"scroll":0.2}
+{"emitter":"Puff","max":100,"from":"A","on":"death"}
+{"stage":"emitter-update","module":"SpawnBurst","count":5}
+{"stage":"particle-spawn","module":"Lifetime","value":0.2}
+{"stage":"render","module":"Light","radius":4,"intensity":2}
+)";
+  auto d = Parse(text);
+  CHECK(d->emitters.size() == 3);
+  CHECK(d->emitters[0].feeds);
+  CHECK(d->emitters[1].source == 0 && d->emitters[1].onCollision && d->emitters[1].NeedsCpu());
+  CHECK(d->emitters[2].source == 0 && !d->emitters[2].onCollision && !d->emitters[2].sprite);
+  const std::string saved = vfx::SaveEffect(*d);
+  CHECK(saved.find("\"from\":\"A\",\"on\":\"collision\"") != std::string::npos);
+  CHECK(Parse(saved.c_str())->emitters[1].source == 0);
+  VfxWorld w;
+  w.Reset();
+  w.Play(d, {0, 1, 0}, {1, 0, 0, 0}, 3);
+  for (int i = 0; i < 80; ++i) w.Step(VfxWorld::kStep); // 1.33 s: fallen 1 m and bounced, still alive
+  CHECK(w.All().size() == 1);
+  const auto& es = w.All()[0].emitters;
+  CHECK(es[1].particles.size() >= 12); // 3 per hit, 4 drops
+  CHECK(es[2].particles.empty());
+  CHECK(es[0].trails.size() == es[0].particles.size());
+  CHECK(es[0].trails[0].count > 4);
+  float side = 0; // nothing but the noise moves the dust sideways
+  for (const auto& p : es[1].particles) side += std::abs(p.pos.x) + std::abs(p.pos.z);
+  CHECK(side / (float)es[1].particles.size() > 0.02f);
+  for (int i = 0; i < 12; ++i) w.Step(VfxWorld::kStep); // past 1.5 s: the drops die
+  CHECK(w.All().size() == 1);
+  CHECK(w.All()[0].emitters[0].particles.empty());
+  CHECK(w.All()[0].emitters[2].particles.size() == 20); // 5 per death
+}
+

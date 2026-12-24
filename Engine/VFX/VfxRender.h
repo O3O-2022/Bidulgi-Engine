@@ -4,6 +4,7 @@
 // light, with bloom on bright additive ones. Alpha-blended particles are sorted back to front; additive ones need no
 // order. Materials, flipbooks, soft particles and lit particles come later (particles.md).
 #include "RHI/RHI.h"
+#include "Render3D/Renderer3D.h"
 #include <glm/glm.hpp>
 #include <cstddef>
 
@@ -14,5 +15,15 @@ class VfxWorld;
 // collision; invalid = none). Also runs the GPU emitters' pending compute steps.
 size_t DrawParticles(RHI& rhi, VfxWorld& world, const glm::mat4& view, const glm::mat4& proj, TextureHandle geo = {});
 bool ParticleComputeAvailable(RHI& rhi);
+
+// Mesh and Light renderers: real scene objects and lights, added to the frame's draw list before Renderer3D::Render
+// (at most 500 meshes and 32 lights). The meshes belong to the renderer that drew them.
+struct VfxMeshes {
+  Mesh3D shape[3]; // cube, sphere, cone
+  bool made = false;
+};
+void AppendParticleScene(const VfxWorld& world, Renderer3D& renderer, VfxMeshes& meshes, std::vector<DrawItem3D>& items,
+                         std::vector<LocalLight3D>& lights);
+void DestroyVfxMeshes(Renderer3D& renderer, VfxMeshes& meshes);
 void ShutdownParticleRenderer(RHI& rhi);
 } // namespace bdg

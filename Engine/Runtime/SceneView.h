@@ -22,6 +22,7 @@
 // file stem: Plane (1 x 1), Cube, Sphere, Cylinder, Cone (1 m). Anything else shows a placeholder cube.
 // Materials: a project .material / .matinst asset (path, guid: or file stem); without one, temporary rules by name
 // (M_Ground, M_Gold, M_Steel, M_Copper, M_Glass; others a stable colour from the name).
+#include "VFX/VfxRender.h"
 #include "Runtime/GameDevice.h"
 #include "Platform/Window.h"
 #include "Render3D/Renderer3D.h"
@@ -279,6 +280,7 @@ private:
   std::unordered_map<std::string, MeshEntry> meshes_;
   std::unordered_map<std::string, MeshEntry> builtins_;
   std::unordered_map<std::string, MeshEntry> splineMeshes_; // 6-5c: by object id (gen = last build that used it)
+  VfxMeshes vfxMeshes_; // Mesh particles (6-VFX P-4)
   std::unordered_map<std::string, MeshEntry> blocks_; // greybox meshes by shape and size (unused ones are dropped)
   TextureHandle gridTex_;                             // the greybox 1 m grid
   RenderTargetHandle gameRT_;                         // Game view (3-6)
