@@ -198,6 +198,8 @@ bool MaterialLibrary::Find(const std::string& ref, Material3D& out, std::string*
   mat.baseMap = texture("BaseColorMap");
   mat.normalMap = texture("NormalMap");
   mat.emissiveMap = texture("EmissiveMap");
+  mat.heightMap = texture("HeightMap"); // GFX-6
+  mat.heightScale = num("HeightScale", mat.heightScale);
   TextureHandle orm = texture("ORMMap"); // one packed texture feeds both the occlusion and the metal-rough slots
   mat.metalRoughMap = orm;
   mat.occlusionMap = orm;

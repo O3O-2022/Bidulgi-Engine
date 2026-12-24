@@ -46,6 +46,9 @@ struct Material3D {
   float sheen = 0, sheenRoughness = 0.5f;                  // cloth: the soft rim of fibres (roughness 0.4 to 1)
   Color sheenColor{1, 1, 1, 1};
   float anisotropy = 0, anisotropyAngle = 0;               // hair, brushed metal: -1..1 along the tangent, turned by degrees
+  // Parallax (GFX-6): a height map (R, white = the mesh surface, black = deepest) recessed `heightScale` metres into it.
+  TextureHandle heightMap;
+  float heightScale = 0.05f;
   // Material graph (Render3D/MaterialGraph): the compiled surface and its parameters. null = the standard surface. The renderer builds one
   // pipeline per graph hash (a frame at a time; until it is ready the standard one draws), reads `graphParams` (4 floats per parameter, in
   // graph->floats order) from a per-material block and binds `graphTex` (graph->textures order) at texture units 12 and up.

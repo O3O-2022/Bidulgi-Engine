@@ -11,7 +11,8 @@ namespace {
 const char* kKnown[] = {"BaseColor", "BaseColorMap", "Metallic", "Roughness", "ORMMap", "NormalMap", "NormalStrength",
                         "AOStrength", "Emissive", "EmissiveStrength", "EmissiveMap", "Opacity",
                         "ClearCoat", "ClearCoatRoughness", "Subsurface", "SubsurfaceColor", "Sheen", "SheenColor", "SheenRoughness",
-                        "Anisotropy", "AnisotropyAngle"}; // GFX-3 material kinds
+                        "Anisotropy", "AnisotropyAngle", // GFX-3 material kinds
+                        "HeightMap", "HeightScale"};     // GFX-6 parallax
 
 float SrgbToLinear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
 float LinearToSrgb(float c) {

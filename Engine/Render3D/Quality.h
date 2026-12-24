@@ -70,6 +70,8 @@ struct QualitySettings {
   bool water = false;
   // Contact shadows (GFX-4) for the lights that ask for them: steps of the screen-space march, 0 = off.
   int contactSteps = 0;
+  // Parallax occlusion mapping (GFX-6) for materials with a height map: most march steps per pixel, 0 = off.
+  int parallaxSteps = 0;
   // GI Tier 1 (round 6, Render3D/DynamicGI.h): a light probe volume is traced again while running, a share of probes
   // per frame (rays against the scene's triangles), with per-probe visibility against light leaks. Medium (cheaper), high and ultra.
   bool dynamicGI = false;
