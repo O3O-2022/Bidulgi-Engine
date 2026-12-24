@@ -55,6 +55,7 @@ void AssetPreviews::Init(RHI& rhi, Renderer3D& r3d, MaterialLibrary* materials) 
   r3d_ = &r3d;
   materials_ = materials;
   sphere_ = r3d.CreateMesh(MakeSphere(0.5f, 48, 24));
+  cube_ = r3d.CreateMesh(MakeBox(0.8f, 0.8f, 0.8f));
   thumbRT_ = rhi.CreateRenderTarget(kRenderSize, kRenderSize, 1);
 }
 
@@ -72,6 +73,7 @@ void AssetPreviews::Shutdown() {
   entries_.clear();
   if (liveImage_.Valid()) rhi_->DestroyTexture(liveImage_);
   r3d_->DestroyMesh(sphere_);
+  r3d_->DestroyMesh(cube_);
   if (thumbRT_.Valid()) rhi_->DestroyRenderTarget(thumbRT_);
   if (liveRT_.Valid()) rhi_->DestroyRenderTarget(liveRT_);
   rhi_ = nullptr;
@@ -235,7 +237,7 @@ bool AssetPreviews::RenderToPixels(const AssetRecord& r, int32_t size, float yaw
     }
   } else {
     DrawItem3D it;
-    it.mesh = &sphere_;
+    it.mesh = shape_ == 1 ? &cube_ : &sphere_;
     it.material = material_;
     items.push_back(it);
   }

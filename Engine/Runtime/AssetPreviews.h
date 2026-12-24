@@ -39,6 +39,7 @@ public:
   // Inspector preview of `path` at w x h pixels. Models and materials are rendered now (orbit: yaw / pitch in
   // degrees, zoom 1 = framed); images return their texture (up to 512 px). flipY: the texture's rows are bottom-up.
   TextureHandle Live(const std::string& path, int32_t w, int32_t h, float yaw, float pitch, float zoom, bool& flipY);
+  void SetShape(int shape) { shape_ = shape; } // what a material is shown on: 0 sphere, 1 cube (Live and thumbnails)
   float LiveAspect() const { return liveAspect_; } // width / height of what Live() returned last
   // 7-1: the last Live() played a clip (the editor keeps drawing while it is shown); its name and time.
   bool LiveAnimating() const { return liveClip_ != nullptr; }
@@ -84,7 +85,8 @@ private:
   const AnimClip* liveClip_ = nullptr;
   float liveClipTime_ = 0;
   Material3D material_;
-  Mesh3D sphere_;
+  Mesh3D sphere_, cube_;
+  int shape_ = 0;
   RenderTargetHandle thumbRT_, liveRT_;
   int32_t liveW_ = 0, liveH_ = 0;
   std::string liveImageGuid_;
