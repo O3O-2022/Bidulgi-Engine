@@ -5,6 +5,9 @@
 param(
   [string]$Target = 'bidulgi_web',
   [string]$Build = 'build-web',
+  [string]$Source = 'Web',   # 'Web' = the small demo project; '.' = the engine's own CMakeLists (target bidulgi_player)
+  [string]$KeepGoing = '',   # e.g. '-k 0' to list every failing file
+  [string]$Pak = "",         # a game.bpak to embed (engine build)
   [string]$Generator = 'Ninja',
   [int]$Jobs = 8
 )
@@ -30,9 +33,10 @@ if ($Generator -eq 'Ninja') { # CMAKE_MAKE_PROGRAM: NINJA_EXE, then PATH, then t
 }
 $cmake = if ($env:CMAKE_EXE) { $env:CMAKE_EXE } else { 'cmake' }
 $bd = Join-Path $root "$Build"
-if (-not (Test-Path "$bd/CMakeCache.txt")) {
-  & "$sdk\upstream\emscripten\emcmake.exe" $cmake -S "$root/Web" -B $bd -G $Generator -DCMAKE_BUILD_TYPE=Release $(if ($ninja) { "-DCMAKE_MAKE_PROGRAM=$ninja" })
+if ((-not (Test-Path "$bd/CMakeCache.txt")) -or $Pak) {
+  & "$sdk\upstream\emscripten\emcmake.exe" $cmake -S "$root/$Source" -B $bd -G $Generator -DCMAKE_BUILD_TYPE=Release $(if ($ninja) { "-DCMAKE_MAKE_PROGRAM=$ninja" }) $(if ($Pak) { "-DBDG_WEB_PAK=$Pak" })
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
-& $cmake --build $bd --target $Target -j $Jobs
+$extra = @(); if ($KeepGoing) { $extra = @('--') + ($KeepGoing -split ' ') }
+& $cmake --build $bd --target $Target -j $Jobs @extra
 exit $LASTEXITCODE

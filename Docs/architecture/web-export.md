@@ -13,7 +13,12 @@
   - 아직: 저장 버퍼 → 데이터 텍스처의 호스트 쪽(CPU 사본 + 더티 범위 업로드), 렌더러 기능 끄기(컴퓨트 전용 기능), Renderer3D 전체 컴파일. (c)~(e)에서 엔진 소스가 늘면서 붙는다.
   - WebGL2는 버퍼의 종류를 처음 바인드할 때 고정한다: 인덱스 버퍼를 다른 대상에 바인드하면 오류라서 `CreateBuffer`가 용도별 대상을 기록한다.
   - 브라우저 쪽 `EndFrame`은 대기하지 않는다(WebGL2에는 블로킹 펜스 대기가 없고 프레임 페이싱은 브라우저가 한다).
-- [ ] (c) 묶은 게임 파일에서 장면 읽기
+- [x] (c) 묶은 게임 파일(`Content/game.bpak`, basic3d)을 가상 파일 시스템에 넣고 **엔진 전체 플레이어**(`bidulgi_player`, 메인 `CMakeLists.txt`가 Emscripten을 알아봄)가 브라우저에서 풀고, 프로젝트를 열고, 3D 렌더러로 장면(하늘·바닥·격자)을 그린다. 데스크톱 `BidulgiPlayer`와 같은 장면. wasm 10 MB(Asyncify 포함), 빌드 `tools/web/build.ps1 -Source . -Build build-web-engine -Target bidulgi_player -Pak <game.bpak>`.
+  - 이식한 것: `Platform/WebCompat.h`(강제 포함, `_wfopen` 등), `Platform/WebStubs.cpp`(Guard·Crash·Watchdog·NativeModules 대역), AssetDatabase(비 Windows 스캔·감시 없음), `Window.cpp`(ES 3.0 컨텍스트, 프레임은 `requestAnimationFrame`을 기다림 = 60 fps 페이싱, `SleepPrecise`는 `emscripten_sleep`). Box2D는 자체 CMake의 오타 때문에 소스에서 직접 빌드. 웹에서 뺀 소스: Cli, LiveLink, PackagesPanel, NativeModule/Build, Accessibility_Win, ProjectPanel, Engine.cpp(편집기), Thumbnails, EngineVersions, Build.cpp.
+  - 번역기(`GlslEs`): 큐브맵 배열 샘플러 제거(읽기 = 0), 꺼 둔 저장 배열(`uVolSH`, `uVolVis` = 조명 프로브 볼륨)은 0, `uint` 인덱스 오버로드, 프래그먼트 입력·버텍스 출력의 `layout(location)` 제거. RHI는 저장 버퍼마다 CPU 사본 + RGBA32UI 데이터 텍스처(바뀐 줄만 올림)를 두고 높은 텍스처 유닛부터 배정한다(포워드 셰이더는 15유닛).
+  - 컴퓨트가 없는 것: 볼류메트릭 포그는 꺼진다(`RHI::SupportsCompute()`), GPU 스키닝·GPU 파티클은 각자의 CPU 경로를 쓴다.
+  - 도구: `BDG_DUMP_ES=<폴더> bdg shot …`이 번역된 셰이더를 덤프하고 `tools/web/escheck.ps1`이 브라우저 WebGL2로 전부 컴파일해 오류 줄을 보여 준다(링크 13분을 기다리지 않는 빠른 루프; 서버는 `python -m http.server`를 따로 띄우고 주소는 `[::1]`).
+  - 아직: 글꼴(Fonts/*.otf 안 들어감), 오디오(사용자 클릭 뒤에 시작해야 함), 기본 쉘 대신 전용 페이지(h).
 - [ ] (d) 입력 · UI · 글꼴
 - [ ] (e) Lua · Graph
 - [ ] (f) Jolt

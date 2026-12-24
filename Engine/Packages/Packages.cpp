@@ -777,7 +777,7 @@ bool PackageManager::InstallAll(const std::vector<ResolvedPackage>& pkgs, std::v
       const std::string assetPath = "Packages/" + p.name + "/" + rel;
       const std::string importer = AssetDatabase::ImporterFor(assetPath);
       const std::string extra = importer == "texture" ? TextureMetaFields(DefaultTextureSettings(assetPath)) : std::string();
-      std::ofstream(fs::path(f.native() + L".meta"), std::ios::binary)
+      std::ofstream(fs::path(f) += L".meta", std::ios::binary)
           << "{\"guid\":\"" << Sha256Hex(p.name + ":" + rel).substr(0, 16) << "\",\"importer\":\"" << importer << "\"" << extra << "}\n";
     }
     std::ofstream(dst / ".gitignore", std::ios::binary) << "# installed by bdg pkg from Packages/lock.json\n*\n";
@@ -789,7 +789,7 @@ bool PackageManager::InstallAll(const std::vector<ResolvedPackage>& pkgs, std::v
       const std::string name = Str(e.path().filename());
       if (e.is_directory() && !keep.count(name) && fs::exists(e.path() / kMarker, ec)) {
         RemoveTree(e.path());
-        fs::remove(fs::path(e.path().native() + L".meta"), ec);
+        fs::remove(fs::path(e.path()) += L".meta", ec);
         lines.push_back("제거: " + name);
       }
     }
