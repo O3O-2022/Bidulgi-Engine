@@ -30,11 +30,14 @@ public:
   float speed = 1;
   std::string status;
   std::function<void()> openTab; // brings the VFX tab forward (set by the editor)
+  std::function<void(const std::string& key)> editGraph; // "편집" on a Custom module: the graph screen (VfxGraphDoc key)
 
   void InstallPanel(Widget& dock, std::function<EditorModel*()> model);
   // Once a frame: keeps the tab, follows the Project selection, steps the preview, rebuilds the details.
   void Tick(EditorModel& model, Widget& dock, UIContext& ui, double dt);
   void Render(RHI& rhi, float scale); // the preview picture (while the panel is shown)
+  // The effect's picture for another screen (the graph of one of its modules), stepped here while the tab is hidden.
+  TextureHandle PreviewFor(EditorModel& model, RHI& rhi, const std::string& vfxPath, int32_t w, int32_t h, float yaw, float pitch, float zoom, double dt);
   void Shutdown(RHI& rhi);
   void HandleEvents(std::vector<InputEvent>& events, EditorModel& model, UIContext& ui, bool textFocused);
   bool Shown() const;
@@ -74,6 +77,8 @@ private:
   bool Change(EditorModel& model, const std::function<void(vfx::EffectDef&)>& f, const std::string& label);
   bool WriteDoc(EditorModel& model, const vfx::EffectDef& d, const std::string& label);
   void Sync();             // the preview effect follows the document
+  void Step(double dt);    // the preview simulation
+  bool RenderTo(RHI& rhi, RenderTargetHandle target, int32_t w, int32_t h, float yaw, float pitch, float dist);
   void DrawStack(Widget& w, UIContext& ui);
   void DrawView(Widget& w, UIContext& ui);
   void DrawCurve(Widget& w, UIContext& ui);
@@ -115,8 +120,8 @@ private:
   double simMs_ = 0;
 
   std::unique_ptr<Renderer3D> r3d_;
-  RenderTargetHandle rt_;
-  int32_t rtW_ = 0, rtH_ = 0;
+  RenderTargetHandle rt_, other_; // other_: PreviewFor's
+  int32_t rtW_ = 0, rtH_ = 0, otherW_ = 0, otherH_ = 0;
   RHI* rhi_ = nullptr;
   Mesh3D ground_;
   VfxMeshes meshes_; // Mesh particles

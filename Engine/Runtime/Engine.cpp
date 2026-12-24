@@ -37,6 +37,7 @@
 #include "VFX/VfxRender.h"
 #include "Runtime/VfxEditor.h"
 #include "Runtime/PyTools.h"
+#include "VFX/VfxGraphDoc.h"
 #include "Runtime/ProblemsPanel.h"
 #include "Scene/SceneFile.h"
 #include "Runtime/GraphHistoryPanel.h"
@@ -2390,6 +2391,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/matgraph.inl"       // material graph: every node compiles on the GPU
 #include "Runtime/EditorTests/vfxgpu.inl"      // 6-VFX P-3: GPU particles
 #include "Runtime/EditorTests/pytools.inl"     // 5-4: Python editor tools
+#include "Runtime/EditorTests/vfxgraph.inl"    // 6-VFX P-5: the Custom module graph screen
 #include "Runtime/EditorTests/matrender.inl"      // material graph in the renderer: same picture, 50 materials cost
 #include "Runtime/EditorTests/matedit.inl"        // material graph editor
 #include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
@@ -2635,6 +2637,12 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
         e->ai.openTab = [e] { if (bdg::Widget* d = e->editor->Find("dock"); d && d->dock) d->dock->SelectPanel("ai"); };
         e->vfxEditor.InstallPanel(*dw, [e] { return e->model.get(); }); // 6-VFX P-2
         e->vfxEditor.openTab = [e] { OpenVfxTab(e); };
+        e->vfxEditor.editGraph = [e](const std::string& key) { // 6-VFX P-5: the Custom module's graph
+          if (!e->model || !e->editor) return;
+          if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 1;
+          if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) dw->dock->SelectPanel("scene");
+          e->graphEditor.Open(*e->model, key);
+        };
         e->graphHistory.Install(*dw); // GX-1
         e->graphSentence.Install(*dw); // GX-3
         if (bdg::Widget* sl = e->editor->Find("graphsentence.list")) sl->onDraw = [e](bdg::Widget& w, bdg::UIContext& ui) { e->graphSentence.Draw(w, ui, e->model.get(), e->graphEditor); };
@@ -3540,6 +3548,16 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         e->graphEditor.previewTex = {};
         bdg::GraphEditor::PreviewAsk ask;
         if (e->previewsReady && Workspace(e) == 1 && e->graphEditor.PreviewWant(scale, ask)) {
+          if (const bdg::GraphDoc* vd = e->graphEditor.Doc(); vd && vd->vfx) { // 6-VFX P-5: the effect itself
+            static auto vfxLast = std::chrono::steady_clock::now();
+            const auto vfxNow = std::chrono::steady_clock::now();
+            const double dt = std::chrono::duration<double>(vfxNow - vfxLast).count();
+            vfxLast = vfxNow;
+            e->graphEditor.previewTex = e->vfxEditor.PreviewFor(*e->model, e->rhi, bdg::VfxGraphPath(ask.path), ask.w, ask.h, ask.yaw,
+                                                                std::min(ask.pitch, -8.f), ask.zoom, dt);
+            e->graphEditor.previewFlip = true;
+            pending = std::max(pending, 2);
+          } else {
           if (ask.shape == 2) { // the mesh of the selected object, when it is a primitive
             ask.mesh.clear();
             if (!e->model->Selection().empty())
@@ -3551,6 +3569,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           e->graphEditor.previewTex = e->previews.Live(ask.path, ask.w, ask.h, ask.yaw, ask.pitch, ask.zoom, e->graphEditor.previewFlip);
           e->previews.SetShape(0);
           if (e->graphEditor.previewTex.Valid() && e->graphEditor.PreviewDragging()) pending = std::max(pending, 2);
+          }
         }
       }
       ui.Draw();

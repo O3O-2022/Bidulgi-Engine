@@ -4,6 +4,8 @@
 #include "Scene/SceneFile.h"
 #include "VFX/VfxAsset.h"
 #include "VFX/VfxComponents.h"
+#include "VFX/VfxGraph.h"
+#include "VFX/VfxGraphDoc.h"
 #include "VFX/VfxWorld.h"
 #include <cmath>
 #include <cstring>
@@ -347,4 +349,19 @@ TEST_CASE("vfx custom module: a node graph moves particles; a broken one is repo
   CHECK(vfx::ParseEffect("{\"vfx\":\"C\"}\n{\"emitter\":\"E\"}\n" + line + "\n", again, nullptr, &error));
   CHECK(again.emitters[0].modules[0].program != nullptr);
   CHECK(vfx::DefaultModule(vfx::Kind::Custom).program != nullptr); // what "모듈 추가" puts in
+}
+
+TEST_CASE("vfx graph document: a Custom module as graph nodes and back, errors on nodes (P-5)") {
+  const std::string graph = R"("nodes":[{"id":"push","node":"Multiply","in":{"a":[0,6,0],"b":"dt"}},{"id":"v","node":"Add","in":{"a":"velocity","b":"push"}}],"out":{"Velocity":"v","Size":0.5})";
+  auto g = bdg::VfxGraphToNodes(graph);
+  CHECK(g->Find("out") && g->Find("out")->op == "Mat.Particle");
+  CHECK(g->Find("v") && g->Find("v")->error.empty() && g->Find("v")->x > g->Find("push")->x);
+  const std::string back = bdg::NodesToVfxGraph(*g);
+  CHECK(back.find("\"Velocity\":\"v\"") != std::string::npos && back.find("\"Size\":0.5") != std::string::npos);
+  CHECK(back.find("\"outPos\":[") != std::string::npos);
+  std::vector<MatCompileError> errors;
+  auto lines = bdg::VfxGraphToNodes(back);
+  CHECK(lines->Find("v")->x == g->Find("v")->x);
+  auto bad = bdg::VfxGraphToNodes(R"("nodes":[{"id":"t","node":"TextureSample"}],"out":{"Color":"t"})");
+  CHECK(!bad->Find("t")->error.empty());
 }

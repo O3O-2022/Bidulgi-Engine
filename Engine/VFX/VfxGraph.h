@@ -8,6 +8,7 @@
 #include "Render3D/MaterialGraph.h"
 #include <glm/glm.hpp>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,8 @@ struct CustomProgram {
   void Run(ParticleValues& p) const;               // the CPU path
   std::string GlslFunction(const std::string& name) const; // "void name(inout vec3 pos, inout vec3 vel, inout vec4 color, inout float size, float age, float life, float seed, float time, float dt)"
 };
+
+const std::set<std::string>& CustomNodes(); // the node kinds a Custom module may use
 
 // graphLines: the graph as .material graph lines (one node or out per line). nullptr and the errors (each on its node)
 // when it cannot run.
