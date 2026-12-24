@@ -2711,7 +2711,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     hdrH_ = h;
     hdrSamples_ = samples;
   }
-  if (ssaoOn || dofOn || shaftsOn || ssrOn || volFogOn) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
+  geoDrawn_ = false;
+  if (ssaoOn || dofOn || shaftsOn || ssrOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
     const int aw = std::max(w / 2, 1), ah = std::max(h / 2, 1);
     if (!geoRT_.Valid() || geoW_ != w || geoH_ != h) {
       for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1]}) rhi_->DestroyRenderTarget(t);
@@ -2729,6 +2730,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     }
     rhi_->EndRenderTarget();
     ++draws_;
+    geoDrawn_ = true;
   }
   if (ssaoOn) {
     SsaoData sd{{q.ssaoRadius, q.ssaoIntensity, 0, 0}, {0, 0, 0, 0}};

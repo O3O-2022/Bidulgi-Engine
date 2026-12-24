@@ -707,9 +707,10 @@ void SceneView::Render(EditorModel& model, const AssetDatabase* assets, const Wi
     firstBake_ = bakeRequested_ = false;
   }
   light_.post = PostAt(camera.ToCamera().position);
+  extras_.needDepth = VfxWorld::Instance().NeedsDepth();
   extras_.transparent = [this](const glm::mat4& view, const glm::mat4& proj) { // particles (6-VFX P-1) while playing
     VfxWorld::Instance().SetTier(quality.tier);
-    DrawParticles(*rhi_, VfxWorld::Instance(), view, proj);
+    DrawParticles(*rhi_, VfxWorld::Instance(), view, proj, r_->SceneGeometry());
   };
   const size_t sceneItems = items_.size();
   terrain_->Append(model.scene, assets ? assets->Root() : std::string(), *rhi_, *r_, camera.ToCamera(), pw_ / (float)std::max(ph_, 1), quality, items_);
@@ -1933,9 +1934,10 @@ void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, cons
   gamePh_ = ph;
   light_.post = PostAt(c.position);
   RenderExtras gameExtras;
+  gameExtras.needDepth = VfxWorld::Instance().NeedsDepth();
   gameExtras.transparent = [this](const glm::mat4& view, const glm::mat4& proj) { // particles (6-VFX P-1)
     VfxWorld::Instance().SetTier(quality.tier);
-    DrawParticles(*rhi_, VfxWorld::Instance(), view, proj);
+    DrawParticles(*rhi_, VfxWorld::Instance(), view, proj, r_->SceneGeometry());
   };
   const size_t sceneItems = items_.size();
   terrain_->Append(model.scene, assets ? assets->Root() : std::string(), *rhi_, *r_, c, pw / (float)std::max(ph, 1), quality, items_);

@@ -369,7 +369,8 @@ void VfxEditor::Render(RHI& rhi, float scale) {
   items[0].material.roughness = 0.9f;
   RenderExtras extras;
   extras.grid = true;
-  extras.transparent = [this, &rhi](const glm::mat4& v, const glm::mat4& p) { DrawParticles(rhi, preview_, v, p); };
+  extras.needDepth = preview_.NeedsDepth();
+  extras.transparent = [this, &rhi](const glm::mat4& v, const glm::mat4& p) { DrawParticles(rhi, preview_, v, p, r3d_->SceneGeometry()); };
   r3d_->Render(rt_, w, h, cam, light, items, {0.05f, 0.055f, 0.065f, 1}, &extras);
 }
 
@@ -645,6 +646,10 @@ void VfxEditor::BuildDetails(EditorModel& model, UIContext& ui) {
     toggle("local", "Local space", em.local, "켜면 파티클이 오브젝트를 따라 움직임", [editE] {
       editE([](vfx::EmitterDef& x) { x.local = !x.local; }, "Emitter space");
     });
+    toggle("gpu", "GPU", em.gpu, "컴퓨트 셰이더로 갱신 (수만 개 이상용, 품질 보통 이상; 아니면 CPU)", [this, editE] {
+      editE([](vfx::EmitterDef& x) { x.gpu = !x.gpu; }, "Emitter sim");
+      Restart(); // the running emitter has already picked its path
+    });
     button("del", "에미터 삭제", [this, md, e] { RemoveEmitter(*md, e); });
     ui.ForgetRemovedWidgets();
     return;
@@ -735,6 +740,9 @@ void VfxEditor::BuildDetails(EditorModel& model, UIContext& ui) {
       numberField("plane", "Plane", m->plane, "땅 높이 (world y)", &vfx::Module::plane, -10000, 10000);
       numberField("bounce", "Bounce", m->bounce, "튕길 때 남는 속도", &vfx::Module::bounce, 0, 1);
       numberField("friction", "Friction", m->friction, "미끄러질 때 잃는 속도", &vfx::Module::friction, 0, 1);
+      toggle("depth", "Depth", m->depth, "GPU 에미터: 화면에 보이는 물체에도 튕김 (깊이 그림)", [editM] {
+        editM([](vfx::Module& x) { x.depth = !x.depth; }, "Depth collision");
+      });
       toggle("kill", "Kill", m->kill, "닿으면 사라짐", [editM] { editM([](vfx::Module& x) { x.kill = !x.kill; }, "Collision kill"); });
       break;
     case Kind::Sprite: {
@@ -744,6 +752,7 @@ void VfxEditor::BuildDetails(EditorModel& model, UIContext& ui) {
         editM([add](vfx::Module& x) { x.blend = add ? vfx::Blend::Additive : vfx::Blend::Alpha; }, "Blend");
       };
       numberField("intensity", "Intensity", m->intensity, "밝기 (1보다 크면 블룸)", &vfx::Module::intensity, 0, 100);
+      numberField("soft", "Soft", m->soft, "벽과 닿는 곳을 부드럽게: 이 거리(m) 안에서 옅어짐 (0 = 끔)", &vfx::Module::soft, 0, 100);
       break;
     }
   }

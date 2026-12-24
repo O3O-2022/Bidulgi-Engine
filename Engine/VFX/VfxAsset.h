@@ -64,6 +64,8 @@ struct Module {
   bool surface = false;       // PositionSphere: on the surface instead of inside
   float plane = 0, bounce = 0.3f, friction = 0.2f; // Collision: ground plane height (world y), kept speed, lost slide
   bool kill = false;          // Collision: die on touching the ground
+  bool depth = false;         // Collision (GPU emitters): also bounce off what the camera sees (the depth picture)
+  float soft = 0;             // Sprite: metres over which it fades where it meets a surface (0 = hard edge)
   std::vector<std::pair<float, glm::vec4>> gradient; // ColorOverLife (life 0..1 -> colour, multiplied)
   std::vector<std::pair<float, float>> curve;        // SizeOverLife (life 0..1 -> size factor)
   Blend blend = Blend::Alpha; // Sprite
@@ -79,11 +81,13 @@ struct EmitterDef {
   float duration = 1, delay = 0;
   bool loop = true;
   bool local = false;         // "space":"local": particles move with the object
+  bool gpu = false;           // "sim":"gpu": compute shader update where it can (else the CPU, same look)
   std::vector<Module> modules; // in file order (switched off ones too)
   std::string raw, notes;     // as for a module: the emitter line and the comments above it
   // Derived
   Blend blend = Blend::Alpha;
   float intensity = 1;
+  float soft = 0;
 };
 
 struct EffectDef {

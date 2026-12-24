@@ -177,6 +177,7 @@ struct RenderExtras {
   // Drawn inside the scene pass after the scene (particles, 6-VFX): the HDR target with its depth, linear light,
   // before bloom and tone mapping. Draws with depth test and no depth writes.
   std::function<void(const glm::mat4& view, const glm::mat4& proj)> transparent;
+  bool needDepth = false; // make the depth prepass for `transparent` (soft particles, particle depth collision)
 };
 
 // What the last Render() did (stats overlay, `bdg render stats`).
@@ -250,6 +251,9 @@ public:
               const QualitySettings* quality = nullptr); // nullptr: ReferenceQuality()
   // rt must be single-sampled with depth (RHI::CreateRenderTarget(w, h, 1)); MSAA happens inside.
   void NewFrame() { draws_ = 0; triangles_ = 0; } // stats count every Render() since the last call
+  // World normal (rgb) and view depth (a; nothing there: 65000) of the opaque objects, this Render()'s; invalid when
+  // the prepass did not run (RenderExtras::needDepth asks for it). For `transparent`.
+  TextureHandle SceneGeometry() const { return geoDrawn_ ? rhi_->RenderTargetColor(geoRT_) : TextureHandle{}; }
   uint32_t DrawsLastFrame() const { return draws_; }
   uint64_t TrianglesLastFrame() const { return triangles_; }
   const RenderStats& Stats() const { return stats_; }
@@ -364,6 +368,7 @@ private:
   PipelineHandle skin_;          // 7-1 compute skinning
   uint64_t skinnedVertices_ = 0;
   RenderTargetHandle geoRT_, aoRT_[2];
+  bool geoDrawn_ = false; // this Render() made geoRT_
   int32_t geoW_ = 0, geoH_ = 0;
   BufferHandle ssaoUbo_;
   // Forward+ (3-5b): every per-pixel light (4 vec4 each) and the cluster lists (first, count per cluster; indices).
