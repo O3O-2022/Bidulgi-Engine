@@ -361,6 +361,7 @@ private:
   PipelineHandle velocity_, taa_, sharpen_, copy_;
   // GI Tier 1 (round 6): the traced probe grid and its visibility buffer
   std::shared_ptr<DynamicGI> dynGI_;
+  std::shared_ptr<DynamicGI> bakedGI_; // the converged trace the baked volume came from (its visibility data, CPU lookups)
   BufferHandle visBuffer_;
   size_t visCapacity_ = 0;
   bool dynamicGIOn_ = false, dynamicGIFrame_ = false;
@@ -427,7 +428,12 @@ private:
   bool hasVolume_ = false, volumeBaked_ = false;
   ProbeVolume3D volumeUser_;  // what SetVolume was given (volume_.count may be denser while Tier 1 traces it)
   glm::vec3 autoLo_{0}, autoHi_{0}; // the scene's opaque bounds for the auto volume
-  int giBoost_ = 0;
+  glm::vec3 GITextureMean(TextureHandle t);
+  void BindBakedVisibility();
+  bool visFromTrace_ = false; // the visibility buffer holds the traced tier's data
+    int giBoost_ = 0;          // frames left of the quick sweeps after a sudden light change
+  glm::vec4 giLightKey_{0}; // the light the probes were last traced with (direction, strength), to spot a sudden change
+  float giLightSky_ = 0;
   size_t autoItems_ = 0;    // item count the auto volume was fitted for
   bool giOff_ = false;      // the quality leaves baked and traced indirect light out (UploadProbes follows)
   bool autoVolume_ = false; // hasVolume_ came from the scene's bounds (GI Tier 1, no LightProbeVolume), not SetVolume
