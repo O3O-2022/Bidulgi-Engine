@@ -3,6 +3,7 @@
 #include "Core/DDS.h"
 #include "Render3D/DynamicGI.h"
 #include "Render3D/PathReference.h"
+#include <map>
 #include <execution>
 #include <numeric>
 
@@ -1421,3 +1422,40 @@ void InjectGISceneTest(bdg_engine* e, int frame, float) {
 }
 void ReportGISceneTest(bdg_engine*) {}
 BDG_EDITOR_TEST("BDG_GISCENE_TEST", InjectGISceneTest, ReportGISceneTest)
+
+// BDG_PERFSCENE_TEST=1 (with BDG_ASSETS / BDG_SCENE_FILE / BDG_BOOKMARK / BDG_QUALITY): where the milliseconds of a real scene go: GPU
+// time per pass, draw calls, objects, and the CPU time of the frame (diagnosis for the speed work, not a CI check).
+namespace perfscene {
+double cpuSum = 0;
+int cpuN = 0;
+std::map<std::string, std::pair<double, int>> passSum; // GPU ms per pass summed over the frames 100..139
+std::chrono::steady_clock::time_point last;
+}
+void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
+  using namespace perfscene;
+  bdg::SceneView* sv = e->sceneView.get();
+  if (!sv) return;
+  const auto now = std::chrono::steady_clock::now();
+  const double dt = std::chrono::duration<double, std::milli>(now - last).count();
+  last = now;
+  if (frame >= 100 && frame < 140) {
+    cpuSum += dt;
+    ++cpuN;
+    for (const auto& p : sv->LastStats().passes) { auto& a = passSum[p.name]; a.first += p.ms; ++a.second; }
+  }
+  if (frame == 140) {
+    const bdg::RenderStats& s = sv->LastStats();
+    double gpu = 0;
+    for (const auto& p : s.passes) gpu += p.ms;
+    bdg::LogInfo("perfscene: {}x{} draws {} scene draws {} objects {} culled {} shadow culled {} tris {} cascades {} frame {:.1f} ms, GPU {:.1f} ms", s.w, s.h, s.draws, s.sceneDraws,
+                 s.objects, s.culled, s.shadowCulled, (unsigned long long)s.triangles, s.cascades, cpuN ? cpuSum / cpuN : 0.0, gpu);
+    double avg = 0;
+    for (const auto& [name, a] : passSum) {
+      bdg::LogInfo("perfscene:   {:<22} {:.2f} ms (mean of {} frames)", name, a.first / std::max(a.second, 1), a.second);
+      avg += a.first / std::max(a.second, 1);
+    }
+    bdg::LogInfo("perfscene: mean GPU {:.1f} ms", avg);
+  }
+}
+void ReportPerfSceneTest(bdg_engine*) {}
+BDG_EDITOR_TEST("BDG_PERFSCENE_TEST", InjectPerfSceneTest, ReportPerfSceneTest)

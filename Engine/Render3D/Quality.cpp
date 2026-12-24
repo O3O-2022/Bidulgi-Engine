@@ -79,6 +79,8 @@ QualitySettings QualityPreset(QualityTier t) {
       q.bloom = true;
       q.viewDistance = t == QualityTier::Ultra ? 1.25f : 1.f;
       q.shadowCascades = 3;       // cascaded shadow maps (3-5b)
+      q.shadowSmallCull = true;
+      q.shadowSweepCull = true;
       q.water = true;             // GFX-2
       q.shadowSoftness = 0.025f;  // rotated Poisson filter, the same width in every cascade
       q.ssao = true;
@@ -225,6 +227,9 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
     else if (key == "gioff") q.giOff = v != 0;
     else if (key == "giauto") q.giAutoVolume = v != 0;
     else if (key == "girays") q.giRays = std::clamp((int)v, 8, 512);
+    else if (key == "shsmall") q.shadowSmallCull = v != 0;
+    else if (key == "shsweep") q.shadowSweepCull = v != 0;
+    else if (key == "shcache") q.shadowCache = v != 0;
     else if (key == "giprobes") q.giProbesPerFrame = std::clamp((int)v, 1, 4096);
     else if (key == "fogslices") q.fogSlices = std::clamp((int)v, 8, 128);
     else if (key == "ssrsteps") q.ssrSteps = std::clamp((int)v, 8, 128);

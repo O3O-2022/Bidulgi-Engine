@@ -19,6 +19,7 @@
 #include "UI/UI.h"
 #include <algorithm>
 #include <chrono>
+#include <unordered_map>
 #include <cstring>
 #include <cmath>
 #include <filesystem>
@@ -57,9 +58,23 @@ bool RayTriangle(const glm::vec3& o, const glm::vec3& d, const glm::vec3& a, con
   return t > 1e-6f;
 }
 
+// The box of a mesh moved by `world`: the eight corners of its model-space box (found once per mesh, then cached by address and
+// vertex count; a re-imported mesh changes one of them). Walking every vertex of every object each frame cost 24 ms in Bistro.
 void Bounds(const MeshData& m, const glm::mat4& world, glm::vec3& lo, glm::vec3& hi, bool& any) {
-  for (const Vertex3D& v : m.vertices) {
-    glm::vec3 p = glm::vec3(world * glm::vec4(v.px, v.py, v.pz, 1.f));
+  if (m.vertices.empty()) return;
+  struct Box { size_t count = 0; glm::vec3 lo{0}, hi{0}; };
+  static std::unordered_map<const MeshData*, Box> cache;
+  Box& b = cache[&m];
+  if (b.count != m.vertices.size()) {
+    b.count = m.vertices.size();
+    b.lo = b.hi = glm::vec3(m.vertices[0].px, m.vertices[0].py, m.vertices[0].pz);
+    for (const Vertex3D& v : m.vertices) {
+      b.lo = glm::min(b.lo, glm::vec3(v.px, v.py, v.pz));
+      b.hi = glm::max(b.hi, glm::vec3(v.px, v.py, v.pz));
+    }
+  }
+  for (int c = 0; c < 8; ++c) {
+    const glm::vec3 p = glm::vec3(world * glm::vec4((c & 1) ? b.hi.x : b.lo.x, (c & 2) ? b.hi.y : b.lo.y, (c & 4) ? b.hi.z : b.lo.z, 1.f));
     lo = any ? glm::min(lo, p) : p;
     hi = any ? glm::max(hi, p) : p;
     any = true;
@@ -645,6 +660,7 @@ void SceneView::Render(EditorModel& model, const AssetDatabase* assets, const Wi
   auto t0 = std::chrono::steady_clock::now();
   if (materials_) materials_->SetTextureLimits(quality); // texture groups of the tier (3-5c)
   BuildItems(model, assets);
+  const auto tBuilt = std::chrono::steady_clock::now();
   r_->SetColorGrading(hasGrading_ ? &grading_ : nullptr);
   { // GI Tier 0: probes or the volume changed (added, moved, resized) -> bake again, two bounces; the chip adds one more
     uint64_t key = 1469598103934665603ull;
@@ -744,7 +760,13 @@ void SceneView::Render(EditorModel& model, const AssetDatabase* assets, const Wi
   terrain_->Append(model.scene, assets ? assets->Root() : std::string(), *rhi_, *r_, camera.ToCamera(), pw_ / (float)std::max(ph_, 1), quality, items_);
   const size_t particleItems = items_.size(), particleLights = light_.locals.size(); // mesh and light particles
   AppendParticleScene(VfxWorld::Instance(), *r_, vfxMeshes_, items_, light_.locals);
+  const auto tRender = std::chrono::steady_clock::now();
   r_->Render(rt_, pw_, ph_, camera.ToCamera(), light_, items_, {0.17f, 0.19f, 0.22f, 1}, &extras_, &quality);
+  if (static const bool profile = std::getenv("BDG_CPU_PROFILE") != nullptr; profile && builds_ % 20 == 0) {
+    const auto tEnd = std::chrono::steady_clock::now();
+    LogInfo("cpu: scene view: items {:.1f} ms, before render {:.1f} ms, Render() {:.1f} ms", std::chrono::duration<double, std::milli>(tBuilt - t0).count(),
+            std::chrono::duration<double, std::milli>(tRender - tBuilt).count(), std::chrono::duration<double, std::milli>(tEnd - tRender).count());
+  }
   items_.resize(particleItems);
   light_.locals.resize(particleLights);
   items_.resize(sceneItems);
