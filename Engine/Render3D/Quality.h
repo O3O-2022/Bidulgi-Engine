@@ -70,8 +70,8 @@ struct QualitySettings {
   bool water = false;
   // Clouds (GFX-1): steps of the march through the cloud slab (0 = none; the sky's colours and glow stay). Medium 4, high 8, ultra 12.
   int cloudSteps = 0;
-  // Upscaling (GFX-8): the scene is drawn at renderScale (0.5..1) of the target's size with TAA, then enlarged (bicubic and a
-  // little sharpening). 1 = off. autoResolutionMs > 0 moves the scale between 0.5 and renderScale to keep the GPU under that many ms.
+  // Upscaling (GFX-8): the scene is drawn at renderScale (0.4..1) of the target's size and rebuilt at full size from the TAA
+  // history. 1 = off. autoResolutionMs > 0 moves the scale between 0.5 and renderScale to keep the GPU under that many ms.
   float renderScale = 1.f;
   float autoResolutionMs = 0.f;
   int skyBakeInterval = 12; // frames between two bakes of the sky probe while the sun moves (high and ultra 1, medium 6)

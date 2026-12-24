@@ -373,6 +373,8 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
   materials.Init(rhi);
   view->SetMaterials(&materials);
   view->quality = bdg::QualityPreset(TierOf(d.startQuality));
+  view->renderScalePercent = d.renderScale;
+  view->targetFps = d.targetFps;
 
   // the project is the working folder from here on (scenes, data tables and caches are found relative to it)
   fs::current_path(content, ec);

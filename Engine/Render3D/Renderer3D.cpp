@@ -1783,7 +1783,7 @@ void main() {
 // ---- Temporal anti-aliasing (round 6) ----
 // uCurVP / uInvCurVP: this frame without jitter; uPrevVP: the previous frame's (no jitter); uJitVP: what the scene
 // pass used. uTaa = (-, -, feedback, history valid), uTaa2 = (sharpen, -, -, -)
-#define TEMPORAL_UBO "layout(std140, binding = 9) uniform Temporal3D { mat4 uCurVP; mat4 uPrevVP; mat4 uJitVP; mat4 uInvCurVP; vec4 uTaa; vec4 uTaa2; vec4 uMotion; };\n"
+#define TEMPORAL_UBO "layout(std140, binding = 9) uniform Temporal3D { mat4 uCurVP; mat4 uPrevVP; mat4 uJitVP; mat4 uInvCurVP; vec4 uTaa; vec4 uTaa2; vec4 uMotion; vec4 uSize; vec4 uUp; };\n"
 // Motion vectors: where each opaque surface point was on the previous frame's picture (its object's previous
 // placement, the previous camera), as a UV offset; alpha 1 marks surfaces (0: background, the camera alone).
 const char* kVelocityVS = "#version 450 core\n#OBJECTS_VS\n" TEMPORAL_UBO R"(
@@ -1859,6 +1859,86 @@ void main() {
   oColor = vec4(Unsquash(FromYCoCg(mix(cur, hist, fb))), 1.0);
 }
 )";
+// Temporal upscaling (GFX-8): the scene was drawn smaller and jittered; each output pixel takes this frame's samples by
+// how near they fall to it, over a history kept at the output size (Catmull-Rom, clipped to the neighbourhood's colour
+// box in YCoCg). Where water, glass or particles changed the picture (no motion vectors), the history counts less.
+const char* kTaaUpFS = "#version 450 core\n" TEMPORAL_UBO R"(
+layout(binding = 0) uniform sampler2D uCur;
+layout(binding = 1) uniform sampler2D uHist;
+layout(binding = 2) uniform sampler2D uVel;
+layout(binding = 3) uniform sampler2D uScene;
+layout(binding = 4) uniform sampler2D uOpaque;
+in vec2 vUV;
+out vec4 oColor;
+vec3 ToYCoCg(vec3 c) { return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b); }
+vec3 FromYCoCg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+vec3 Squash(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
+vec3 Unsquash(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-4); }
+vec3 History(vec2 uv) { // Catmull-Rom in five bilinear taps
+  vec2 size = vec2(textureSize(uHist, 0)), p = uv * size, c = floor(p - 0.5) + 0.5, f = p - c;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = w1 + w2, a = (c - 1.0) / size, b = (c + w2 / w12) / size, d = (c + 2.0) / size;
+  vec4 sum = vec4(textureLod(uHist, vec2(b.x, a.y), 0.0).rgb, 1.0) * (w12.x * w0.y) + vec4(textureLod(uHist, vec2(a.x, b.y), 0.0).rgb, 1.0) * (w0.x * w12.y) +
+             vec4(textureLod(uHist, b, 0.0).rgb, 1.0) * (w12.x * w12.y) + vec4(textureLod(uHist, vec2(d.x, b.y), 0.0).rgb, 1.0) * (w3.x * w12.y) +
+             vec4(textureLod(uHist, vec2(b.x, d.y), 0.0).rgb, 1.0) * (w12.x * w3.y);
+  // the weights of the taps above sit in the fourth channel
+  float total = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+  return max(sum.rgb / total, vec3(0.0));
+}
+void main() {
+  vec2 rsize = uSize.xy, ratio = uSize.zw / uSize.xy, jitter = uUp.xy;
+  ivec2 last = ivec2(rsize) - 1;
+  vec2 p = vUV * rsize; // this output pixel in render pixels; render texel i holds the point i + 0.5 - jitter
+  ivec2 at = ivec2(floor(p + jitter));
+  vec3 sum = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0), lo = vec3(1e4), hi = vec3(-1e4);
+  float total = 0.0, nearest = 0.0, react = 0.0;
+  vec4 vel = vec4(0.0);
+  for (int y = -1; y <= 1; ++y)
+    for (int x = -1; x <= 1; ++x) {
+      ivec2 i = clamp(at + ivec2(x, y), ivec2(0), last);
+      vec3 c = ToYCoCg(Squash(max(texelFetch(uCur, i, 0).rgb, vec3(0.0))));
+      vec2 d = (vec2(at + ivec2(x, y)) + 0.5 - jitter - p) * ratio;
+      float w = exp(-2.29 * dot(d, d));
+      sum += c * w;
+      total += w;
+      nearest = max(nearest, w);
+      m1 += c;
+      m2 += c * c;
+      lo = min(lo, c);
+      hi = max(hi, c);
+      vec4 v = texelFetch(uVel, i, 0);
+      if (v.a > vel.a || (v.a > 0.5 && dot(v.xy, v.xy) > dot(vel.xy, vel.xy))) vel = v;
+      if (uUp.z > 0.5) {
+        vec3 s = Squash(max(texelFetch(uScene, i, 0).rgb, vec3(0.0))), o = Squash(max(texelFetch(uOpaque, i, 0).rgb, vec3(0.0)));
+        react = max(react, clamp(length(s - o) * 3.0, 0.0, 1.0));
+      }
+    }
+  vec3 cur = total > 1e-4 ? sum / total : ToYCoCg(Squash(max(textureLod(uCur, vUV, 0.0).rgb, vec3(0.0))));
+  vec2 motion = vel.xy;
+  if (vel.a < 0.5) {
+    vec4 wp = uInvCurVP * vec4(vUV * 2.0 - 1.0, 1.0, 1.0);
+    vec4 pp = uPrevVP * vec4(wp.xyz / wp.w, 1.0);
+    motion = vUV - (pp.xy / pp.w * 0.5 + 0.5);
+  }
+  vec2 huv = vUV - motion;
+  if (uTaa.w < 0.5 || any(lessThan(huv, vec2(0.0))) || any(greaterThan(huv, vec2(1.0)))) {
+    oColor = vec4(Unsquash(FromYCoCg(cur)), 1.0);
+    return;
+  }
+  vec3 mean = m1 / 9.0, dev = sqrt(max(m2 / 9.0 - mean * mean, vec3(0.0)));
+  vec3 bl = max(lo, mean - dev * 1.25), bh = min(hi, mean + dev * 1.25);
+  vec3 hist = ToYCoCg(Squash(History(huv)));
+  vec3 center = 0.5 * (bl + bh), half_ = 0.5 * (bh - bl) + 1e-4, off = hist - center; // clip toward the box's middle
+  vec3 over = abs(off) / half_;
+  float most = max(over.x, max(over.y, over.z));
+  if (most > 1.0) hist = center + off / most;
+  // a sample close to the pixel counts for more; motion and surfaces without motion vectors shorten the history
+  float alpha = mix(0.025, 1.0 - uTaa.z, nearest);
+  alpha = max(alpha, 0.2 * clamp(length(motion * uSize.zw) / 16.0, 0.0, 1.0) * nearest);
+  alpha = max(alpha, 0.35 * react);
+  oColor = vec4(Unsquash(FromYCoCg(mix(hist, cur, alpha))), 1.0);
+}
+)";
 // Motion blur (GFX-5). 1. Per pixel: the half length of the blur in pixels (the frame's motion x the shutter's share of
 // it, capped), the keep-sharp flag, and the view depth.
 const char* kBlurPrepFS = "#version 450 core\n" TEMPORAL_UBO R"(
@@ -1867,7 +1947,7 @@ layout(binding = 1) uniform sampler2D uGeo;
 in vec2 vUV;
 out vec4 oColor;
 void main() {
-  ivec2 px = ivec2(gl_FragCoord.xy);
+  ivec2 px = ivec2(vUV * vec2(textureSize(uVel, 0))); // drawn smaller than this picture when upscaling (GFX-8)
   vec4 vel = texelFetch(uVel, px, 0);
   vec2 motion = vel.xy;
   if (vel.a < 0.5) { // background: the camera's motion at the far plane
@@ -1875,7 +1955,7 @@ void main() {
     vec4 pp = uPrevVP * vec4(wp.xyz / wp.w, 1.0);
     motion = vUV - (pp.xy / pp.w * 0.5 + 0.5);
   }
-  vec2 h = motion * vec2(textureSize(uVel, 0)) * uMotion.x * 0.5;
+  vec2 h = motion * uSize.zw * uMotion.x * 0.5;
   float len = length(h);
   if (len > uMotion.z) h *= uMotion.z / len;
   float depth = texelFetch(uGeo, px, 0).w;
@@ -1951,26 +2031,6 @@ layout(binding = 0) uniform sampler2D uSrc;
 in vec2 vUV;
 out vec4 oColor;
 void main() { oColor = vec4(textureLod(uSrc, vUV, 0.0).rgb, 1.0); }
-)";
-// Upscaling (GFX-8): a low resolution picture (after tone mapping) enlarged to the target: Catmull-Rom through five bilinear
-// taps, then a light sharpening that keeps thin lines readable.
-const char* kUpscaleFS = R"(#version 450 core
-layout(binding = 0) uniform sampler2D uSrc;
-in vec2 vUV;
-out vec4 oColor;
-void main() {
-  vec2 size = vec2(textureSize(uSrc, 0)), pos = vUV * size, center = floor(pos - 0.5) + 0.5, f = pos - center;
-  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
-  vec2 w12 = w1 + w2, t12 = (center + w2 / w12) / size, t0 = (center - 1.0) / size, t3 = (center + 2.0) / size;
-  vec3 c = textureLod(uSrc, vec2(t12.x, t0.y), 0.0).rgb * (w12.x * w0.y) + textureLod(uSrc, vec2(t0.x, t12.y), 0.0).rgb * (w0.x * w12.y) +
-           textureLod(uSrc, t12, 0.0).rgb * (w12.x * w12.y) + textureLod(uSrc, vec2(t3.x, t12.y), 0.0).rgb * (w3.x * w12.y) +
-           textureLod(uSrc, vec2(t12.x, t3.y), 0.0).rgb * (w12.x * w3.y);
-  c /= (w12.x * w0.y) + (w0.x * w12.y) + (w12.x * w12.y) + (w3.x * w12.y) + (w12.x * w3.y);
-  vec2 px = 1.0 / size;
-  vec3 blur = 0.25 * (textureLod(uSrc, vUV + vec2(px.x, 0.0), 0.0).rgb + textureLod(uSrc, vUV - vec2(px.x, 0.0), 0.0).rgb +
-                      textureLod(uSrc, vUV + vec2(0.0, px.y), 0.0).rgb + textureLod(uSrc, vUV - vec2(0.0, px.y), 0.0).rgb);
-  oColor = vec4(clamp(c + 0.25 * (c - blur), 0.0, 1.0), 1.0);
-}
 )";
 // Sharpen after the resolve (the blend softens a little): unsharp mask on the 4 neighbours, in the squashed space.
 const char* kSharpenFS = "#version 450 core\n" TEMPORAL_UBO R"(
@@ -2137,7 +2197,7 @@ glm::mat4 FitShadow(const Camera3D& cam, float aspect, const glm::vec3& toLight,
   return glm::ortho(-radius, radius, -radius, radius, 0.f, depthRange) * view;
 }
 struct ObjectData { float model[16]; float baseColor[4], params[4], emissive[4], maps[4], extra[4], lightmap[4], kindA[4], kindB[4], kindC[4], height[4]; };
-struct TemporalData { float curVP[16], prevVP[16], jitVP[16], invCurVP[16], taa[4], taa2[4], motion[4]; };
+struct TemporalData { float curVP[16], prevVP[16], jitVP[16], invCurVP[16], taa[4], taa2[4], motion[4], size[4], up[4]; };
 struct FogData { float grid[4], a[4], b[4], c[4], invVP[16]; };
 float Halton(uint32_t i, uint32_t base) {
   float f = 1, r = 0;
@@ -2484,15 +2544,15 @@ bool Renderer3D::Init(RHI& rhi) {
     pp.fragmentSource = kTaaFS;
     pp.debugName = "taa.resolve";
     taa_ = rhi.CreatePipeline(pp);
+    pp.fragmentSource = kTaaUpFS;
+    pp.debugName = "taa.upscale";
+    taaUp_ = rhi.CreatePipeline(pp);
     pp.fragmentSource = kSharpenFS;
     pp.debugName = "taa.sharpen";
     sharpen_ = rhi.CreatePipeline(pp);
     pp.fragmentSource = kCopyFS;
     pp.debugName = "post.copy";
     copy_ = rhi.CreatePipeline(pp);
-    pp.fragmentSource = kUpscaleFS;
-    pp.debugName = "post.upscale";
-    upscale_ = rhi.CreatePipeline(pp);
     for (auto [handle, source, name] : {std::tuple{&blurPrep_, kBlurPrepFS, "motion.prep"}, std::tuple{&blurTile_, kBlurTileFS, "motion.tiles"},
                                         std::tuple{&blurNeighbor_, kBlurNeighborFS, "motion.neighbours"}, std::tuple{&blurGather_, kBlurGatherFS, "motion.blur"}}) {
       pp.fragmentSource = source; // GFX-5
@@ -2516,7 +2576,7 @@ bool Renderer3D::Init(RHI& rhi) {
     if (rhi.SupportsCompute() && (!fogLight_.Valid() || !fogIntegrate_.Valid())) return false;
     fogUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(FogData), true);
     if (!velocity_.Valid() || !velocitySkin_.Valid() || !blurPrep_.Valid() || !blurTile_.Valid() || !blurNeighbor_.Valid() || !blurGather_.Valid() ||
-        !taa_.Valid() || !sharpen_.Valid() || !copy_.Valid() || !upscale_.Valid()) return false;
+        !taa_.Valid() || !taaUp_.Valid() || !sharpen_.Valid() || !copy_.Valid()) return false;
     temporalUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(TemporalData), true);
   }
   pp.fragmentSource = kBloomUpFS;
@@ -2568,7 +2628,7 @@ void Renderer3D::ReleaseTemporal(Temporal& t) {
   rhi_->DestroyRenderTarget(t.velocity);
   rhi_->DestroyRenderTarget(t.prevColor);
   t.out = t.velocity = t.prevColor = {};
-  t.w = t.h = 0;
+  t.w = t.h = t.ow = t.oh = 0;
   t.valid = false;
 }
 
@@ -2594,7 +2654,10 @@ void Renderer3D::Shutdown() {
     t = {};
   }
   blurW_ = blurH_ = 0;
-  for (PipelineHandle p : {velocity_, velocitySkin_, blurPrep_, blurTile_, blurNeighbor_, blurGather_, taa_, sharpen_, copy_, upscale_})
+  rhi_->DestroyRenderTarget(opaqueRT_);
+  opaqueRT_ = {};
+  opaqueW_ = opaqueH_ = 0;
+  for (PipelineHandle p : {taaUp_, velocity_, velocitySkin_, blurPrep_, blurTile_, blurNeighbor_, blurGather_, taa_, sharpen_, copy_})
     if (p.Valid()) rhi_->DestroyPipeline(p);
   rhi_->DestroyBuffer(frameUbo_);
   rhi_->DestroyBuffer(objectBuffer_);
@@ -2977,53 +3040,6 @@ void Renderer3D::DrawWater(const Light3D& light, const glm::vec3& eye, int w, in
 void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camera3D& camIn, const Light3D& light,
                         const std::vector<DrawItem3D>& itemsIn, Color clear, const RenderExtras* extras, const QualitySettings* quality) {
   if (!rhi_ || !rt.Valid() || w <= 0 || h <= 0) return;
-  if (quality && upscale_.Valid() && (quality->renderScale < 0.999f || quality->autoResolutionMs > 0.f) && w >= 64 && h >= 64 &&
-      !(extras && (extras->grid || extras->linearOutput || extras->wireframe || !extras->outlined.empty() || extras->view != DebugView::Lit))) {
-    // GFX-8: draw smaller, with TAA, and enlarge (editor overlays and debug views draw at the full size, without this)
-    float scale = std::clamp(quality->renderScale, 0.4f, 1.f);
-    if (quality->autoResolutionMs > 0.f) { // from the GPU time of the last finished frame, a step of 0.05 at most every 12 frames
-      if (++autoCount_ >= 12 && !stats_.passes.empty()) {
-        autoCount_ = 0;
-        double ms = 0;
-        for (const RenderStats::Pass& p : stats_.passes) ms += p.ms;
-        if (ms > quality->autoResolutionMs * 1.05) autoScale_ -= 0.05f;
-        else if (ms < quality->autoResolutionMs * 0.75) autoScale_ += 0.05f;
-      }
-      autoScale_ = std::clamp(autoScale_, 0.5f, scale);
-      scale = autoScale_;
-    }
-    const int32_t iw = std::max(32, (int32_t)std::lround(w * scale)), ih = std::max(32, (int32_t)std::lround(h * scale));
-    if (iw < w || ih < h) {
-      if (!upRT_.Valid() || upW_ != iw || upH_ != ih) {
-        rhi_->DestroyRenderTarget(upRT_);
-        upRT_ = rhi_->CreateRenderTarget(iw, ih, 1);
-        upW_ = iw;
-        upH_ = ih;
-      }
-      QualitySettings inner = *quality;
-      inner.renderScale = 1.f;
-      inner.autoResolutionMs = 0.f;
-      inner.taa = true; // the history is what makes the smaller picture sharp
-      RenderExtras innerExtras;
-      if (extras) {
-        innerExtras.transparent = extras->transparent;
-        innerExtras.needDepth = extras->needDepth;
-      }
-      Render(upRT_, iw, ih, camIn, light, itemsIn, clear, &innerExtras, &inner);
-      rhi_->BeginRenderTarget(rt, {0, 0, 0, 1});
-      rhi_->BindTexture(0, rhi_->RenderTargetColor(upRT_));
-      rhi_->Draw(upscale_, fullscreen_, 3);
-      ++draws_;
-      rhi_->EndRenderTarget();
-      TimerFrame& tf = timers_[(timerFrame_ + kTimerFrames - 1) % kTimerFrames];
-      if (tf.pending) Mark(tf, "upscale");
-      stats_.renderScale = (float)iw / (float)w;
-      stats_.outW = w;
-      stats_.outH = h;
-      stats_.draws = draws_;
-      return;
-    }
-  }
   // Lightmapped items draw their own mesh copy (atlas coordinates) while mesh and placement match the bake.
   std::vector<DrawItem3D> swapped;
   std::vector<uint8_t> usesLightmap;
@@ -3073,6 +3089,31 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     q.toneMap = q.bloom = q.fxaa = false;
     q.exposure = 1;
   }
+  CollectTimers();
+  // Upscaling (GFX-8): the scene is drawn at 0.4..1 of the output's size and rebuilt at full size from the TAA history.
+  // Editor overlays and debug views draw at the full size, without this. Automatic resolution: from this target's last
+  // finished frame, a step of 0.05 at most every 12 frames, between 0.5 and the set scale.
+  const int32_t outW = w, outH = h;
+  const bool upOn = (q.renderScale < 0.999f || q.autoResolutionMs > 0.f) && w >= 64 && h >= 64 && view == DebugView::Lit &&
+                    !(extras && (extras->grid || extras->linearOutput || extras->wireframe || !extras->outlined.empty()));
+  float scale = 1.f;
+  if (upOn) {
+    scale = std::clamp(q.renderScale, 0.4f, 1.f);
+    if (q.autoResolutionMs > 0.f) {
+      Temporal& t = temporal_[rt.id];
+      if (t.scale <= 0.f) t.scale = scale;
+      if (++t.since >= 12 && t.gpuMs > 0.f) {
+        t.since = 0;
+        if (t.gpuMs > q.autoResolutionMs * 1.05f) t.scale -= 0.05f;
+        else if (t.gpuMs < q.autoResolutionMs * 0.75f) t.scale += 0.05f;
+      }
+      t.scale = std::clamp(t.scale, std::min(0.5f, scale), scale);
+      scale = t.scale;
+    }
+    w = std::max(32, (int32_t)std::lround((float)outW * scale));
+    h = std::max(32, (int32_t)std::lround((float)outH * scale));
+    q.taa = true; // the history is what rebuilds the full size
+  }
   // Temporal anti-aliasing (round 6): on the lit view of a camera only (not captures or debug views); it replaces
   // MSAA and FXAA. The state (history, previous camera and placements) belongs to the output target.
   const bool taaOn = q.taa && view == DebugView::Lit && !(extras && extras->linearOutput);
@@ -3093,12 +3134,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     q.fxaa = false;
   }
   lastQuality_ = q;
-  CollectTimers();
   stats_.shadowCasters = 0;
   TimerFrame& timer = timers_[timerFrame_];
   timerFrame_ = (timerFrame_ + 1) % kTimerFrames;
   bool timing = !timer.pending; // this slot's previous queries were read (or never used)
-  if (timing) { timer.marks = 0; rhi_->Timestamp(timer.q[timer.marks++]); }
+  if (timing) { timer.marks = 0; timer.target = rt.id; rhi_->Timestamp(timer.q[timer.marks++]); }
   Camera3D cam = camIn;
   cam.farZ *= q.viewDistance;
   FrameData f{};
@@ -3118,30 +3158,36 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     temporal = &t;
     const glm::vec3 fwd = glm::normalize(cam.target - cam.position);
     // a camera cut (a jump, a sharp turn, another size) starts again without history
-    if (t.w != w || t.h != h || glm::distance(t.prevPos, cam.position) > 2.f || glm::dot(t.prevFwd, fwd) < 0.85f) {
+    if (t.ow != outW || t.oh != outH || glm::distance(t.prevPos, cam.position) > 2.f || glm::dot(t.prevFwd, fwd) < 0.85f) {
       t.valid = false;
       t.jitterIndex = 0;
     }
     if (taaOn) {
-      jitter = {Halton(t.jitterIndex % 8 + 1, 2) - 0.5f, Halton(t.jitterIndex % 8 + 1, 3) - 0.5f}; // pixels
+      const int phases = std::clamp((int)std::ceil(8.f / (scale * scale)), 8, 64); // GFX-8: more where pixels are fewer
+      jitter = {Halton(t.jitterIndex % phases + 1, 2) - 0.5f, Halton(t.jitterIndex % phases + 1, 3) - 0.5f}; // pixels
       glm::mat4 proj = cam.Projection(aspect);
       proj[2][0] -= jitter.x * 2.f / (float)w; // NDC offset = -proj[2][xy] (clip w = -view z)
       proj[2][1] -= jitter.y * 2.f / (float)h;
       vp = proj * cam.View();
     }
     const int targets = (taaOn ? 1 : 0) | (velocityOn ? 2 : 0);
-    if (t.w != w || t.h != h || t.targets != targets) { // targets for this size and mode
+    if (t.ow != outW || t.oh != outH || t.targets != targets) { // targets for this size and mode
       ReleaseTemporal(t);
       if (taaOn) {
-        for (RenderTargetHandle& r : t.hist) r = rhi_->CreateRenderTargetEx(w, h, 1, true, false);
-        t.out = rhi_->CreateRenderTargetEx(w, h, 1, true, false);
+        for (RenderTargetHandle& r : t.hist) r = rhi_->CreateRenderTargetEx(outW, outH, 1, true, false);
+        t.out = rhi_->CreateRenderTargetEx(outW, outH, 1, true, false);
       } else
         t.prevColor = rhi_->CreateRenderTargetEx(w, h, 1, true, false);
-      if (velocityOn) t.velocity = rhi_->CreateRenderTargetEx(w, h, 1, true, true);
       t.targets = targets;
-      t.w = w;
-      t.h = h;
+      t.ow = outW;
+      t.oh = outH;
     }
+    if (velocityOn && (!t.velocity.Valid() || t.w != w || t.h != h)) { // at the size the scene is drawn
+      rhi_->DestroyRenderTarget(t.velocity);
+      t.velocity = rhi_->CreateRenderTargetEx(w, h, 1, true, true);
+    }
+    t.w = w;
+    t.h = h;
   }
   const glm::mat4 ivp = glm::inverse(vp);
   std::memcpy(f.viewProj, glm::value_ptr(vp), sizeof(f.viewProj));
@@ -3176,7 +3222,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   const int vertexLights = std::min(locals, kMaxLocalLights);
   f.counts[0] = (float)vertexLights;
   f.counts[1] = (float)q.lighting; // 0 unlit, 1 per vertex, 2 per pixel
-  f.counts[2] = q.textureBias;
+  f.counts[2] = q.textureBias + (upOn ? std::log2(scale) : 0.f); // GFX-8: textures as sharp as at full size
   f.counts[3] = (float)view;
   LightsData ld{};
   for (int i = 0; i < vertexLights; ++i) {
@@ -3896,7 +3942,14 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     td.taa2[0] = std::clamp(q.taaSharpen, 0.f, 1.f);
     td.motion[0] = blurOn ? std::clamp(light.post.motionBlur / 360.f, 0.f, 1.f) : 0.f;
     td.motion[1] = (float)q.motionBlurSamples;
-    td.motion[2] = 32.f * (float)h / 1080.f; // the longest half blur, pixels
+    td.motion[2] = 32.f * (float)outH / 1080.f; // the longest half blur, pixels
+    td.size[0] = (float)w;
+    td.size[1] = (float)h;
+    td.size[2] = (float)outW;
+    td.size[3] = (float)outH;
+    td.up[0] = jitter.x;
+    td.up[1] = jitter.y;
+    td.up[2] = upOn ? 1.f : 0.f;
     rhi_->UpdateBuffer(temporalUbo_, &td, sizeof(td));
     rhi_->BindUniformBuffer(9, temporalUbo_);
     rhi_->BindStorageBuffer(6, prevModelBuffer_);
@@ -4171,6 +4224,21 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rhi_->Draw(sky_, fullscreen_, 3);
       ++draws_;
     }
+    if (r == opaqueRuns && upOn) { // what has motion vectors and the sky: the rest is told from the difference (GFX-8)
+      if (!opaqueRT_.Valid() || opaqueW_ != w || opaqueH_ != h) {
+        rhi_->DestroyRenderTarget(opaqueRT_);
+        opaqueRT_ = rhi_->CreateRenderTargetEx(w, h, 1, true, false);
+        opaqueW_ = w;
+        opaqueH_ = h;
+      }
+      rhi_->EndRenderTarget();
+      rhi_->BeginRenderTarget(opaqueRT_, {0, 0, 0, 1});
+      rhi_->BindTexture(0, rhi_->RenderTargetColor(hdrRT_));
+      rhi_->Draw(copy_, fullscreen_, 3);
+      rhi_->EndRenderTarget();
+      rhi_->BeginRenderTargetKeep(hdrRT_);
+      ++draws_;
+    }
     if (r == opaqueRuns && waterDraw) { // before blended surfaces
       if (timing) Mark(timer, "scene");
       DrawWater(light, cam.position, w, h, waterFull, ssrOn);
@@ -4294,7 +4362,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->BindTexture(0, hdr);
     rhi_->BindTexture(1, rhi_->RenderTargetColor(t.hist[t.cur]));
     rhi_->BindTexture(2, rhi_->RenderTargetColor(t.velocity));
-    rhi_->Draw(taa_, fullscreen_, 3);
+    if (upOn) {
+      rhi_->BindTexture(3, rhi_->RenderTargetColor(hdrRT_));
+      rhi_->BindTexture(4, rhi_->RenderTargetColor(opaqueRT_));
+    }
+    rhi_->Draw(upOn ? taaUp_ : taa_, fullscreen_, 3);
     rhi_->EndRenderTarget();
     rhi_->BeginRenderTarget(t.out, {0, 0, 0, 1});
     rhi_->BindTexture(0, rhi_->RenderTargetColor(t.hist[next]));
@@ -4313,6 +4385,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->EndRenderTarget();
     ++draws_;
   }
+  w = outW; // GFX-8: what follows the resolve works on the full-size picture
+  h = outH;
   if (blurOn) { // motion blur (GFX-5): after the anti-aliasing, before depth of field and bloom
     if (blurW_ != w || blurH_ != h || !blurRT_[0].Valid()) {
       for (RenderTargetHandle t : blurRT_) rhi_->DestroyRenderTarget(t);
@@ -4499,6 +4573,9 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   }
   stats_.draws = draws_;
   stats_.triangles = triangles_;
+  stats_.renderScale = scale;
+  stats_.outW = outW;
+  stats_.outH = outH;
 }
 
 // ---- Image-based lighting (GI Tier 0) ----
@@ -4910,6 +4987,7 @@ void Renderer3D::CollectTimers() {
     std::vector<RenderStats::Pass> passes;
     for (int i = 1; i < t.marks; ++i) passes.push_back({t.names[i], (double)(ns[i] - ns[i - 1]) / 1e6});
     stats_.passes = std::move(passes);
+    if (auto it = temporal_.find(t.target); it != temporal_.end() && t.marks > 1) it->second.gpuMs = (float)((double)(ns[t.marks - 1] - ns[0]) / 1e6);
     t.pending = false;
   }
 }
