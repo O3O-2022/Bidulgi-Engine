@@ -81,6 +81,14 @@ struct LocalLight3D {
   // Shadow map (3-4b): a spot light renders one atlas tile through its cone, a point light six (cube faces). Only
   // the tier's localShadows nearest lights that are on screen get one; the others light without shadows.
   bool castShadows = false;
+  // Area lights (GFX-4). Rect: `width` along `right`, `height`, emitting to one side (`direction`); the caller also
+  // sets spot with a wide cone, which is what bakes, fog and per-vertex lighting use. Tube: `length` along `right`.
+  // `intensity` is the whole emitter's: far away it lights like a point light of the same intensity.
+  uint8_t area = 0; // 0 point or spot, 1 rect, 2 tube
+  float width = 1, height = 1, length = 1, radius = 0.05f;
+  glm::vec3 right{1, 0, 0};
+  bool reference = false;      // tests: integrate the emitter with many samples instead of the formulas
+  bool contactShadows = false; // short screen-space shadows where things touch (High and up)
 };
 
 // Procedural sky drawn behind everything; also the ambient light and the reflections (queue 3-4).
@@ -96,6 +104,8 @@ struct Light3D {
   float intensity = 2.5f;
   Color sky{0.3f, 0.36f, 0.45f, 1}, ground{0.1f, 0.09f, 0.08f, 1}; // ambient hemisphere (linear) without a sky
   bool shadows = false;                  // directional shadow map fitted to the camera
+  bool contactShadows = false;           // the sun's screen-space contact shadows (GFX-4, High and up)
+  float contactLength = 0.25f;           // metres they reach
   float shadowDistance = 40.f;           // metres from the camera that get shadows
   std::vector<WaterSurface3D> waters;    // Water components (GFX-2)
   std::vector<LocalLight3D> locals;      // per pixel: up to the tier's maxLights (<= kMaxClusteredLights); per vertex: first 16

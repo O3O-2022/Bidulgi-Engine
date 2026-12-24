@@ -80,6 +80,7 @@ QualitySettings QualityPreset(QualityTier t) {
       q.viewDistance = t == QualityTier::Ultra ? 1.25f : 1.f;
       q.shadowCascades = 3;       // cascaded shadow maps (3-5b)
       q.water = true;             // GFX-2
+      q.contactSteps = t == QualityTier::Ultra ? 24 : 16; // GFX-4
       q.shadowSoftness = 0.025f;  // rotated Poisson filter, the same width in every cascade
       q.ssao = true;
       q.localShadows = t == QualityTier::Ultra ? 8 : 4; // point / spot shadows (3-4b)
@@ -218,6 +219,7 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
     else if (key == "taa") q.taa = v != 0;
     else if (key == "ssr") q.ssr = v != 0;
     else if (key == "water") q.water = v != 0;
+    else if (key == "contact") q.contactSteps = std::clamp((int)v, 0, 64);
     else if (key == "volfog") q.volumetricFog = v != 0;
     else if (key == "dyngi") q.dynamicGI = v != 0;
     else if (key == "givis") q.giVisibility = v != 0;

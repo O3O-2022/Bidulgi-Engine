@@ -68,6 +68,8 @@ struct QualitySettings {
   int fogGridX = 64, fogGridY = 36, fogSlices = 48;
   // Water (GFX-2): refraction, depth colour, foam, reflections and underwater fog. Off: a flat tinted sheet.
   bool water = false;
+  // Contact shadows (GFX-4) for the lights that ask for them: steps of the screen-space march, 0 = off.
+  int contactSteps = 0;
   // GI Tier 1 (round 6, Render3D/DynamicGI.h): a light probe volume is traced again while running, a share of probes
   // per frame (rays against the scene's triangles), with per-probe visibility against light leaks. Medium (cheaper), high and ultra.
   bool dynamicGI = false;
