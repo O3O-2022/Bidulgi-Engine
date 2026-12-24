@@ -88,6 +88,12 @@ struct SkyBackground3D {
   bool draw = false;                           // false: keep the clear colour, ambient from Light3D sky/ground
   Color zenith{0.16f, 0.32f, 0.62f, 1}, horizon{0.62f, 0.70f, 0.80f, 1}, ground{0.20f, 0.18f, 0.16f, 1}; // linear
   float intensity = 1, sunSize = 1.5f;         // sun disk in degrees (0 = none)
+  // GFX-1: with `atmosphere` the colours above were worked out from the hour (SceneView), and the sky gets a glow round the sun
+  // and, from `cloudCoverage` > 0, a slab of clouds that also shades the ground.
+  bool atmosphere = false;
+  float cloudCoverage = 0.f, cloudDensity = 1.f;
+  float cloudOffsetX = 0.f, cloudOffsetZ = 0.f; // metres the wind has carried the clouds
+  float cloudBase = 1500.f, cloudThickness = 700.f;
 };
 
 struct Light3D {
@@ -447,6 +453,7 @@ private:
   void BindBakedVisibility();
   DynamicGI ConvergedTrace(const std::vector<DrawItem3D>& items, const Light3D& light); // the volume traced until it settles (bakes)
   bool visFromTrace_ = false; // the visibility buffer holds the traced tier's data
+  int skyBakeWait_ = 0;     // frames before the sky probe may be baked again while the sun moves (GFX-1)
   uint64_t shadowKey_ = 0;  // what the shadow map holds: cascades, casters (GFX-7)
   uint64_t skinSerial_ = 0; // counts skinning passes (a posed mesh changes its shadow without changing its address)
   float giRayUs_ = 1.f;     // microseconds one traced ray costs (smoothed), to size the quick and refining sweeps

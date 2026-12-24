@@ -68,6 +68,9 @@ struct QualitySettings {
   int fogGridX = 64, fogGridY = 36, fogSlices = 48;
   // Water (GFX-2): refraction, depth colour, foam, reflections and underwater fog. Off: a flat tinted sheet.
   bool water = false;
+  // Clouds (GFX-1): steps of the march through the cloud slab (0 = none; the sky's colours and glow stay). Medium 4, high 8, ultra 12.
+  int cloudSteps = 0;
+  int skyBakeInterval = 12; // frames between two bakes of the sky probe while the sun moves (high and ultra 1, medium 6)
   // GI Tier 1 (round 6, Render3D/DynamicGI.h): a light probe volume is traced again while running, a share of probes
   // per frame (rays against the scene's triangles), with per-probe visibility against light leaks. Medium (cheaper), high and ultra.
   bool dynamicGI = false;

@@ -62,6 +62,8 @@ QualitySettings QualityPreset(QualityTier t) {
     case QualityTier::Medium:
       q.anisotropy = 4;
       q.water = true; // GFX-2
+      q.cloudSteps = 4; // GFX-1
+      q.skyBakeInterval = 6;
       q.dynamicGI = true; // a cheaper Tier 1: the scene's own probe volume, a few rays and probes per frame
       q.giRays = 32;
       q.giProbesPerFrame = 8;
@@ -82,6 +84,8 @@ QualitySettings QualityPreset(QualityTier t) {
       q.shadowSmallCull = true;
       q.shadowSweepCull = true;
       q.water = true;             // GFX-2
+      q.cloudSteps = t == QualityTier::Ultra ? 12 : 8; // GFX-1
+      q.skyBakeInterval = 1;
       q.shadowSoftness = 0.025f;  // rotated Poisson filter, the same width in every cascade
       q.ssao = true;
       q.localShadows = t == QualityTier::Ultra ? 8 : 4; // point / spot shadows (3-4b)
@@ -220,6 +224,7 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
     else if (key == "taa") q.taa = v != 0;
     else if (key == "ssr") q.ssr = v != 0;
     else if (key == "water") q.water = v != 0;
+    else if (key == "cloudsteps") q.cloudSteps = std::clamp((int)v, 0, 24);
     else if (key == "volfog") q.volumetricFog = v != 0;
     else if (key == "dyngi") q.dynamicGI = v != 0;
     else if (key == "givis") q.giVisibility = v != 0;

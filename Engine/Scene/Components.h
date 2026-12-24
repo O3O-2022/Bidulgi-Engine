@@ -97,6 +97,13 @@ public:
   BPROPERTY(Edit) Color ground{0.20f, 0.18f, 0.16f, 1};
   BPROPERTY(Edit, Range = "0,10", Tooltip = "Scales the background and the ambient light it gives") float intensity = 1.f;
   BPROPERTY(Edit, Range = "0,10", Tooltip = "Sun disk size in degrees (0 = no disk)") float sunSize = 1.5f;
+  // GFX-1: the sky follows one number, the hour. The sun, its colour and the colours above are worked out from it.
+  BPROPERTY(Edit, Header = "Time of day", Tooltip = "Sky, sun and moon follow the hour below (the colours above are then ignored). Clouds need this on") bool atmosphere = false;
+  BPROPERTY(Edit, Range = "0,24", Tooltip = "Hour of the day: 6 sunrise, 12 noon, 18 sunset, 0 midnight") float timeOfDay = 12.f;
+  BPROPERTY(Edit, Range = "0,1", Tooltip = "Share of the sky the clouds cover (0 = none). High and ultra draw them; they shade the ground") float cloudCoverage = 0.45f;
+  BPROPERTY(Edit, Range = "0,3", Tooltip = "How dense and dark the clouds are") float cloudDensity = 1.f;
+  BPROPERTY(Edit, Range = "0,60", Tooltip = "Wind: metres per second the clouds drift") float cloudSpeed = 6.f;
+  BPROPERTY(Edit, Range = "0,360", Tooltip = "Wind direction in degrees") float windDirection = 60.f;
 };
 
 // Water (graphics upgrades GFX-2): a rectangle of waves at the object's height, `depth` metres deep. Dynamic bodies

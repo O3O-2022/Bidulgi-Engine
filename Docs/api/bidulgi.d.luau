@@ -327,6 +327,12 @@ export type Sky = {
   ground: any,
   intensity: number,
   sunSize: number,
+  atmosphere: boolean,
+  timeOfDay: number,
+  cloudCoverage: number,
+  cloudDensity: number,
+  cloudSpeed: number,
+  windDirection: number,
   [string]: any,
 }
 

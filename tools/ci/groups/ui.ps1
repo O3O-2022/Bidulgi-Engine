@@ -96,6 +96,9 @@ if ($log -notmatch 'giroom test: ran=1 tiers=1 baked=1 lightmap=1 traced=1 blotc
 # The cached shadow map (GFX-7): moving, turning the sun and scaling a caster must each refresh the shadow in the same frame
 $log = Invoke-Editor 'Release' @{ BDG_SHADOWCACHE_TEST = '1' } 74
 if ($log -notmatch 'shadowcache test: ran=1 cube=1 sun=1 scale=1 changed=1') { $errors += 'shadow cache test failed' }
+# Sky and clouds from the hour (GFX-1): noon brighter than evening and night, clouds change the sky and shade the ground, a sunrise and a sunset run without flicker
+$log = Invoke-Editor 'Release' @{ BDG_SKYDAY_TEST = '1' } 270
+if ($log -notmatch 'skyday test: ran=1 order=1 cloud=1 smooth=1') { $errors += 'sky and cloud test failed' }
 # How fast the traced light follows a sudden change of the sun (within 10 % in a second)
 $log = Invoke-Editor 'Release' @{ BDG_GIREACT_TEST = '1' } 234
 if ($log -notmatch 'gireact test: ran=1 down=1 up=1') { $errors += 'GI reaction test failed' }
