@@ -1940,3 +1940,87 @@ void ReportOcclusionTest(bdg_engine*) {
   bdg::LogInfo("occlusion test: ran={} culled={} nopop={}", ran, maxOccluded > 5 ? 1 : 0, badFrames == 0 && ran ? 1 : 0);
 }
 BDG_EDITOR_TEST("BDG_OCCLUSION_TEST", InjectOcclusionTest, ReportOcclusionTest)
+
+// BDG_LOD_TEST=1 (--frames 330): levels of detail (GFX-7). Spheres are watched while the camera backs away and comes back. Pass: coarser
+// levels were used far away, the picture with levels differs from the one without by almost nothing on every frame (no visible pop), and
+// the level of each sphere changes only a few times (the hysteresis holds it).
+namespace lodtest {
+struct Small { int w = 0, h = 0; std::vector<uint8_t> px; };
+std::vector<Small> on, off;
+std::vector<int> levelSeq;
+uint64_t savedMax = 0;
+double worst = 0;
+int ran = 0, switches = 0;
+Small Shrink(const gfxtest::Shot& s) {
+  Small o;
+  o.w = s.w / 4;
+  o.h = s.h / 4;
+  o.px.resize((size_t)o.w * o.h * 4);
+  for (int y = 0; y < o.h; ++y)
+    for (int x = 0; x < o.w; ++x)
+      for (int c = 0; c < 4; ++c) o.px[((size_t)y * o.w + x) * 4 + c] = s.px[((size_t)(y * 4) * s.w + x * 4) * 4 + c];
+  return o;
+}
+}
+void InjectLodTest(bdg_engine* e, int frame, float) {
+  using namespace lodtest;
+  bdg::SceneView* sv = e->sceneView.get();
+  bdg::EditorModel* m = e->model.get();
+  if (!sv || !m) return;
+  using gfxtest::Run;
+  constexpr int kStart = 20, kLen = 140, kGap = 10;
+  if (frame == 2) {
+    m->NewScene(bdg::SceneTemplate::Empty);
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) Run(m, "del", id, "{}");
+    Run(m, "add", "", R"({"id":"lsun","name":"Sun"})");
+    Run(m, "addcomp", "lsun", R"({"type":"Light","value":{"type":"Directional","intensity":3,"castShadows":false}})");
+    Run(m, "add", "", R"({"id":"lball","name":"Ball"})");
+    Run(m, "set", "lball", R"({"path":"Transform.position","value":[0,1.5,0]})");
+    Run(m, "set", "lball", R"({"path":"Transform.scale","value":[3,3,3]})");
+    Run(m, "addcomp", "lball", R"({"type":"MeshRenderer","value":{"mesh":"Sphere","material":"M_Copper"}})");
+    m->SetSelection({});
+    sv->showGrid = false;
+    sv->iconSize = 0;
+    sv->camera.pitch = 0;
+    sv->camera.yaw = 0;
+    sv->camera.distance = 0.5f;
+    sv->camera.fovY = 50;
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::High);
+    sv->quality.taa = false;
+    sv->quality.msaa = 1;
+    sv->quality.ssr = sv->quality.volumetricFog = sv->quality.dynamicGI = false;
+    sv->quality.giOff = true;
+    sv->quality.lodPixelError = 1.f;
+  }
+  const bool phaseOn = frame >= kStart && frame < kStart + kLen;
+  const bool phaseOff = frame >= kStart + kLen + kGap && frame < kStart + 2 * kLen + kGap;
+  if (frame == kStart + kLen) sv->quality.lodPixelError = 0.f;
+  if (phaseOn || phaseOff) {
+    const int k = phaseOn ? frame - kStart : frame - (kStart + kLen + kGap);
+    const float t = k < kLen / 2 ? (float)k / (kLen / 2) : 2.f - (float)k / (kLen / 2); // out and back
+    sv->camera.pivot = {0.f, 1.5f, 8.f + 150.f * t * t};
+    (phaseOn ? on : off).push_back(Shrink(gfxtest::Grab(e)));
+    if (phaseOn) {
+      const bdg::RenderStats& r = sv->LastStats();
+      int level = 0;
+      for (int i = 1; i < 4; ++i) if (r.lodCounts[i]) level = i;
+      levelSeq.push_back(level);
+      savedMax = std::max(savedMax, r.trianglesSaved);
+    }
+  }
+  if (frame == kStart + 2 * kLen + kGap) {
+    for (size_t i = 1; i < std::min(on.size(), off.size()); ++i) { // frame 0 shows the camera of the frame before
+      double sum = 0;
+      for (size_t j = 0; j < on[i].px.size(); ++j) sum += std::abs((int)on[i].px[j] - (int)off[i].px[j]);
+      worst = std::max(worst, sum / (double)on[i].px.size());
+    }
+    for (size_t i = 1; i < levelSeq.size(); ++i) switches += levelSeq[i] != levelSeq[i - 1];
+    ran = 1;
+    bdg::LogInfo("lod: worst frame differs by {:.2f}, level changes {}, most triangles left out {}", worst, switches, savedMax);
+  }
+}
+void ReportLodTest(bdg_engine*) {
+  using namespace lodtest;
+  bdg::LogInfo("lod test: ran={} used={} nopop={} steady={}", ran, savedMax > 0 ? 1 : 0, worst < 0.5 ? 1 : 0, switches <= 8 ? 1 : 0);
+}
+BDG_EDITOR_TEST("BDG_LOD_TEST", InjectLodTest, ReportLodTest)

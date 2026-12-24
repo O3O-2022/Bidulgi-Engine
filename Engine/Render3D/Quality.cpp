@@ -49,6 +49,7 @@ QualitySettings QualityPreset(QualityTier t) {
       q.viewDistance = 0.5f;
       break;
     case QualityTier::Low:
+      q.lodPixelError = 2.5f;
       q.lighting = LightingMode::Vertex;
       q.maxLights = 4;
       q.blobShadows = true; // no shadow maps here: a soft spot under objects instead (3-5b)
@@ -60,6 +61,7 @@ QualitySettings QualityPreset(QualityTier t) {
       q.viewDistance = 0.5f;
       break;
     case QualityTier::Medium:
+      q.lodPixelError = 1.5f;
       q.anisotropy = 4;
       q.water = true; // GFX-2
       q.cloudSteps = 24; // GFX-1
@@ -85,6 +87,7 @@ QualitySettings QualityPreset(QualityTier t) {
       q.shadowSweepCull = true;
       q.shadowStagger = true;
       q.occlusionCull = true;
+      q.lodPixelError = t == QualityTier::Ultra ? 0.7f : 1.f;
       q.water = true;             // GFX-2
       q.cloudSteps = t == QualityTier::Ultra ? 64 : 44; // GFX-1
       q.skyBakeInterval = 1;
@@ -244,6 +247,7 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
     else if (key == "girays") q.giRays = std::clamp((int)v, 8, 512);
     else if (key == "shsmall") q.shadowSmallCull = v != 0;
     else if (key == "shsweep") q.shadowSweepCull = v != 0;
+    else if (key == "lodpx") q.lodPixelError = std::clamp((float)v, 0.f, 16.f);
     else if (key == "occcull") q.occlusionCull = v != 0;
     else if (key == "shstagger") q.shadowStagger = v != 0;
     else if (key == "shcache") q.shadowCache = v != 0;

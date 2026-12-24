@@ -1,3 +1,4 @@
+#include <meshoptimizer.h>
 #include "Render3D/Renderer3D.h"
 #include "Render3D/DynamicGI.h"
 #include "Core/DDS.h"
@@ -2770,6 +2771,29 @@ Mesh3D Renderer3D::CreateMesh(const MeshData& d) {
     m.boundsMin = i ? glm::min(m.boundsMin, p) : p;
     m.boundsMax = i ? glm::max(m.boundsMax, p) : p;
   }
+  // Levels of detail (GFX-7): the full mesh's indices thinned to about 1/2, 1/4 and 1/10 (meshoptimizer, normals and UVs kept as
+  // attributes so seams hold). Same vertex buffer. Small meshes have none.
+  if (d.indices.size() >= 3 * 400 && d.vertices.size() > 0) {
+    const float scale = meshopt_simplifyScale(&d.vertices[0].px, d.vertices.size(), sizeof(Vertex3D));
+    const float weights[5] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f}; // normal xyz, uv
+    size_t lastCount = d.indices.size();
+    for (float keep : {0.5f, 0.25f, 0.1f}) {
+      const size_t target = std::max<size_t>((size_t)((float)d.indices.size() * keep) / 3 * 3, 3 * 40);
+      if (target >= lastCount * 9 / 10) continue;
+      std::vector<uint32_t> out(d.indices.size());
+      float relErr = 0.f;
+      const size_t n = meshopt_simplifyWithAttributes(out.data(), d.indices.data(), d.indices.size(), &d.vertices[0].px, d.vertices.size(), sizeof(Vertex3D),
+                                                      &d.vertices[0].nx, sizeof(Vertex3D), weights, 5, nullptr, target, 1.f, 0, &relErr);
+      if (n < 3 || n >= lastCount * 9 / 10) continue; // stalled (topology): this level would not save anything
+      out.resize(n);
+      Mesh3D::Lod lod;
+      lod.indices = rhi_->CreateBuffer(BufferUsage::Index, out.data(), out.size() * sizeof(uint32_t));
+      lod.indexCount = (uint32_t)n;
+      lod.error = relErr * scale;
+      m.lods.push_back(lod);
+      lastCount = n;
+    }
+  }
   return m;
 }
 
@@ -2833,6 +2857,8 @@ Mesh3D Renderer3D::CreateSkinTarget(const MeshData& bind) {
   Mesh3D m = CreateMesh(bind);
   m.source.reset();      // the pose changes every frame: no lightmap unwrap or baked-GI cache for it
   m.contentHash = 0;
+  for (Mesh3D::Lod& l : m.lods) rhi_->DestroyBuffer(l.indices); // the bind pose's levels would not follow the pose
+  m.lods.clear();
   return m;
 }
 
@@ -2867,6 +2893,7 @@ void Renderer3D::DestroyMesh(Mesh3D& m) {
   rhi_->DestroyBuffer(m.vertices);
   rhi_->DestroyBuffer(m.indices);
   rhi_->DestroyBuffer(m.prevVertices);
+  for (Mesh3D::Lod& l : m.lods) rhi_->DestroyBuffer(l.indices);
   m = {};
 }
 
@@ -3743,6 +3770,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     for (size_t j = 4; j < 8; ++j) h = h * 31u + m.graphTex[j].id;
     return h;
   };
+  std::vector<uint8_t> lodOf(items.size(), 0); // GFX-7: the level of detail each object draws (0 = the full mesh)
   auto pipeOf = [&](const Material3D& m) {
     if (const GraphPipes* g = graphOf(m)) return m.alpha == Material3D::Alpha::Blend ? g->blend : m.doubleSided ? g->twoSided : g->opaque;
     return m.alpha == Material3D::Alpha::Blend ? blend_ : m.doubleSided ? twoSided_ : opaque_;
@@ -3750,17 +3778,17 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   auto runKey = [&](size_t i) {
     const Material3D& m = items[i].material;
     if (graphOf(m))
-      return std::make_tuple(pipeOf(m).id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4), m.heightMap.id);
+      return std::make_tuple(pipeOf(m).id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4), m.heightMap.id * 8u + lodOf[i]);
     return std::make_tuple(pipeOf(m).id, (uintptr_t)items[i].mesh, m.baseMap.id, m.metalRoughMap.id, m.normalMap.id, m.occlusionMap.id,
-                           m.emissiveMap.id, m.heightMap.id);
+                           m.emissiveMap.id, m.heightMap.id * 8u + lodOf[i]);
   };
   auto shadowKey = [&](size_t i) { // depth only: the base map matters for alpha-masked holes alone (a graph's opacity: its own pipeline and textures)
     const Material3D& m = items[i].material;
     bool masked = m.alpha == Material3D::Alpha::Mask;
     if (masked && graphOf(m))
-      return std::make_tuple(graphOf(m)->shadow.id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4), (uint32_t)0);
+      return std::make_tuple(graphOf(m)->shadow.id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4), (uint32_t)lodOf[i]);
     return std::make_tuple((uint32_t)0, (uintptr_t)items[i].mesh, masked ? m.baseMap.id : 0u, (uint32_t)0, (uint32_t)0, (uint32_t)0,
-                           (uint32_t)0, (uint32_t)0); // same shape as runKey
+                           (uint32_t)0, (uint32_t)lodOf[i]); // same shape as runKey
   };
   std::vector<glm::vec3> worldLo(items.size()), worldHi(items.size());
   std::vector<bool> drawable(items.size(), false);
@@ -3770,6 +3798,42 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     drawable[i] = true;
     TransformBounds(items[i].model, m->boundsMin, m->boundsMax, worldLo[i], worldHi[i]);
   }
+  uint64_t trianglesSaved = 0;
+  uint32_t lodCounts[4] = {};
+  if (q.lodPixelError > 0.f) { // levels of detail: the coarsest one whose error stays under the pixel budget, with hysteresis
+    const float pxPerUnit = (float)h / (2.f * std::tan(glm::radians(cam.fovY) * 0.5f));
+    std::unordered_map<const Mesh3D*, uint32_t> seen;
+    std::unordered_map<uint64_t, uint8_t> next;
+    for (size_t i = 0; i < items.size(); ++i) {
+      const Mesh3D* m = items[i].mesh;
+      if (!drawable[i]) continue;
+      const uint64_t nth = items[i].key ? items[i].key : (uint64_t)seen[m]++;
+      const uint64_t key = ((uint64_t)(uintptr_t)m * 1099511628211ull) ^ (nth * 0x9E3779B97F4A7C15ull);
+      if (m->lods.empty() || m->boundsMin == m->boundsMax || items[i].material.graph) { ++lodCounts[0]; continue; } // graphs may move vertices: full mesh
+      const glm::vec3 centre = (worldLo[i] + worldHi[i]) * 0.5f;
+      const float dist = std::max(glm::distance(centre, cam.position) - glm::length(worldHi[i] - worldLo[i]) * 0.5f, cam.nearZ);
+      const float scaleM = std::max({glm::length(glm::vec3(items[i].model[0])), glm::length(glm::vec3(items[i].model[1])), glm::length(glm::vec3(items[i].model[2]))});
+      const float pxScale = scaleM * pxPerUnit / dist; // pixels per unit of the mesh's own length at this distance
+      auto coarsest = [&](float budget) {
+        int best = 0;
+        for (size_t k = 0; k < m->lods.size(); ++k)
+          if (m->lods[k].error * pxScale <= budget) best = (int)k + 1;
+        return best;
+      };
+      int level = coarsest(q.lodPixelError);
+      auto prev = lodState_.find(key);
+      if (prev != lodState_.end()) { // going finer is immediate; going coarser needs a margin, so an object at the edge does not flicker
+        const int was = prev->second;
+        if (level > was) level = std::max(was, coarsest(q.lodPixelError * 0.7f));
+      }
+      level = std::min(level, 7);
+      lodOf[i] = (uint8_t)level;
+      next[key] = (uint8_t)level;
+      ++lodCounts[std::min(level, 3)];
+      if (level > 0) trianglesSaved += (m->indexCount - m->lods[(size_t)level - 1].indexCount) / 3;
+    }
+    lodState_.swap(next);
+  } else lodState_.clear();
   auto inside = [&](const Frustum& fr, size_t i) {
     const Mesh3D* m = items[i].mesh;
     return !q.culling || m->boundsMin == m->boundsMax || fr.Intersects(worldLo[i], worldHi[i]);
@@ -3964,7 +4028,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     o.maps[0] = has(m.baseMap); o.maps[1] = has(m.metalRoughMap); o.maps[2] = has(m.normalMap); o.maps[3] = has(m.occlusionMap);
     o.extra[0] = has(m.emissiveMap); o.extra[1] = m.occlusionStrength; o.extra[2] = m.alphaCutoff;
     o.lightmap[0] = usesLightmap.empty() ? 0.f : (float)usesLightmap[k];
-    o.lightmap[1] = (float)items[k].lod;
+    o.lightmap[1] = (float)std::max<int>(items[k].lod, lodOf[k]);
     o.lightmap[3] = glm::radians(m.anisotropyAngle); // (z: the graph parameter block, above)
     o.height[1] = it.sharp ? 1.f : 0.f; // GFX-5: never motion blurred
     o.height[0] = m.heightMap.Valid() ? std::max(m.heightScale, 0.f) : 0.f;
@@ -3987,7 +4051,9 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   rhi_->BindStorageBuffer(12, matParamBuffer_);
   auto drawRun = [&](PipelineHandle p, const Run& r) {
     const Mesh3D& mesh = *items[r.item].mesh;
-    rhi_->DrawIndexedInstanced(p, mesh.vertices, mesh.indices, mesh.indexCount, r.count, r.first, instanceIds_);
+    const uint8_t lv = lodOf[r.item];
+    if (lv > 0) rhi_->DrawIndexedInstanced(p, mesh.vertices, mesh.lods[lv - 1].indices, mesh.lods[lv - 1].indexCount, r.count, r.first, instanceIds_);
+    else rhi_->DrawIndexedInstanced(p, mesh.vertices, mesh.indices, mesh.indexCount, r.count, r.first, instanceIds_);
     ++draws_;
   };
   // TAA: each item's placement on the previous frame (found by mesh and occurrence: the same object keeps its place in
@@ -4106,6 +4172,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
           fold(&it.mesh, sizeof(it.mesh));
           fold(&it.mesh->contentHash, sizeof(it.mesh->contentHash));
           fold(&it.model, sizeof(it.model));
+          fold(&lodOf[(size_t)indexStream[r.first + k]], sizeof(uint8_t));
           fold(&it.material.alpha, sizeof(it.material.alpha));
           fold(&it.material.baseMap.id, sizeof(it.material.baseMap.id));
         }
@@ -4187,6 +4254,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   stats_.graphMaterials = graphCount;
   stats_.graphPending = graphWaiting;
   stats_.occluded = occludedCount;
+  stats_.trianglesSaved = trianglesSaved;
+  std::memcpy(stats_.lodCounts, lodCounts, sizeof(lodCounts));
   stats_.shafts = shaftsOn; // light shafts (E-7)
   stats_.sunU = sunU;
   stats_.sunV = sunV;
@@ -4360,7 +4429,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     bindMaps(m);
     drawRun(pipeOf(m), runs[r]);
     ++sceneDraws;
-    triangles_ += (uint64_t)(items[runs[r].item].mesh->indexCount / 3) * runs[r].count;
+    triangles_ += (uint64_t)((lodOf[runs[r].item] ? items[runs[r].item].mesh->lods[lodOf[runs[r].item] - 1].indexCount : items[runs[r].item].mesh->indexCount) / 3) * runs[r].count;
   }
   stats_.sceneDraws = sceneDraws;
   stats_.objects = opaqueList.size() + blendList.size();
