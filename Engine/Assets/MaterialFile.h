@@ -38,6 +38,7 @@ struct MaterialDef {
   bool twoSided = false;
   float cutoff = 0.5f;
   std::map<std::string, MaterialParam> params;      // material: declared parameters; instance: overrides
+  std::vector<std::string> graphLines;              // the material graph's {"id","node"} and {"out"} lines as written (Render3D/MaterialGraph reads them)
   std::vector<std::string> warnings;                // unknown lines, bad values (the file still loads)
 };
 

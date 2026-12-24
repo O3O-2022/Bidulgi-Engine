@@ -119,9 +119,7 @@ public:
 
 private:
   static constexpr const char* kPrelude = R"(// material graph helpers (the per-material block: uMatP, one vec4 slot per parameter, MAT_PARAM_BASE = this material's first slot: slot 0 holds the time, the parameters follow)
-#ifndef MAT_PARAM_BASE
-#define MAT_PARAM_BASE 0
-#endif
+#define MAT_PARAM_BASE int(uObjects[vObject].lightmap.z + 0.5) // each object carries where its material's block starts
 layout(std430, binding = 12) readonly buffer MatParams3D { vec4 uMatP[]; };
 vec4 MatParam(int i) { return uMatP[MAT_PARAM_BASE + 1 + i]; }
 float MatTime() { return uMatP[MAT_PARAM_BASE].x; } // slot 0 of the block: the game time (the renderer writes it with the block)
