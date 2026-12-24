@@ -638,9 +638,10 @@ void InjectFpsTest(bdg_engine* e, int frame, float scale) {
     }
   if (const auto* t = transform("player")) lastY = t->position.y;
   if (fired && frame == fired + 2) e->window.InjectEvent({T::MouseUp, gx * scale, gy * scale, 1});
-  if (fired && frame == fired + 20) { // the bullet has hit and the target was pushed (it is removed 1.5 s after the hit)
-    const auto* t = transform("target1");
-    targetMoved = !t || glm::length(glm::vec3(t->position.x - target0.x, t->position.y - target0.y, t->position.z - target0.z)) > 0.05f;
+  if (fired && frame > fired && frame <= fired + 80) // pushed at any time before it goes (1.5 s after the hit): on a slow PC the hit itself comes late
+    if (const auto* t = transform("target1"))
+      targetMoved = targetMoved || glm::length(glm::vec3(t->position.x - target0.x, t->position.y - target0.y, t->position.z - target0.z)) > 0.05f;
+  if (fired && frame == fired + 20) { // the bullet has hit
     if (const auto* h = transform("head")) yaw0 = h->rotation.y;
     e->window.InjectEvent({T::MouseMove, (gx + 40) * scale, gy * scale, 0});
     hudAfter = UiField(e, "ui_score", "text");
