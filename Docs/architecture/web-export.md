@@ -20,7 +20,7 @@
   - 도구: `BDG_DUMP_ES=<폴더> bdg shot …`이 번역된 셰이더를 덤프하고 `tools/web/escheck.ps1`이 브라우저 WebGL2로 전부 컴파일해 오류 줄을 보여 준다(링크 13분을 기다리지 않는 빠른 루프; 서버는 `python -m http.server`를 따로 띄우고 주소는 `[::1]`).
   - 아직: 글꼴(Fonts/*.otf 안 들어감), 오디오(사용자 클릭 뒤에 시작해야 함), 기본 쉘 대신 전용 페이지(h).
 - [x] (d) 입력 · UI · 글꼴
-- [ ] (e) Lua · Graph
+- [x] (e) Lua · Graph
 - [ ] (f) Jolt
 - [ ] (g) 오디오
 - [ ] (h) `bdg build --platform web`, 페이지(진행 막대, 클릭해서 시작), 로컬 서버 명령
@@ -34,3 +34,9 @@ C#·네이티브 C++ 모듈은 웹에서 돌 수 없다: (h)에서 `bdg build`�
 - 화면: `tools/web/shell.html`이 창을 가득 채운다. `Window::Present()`가 캔버스 CSS 크기가 바뀔 때만 SDL 창 크기를 맞춘다(크기를 바꾸면 캔버스가 지워지므로 매 프레임 하지 않음). SDL 3.2.10에는 fill-document 속성이 없다.
 - 그림 비교: 페이지에 `?shot=<url>&at=<ms>`를 주면 그 시간에 캔버스를 PNG로 `<url>`에 POST한다(`tools/web/recv.py <포트> <폴더>`가 받는다). `tools/web/compare.py 데스크톱.png 웹.png`가 같은 크기로 줄여 평균 차이(%)와 바닥 색을 낸다. 물체·그림자·격자 질감이 있는 장면(basic3d + 큐브 2개 + 공)에서 **평균 차이 0.73 %**, 바닥 (169,179,198) 대 (169,180,198).
 - 헤드리스 Chrome의 `--screenshot`은 캔버스를 검게 찍는다(WebGL 캔버스 합성 시점 문제). 위의 `?shot=`를 쓴다.
+
+### (e) Lua·Graph (확인된 것)
+- Lua 스크립트(회전 큐브, `Input.Down("Jump")`, HUD 텍스트 = 프레임 카운터)와 Graph 스크립트(`Event.Update` → `Set`, `Transform.Set position`, 공이 사인으로 움직임)가 브라우저에서 데스크톱과 같게 돈다. 하늘 대기(`Sky.atmosphere`)와 구름 패스도 그려진다(셰이더 86개 전부 컴파일, 16유닛 이내).
+- **60 fps**: 이 PC의 NVIDIA RTX 5070 Ti 위에서 프레임당 ~16 ms(엔진 CPU 시간 합 ~2 ms), 초당 59~60 프레임. 로그 `web frame: input … play … render … ui … present …`(300프레임마다)와 페이지 `?fps`로 잰다.
+- **주의(측정 환경)**: 헤드리스 Chrome의 기본값과 앱 브라우저 창은 **WARP(소프트웨어 D3D11)**를 골라 15 fps로 나온다. 실제 GPU를 쓰려면 `--use-angle=gl --use-gl=angle --ignore-gpu-blocklist --disable-gpu-sandbox --in-process-gpu`(이 경우 텍스처 유닛은 32개로 보고되므로 16유닛 점검은 `escheck`가 한다).
+- 화면 비교(구름·Lua·Graph 장면, 서로 다른 시각이라 물체 위치가 다름): 평균 차이 2.9 %, 바닥 (181,187,200) 대 (182,188,201).
