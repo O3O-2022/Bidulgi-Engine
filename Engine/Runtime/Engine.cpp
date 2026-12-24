@@ -2395,6 +2395,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/arealights.inl"  // GFX-4: area lights, contact shadows
 #include "Runtime/EditorTests/parallax.inl"  // GFX-6: parallax surfaces
 #include "Runtime/EditorTests/motionblur.inl"  // GFX-5: motion blur
+#include "Runtime/EditorTests/upscale.inl"     // GFX-8: temporal upscaling
 #include "Runtime/EditorTests/pytools.inl"     // 5-4: Python editor tools
 #include "Runtime/EditorTests/vfxgraph.inl"    // 6-VFX P-5: the Custom module graph screen
 #include "Runtime/EditorTests/matrender.inl"      // material graph in the renderer: same picture, 50 materials cost
@@ -3512,6 +3513,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       {
         e->sceneView->gameShake = e->play.Shake(); // camera shake while playing (E-9)
         e->sceneView->gameFrame = bdg::FitGameFrame(game->x, game->y, game->w, game->h, e->gameDevice, e->gameLandscape);
+        e->sceneView->renderScalePercent = e->project.display.renderScale; // GFX-8
+        e->sceneView->targetFps = e->project.display.targetFps;
         e->sceneView->RenderGame(*e->model, e->assetsOpen ? &e->assets : nullptr, *game, scale);
       }
       if (e->previewsReady && e->model && &ui == e->editor.get()) { // thumbnails a few per frame, the Inspector preview

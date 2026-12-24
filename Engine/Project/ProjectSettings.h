@@ -86,6 +86,9 @@ public:
   BPROPERTY(Edit, Tooltip = "Keep running while the window is in the background") bool runInBackground = false;
   BPROPERTY(Edit, Tooltip = "Show the mouse cursor in the game") bool showCursor = true;
   BPROPERTY(Edit, Tooltip = "Quality tier the game starts with (Auto: measured on the player's machine)") StartQuality startQuality = StartQuality::Auto;
+  BPROPERTY(Edit, Range = "0,100", Tooltip = "Share of the window the 3D scene is drawn at, rebuilt to full size (GFX-8): 50-100 %, 0 = the quality tier's")
+  int32_t renderScale = 0;
+  BPROPERTY(Edit, Range = "0,240", Tooltip = "Lower the render scale by itself to hold this frame rate (0 = off)") int32_t targetFps = 0;
 };
 
 BSTRUCT()

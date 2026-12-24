@@ -56,6 +56,10 @@ struct QualitySettings {
   bool taa = false;
   float taaSharpen = 0.2f;     // 0 = off .. 1 = strong
   float taaFeedback = 0.9f;    // share of the history kept each frame
+  // Upscaling (GFX-8): the scene is drawn at this share of the output's width and height (0.5 .. 1) and rebuilt at full
+  // size from the TAA history; 1 = native. A target frame time (GPU ms, 0 = off) picks the share by itself, up to it.
+  float renderScale = 1.f;
+  float targetFrameMs = 0.f;
   // Screen-space reflections (round 6): smooth surfaces mirror what is on screen (traced against the depth prepass,
   // coloured from the previous frame), fading with roughness, at the edges and with distance into the probe / sky
   // reflection. High and ultra.

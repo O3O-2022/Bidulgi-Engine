@@ -576,7 +576,8 @@ void RHI::CopyDepth(RenderTargetHandle from, RenderTargetHandle to) {
   if (!from.Valid() || !to.Valid() || from.id >= targets_.size() || to.id >= targets_.size()) return;
   const TargetGL& s = targets_[from.id];
   const TargetGL& d = targets_[to.id];
-  if (!s.depth || !d.depth || s.w != d.w || s.h != d.h) return;
+  // another size scales by the nearest pixel (upscaling, GFX-8); multisampled targets must match
+  if (!s.depth || !d.depth || ((s.w != d.w || s.h != d.h) && (s.samples > 1 || d.samples > 1))) return;
   glBlitNamedFramebuffer(s.samples > 1 ? s.msFbo : s.fbo, d.samples > 1 ? d.msFbo : d.fbo, 0, 0, s.w, s.h, 0, 0, d.w, d.h,
                          GL_DEPTH_BUFFER_BIT, GL_NEAREST);
 }

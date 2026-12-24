@@ -254,6 +254,7 @@ struct RenderStats {
   bool volumetricFog = false; // the froxel fog ran (round 6)
   bool dynamicGI = false;     // GI Tier 1 updated the probe volume this frame (round 6)
   float jitterX = 0, jitterY = 0; // this frame's sub-pixel offset (pixels)
+  float renderScale = 1;    // GFX-8: share of the output size the scene was drawn at
 };
 
 class DynamicGI;
@@ -390,10 +391,16 @@ private:
     bool valid = false;
     uint32_t jitterIndex = 0;
     std::unordered_map<uint64_t, glm::mat4> prevModels;
+    int32_t ow = 0, oh = 0; // the output size the history has (GFX-8: w, h are the size the scene is drawn at)
+    float scale = 0, gpuMs = 0; // dynamic resolution: the share in use and the last measured frame
+    int since = 0;
     std::unordered_map<const Mesh3D*, uint64_t> poses; // the skin pose this view drew last
   };
   std::unordered_map<uint32_t, Temporal> temporal_;
   PipelineHandle velocity_, taa_, sharpen_, copy_;
+  PipelineHandle taaUp_;            // GFX-8
+  RenderTargetHandle opaqueRT_;    // the picture before anything without motion vectors (water, glass, particles)
+  int32_t opaqueW_ = 0, opaqueH_ = 0;
   PipelineHandle velocitySkin_, blurPrep_, blurTile_, blurNeighbor_, blurGather_; // GFX-5
   RenderTargetHandle blurRT_[4];                                                  // prepared velocity, tiles, neighbours, result
   int32_t blurW_ = 0, blurH_ = 0;
@@ -517,7 +524,7 @@ private:
   void UploadProbes();
   // GPU timings: a few frames of timestamp queries in flight, read back when the GPU has finished them.
   static constexpr int kTimerFrames = 4, kMarks = 20;
-  struct TimerFrame { uint32_t q[kMarks] = {}; const char* names[kMarks] = {}; int marks = 0; bool pending = false; };
+  struct TimerFrame { uint32_t q[kMarks] = {}; const char* names[kMarks] = {}; int marks = 0; bool pending = false; uint32_t target = 0; };
   TimerFrame timers_[kTimerFrames];
   int timerFrame_ = 0;
   void Mark(TimerFrame& t, const char* passEnded);
