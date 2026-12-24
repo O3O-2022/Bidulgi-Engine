@@ -297,6 +297,8 @@ struct bdg_engine {
   std::string previewPath;
   std::string matAutoKey;   // 5-2b: the open material graph and the revision last written to its file (the preview and Details follow edits)
   uint64_t matAutoRev = 0;
+  std::function<void(bdg::Widget&, const std::string&)> matExtra; // the material graph's node Details (given to the model once it exists)
+  std::string matDetailKey; // the selected node and revision the material Details were built for
   bool previewTest = false;
   std::string previewTestValues[8];
   bool materialTest = false, qualityTest = false, refSceneTest = false, giTest = false;
@@ -2639,6 +2641,24 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
         e->graphHistory.step = [e] { GraphStepNode(e); };
         e->graphHistory.resume = [e] { GraphContinue(e); };
         e->play.Graphs().trace = &e->graphTrace; // only the editor records (a built game has no trace)
+        e->matExtra = [e](bdg::Widget& insp, const std::string& path) { // 5-2b: Details of the selected material node
+          const bdg::GraphDoc* d = e->graphEditor.Doc();
+          if (!d || !d->material || e->graphEditor.DocKey() != path || e->graphEditor.Selected().size() != 1) return;
+          const bdg::GraphNode* n = d->graph->Find(*e->graphEditor.Selected().begin());
+          if (!n) return;
+          std::string title = n->op;
+          if (n->op == "Mat.Output") title = "머티리얼 출력";
+          else if (const bdg::MatNodeSpec* ms = bdg::FindMaterialNode(n->op.substr(4))) title = ms->korean + "  " + ms->name;
+          insp.Add(bdg::MakeLabel("선택한 노드 · " + title)).variant = 2;
+          std::vector<std::string> pins;
+          if (n->op == "Mat.Output") pins = {"BaseColor", "Metallic", "Roughness", "Normal", "Emissive", "Opacity", "AO"};
+          else if (const bdg::MatNodeSpec* ms = bdg::FindMaterialNode(n->op.substr(4))) for (const auto& i : ms->in) pins.push_back(i.pin);
+          for (const std::string& pin : pins) {
+            const bdg::GraphNodeIn* in = n->Input(pin);
+            auto& f = insp.Add(bdg::MakeField("insp.node." + pin, pin, in ? in->text : std::string()));
+            f.onCommit = [e, id = n->id, pin](bdg::Widget& w) { if (e->model) e->graphEditor.SetInput(*e->model, id, pin, w.text2); };
+          }
+        };
         e->graphEditor.trace = &e->graphTrace; // GX-1b: the graph editor draws the run and sets breakpoints
         e->graphEditor.runner = &e->play.Graphs();
         e->graphEditor.history = &e->graphHistory;
@@ -3497,6 +3517,15 @@ bdg_result bdg_engine_run(bdg_engine* e) {
             e->assetsChanged = true;
           }
         } else e->matAutoKey.clear();
+        if (e->model && !e->model->assetInspectorExtra) e->model->assetInspectorExtra = e->matExtra;
+        if (!e->matAutoKey.empty()) { // Details follows the selected node (and edits made on the canvas)
+          const bdg::GraphDoc* md = e->graphEditor.Doc();
+          const std::string key = (e->graphEditor.Selected().size() == 1 ? *e->graphEditor.Selected().begin() : std::string()) + "#" + std::to_string(md ? md->rev : 0);
+          if (key != e->matDetailKey) {
+            e->matDetailKey = key;
+            if (e->model->InspectedAsset() == e->matAutoKey) e->model->InspectAsset(e->matAutoKey);
+          }
+        }
         e->graphEditor.previewOn = e->previewsReady;
         e->graphEditor.previewTex = {};
         bdg::GraphEditor::PreviewAsk ask;

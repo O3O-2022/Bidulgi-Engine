@@ -68,6 +68,7 @@ public:
   // and the drawing of the Inspector's preview of an asset.
   std::function<TextureHandle(const AssetRecord&)> thumbnailFor;
   std::function<void(Widget&, UIContext&, const std::string& path)> drawPreview;
+  std::function<void(Widget& inspector, const std::string& path)> assetInspectorExtra; // 5-2b: the material graph's selected node, added above a material's parameters
   bool projectTiles = true;                 // Project panel: tiles with thumbnails (false: list rows)
   // Asset drawer (UX-3): a kind filter (importer name, "" = all folders' everything), newest first, bigger previews
   std::string projectKind;
