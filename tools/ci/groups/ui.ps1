@@ -96,6 +96,9 @@ if ($log -notmatch 'giroom test: ran=1 tiers=1 baked=1 lightmap=1 traced=1 blotc
 # Upscaling (GFX-8): the scene drawn at 67 % and 50 % and enlarged stays close to native, thin lines do not shimmer, scale 1 is native
 $log = Invoke-Editor 'Release' @{ BDG_UPSCALE_TEST = '1' } 134
 if ($log -notmatch 'upscale test: ran=1 size=1 quality=1 steady=1 off=1') { $errors += 'upscale test failed' }
+# Occlusion culling (GFX-7): a wall hides pillars while the camera slides past its end; the same path with culling on and off must look the same
+$log = Invoke-Editor 'Release' @{ BDG_OCCLUSION_TEST = '1' } 250
+if ($log -notmatch 'occlusion test: ran=1 culled=1 nopop=1') { $errors += 'occlusion culling test failed' }
 # The cached shadow map (GFX-7): moving, turning the sun and scaling a caster must each refresh the shadow in the same frame
 $log = Invoke-Editor 'Release' @{ BDG_SHADOWCACHE_TEST = '1' } 74
 if ($log -notmatch 'shadowcache test: ran=1 cube=1 sun=1 scale=1 changed=1') { $errors += 'shadow cache test failed' }

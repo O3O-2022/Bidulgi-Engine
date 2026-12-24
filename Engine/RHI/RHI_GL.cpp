@@ -702,6 +702,65 @@ void RHI::ClearDepthRect(int32_t x, int32_t y, int32_t w, int32_t h) {
   glDisable(GL_SCISSOR_TEST);
 }
 
+uint32_t RHI::CreateReadback() {
+  for (size_t i = 0; i < readbacks_.size(); ++i)
+    if (!readbacks_[i].used) { readbacks_[i] = {}; readbacks_[i].used = true; return (uint32_t)i + 1; }
+  readbacks_.push_back({});
+  readbacks_.back().used = true;
+  return (uint32_t)readbacks_.size();
+}
+
+void RHI::DestroyReadback(uint32_t slot) {
+  if (slot == 0 || slot > readbacks_.size()) return;
+  ReadbackGL& r = readbacks_[slot - 1];
+  if (r.fence) glDeleteSync(static_cast<GLsync>(r.fence));
+  if (r.pbo) glDeleteBuffers(1, &r.pbo);
+  r = {};
+}
+
+bool RHI::StartReadback(uint32_t slot, RenderTargetHandle rt) {
+  if (slot == 0 || slot > readbacks_.size() || !rt.Valid() || rt.id >= targets_.size() || !targets_[rt.id].fbo) return false;
+  ReadbackGL& r = readbacks_[slot - 1];
+  if (r.busy) return false;
+  const TargetGL& t = targets_[rt.id];
+  const size_t bytes = (size_t)t.w * t.h * 16;
+  if (!r.pbo) glGenBuffers(1, &r.pbo);
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, r.pbo);
+  glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)bytes, nullptr, GL_STREAM_READ);
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, t.fbo);
+  glReadPixels(0, 0, t.w, t.h, GL_RGBA, GL_FLOAT, nullptr);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, mainFbo_);
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+  r.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+  r.w = t.w;
+  r.h = t.h;
+  r.busy = true;
+  return true;
+}
+
+bool RHI::FetchReadback(uint32_t slot, std::vector<float>& rgba, int32_t& w, int32_t& h) {
+  if (slot == 0 || slot > readbacks_.size()) return false;
+  ReadbackGL& r = readbacks_[slot - 1];
+  if (!r.busy) return false;
+  const GLenum st = glClientWaitSync(static_cast<GLsync>(r.fence), 0, 0);
+  if (st != GL_ALREADY_SIGNALED && st != GL_CONDITION_SATISFIED) return false; // not there yet: ask again next frame
+  glDeleteSync(static_cast<GLsync>(r.fence));
+  r.fence = nullptr;
+  r.busy = false;
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, r.pbo);
+  const size_t count = (size_t)r.w * r.h * 4;
+  const void* p = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)(count * sizeof(float)), GL_MAP_READ_BIT);
+  if (p) {
+    rgba.assign(static_cast<const float*>(p), static_cast<const float*>(p) + count);
+    glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+  }
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+  w = r.w;
+  h = r.h;
+  return p != nullptr;
+}
+
 void RHI::EndRenderTarget() {
   if (currentTarget_ && currentTarget_ < targets_.size()) {
     const TargetGL& t = targets_[currentTarget_];

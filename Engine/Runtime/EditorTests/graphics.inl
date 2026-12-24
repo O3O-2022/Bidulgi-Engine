@@ -1855,3 +1855,86 @@ void InjectSkyLandTest(bdg_engine* e, int frame, float) {
 }
 void ReportSkyLandTest(bdg_engine*) {}
 BDG_EDITOR_TEST("BDG_SKYLAND_TEST", InjectSkyLandTest, ReportSkyLandTest)
+
+// BDG_OCCLUSION_TEST=1 (--frames 250): occlusion culling (GFX-7). A wall hides a row of pillars while the camera slides past its end;
+// the same path is drawn with culling on and off. Pass: objects were left out, and no frame differs from the unculled one (no pop-in).
+namespace occtest {
+struct Small { int w = 0, h = 0; std::vector<uint8_t> px; };
+std::vector<Small> on, off;
+size_t maxOccluded = 0;
+Small Shrink(const gfxtest::Shot& s) {
+  Small o;
+  o.w = s.w / 8;
+  o.h = s.h / 8;
+  o.px.resize((size_t)o.w * o.h * 4);
+  for (int y = 0; y < o.h; ++y)
+    for (int x = 0; x < o.w; ++x)
+      for (int c = 0; c < 4; ++c) o.px[((size_t)y * o.w + x) * 4 + c] = s.px[((size_t)(y * 8) * s.w + x * 8) * 4 + c];
+  return o;
+}
+double worst = 0;
+int badFrames = 0, ran = 0;
+}
+void InjectOcclusionTest(bdg_engine* e, int frame, float) {
+  using namespace occtest;
+  bdg::SceneView* sv = e->sceneView.get();
+  bdg::EditorModel* m = e->model.get();
+  if (!sv || !m) return;
+  using gfxtest::Run;
+  auto add = [&](const std::string& id, const char* mesh, const char* mat, glm::vec3 pos, glm::vec3 scale) {
+    Run(m, "add", "", std::format(R"({{"id":"{}","name":"{}"}})", id, id));
+    Run(m, "set", id, std::format(R"({{"path":"Transform.position","value":[{},{},{}]}})", pos.x, pos.y, pos.z));
+    Run(m, "set", id, std::format(R"({{"path":"Transform.scale","value":[{},{},{}]}})", scale.x, scale.y, scale.z));
+    Run(m, "addcomp", id, std::format(R"({{"type":"MeshRenderer","value":{{"mesh":"{}","material":"{}"}}}})", mesh, mat));
+  };
+  constexpr int kStart = 20, kLen = 100, kGap = 20;
+  if (frame == 2) {
+    m->NewScene(bdg::SceneTemplate::Empty);
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) Run(m, "del", id, "{}");
+    Run(m, "add", "", R"({"id":"osun","name":"Sun"})");
+    Run(m, "addcomp", "osun", R"({"type":"Light","value":{"type":"Directional","intensity":3,"castShadows":true}})");
+    add("oground", "Cube", "M_Ground", {0, -0.5f, 0}, {200, 1, 200});
+    add("owall", "Cube", "M_White", {0, 4.f, -10.f}, {30, 8, 1});
+    static const char* mats[] = {"M_Red", "M_Green", "M_Gold", "M_Steel", "M_Copper"};
+    for (int i = 0; i < 14; ++i) add(std::format("opillar{}", i), "Cylinder", mats[i % 5], {-12.f + 2.4f * i, 2.f, -20.f - 2.f * (i % 3)}, {1.2f, 4, 1.2f});
+    for (int i = 0; i < 40; ++i) add(std::format("ofar{}", i), "Cube", mats[i % 5], {-40.f + 2.2f * i, 1.f, -34.f}, {1.f, 2, 1.f});
+    m->SetSelection({});
+    sv->showGrid = false;
+    sv->iconSize = 0;
+    sv->camera.pitch = 3;
+    sv->camera.yaw = 0;
+    sv->camera.distance = 0.5f;
+    sv->camera.fovY = 70;
+    sv->quality = bdg::QualityPreset(bdg::QualityTier::High);
+    sv->quality.taa = false;
+    sv->quality.msaa = 1;
+    sv->quality.ssr = sv->quality.volumetricFog = sv->quality.dynamicGI = false;
+    sv->quality.giOff = true;
+    sv->quality.occlusionCull = true;
+  }
+  const bool phaseOn = frame >= kStart && frame < kStart + kLen;
+  const bool phaseOff = frame >= kStart + kLen + kGap && frame < kStart + 2 * kLen + kGap;
+  if (frame == kStart + kLen) sv->quality.occlusionCull = false;
+  if (phaseOn || phaseOff) {
+    const int k = phaseOn ? frame - kStart : frame - (kStart + kLen + kGap);
+    sv->camera.pivot = {-10.f + 0.3f * k, 2.f, 0.f};
+    (phaseOn ? on : off).push_back(Shrink(gfxtest::Grab(e)));
+    if (phaseOn) maxOccluded = std::max(maxOccluded, sv->LastStats().occluded);
+  }
+  if (frame == kStart + 2 * kLen + kGap) {
+    for (size_t i = 1; i < std::min(on.size(), off.size()); ++i) { // frame 0 shows the camera of the frame before
+      double sum = 0;
+      for (size_t j = 0; j < on[i].px.size(); ++j) sum += std::abs((int)on[i].px[j] - (int)off[i].px[j]);
+      const double d = sum / (double)on[i].px.size();
+      worst = std::max(worst, d);
+      if (d > 0.6) { ++badFrames; bdg::LogInfo("occlusion: frame {} of the path differs by {:.2f}", i, d); }
+    }
+    ran = 1;
+    bdg::LogInfo("occlusion: {} frames compared, worst frame differs by {:.2f}, frames over 0.6: {}, most objects left out {}", std::min(on.size(), off.size()), worst, badFrames, maxOccluded);
+  }
+}
+void ReportOcclusionTest(bdg_engine*) {
+  using namespace occtest;
+  bdg::LogInfo("occlusion test: ran={} culled={} nopop={}", ran, maxOccluded > 5 ? 1 : 0, badFrames == 0 && ran ? 1 : 0);
+}
+BDG_EDITOR_TEST("BDG_OCCLUSION_TEST", InjectOcclusionTest, ReportOcclusionTest)
