@@ -83,6 +83,8 @@ struct Module {
   // Custom: the graph's members as written ("\"nodes\":[..],\"out\":{..}"), its program (null: it has errors and is
   // skipped) and the errors, each on its node (VfxGraph.h)
   std::string graph;
+  std::string paramName;
+  int param = -1; // SpawnRate rate, SpawnBurst count, Color, Size, Gravity written as "@name": the parameter that gives it
   std::shared_ptr<const CustomProgram> program;
   std::vector<std::pair<std::string, std::string>> graphErrors; // node id ("" = the graph), message
   float intensity = 1;        // Sprite: brightness factor (above 1 glows with bloom)
@@ -116,8 +118,23 @@ struct EmitterDef {
   bool NeedsCpu() const;
 };
 
+// A system parameter: {"vfx":"X","params":{"rate":50,"tint":[1,0,0,1]}}. Modules name it as "@rate", a Custom module
+// uses the name as an input, and scripts and Graph set it on one playing instance (VfxWorld::SetParam).
+struct Param {
+  std::string name;
+  glm::vec4 value{0};
+  int width = 1; // 1..4 numbers
+};
+constexpr int kMaxParams = 8;
+
 struct EffectDef {
   std::string name;
+  std::vector<Param> params;
+  int ParamIndex(const std::string& n) const {
+    for (size_t i = 0; i < params.size(); ++i)
+      if (params[i].name == n) return (int)i;
+    return -1;
+  }
   std::vector<EmitterDef> emitters;
   std::string raw, notes, tail; // the "vfx" line, comments above it, lines after the last module
   float LongestLife() const; // longest lifetime (s) of any emitter's particles, for "how long until it is done"

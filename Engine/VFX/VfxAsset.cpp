@@ -1,6 +1,8 @@
 #include "VFX/VfxAsset.h"
 #include "VFX/VfxGraph.h"
 #include "Core/Utf8Path.h"
+#include <cstring>
+#include <cctype>
 #include <yyjson.h>
 #include <algorithm>
 #include <format>
@@ -30,9 +32,9 @@ std::string Json(yyjson_val* v) {
   std::free(w);
   return s;
 }
-void Compile(Module& m, const std::string& lines) {
+void Compile(Module& m, const std::string& lines, const std::vector<Param>& params = {}) {
   std::vector<MatCompileError> errors;
-  m.program = CompileCustom(lines, errors);
+  m.program = CompileCustom(lines, errors, params);
   m.graphErrors.clear();
   for (const MatCompileError& e : errors) m.graphErrors.push_back({e.node, e.message});
 }
@@ -134,6 +136,26 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
     if (const char* name = yyjson_get_str(yyjson_obj_get(o, "vfx"))) {
       out.name = name;
       out.raw = std::string(line);
+      if (yyjson_val* params = yyjson_obj_get(o, "params"); yyjson_is_obj(params)) {
+        size_t i, n;
+        yyjson_val *k, *v;
+        yyjson_obj_foreach(params, i, n, k, v) {
+          Param p;
+          p.name = yyjson_get_str(k);
+          p.width = yyjson_is_arr(v) ? (int)yyjson_arr_size(v) : 1;
+          bool ok = p.width >= 1 && p.width <= 4;
+          for (int c = 0; ok && c < p.width; ++c) {
+            yyjson_val* x = yyjson_is_arr(v) ? yyjson_arr_get(v, (size_t)c) : v;
+            ok = yyjson_is_num(x);
+            if (ok) p.value[c] = (float)yyjson_get_num(x);
+          }
+          if (ok && p.width == 3) p.value.w = 1; // a colour without alpha is opaque
+          const bool named = !p.name.empty() && std::all_of(p.name.begin(), p.name.end(), [](unsigned char c) { return std::isalnum(c) || c == '_'; });
+          if (!ok || !named || IsReservedInput(p.name)) problem(lineNo, std::format("parameter \"{}\": a name of letters and digits that is no built-in input, with 1 to 4 numbers", p.name));
+          else if ((int)out.params.size() >= kMaxParams) problem(lineNo, std::format("parameter \"{}\": at most {}", p.name, kMaxParams));
+          else out.params.push_back(p);
+        }
+      }
       out.notes = std::move(notes);
       notes.clear();
     } else if (const char* ename = yyjson_get_str(yyjson_obj_get(o, "emitter"))) {
@@ -175,15 +197,24 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
         notes.clear();
         m.kind = info->kind;
         m.stage = info->stage;
-        yyjson_val* value = yyjson_obj_get(o, "value");
-        if (IsRef(value)) problem(lineNo, std::format("{}: system parameters (@...) come later; the default is used", mod));
+        // "@name" in place of the module's main value: the parameter gives it (its default is what the module shows)
+        const char* mainKey = m.kind == Kind::SpawnRate ? "rate" : m.kind == Kind::SpawnBurst ? "count" : "value";
+        yyjson_val* value = yyjson_obj_get(o, mainKey);
+        if (!value) value = yyjson_obj_get(o, "value");
+        if (IsRef(value)) {
+          const bool takes = m.kind == Kind::SpawnRate || m.kind == Kind::SpawnBurst || m.kind == Kind::Color || m.kind == Kind::Size || m.kind == Kind::Gravity;
+          m.param = takes ? out.ParamIndex(yyjson_get_str(value) + 1) : -1;
+          if (m.param >= 0) m.paramName = out.params[(size_t)m.param].name;
+          if (!takes) problem(lineNo, std::format("{}: a parameter works on SpawnRate, SpawnBurst, Color, Size and Gravity", mod));
+          else if (m.param < 0) problem(lineNo, std::format("{}: no parameter \"{}\" in the vfx line; the default is used", mod, yyjson_get_str(value) + 1));
+        }
         auto range = [&](const char* key, Range& r) {
           yyjson_val* v = yyjson_obj_get(o, key);
-          if (v && !ReadRange(v, r)) problem(lineNo, std::format("{}.{}: a number or [min, max]", mod, key));
+          if (v && !IsRef(v) && !ReadRange(v, r)) problem(lineNo, std::format("{}.{}: a number or [min, max]", mod, key));
         };
         auto vec3 = [&](const char* key, glm::vec3& v) {
           yyjson_val* x = yyjson_obj_get(o, key);
-          if (x && !ReadVec<3>(x, v)) problem(lineNo, std::format("{}.{}: [x, y, z]", mod, key));
+          if (x && !IsRef(x) && !ReadVec<3>(x, v)) problem(lineNo, std::format("{}.{}: [x, y, z]", mod, key));
         };
         switch (m.kind) {
           case Kind::SpawnRate: m.value = {10, 10}; range("rate", m.value); range("value", m.value); break;
@@ -287,7 +318,7 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
             yyjson_obj_foreach(outs, i, n, k, v) lines += std::format("{{\"out\":{},\"from\":{}}}\n", Quote(yyjson_get_str(k)), Json(v));
             m.graph = std::format("\"nodes\":{},\"out\":{}", nodes ? Json(nodes) : "[]", outs ? Json(outs) : "{}");
             if (yyjson_val* at = yyjson_obj_get(o, "outPos")) m.graph += ",\"outPos\":" + Json(at); // the editor's output node
-            Compile(m, lines);
+            Compile(m, lines, out.params);
             for (const auto& [node, message] : m.graphErrors)
               problem(lineNo, std::format("Custom{}{}: {} (the module is skipped)", node.empty() ? "" : " node ", node, message));
             break;
@@ -296,6 +327,13 @@ bool ParseEffect(std::string_view text, EffectDef& out, std::vector<std::string>
             m.radius = std::clamp(Num(yyjson_obj_get(o, "radius"), 6), 0.1f, 200.f);
             m.intensity = std::max(Num(yyjson_obj_get(o, "intensity"), 10), 0.f);
             break;
+        }
+        if (m.param >= 0) { // until a script says otherwise
+          const glm::vec4 d = out.params[(size_t)m.param].value;
+          if (m.kind == Kind::SpawnRate || m.kind == Kind::Size) m.value = {d.x, d.x};
+          if (m.kind == Kind::SpawnBurst) m.count = std::max((int)d.x, 0);
+          if (m.kind == Kind::Color) m.color = d;
+          if (m.kind == Kind::Gravity) m.vec = glm::vec3(d);
         }
         out.emitters.back().modules.push_back(std::move(m));
       }
@@ -469,6 +507,15 @@ std::string ModuleLine(const Module& m) {
       break;
     case Kind::Light: add("radius", F(m.radius)); add("intensity", F(m.intensity)); break;
     case Kind::Custom: s += "," + m.graph; break;
+  }
+  if (!m.paramName.empty()) { // the value written above gives way to the parameter's name
+    const char* key = m.kind == Kind::SpawnRate ? ",\"rate\":" : m.kind == Kind::SpawnBurst ? ",\"count\":" : ",\"value\":";
+    const size_t at = s.find(key);
+    if (at != std::string::npos) {
+      size_t end = at + std::strlen(key);
+      for (int depth = 0; end < s.size() && (depth > 0 || s[end] != ','); ++end) depth += s[end] == '[' ? 1 : s[end] == ']' ? -1 : 0;
+      s.replace(at + std::strlen(key), end - at - std::strlen(key), Quote("@" + m.paramName));
+    }
   }
   if (!m.enabled) add("enabled", "false");
   return s + "}";

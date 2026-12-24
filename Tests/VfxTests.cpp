@@ -1,5 +1,8 @@
 // Particles (queue 6-VFX P-1): .vfx parsing, the CPU module stack (bursts, rate, lifetime, gravity, collision,
 // colour / size over life), seeded determinism, the quality tier's particle budget, ParticleSystem components.
+#include <format>
+#include "Core/Command.h"
+#include "Scripting/ScriptApi.h"
 #include "bdg_test.h"
 #include "Scene/SceneFile.h"
 #include "VFX/VfxAsset.h"
@@ -349,6 +352,58 @@ TEST_CASE("vfx custom module: a node graph moves particles; a broken one is repo
   CHECK(vfx::ParseEffect("{\"vfx\":\"C\"}\n{\"emitter\":\"E\"}\n" + line + "\n", again, nullptr, &error));
   CHECK(again.emitters[0].modules[0].program != nullptr);
   CHECK(vfx::DefaultModule(vfx::Kind::Custom).program != nullptr); // what "모듈 추가" puts in
+}
+
+TEST_CASE("vfx system parameters: \"@name\" in modules and Custom inputs, set per instance from a script or Graph (P-5)") {
+  const char* text = R"({"vfx":"P","params":{"rate":60,"tint":[1,0,0],"lift":2,"age":1}}
+{"emitter":"E","max":200}
+{"stage":"emitter-update","module":"SpawnRate","rate":"@rate"}
+{"stage":"particle-spawn","module":"Lifetime","value":5}
+{"stage":"particle-spawn","module":"Color","value":"@tint"}
+{"stage":"particle-spawn","module":"Size","value":"@missing"}
+{"stage":"particle-update","module":"Custom","nodes":[{"id":"v","node":"Multiply","in":{"a":[0,1,0],"b":"lift"}}],"out":{"Velocity":"v"}}
+{"stage":"render","module":"Sprite"}
+)";
+  auto def = std::make_shared<vfx::EffectDef>();
+  std::vector<std::string> problems;
+  std::string error;
+  CHECK(vfx::ParseEffect(text, *def, &problems, &error));
+  CHECK(def->params.size() == 3); // "age" is a built-in input, so it is refused
+  CHECK(problems.size() == 2);    // age, @missing
+  const std::vector<vfx::Module>& modules = def->emitters[0].modules;
+  CHECK(modules[0].param == 0 && modules[2].param == 1 && modules[3].param == -1 && modules[4].program != nullptr);
+  vfx::Module copy = modules[2];
+  copy.raw.clear();
+  CHECK(vfx::ModuleLine(copy).find("\"value\":\"@tint\"") != std::string::npos);
+
+  VfxWorld w;
+  w.Reset();
+  const uint32_t a = w.Play(def, {0, 0, 0}, {1, 0, 0, 0}, 3);
+  const uint32_t b = w.Play(def, {0, 0, 0}, {1, 0, 0, 0}, 3);
+  CHECK(w.SetParam(b, "rate", glm::vec4(120)));
+  CHECK(w.SetParam(b, "tint", glm::vec4(0, 1, 0, 1)));
+  CHECK(w.SetParam(b, "lift", glm::vec4(-3)));
+  CHECK(!w.SetParam(b, "nothing", glm::vec4(1)));
+  for (int i = 0; i < 60; ++i) w.Step(VfxWorld::kStep);
+  const auto &first = w.All()[0].emitters[0].particles, &second = w.All()[1].emitters[0].particles;
+  CHECK(w.All()[0].id == a);
+  CHECK(first.size() >= 59 && first.size() <= 60);
+  CHECK(second.size() >= 119 && second.size() <= 120);
+  CHECK(first[0].color == glm::vec4(1, 0, 0, 1));
+  CHECK(second[0].color == glm::vec4(0, 1, 0, 1));
+  CHECK(std::abs(first[0].vel.y - 2.f) < 1e-5f);
+  CHECK(std::abs(second[0].vel.y + 3.f) < 1e-5f);
+
+  Scene scene; // the script / Graph request
+  CommandBus bus{scene};
+  VfxWorld& live = VfxWorld::Instance();
+  live.Reset();
+  const uint32_t id = live.Play(def, {0, 0, 0}, {1, 0, 0, 0}, 3);
+  const std::string ok = HandleScriptRequest(scene, bus, std::format(R"({{"op":"vfx.set","effect":{},"name":"tint","value":[0,0,1]}})", id));
+  CHECK(ok.find("\"ok\":true") != std::string::npos);
+  CHECK(VfxWorld::ParamValue(live.All()[0], 1) == glm::vec4(0, 0, 1, 1));
+  CHECK(HandleScriptRequest(scene, bus, std::format(R"({{"op":"vfx.set","effect":{},"name":"nope","value":1}})", id)).find("\"ok\":false") != std::string::npos);
+  live.Reset();
 }
 
 TEST_CASE("vfx graph document: a Custom module as graph nodes and back, errors on nodes (P-5)") {

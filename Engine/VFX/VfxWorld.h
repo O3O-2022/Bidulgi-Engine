@@ -59,6 +59,7 @@ public:
     bool emitting = true, stopped = false; // stopped: Stop() was called — no sub-emitter spawns either
     uint32_t serial = 0;
     std::vector<EmitterState> emitters;
+    std::map<std::string, glm::vec4> overrides; // parameters set on this instance (SetParam)
   };
   struct Stats {
     uint64_t spawned = 0, died = 0, dropped = 0; // since Begin
@@ -80,6 +81,11 @@ public:
   // The editor's live preview: the running instance takes the edited effect (live particles stay). False: not found,
   // or the emitters changed in number (play it again then).
   bool Retune(uint32_t id, std::shared_ptr<const vfx::EffectDef> def);
+  // Sets a parameter of one playing instance, or of an object's ParticleSystem (now and every time it plays again).
+  // False: no such instance, or the effect has no parameter of that name. A 3-number value is a colour with alpha 1.
+  bool SetParam(uint32_t id, const std::string& name, const glm::vec4& value);
+  bool SetObjectParam(const std::string& object, const std::string& name, const glm::vec4& value);
+  static glm::vec4 ParamValue(const Effect& in, int index); // the instance's value, else the effect's default
   void Move(uint32_t id, const glm::vec3& position, const glm::quat& rotation);
 
   // ParticleSystem components: play on start, Play / Stop calls, follow the object, removed objects stop; writes the
@@ -121,6 +127,7 @@ private:
   std::vector<std::string> folders_;
   std::map<std::string, uint32_t> owned_; // object id -> instance (ParticleSystem)
   std::map<std::string, bool> started_;   // objects whose playOnStart already ran
+  std::map<std::string, std::map<std::string, glm::vec4>> objectParams_;
   uint32_t nextId_ = 1, nextSeed_ = 1;
   size_t limit_ = 10000, alive_ = 0;
   float acc_ = 0;
