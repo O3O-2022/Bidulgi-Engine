@@ -51,7 +51,7 @@ std::vector<MatNodeSpec> BuildLibrary() {
 int Width(MatType t) { return t == MatType::Texture ? 0 : (int)t; }
 const char* GlslType(int w) { return w == 1 ? "float" : w == 2 ? "vec2" : w == 3 ? "vec3" : "vec4"; }
 
-struct Value { std::string expr; int width = 1; bool texture = false; };
+struct Value { std::string expr; int width = 1; bool texture = false; MatArg arg = {}; };
 
 // "#rrggbb" (sRGB) -> linear
 bool Hex(const std::string& s, float rgb[3]) {
@@ -83,7 +83,7 @@ std::string Convert(const Value& v, int width) {
 
 class Compiler {
 public:
-  explicit Compiler(const MatGraph& g) : g_(g) {
+  explicit Compiler(const MatGraph& g, const MatTarget* target = nullptr) : g_(g), target_(target) {
     for (const MatGraphNode& n : g.nodes) byId_[n.id] = &n;
     int tex = 0, fl = 0;
     for (const MatGraphParam& p : g.params) {
@@ -117,6 +117,31 @@ public:
     return std::move(out_);
   }
 
+  MatBody RunBody() {
+    MatBody body;
+    for (const auto& [o, text] : g_.outs) {
+      const auto want = target_->outs.find(o);
+      if (want == target_->outs.end()) { Err("", "알 수 없는 출력: " + o); continue; }
+      Value v;
+      if (Ref(text, "", v, 0) && v.texture) Err("", o + "에 텍스처를 연결할 수 없습니다");
+      else if (!v.expr.empty()) {
+        body.outs[o] = Convert(v, want->second);
+        v.arg.width = v.width, v.arg.as = want->second;
+        body.outArgs[o] = v.arg;
+      }
+    }
+    body.ok = out_.errors.empty();
+    body.errors = std::move(out_.errors);
+    if (body.ok) body.code = std::move(code_), body.steps = std::move(steps_);
+    else body.outs.clear(), body.outArgs.clear();
+    return body;
+  }
+  static std::string Helpers() { // the parts of the prelude that need nothing of the scene shader
+    const std::string p = kPrelude;
+    const size_t noise = p.find("float MatHash"), fresnel = p.find("float MatFresnel"), rotate = p.find("vec2 MatRotate");
+    return p.substr(noise, fresnel - noise) + p.substr(rotate);
+  }
+
 private:
   static constexpr const char* kPrelude = R"(// material graph helpers (the per-material block: uMatP, one vec4 slot per parameter, MAT_PARAM_BASE = this material's first slot: slot 0 holds the time, the parameters follow)
 #define MAT_PARAM_BASE int(uObjects[vObject].lightmap.z + 0.5) // each object carries where its material's block starts
@@ -141,6 +166,9 @@ vec3 MatNormal(vec4 t, float k) {
 vec2 MatRotate(vec2 uv, float a, vec2 c) { float s = sin(a), co = cos(a); vec2 d = uv - c; return vec2(co * d.x - s * d.y, s * d.x + co * d.y) + c; }
 )";
   const MatGraph& g_;
+  const MatTarget* target_;
+  std::vector<MatStep> steps_;
+  std::map<std::string, int> stepOf_;
   std::map<std::string, const MatGraphNode*> byId_;
   std::map<std::string, int> texIndex_, floatIndex_;
   std::map<std::string, Value> done_;
@@ -161,10 +189,14 @@ vec2 MatRotate(vec2 uv, float a, vec2 c) { float s = sin(a), co = cos(a); vec2 d
     {
       char* e = nullptr;
       const double d = std::strtod(text.c_str(), &e);
-      if (e && *e == 0 && e != text.c_str()) { v = {Num(d), 1}; return true; }
+      if (e && *e == 0 && e != text.c_str()) { v = {Num(d), 1}; v.arg.value[0] = (float)d; return true; }
     }
     float rgb[3];
-    if (Hex(text, rgb)) { v = {std::format("vec3({}, {}, {})", Num(rgb[0]), Num(rgb[1]), Num(rgb[2])), 3}; return true; }
+    if (Hex(text, rgb)) {
+      v = {std::format("vec3({}, {}, {})", Num(rgb[0]), Num(rgb[1]), Num(rgb[2])), 3};
+      std::copy(rgb, rgb + 3, v.arg.value);
+      return true;
+    }
     if (text.front() == '[') { // [r,g,b] or [r,g,b,a]: linear
       std::vector<std::string> parts;
       size_t at = 1;
@@ -175,21 +207,27 @@ vec2 MatRotate(vec2 uv, float a, vec2 c) { float s = sin(a), co = cos(a); vec2 d
       }
       if (parts.size() < 2 || parts.size() > 4) { Err(owner, "벡터는 [x,y], [r,g,b], [r,g,b,a]: " + text); return false; }
       std::string e = std::format("vec{}(", parts.size());
+      MatArg constant;
       for (size_t i = 0; i < parts.size(); ++i) {
         char* en = nullptr;
         const double d = std::strtod(parts[i].c_str(), &en);
         if (!en || en == parts[i].c_str()) { Err(owner, "벡터의 숫자가 아닙니다: " + parts[i]); return false; }
         e += (i ? ", " : "") + Num(d);
+        constant.value[i] = (float)d;
       }
       v = {e + ")", (int)parts.size()};
+      v.arg = constant;
       return true;
     }
-    if (text == "uv") { v = {"vUV", 2}; return true; }
-    if (text == "time") { v = {"MatTime()", 1}; return true; }
+    if (!target_ && text == "uv") { v = {"vUV", 2}; return true; }
+    if (!target_ && text == "time") { v = {"MatTime()", 1}; return true; }
     std::string base = text, swizzle;
     if (const size_t dot = text.find('.'); dot != std::string::npos) base = text.substr(0, dot), swizzle = text.substr(dot + 1);
     Value b;
-    if (auto it = byId_.find(base); it != byId_.end()) {
+    if (const MatTarget::Input* in = Builtin(base); in && !byId_.count(base)) {
+      b = {in->glsl, in->width};
+      b.arg.input = base;
+    } else if (auto it = byId_.find(base); it != byId_.end()) {
       if (!Node(*it->second, depth + 1)) return false;
       b = done_[base];
     } else if (auto fi = floatIndex_.find(base); fi != floatIndex_.end()) {
@@ -214,10 +252,18 @@ vec2 MatRotate(vec2 uv, float a, vec2 c) { float s = sin(a), co = cos(a); vec2 d
       }
       if (!good) { Err(owner, std::format("{}에 {} 성분이 없습니다", base, swizzle)); return false; }
       v = {std::format("({}).{}", b.expr, swizzle), (int)swizzle.size()};
+      v.arg = b.arg;
+      v.arg.swizzle = swizzle;
       return true;
     }
     v = b;
     return true;
+  }
+
+  const MatTarget::Input* Builtin(const std::string& name) const {
+    if (!target_) return nullptr;
+    const auto it = target_->inputs.find(name);
+    return it == target_->inputs.end() ? nullptr : &it->second;
   }
 
   bool Node(const MatGraphNode& n, int depth) {
@@ -225,6 +271,8 @@ vec2 MatRotate(vec2 uv, float a, vec2 c) { float s = sin(a), co = cos(a); vec2 d
     if (active_.count(n.id)) { Err(n.id, "노드가 자기 자신을 거쳐 돌아옵니다 (순환)"); return false; }
     const MatNodeSpec* spec = FindMaterialNode(n.node);
     if (!spec) { Err(n.id, "알 수 없는 노드: " + n.node); return false; }
+    if (target_ && !target_->nodes.count(n.node)) { Err(n.id, "여기서는 쓸 수 없는 노드: " + n.node); return false; }
+    if (target_ && n.node == "Time" && !Builtin("time")) { Err(n.id, "여기서는 시간을 쓸 수 없습니다"); return false; }
     for (const auto& [pin, text] : n.in) {
       bool known = false;
       for (const In& i : spec->in) known = known || i.pin == pin;
@@ -247,7 +295,10 @@ vec2 MatRotate(vec2 uv, float a, vec2 c) { float s = sin(a), co = cos(a); vec2 d
     }
     active_.erase(n.id);
     if (!ok) return false;
-    auto conv = [&](size_t k, int w) { return Convert(args[k], w); };
+    auto conv = [&](size_t k, int w) {
+      args[k].arg.as = w;
+      return Convert(args[k], w);
+    };
     const std::string name = n.node;
     int ow = spec->out == 'f' ? 1 : spec->out == '2' ? 2 : spec->out == '3' ? 3 : spec->out == '4' ? 4 : widest;
     std::string e;
@@ -278,7 +329,7 @@ vec2 MatRotate(vec2 uv, float a, vec2 c) { float s = sin(a), co = cos(a); vec2 d
     else if (name == "Smoothstep") e = std::format("smoothstep({}, {}, {})", conv(1, 1), conv(2, 1), conv(0, w));
     else if (name == "Dot") e = std::format("dot({}, {})", conv(0, 3), conv(1, 3));
     else if (name == "Normalize") e = std::format("normalize({})", conv(0, 3));
-    else if (name == "Time") e = "MatTime()";
+    else if (name == "Time") e = target_ ? Builtin("time")->glsl : "MatTime()";
     else if (name == "Fresnel") e = std::format("MatFresnel({}, {})", conv(0, 1), conv(1, 1));
     else if (name == "Noise") e = std::format("MatNoise({} * {})", conv(0, 2), conv(1, 1));
     else if (name == "VertexColor") e = "vec4(1.0)";
@@ -287,6 +338,12 @@ vec2 MatRotate(vec2 uv, float a, vec2 c) { float s = sin(a), co = cos(a); vec2 d
     code_ += std::format("  {} {} = {};\n", GlslType(ow), Id(n.id), e);
     ++out_.instructions;
     done_[n.id] = {Id(n.id), ow};
+    if (target_) {
+      MatStep step{n.id, name, ow, {}};
+      for (Value& a : args) a.arg.width = a.width, step.args.push_back(a.arg);
+      done_[n.id].arg.step = (int)steps_.size();
+      steps_.push_back(std::move(step));
+    }
     return true;
   }
 };
@@ -374,4 +431,16 @@ MatCompiled CompileMatGraph(const MatGraph& g) {
   if (!bad.errors.empty()) return bad;
   return Compiler(g).Run();
 }
+
+MatBody CompileMatBody(const MatGraph& g, const MatTarget& target) {
+  MatBody bad;
+  std::set<std::string> ids;
+  for (const MatGraphNode& n : g.nodes)
+    if (!ids.insert(n.id).second) bad.errors.push_back({n.id, "같은 id가 둘 이상 있습니다"});
+  if (g.Empty()) bad.errors.push_back({"", "출력이 없습니다 (out 줄)"});
+  if (!bad.errors.empty()) return bad;
+  return Compiler(g, &target).RunBody();
+}
+
+std::string MatMathPrelude() { return Compiler::Helpers(); }
 } // namespace bdg

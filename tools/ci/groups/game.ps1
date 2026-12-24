@@ -68,7 +68,7 @@ Push-Location $anim
 & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" build --scripts "$env:GITHUB_WORKSPACE/build/Release/Managed/Bidulgi.Samples.dll" | Out-String | Write-Host
 $animBuild = $LASTEXITCODE
 Pop-Location
-Copy-Item "$env:GITHUB_WORKSPACE/mesa/x64/*.dll" "$anim/Builds/Windows-Development/" -Force # software OpenGL next to the built game (no GPU on the runner)
+Copy-Item "$env:GITHUB_WORKSPACE/build/mesa/*.dll" "$anim/Builds/Windows-Development/" -Force # software OpenGL next to the built game (no GPU on the runner)
 $env:BDG_PLAYER_CACHE = Join-Path $env:RUNNER_TEMP 'bdg-anim-cache'; $env:BDG_PLAYER_QUIET = '1'
 $p = Start-Process "$anim/Builds/Windows-Development/My Game.exe" -ArgumentList '--frames', 120 -PassThru -Wait
 Remove-Item Env:BDG_PLAYER_CACHE, Env:BDG_PLAYER_QUIET
@@ -195,7 +195,7 @@ Write-Host $buildLog
 if ($buildExit -ne 0) { $errors += 'bdg build failed' }
 $built = "$game/Builds/Windows-Development"
 if (-not (Test-Path "$built/Content/game.bpak") -or -not (Test-Path "$built/build-report.txt") -or -not (Test-Path "$game/Builds/My Game-0.1.0-Development.zip")) { $errors += 'bdg build output incomplete' }
-Copy-Item "$env:GITHUB_WORKSPACE/mesa/x64/*.dll" "$built/" -Force # software OpenGL next to the built game (no GPU on the runner)
+Copy-Item "$env:GITHUB_WORKSPACE/build/mesa/*.dll" "$built/" -Force # software OpenGL next to the built game (no GPU on the runner)
 $env:BDG_PLAYER_CACHE = Join-Path $env:RUNNER_TEMP 'bdg-game-cache'; $env:BDG_PLAYER_QUIET = '1'
 $p = Start-Process "$built/My Game.exe" -ArgumentList '--frames', 90 -PassThru -Wait
 Remove-Item Env:BDG_PLAYER_CACHE, Env:BDG_PLAYER_QUIET
@@ -231,7 +231,7 @@ Pop-Location
 Write-Host $out
 $nbuilt = "$ng/Builds/Windows-Development"
 if ($code -ne 0 -or -not (Test-Path "$nbuilt/Native/Lifter.dll") -or -not (Test-Path "$nbuilt/Native/modules.txt")) { $errors += 'bdg build of a C++ module failed' }
-if (Test-Path "$env:GITHUB_WORKSPACE/mesa/x64") { Copy-Item "$env:GITHUB_WORKSPACE/mesa/x64/*.dll" "$nbuilt/" -Force }
+if (Test-Path "$env:GITHUB_WORKSPACE/build/mesa") { Copy-Item "$env:GITHUB_WORKSPACE/build/mesa/*.dll" "$nbuilt/" -Force }
 $env:BDG_PLAYER_CACHE = Join-Path $env:RUNNER_TEMP 'bdg-native-cache'; $env:BDG_PLAYER_QUIET = '1'
 function Invoke-NativeGame {
   Remove-Item "$nbuilt/Bidulgi.log" -ErrorAction SilentlyContinue
@@ -305,7 +305,7 @@ Push-Location $fps
 & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" build | Out-String | Write-Host
 $fpsBuild = $LASTEXITCODE
 Pop-Location
-Copy-Item "$env:GITHUB_WORKSPACE/mesa/x64/*.dll" "$fps/Builds/Windows-Development/" -Force # software OpenGL next to the built game (no GPU on the runner)
+Copy-Item "$env:GITHUB_WORKSPACE/build/mesa/*.dll" "$fps/Builds/Windows-Development/" -Force # software OpenGL next to the built game (no GPU on the runner)
 $env:BDG_PLAYER_CACHE = Join-Path $env:RUNNER_TEMP 'bdg-fps-cache'; $env:BDG_PLAYER_QUIET = '1'
 $p = Start-Process "$fps/Builds/Windows-Development/Range Test.exe" -ArgumentList '--frames', 120 -PassThru -Wait
 Remove-Item Env:BDG_PLAYER_CACHE, Env:BDG_PLAYER_QUIET, Env:BDG_AUDIO_NULL
@@ -329,7 +329,7 @@ Push-Location $plat
 & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" build | Out-String | Write-Host
 $platBuild = $LASTEXITCODE
 Pop-Location
-Copy-Item "$env:GITHUB_WORKSPACE/mesa/x64/*.dll" "$plat/Builds/Windows-Development/" -Force # software OpenGL next to the built game (no GPU on the runner)
+Copy-Item "$env:GITHUB_WORKSPACE/build/mesa/*.dll" "$plat/Builds/Windows-Development/" -Force # software OpenGL next to the built game (no GPU on the runner)
 $env:BDG_PLAYER_CACHE = Join-Path $env:RUNNER_TEMP 'bdg-platformer-cache'; $env:BDG_PLAYER_QUIET = '1'
 $p = Start-Process "$plat/Builds/Windows-Development/Coin Run.exe" -ArgumentList '--frames', 90 -PassThru -Wait
 Remove-Item Env:BDG_PLAYER_CACHE, Env:BDG_PLAYER_QUIET, Env:BDG_AUDIO_NULL
@@ -352,7 +352,7 @@ Push-Location $tp
 & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" build | Out-String | Write-Host
 $tpBuild = $LASTEXITCODE
 Pop-Location
-Copy-Item "$env:GITHUB_WORKSPACE/mesa/x64/*.dll" "$tp/Builds/Windows-Development/" -Force # software OpenGL next to the built game (no GPU on the runner)
+Copy-Item "$env:GITHUB_WORKSPACE/build/mesa/*.dll" "$tp/Builds/Windows-Development/" -Force # software OpenGL next to the built game (no GPU on the runner)
 $env:BDG_PLAYER_CACHE = Join-Path $env:RUNNER_TEMP 'bdg-thirdperson-cache'; $env:BDG_PLAYER_QUIET = '1'
 $p = Start-Process "$tp/Builds/Windows-Development/Hero Test.exe" -ArgumentList '--frames', 120 -PassThru -Wait
 Remove-Item Env:BDG_PLAYER_CACHE, Env:BDG_PLAYER_QUIET, Env:BDG_AUDIO_NULL
@@ -374,7 +374,7 @@ Push-Location $ar
 & "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" build | Out-String | Write-Host
 $arenaBuild = $LASTEXITCODE
 Pop-Location
-Copy-Item "$env:GITHUB_WORKSPACE/mesa/x64/*.dll" "$ar/Builds/Windows-Development/" -Force # software OpenGL next to the built game (no GPU on the runner)
+Copy-Item "$env:GITHUB_WORKSPACE/build/mesa/*.dll" "$ar/Builds/Windows-Development/" -Force # software OpenGL next to the built game (no GPU on the runner)
 $aexe = "$ar/Builds/Windows-Development/Arena Test.exe"
 $env:BDG_PLAYER_CACHE = Join-Path $env:RUNNER_TEMP 'bdg-arena-cache'; $env:BDG_PLAYER_QUIET = '1'; $env:BDG_HIDDEN = '1'; $env:BDG_AUDIO_NULL = '1'
 $srv = Start-Process $aexe -ArgumentList '--server', '--port', 47811, '--expect-players', 2, '--quit-after', 8, '--net-timeout', 60, '--timeout', 170, '--log', "$ar/server.log" -PassThru

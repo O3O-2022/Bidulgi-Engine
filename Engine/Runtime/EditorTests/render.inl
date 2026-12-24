@@ -47,6 +47,7 @@ void InjectPostFxTest(bdg_engine* e, int frame) {
   auto set = [&](const char* field, const std::string& value) {
     run("set", "pp", std::format(R"({{"path":"PostProcessVolume.{}","value":{}}})", field, value));
   };
+  sv->quality.dynamicGI = false; // the traced bounce light follows the sun over many frames; this check is about the post effects
   static Shot base, a, b;
   if (frame == 3) {
     base = grab();
@@ -125,7 +126,20 @@ void InjectPostFxTest(bdg_engine* e, int frame) {
     const Shot s = grab();
     const int n = differ(base, s, 0.0f, 1.0f);
     v[6] = std::format("{}", n >= 0 && n < 50 ? 1 : 0);
-    if (v[6] != "1") bdg::LogError("postfx test: after removing, {} pixels differ", n);
+    if (v[6] != "1") {
+      int x0 = s.w, x1 = 0, y0 = s.h, y1 = 0; // where: the picture itself or something drawn over it
+      for (int y = 0; s.px.size() == base.px.size() && y < s.h; ++y)
+        for (int x = 0; x < s.w; ++x) {
+          const size_t i = ((size_t)y * s.w + x) * 4;
+          if (std::abs(s.px[i] - base.px[i]) + std::abs(s.px[i + 1] - base.px[i + 1]) + std::abs(s.px[i + 2] - base.px[i + 2]) <= 24) continue;
+          x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, s.h - 1 - y), y1 = std::max(y1, s.h - 1 - y);
+        }
+      bdg::LogError("postfx test: after removing, {} pixels differ, x {}..{} y {}..{} of {}x{}", n, x0, x1, y0, y1, s.w, s.h);
+      if (const char* png = std::getenv("BDG_POSTFX_PNG")) {
+        std::ofstream(std::string(png) + "/base.raw", std::ios::binary).write((const char*)base.px.data(), (std::streamsize)base.px.size());
+        std::ofstream(std::string(png) + "/after.raw", std::ios::binary).write((const char*)s.px.data(), (std::streamsize)s.px.size());
+      }
+    }
   }
 }
 

@@ -3,7 +3,7 @@
 // and an output node, nothing red; a wire let go of the output's BaseColor offers only nodes that can feed it, and the choice is wired;
 // the file saves with the header and parameter lines untouched and the new node in it (one undo step takes it back); a broken input
 // puts its error on that node (the file still saves, the renderer keeps its last good shader). =before: the file open, nothing done.
-void InjectMatEditTest(bdg_engine* e, int frame, float scale) {
+void InjectMatEditTest(bdg_engine* e, int frame, float) {
   bdg::EditorModel* m = e->model.get();
   if (!m || !e->editor) return;
   static int stage = 0, stageFrame = 0, opened = 0, red = 0, link = 0, saved = 0, undo = 0, error = 0, node = 0, follow = 0, details = 0, drawn = 0, param = 0;
