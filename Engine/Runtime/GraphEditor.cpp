@@ -3,6 +3,7 @@
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
 #include "Graph/GraphTrace.h"
+#include "Render3D/MaterialGraphDoc.h"
 #include "Render2D/Batch2D.h"
 #include "Runtime/EditorModel.h"
 #include "Runtime/GraphHistoryPanel.h"
@@ -219,6 +220,16 @@ GraphEditor::Spec GraphEditor::MakeSpec(const GraphNode& n) const {
     s.title = op.substr(6);
     s.execOut = {"then"};
     s.info = EventValues(op);
+  } else if (IsMaterialOp(op)) { // a material graph node (the document is a .material file, Render3D/MaterialGraphDoc)
+    s.kind = op == "Mat.Output" ? 2 : 3;
+    if (op == "Mat.Output") {
+      s.title = "머티리얼 출력";
+      s.in = {"BaseColor", "Metallic", "Roughness", "Normal", "Emissive", "Opacity", "AO"};
+    } else if (const MatNodeSpec* ms = FindMaterialNode(op.substr(4))) {
+      s.title = ms->korean + "  " + ms->name;
+      for (const MatNodeSpec::In& i : ms->in) s.in.push_back(i.pin);
+      s.out = {"out"};
+    } else s.title = op;
   } else if (op == "Branch") {
     s.kind = 1;
     s.execIn = true;
@@ -537,7 +548,7 @@ std::string GraphEditor::NewId(const std::string& base) const {
 GraphNode GraphEditor::FreshNode(const std::string& op) const {
   GraphNode n;
   n.op = op;
-  std::string base = op.rfind("Event.", 0) == 0 ? op.substr(6) : op;
+  std::string base = op.rfind("Event.", 0) == 0 ? op.substr(6) : IsMaterialOp(op) ? op.substr(4) : op;
   if (const size_t dot = base.find_last_of('.'); dot != std::string::npos) base = base.substr(dot + 1);
   if (const GraphOpInfo* oi = FindGraphOp(op)) base = oi->name;
   n.id = NewId(base);
@@ -548,7 +559,11 @@ GraphNode GraphEditor::FreshNode(const std::string& op) const {
     i.text = text;
     n.in.push_back(std::move(i));
   };
-  if (op == "Branch") in("cond", "true");
+  if (IsMaterialOp(op)) {
+    if (const MatNodeSpec* ms = FindMaterialNode(op.substr(4)))
+      for (const MatNodeSpec::In& i : ms->in)
+        if (i.type != MatType::Texture && !i.def.empty() && i.def != "uv" && i.def != "time") in(i.pin.c_str(), i.def.c_str());
+  } else if (op == "Branch") in("cond", "true");
   else if (op == "For") { in("from", "0"); in("to", "3"); }
   else if (op == "Set") { in("var", "x"); in("value", "0"); }
   else if (op == "Log") in("text", "'hello'");
@@ -723,6 +738,20 @@ void GraphEditor::OpenAddMenu(UIContext& ui, EditorModel& model, float x, float 
   const float gx = (x - viewX_ - panX) / zoom, gy = (y - viewY_ - panY) / zoom;
   using Item = UIContext::MenuItem;
   std::vector<Item> items;
+  if (Doc()->material) { // a material graph: its nodes by category (the link search and the node list use the same catalog)
+    std::string cat;
+    for (const Entry& e : Catalog()) {
+      if (e.category != cat) { cat = e.category; items.push_back({cat, {}, true, false, "", true}); }
+      const std::string op = e.op;
+      items.push_back({e.label, [this, &model, op, gx, gy, linkNode, linkPin] { AddNode(model, op, gx, gy, linkNode, linkPin); }, true, false, "", false, e.desc, e.words});
+    }
+    UIContext::MenuGroups g;
+    g.create = std::move(items);
+    g.edit.push_back({"노드 정렬", [this, &model] { Arrange(model); }, true, false, {}});
+    g.view.push_back({"화면에 맞추기", [this] { fitPending_ = true; }, true, false, "F"});
+    ui.OpenGroupedMenu(x, y, std::move(g));
+    return;
+  }
   auto add = [&](const std::string& label, const std::string& op) { // GX-2: a line about it and its Korean name for the search
     std::string detail, words;
     for (const Entry& e : Catalog())
@@ -777,7 +806,8 @@ void GraphEditor::OpenFileMenu(UIContext& ui, EditorModel& model, float x, float
   if (model.assets) {
     for (const AssetRecord* r : model.assets->All()) {
       const std::string& p = r->path;
-      if (p.size() < 6 || p.compare(p.size() - 6, 6, ".graph") != 0 || (p.size() > 10 && p.compare(p.size() - 10, 10, ".animgraph") == 0)) continue;
+      const bool mat = p.size() > 9 && p.compare(p.size() - 9, 9, ".material") == 0; // a material is a graph too
+      if (!mat && (p.size() < 6 || p.compare(p.size() - 6, 6, ".graph") != 0 || (p.size() > 10 && p.compare(p.size() - 10, 10, ".animgraph") == 0))) continue;
       items.push_back({p, [this, &model, p] { Open(model, p); }, true, doc_ == p});
     }
     items.push_back({"새 그래프 만들기", [this, &model] {
@@ -1397,7 +1427,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
       else {
         const float tw = ui.Measure(nfs, shown);
         if (editing && tw > fw - 12) tx -= tw - (fw - 12); // the end stays in view
-        ui.Text(tx, py - nfs * 0.5f - 1, nfs, in && in->expr.Ok() ? t.C("fg") : t.C("axis-x"), shown);
+        ui.Text(tx, py - nfs * 0.5f - 1, nfs, in && (in->expr.Ok() || d->material) ? t.C("fg") : t.C("axis-x"), shown);
         if (editing) b.Rect(tx + tw + 1, py - nfs * 0.5f - 1, 1, nfs + 2, t.C("focus"));
       }
       b.PopClip();

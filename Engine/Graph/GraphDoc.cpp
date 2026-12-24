@@ -1,4 +1,5 @@
 #include "Graph/GraphDoc.h"
+#include "Render3D/MaterialGraphDoc.h"
 #include "Core/Utf8Path.h"
 #include <algorithm>
 #include <filesystem>
@@ -43,6 +44,7 @@ bool ApplyGraphCommand(Scene&, Command& cmd, Command& inv, std::string* error) {
     const std::string old = GraphDocs::VarsJson(*d->graph);
     d->graph->vars = parsed->vars;
     d->graph->Validate();
+    if (d->material) CheckMaterialGraph(*d->graph, d->preamble);
     ++d->rev;
     inv.name = "graph";
     inv.target = cmd.target;
@@ -69,6 +71,7 @@ bool ApplyGraphCommand(Scene&, Command& cmd, Command& inv, std::string* error) {
     else g.nodes.insert(g.nodes.begin() + (index < 0 || index > (int)g.nodes.size() ? (int)g.nodes.size() : index), std::move(n));
   }
   g.Validate();
+  if (d->material) CheckMaterialGraph(g, d->preamble);
   ++d->rev;
   inv.name = "graph";
   inv.target = cmd.target;
@@ -134,7 +137,11 @@ GraphDoc* GraphDocs::Open(const std::string& key, const std::string& file, bool 
     if (error) *error = "the last open of this graph crashed: read-only";
   } else {
     if (std::FILE* m = OpenU8(marker, "wb")) std::fclose(m); // removed again as soon as the file is read and checked
-    doc.graph = Graph::Parse(text);
+    if (key.size() > 9 && key.compare(key.size() - 9, 9, ".material") == 0) { // a material: its node lines are the graph
+      doc.material = true;
+      doc.graph = MaterialTextToGraph(text, &doc.preamble);
+      CheckMaterialGraph(*doc.graph, doc.preamble);
+    } else doc.graph = Graph::Parse(text);
     doc.loadProblems = doc.graph->problems.size();
     std::filesystem::remove(PathU8(marker), ec);
   }
@@ -157,7 +164,7 @@ bool GraphDocs::Save(const std::string& key, std::string* error) {
     if (error) *error = "safe mode: this graph is read-only";
     return false;
   }
-  const std::string text = d->graph->Write();
+  const std::string text = d->material ? GraphToMaterialText(*d->graph, d->preamble) : d->graph->Write();
   std::error_code ec;
   if (d->loadProblems > 0 && std::filesystem::exists(PathU8(d->file), ec)) { // the file had unreadable or wrong parts: keep what was there
     const std::string bak = d->file + ".bak";

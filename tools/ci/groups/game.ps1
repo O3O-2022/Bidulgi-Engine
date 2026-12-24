@@ -475,3 +475,15 @@ if ((Test-Path "$mr/standard/shot.png") -and (Test-Path "$mr/graph/shot.png")) {
   if ($diff -gt 0) { $errors += "a graph material does not give the standard material's picture ($diff pixels differ)" }
 } else { $errors += 'material render test: no screenshots' }
 if ($mrAvg['perf-standard'] -and $mrAvg['perf-graph'] -and $mrAvg['perf-graph'] -gt $mrAvg['perf-standard'] * 1.5 + 1) { $errors += "50 graph materials cost much more than 50 standard ones ($($mrAvg['perf-graph']) vs $($mrAvg['perf-standard']) ms)" }
+# Material graph editor (5-2b): a .material opens in the Graph tab (same canvas, link search, node list, small map), the link list offers what can
+# feed an output and wires it, saving keeps the header and parameter lines and writes the new node (one undo step), an error sits on its node
+foreach ($meScale in '1', $narrowScale) {
+  $me = Join-Path $env:RUNNER_TEMP 'bdg-matedit'
+  Remove-Item -Recurse -Force $me -ErrorAction SilentlyContinue
+  & build/Release/bdg.exe new $me --name 'ME' | Out-Null
+  $env:BDG_MATEDIT_TEST = '1'; $env:BDG_UI_SCALE = $meScale
+  $p = Start-Process 'build/Release/BidulgiEditor.exe' -ArgumentList '--frames', 150 -WorkingDirectory $me -PassThru -Wait
+  Remove-Item Env:BDG_MATEDIT_TEST, Env:BDG_UI_SCALE
+  $melog = Get-Content "$me/Bidulgi.log" -Raw -Encoding utf8
+  if ($p.ExitCode -ne 0 -or $melog -notmatch 'matedit test: opened=1 red=1 node=1 link=1 saved=1 undo=1 error=1') { $errors += "material graph editor test failed (scale $meScale)" }
+}

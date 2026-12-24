@@ -2387,6 +2387,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/vfxgpu.inl"      // 6-VFX P-3: GPU particles
 #include "Runtime/EditorTests/pytools.inl"     // 5-4: Python editor tools
 #include "Runtime/EditorTests/matrender.inl"      // material graph in the renderer: same picture, 50 materials cost
+#include "Runtime/EditorTests/matedit.inl"        // material graph editor
 #include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
