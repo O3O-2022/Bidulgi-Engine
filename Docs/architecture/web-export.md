@@ -19,10 +19,18 @@
   - 컴퓨트가 없는 것: 볼류메트릭 포그는 꺼진다(`RHI::SupportsCompute()`), GPU 스키닝·GPU 파티클은 각자의 CPU 경로를 쓴다.
   - 도구: `BDG_DUMP_ES=<폴더> bdg shot …`이 번역된 셰이더를 덤프하고 `tools/web/escheck.ps1`이 브라우저 WebGL2로 전부 컴파일해 오류 줄을 보여 준다(링크 13분을 기다리지 않는 빠른 루프; 서버는 `python -m http.server`를 따로 띄우고 주소는 `[::1]`).
   - 아직: 글꼴(Fonts/*.otf 안 들어감), 오디오(사용자 클릭 뒤에 시작해야 함), 기본 쉘 대신 전용 페이지(h).
-- [ ] (d) 입력 · UI · 글꼴
+- [x] (d) 입력 · UI · 글꼴
 - [ ] (e) Lua · Graph
 - [ ] (f) Jolt
 - [ ] (g) 오디오
 - [ ] (h) `bdg build --platform web`, 페이지(진행 막대, 클릭해서 시작), 로컬 서버 명령
 
 C#·네이티브 C++ 모듈은 웹에서 돌 수 없다: (h)에서 `bdg build`가 해당 스크립트를 이름으로 말하고 멈춘다.
+
+### (d) 글꼴·화면 채우기·그림 비교 (확인된 것)
+- 글꼴: `Assets/Fonts/Pretendard-Regular.otf`를 `/Fonts/`로 미리 실어 보낸다(Player.cpp가 exe 옆 `Fonts/`를 찾음). 로그: `font: /Fonts/Pretendard-Regular.otf (… SDF atlas 2048x2048)`.
+- 하늘 반사광: 큐브맵 배열은 ES 3.0에 없어 **큐브 하나(하늘 프로브 = 0번 층)**로 대신한다. 다른 프로브 층은 1×1 쓰레기 텍스처에 그려지고 검게 읽힌다. 큐브 면 읽기(`ReadTextureLevel`)는 프레임버퍼 + `glReadPixels`로 한다(하늘 SH 계산용).
+- **텍스처 유닛 16개**: 실제 GPU(WebGL2 최소 보장)는 프래그먼트 셰이더 유닛이 16개다. 소프트웨어 렌더러(SwiftShader)는 32개라 문제를 가린다. `forward3d`는 17개였으므로 웹에서 `uHeightMap`(시차), `uGeoSSR`·`uPrevColor`(SSR)를 끈다(읽기 = 0). `tools/web/escheck.ps1`가 16개 초과를 실패로 잡는다.
+- 화면: `tools/web/shell.html`이 창을 가득 채운다. `Window::Present()`가 캔버스 CSS 크기가 바뀔 때만 SDL 창 크기를 맞춘다(크기를 바꾸면 캔버스가 지워지므로 매 프레임 하지 않음). SDL 3.2.10에는 fill-document 속성이 없다.
+- 그림 비교: 페이지에 `?shot=<url>&at=<ms>`를 주면 그 시간에 캔버스를 PNG로 `<url>`에 POST한다(`tools/web/recv.py <포트> <폴더>`가 받는다). `tools/web/compare.py 데스크톱.png 웹.png`가 같은 크기로 줄여 평균 차이(%)와 바닥 색을 낸다. 물체·그림자·격자 질감이 있는 장면(basic3d + 큐브 2개 + 공)에서 **평균 차이 0.73 %**, 바닥 (169,179,198) 대 (169,180,198).
+- 헤드리스 Chrome의 `--screenshot`은 캔버스를 검게 찍는다(WebGL 캔버스 합성 시점 문제). 위의 `?shot=`를 쓴다.

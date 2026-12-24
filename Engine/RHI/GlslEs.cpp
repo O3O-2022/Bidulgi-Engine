@@ -1,7 +1,7 @@
 #include "RHI/GlslEs.h"
 #include <algorithm>
 #include <cctype>
-#include <cctype>
+#include <cstring>
 #include <format>
 #include <map>
 #include <regex>
@@ -64,10 +64,11 @@ std::string FetchFn(int slot) {
 
 // "texture*(name, ...)" calls on a sampler that does not exist in ES -> vec4(0.0)
 void ReplaceSamplerCalls(std::string& src, const std::string& name) {
-  static const char* fns[] = {"textureLod", "texelFetch", "texture"};
+  static const char* fns[] = {"textureLod", "textureGrad", "texelFetch", "textureSize", "texture"};
   for (size_t at = 0; at < src.size();) {
     size_t best = std::string::npos;
     size_t fnLen = 0;
+    bool isSize = false;
     for (const char* fn : fns) {
       const std::string head = std::string(fn) + "(";
       for (size_t p = src.find(head, at); p != std::string::npos; p = src.find(head, p + 1)) {
@@ -75,7 +76,7 @@ void ReplaceSamplerCalls(std::string& src, const std::string& name) {
         size_t q = p + head.size();
         while (q < src.size() && std::isspace((unsigned char)src[q])) ++q;
         if (src.compare(q, name.size(), name) == 0 && !(q + name.size() < src.size() && (std::isalnum((unsigned char)src[q + name.size()]) || src[q + name.size()] == '_'))) {
-          if (p < best) { best = p; fnLen = head.size(); }
+          if (p < best) { best = p; fnLen = head.size(); isSize = std::strcmp(fn, "textureSize") == 0; }
           break;
         }
       }
@@ -87,8 +88,9 @@ void ReplaceSamplerCalls(std::string& src, const std::string& name) {
       if (src[e] == '(') ++depth;
       else if (src[e] == ')') --depth;
     }
-    src.replace(best, e - best, "vec4(0.0)");
-    at = best + 9;
+    const char* zero = isSize ? "ivec2(1)" : "vec4(0.0)";
+    src.replace(best, e - best, zero);
+    at = best + std::strlen(zero);
   }
 }
 // samplerCubeArray -> samplerCube: "fn(name, vec4(dir, layer), ...)" becomes "fn(name, dir, ...)", the first cube (the sky probe) is all there is
@@ -164,6 +166,14 @@ EsShader TranslateGlslToEs(const std::string& in, int storageUnitBase, const std
       src = std::regex_replace(src, std::regex("uniform\\s+samplerCubeArray\\s+" + n + "\\s*;"), "uniform samplerCube " + n + ";");
       CubeArrayToCube(src, n);
     }
+  }
+  // 2D samplers the caller switched off (WebGL2 guarantees only 16 texture units per stage): reads give vec4(0.0)
+  for (const std::string& n : zeroStorage) {
+    const std::regex re("uniform\\s+(?:highp\\s+|mediump\\s+|lowp\\s+)?sampler2D\\s+" + n + "\\s*;[^\\n]*");
+    if (!std::regex_search(src, re)) continue;
+    src = std::regex_replace(src, re, "");
+    ReplaceSamplerCalls(src, n);
+    std::erase_if(r.samplers, [&](const auto& p) { return p.first == n; });
   }
   // uniform blocks: layout(std140, binding = N) uniform Name {
   {
