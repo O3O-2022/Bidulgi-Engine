@@ -6,6 +6,7 @@
 //   lost     after a lost device nothing is submitted and nothing hangs
 //   again    everything shut down and set up a second time
 #include "Render3D/RayScene.h"
+#include "RT/RtDraws.h"
 #include "RT/VulkanRT.h"
 
 namespace edtest_rtx {
@@ -196,6 +197,8 @@ void Run(bdg::RHI& rhi) {
   const bool before = rt->DispatchPattern(im, 7) && Right(rhi, im, 7);
   rt->DebugLoseDevice();
   out.lost = before && rt->Lost() && !rt->DispatchPattern(im, 8) && !rt->CreateImage(8, 8).Valid() && Right(rhi, im, 7);
+  std::vector<bdg::rt::RtHit> none;
+  out.lost = out.lost && !rt->SetScene({}) && !rt->Trace({bdg::rt::RtRay{}}, none) && none.size() == 1 && none[0].t < 0;
   out.validating = rt->Validating();
   out.messages = rt->ValidationMessages();
   rt.reset(); // the image left over goes with it
@@ -223,3 +226,67 @@ void ReportRtxTest(bdg_engine*) {
   bdg::LogInfo("rtx test: validation layer {}, one exchange with a full readback {:.2f} ms", o.validating ? "on" : "not installed or not asked for", o.msExchange);
 }
 BDG_EDITOR_TEST("BDG_RTX_TEST", InjectRtxTest, ReportRtxTest)
+
+// BDG_RTX_SCENE=1 (with BDG_ASSETS / BDG_SCENE_FILE, --frames 200): what keeping a real scene traceable costs each
+// frame: the draw list turned into the traced scene, the top level rebuilt and an image handed over and back.
+namespace edtest_rtxscene {
+std::unique_ptr<bdg::rt::VulkanRT> rt;
+bdg::rt::SharedImage image, tiny;
+double part[4][2] = {}; // GPU ms and samples: top level + exchange, exchange, 8x8 exchange, nothing
+int last = -1;
+std::vector<bdg::rt::RtInstance> list;
+std::string why;
+uint32_t queries[2] = {};
+double cpu = 0, tlas = 0, first = 0;
+int n = 0;
+} // namespace edtest_rtxscene
+
+void InjectRtxSceneTest(bdg_engine* e, int frame, float) {
+  using namespace edtest_rtxscene;
+  bdg::SceneView* sv = e->sceneView.get();
+  if (!sv || frame < 60 || frame > 190) return;
+  if (frame == 60) {
+    rt = bdg::rt::VulkanRT::Create(e->rhi, why);
+    if (rt) image = rt->CreateImage(1920, 1080), tiny = rt->CreateImage(8, 8);
+    queries[0] = e->rhi.CreateQuery(), queries[1] = e->rhi.CreateQuery();
+  }
+  if (!rt) return;
+  if (frame == 190) {
+    rt->DestroyImage(image), rt->DestroyImage(tiny);
+    return;
+  }
+  uint64_t a = 0, b = 0; // the GL time around last frame's work
+  if (last >= 0 && frame > 70 && e->rhi.QueryNs(queries[0], a) && e->rhi.QueryNs(queries[1], b)) part[last][0] += (double)(b - a) / 1e6, part[last][1] += 1;
+  last = (frame / 5) % 4;
+  e->rhi.ReadPixel(0, 0); // nothing of OpenGL's left to do: the interval is this work only
+  e->rhi.Timestamp(queries[0]);
+  const auto t0 = std::chrono::steady_clock::now();
+  if (last == 0 || frame == 60) {
+    bdg::rt::RtInstances(sv->Items(), list);
+    rt->SetScene(list);
+  }
+  if (last < 3) rt->DispatchPattern(last == 2 ? tiny : image, (uint32_t)frame);
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  e->rhi.Timestamp(queries[1]);
+  e->rhi.ReadPixel(0, 0); // send it now: the driver would otherwise keep the commands until the frame ends
+  if (frame == 60) first = ms;
+  else if (frame > 70 && last == 0) cpu += ms, tlas += std::max(rt->Stats().tlasMs, 0.0), ++n;
+}
+void ReportRtxSceneTest(bdg_engine*) {
+  using namespace edtest_rtxscene;
+  if (!rt) {
+    bdg::LogInfo("rtx scene: unsupported ({})", why);
+    return;
+  }
+  size_t skinnedOrBlend = 0;
+  for (const auto& i : list) skinnedOrBlend += !i.mesh;
+  const bdg::rt::RtStats& s = rt->Stats();
+  bdg::LogInfo("rtx scene: {} items, {} traced ({} left out), {} meshes {} KiB, first frame {:.0f} ms", list.size(), s.instances, skinnedOrBlend,
+               s.meshes, s.blasBytes / 1024, first);
+  auto mean = [](int k) { return part[k][0] / std::max(part[k][1], 1.0); };
+  bdg::LogInfo("rtx scene: each frame CPU {:.2f} ms, GPU top level {:.3f} ms", cpu / std::max(n, 1), tlas / std::max(n, 1));
+  bdg::LogInfo("rtx scene: OpenGL time across, on an idle GPU: top level + exchange {:.2f} ms, exchange {:.2f}, 8x8 exchange {:.2f}, nothing {:.3f}",
+               mean(0), mean(1), mean(2), mean(3));
+  rt.reset();
+}
+BDG_EDITOR_TEST("BDG_RTX_SCENE", InjectRtxSceneTest, ReportRtxSceneTest)
