@@ -404,7 +404,7 @@ if ($log -match '(matkind test: each=[^\r\n]*)') { Write-Host "::notice::$($Matc
 # GFX-4 area lights and contact shadows: the formulas against many-sample references; contact shadows only where asked
 New-Item -ItemType Directory -Force "$ga/AreaLight/Assets" | Out-Null
 $log = Invoke-Editor 'Release' @{ BDG_AREALIGHT_TEST = '1'; BDG_ASSETS = "$ga/AreaLight/Assets" } 12
-if ($log -notmatch 'arealight test: rect=1 tube=1 contact=1 off=1 ran=1') { $errors += 'area light test failed' }
+if ($log -notmatch 'arealight test: rect=1 tube=1 wall=1 contact=1 off=1 ran=1') { $errors += 'area light test failed' }
 if ($log -match '(arealight test: rect=[^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 # GFX-6 parallax surfaces: relief follows the camera, no layers at grazing angles, self shadow, gone far away, off = flat
 New-Item -ItemType Directory -Force "$ga/Parallax/Assets" | Out-Null

@@ -20,6 +20,7 @@ struct Stage {
   bdg::QualitySettings q = bdg::QualityPreset(bdg::QualityTier::High);
   explicit Stage(bdg::RHI& h) : rhi(h) {
     r.Init(rhi);
+    q.dynamicGI = false; // sweeps are sized by measured time: two renders of one scene would differ
     rt = rhi.CreateRenderTarget(kW, kH, 1);
   }
   ~Stage() {

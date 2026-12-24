@@ -82,7 +82,7 @@ QualitySettings QualityPreset(QualityTier t) {
       q.shadowSmallCull = true;
       q.shadowSweepCull = true;
       q.water = true;             // GFX-2
-      q.contactSteps = t == QualityTier::Ultra ? 24 : 16; // GFX-4
+      q.contactSteps = t == QualityTier::Ultra ? 24 : 12; // GFX-4
       q.parallaxSteps = t == QualityTier::Ultra ? 64 : t == QualityTier::High ? 48 : 24; // GFX-6
       q.shadowSoftness = 0.025f;  // rotated Poisson filter, the same width in every cascade
       q.ssao = true;

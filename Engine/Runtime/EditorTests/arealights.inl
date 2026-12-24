@@ -5,7 +5,7 @@
 //   off         a scene that asks for no contact shadows is the same picture with the setting on or off
 // BDG_AREALIGHT_PNG=<dir> saves the studio picture with area lights and contact shadows, and with point lights instead.
 namespace edtest_arealight {
-struct Out { int rect = 0, tube = 0, contact = 0, off = 0, ran = 0; double rectMean = -1, tubeMean = -1, onMs = -1, offMs = -1; int rectFar = 0, tubeFar = 0; };
+struct Out { int rect = 0, tube = 0, wall = 0, contact = 0, off = 0, ran = 0; double rectMean = -1, tubeMean = -1, wallMean = -1, onMs = -1, offMs = -1, areaMs = -1; int rectFar = 0, tubeFar = 0, wallFar = 0, midLum = 0, endLum = 0; };
 Out out;
 constexpr int kW = 1920, kH = 1080;
 
@@ -116,6 +116,7 @@ void Compare(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, doubl
 
 void Accuracy(bdg::RHI& rhi) {
   Stage s(rhi);
+  s.q.dynamicGI = false;
   s.q.toneMap = false;
   s.q.bloom = false;
   s.q.ssr = false;
@@ -145,10 +146,27 @@ void Accuracy(bdg::RHI& rhi) {
   compare(Tube({0.3f, 2.0f, -0.9f}, {1, 0.15f, 0.2f}, 3.0f, {0.55f, 0.75f, 1, 1}, 7), out.tubeMean, out.tubeFar, "tube");
   out.rect = out.rectMean < 2.0 && out.rectFar <= 12;
   out.tube = out.tubeMean < 2.0 && out.tubeFar <= 12;
+  // a wall close behind an upright tube: brightest beside its middle, and like the many-sample reference
+  s.items.clear();
+  s.Add(box, {0, 2, -0.2f}, {0.5f, 0.5f, 0.5f, 1}, 0.65f, 0, {10, 6, 0.4f});
+  s.cam.position = {0, 2, 5};
+  s.cam.target = {0, 2, 0};
+  compare(Tube({0, 2, 0.15f}, {0, 1, 0}, 2.6f, {1, 1, 1, 1}, 9), out.wallMean, out.wallFar, "wall");
+  s.light.locals = {Tube({0, 2, 0.15f}, {0, 1, 0}, 2.6f, {1, 1, 1, 1}, 9)};
+  const std::vector<uint8_t> wall = s.Shot(1);
+  auto lum = [&](float y) { // the wall just beside the tube
+    const glm::vec4 c = s.cam.Projection((float)kW / kH) * s.cam.View() * glm::vec4(0.12f, y, 0, 1);
+    const int px = (int)((c.x / c.w * 0.5f + 0.5f) * kW), py = (int)((0.5f - c.y / c.w * 0.5f) * kH);
+    return (int)wall[((size_t)py * kW + px) * 4 + 1];
+  };
+  out.midLum = lum(2.f);
+  out.endLum = std::max(lum(2.95f), lum(1.05f));
+  out.wall = out.wallMean < 2.0 && out.wallFar <= 12 && out.midLum >= out.endLum;
 }
 
 void Contact(bdg::RHI& rhi) {
   Stage s(rhi);
+  s.q.dynamicGI = false;
   const auto* box = s.Mesh(bdg::MakeBox(1, 1, 1));
   const auto* ball = s.Mesh(bdg::MakeSphere(1, 64, 40));
   s.Add(box, {0, -0.25f, 0}, {0.6f, 0.6f, 0.6f, 1}, 0.8f, 0, {20, 0.5f, 20});
@@ -247,6 +265,8 @@ void Run(bdg::RHI& rhi) {
     off.Save(off.Shot(), "studio-off");
     out.onMs = on.SceneMs();
     out.offMs = off.SceneMs();
+    on.q.contactSteps = 0; // the area lights alone
+    out.areaMs = on.SceneMs();
   }
   out.ran = 1;
 }
@@ -257,9 +277,9 @@ void InjectAreaLightTest(bdg_engine* e, int frame, float) {
 }
 void ReportAreaLightTest(bdg_engine*) {
   const auto& o = edtest_arealight::out;
-  bdg::LogInfo("arealight test: rect={} tube={} contact={} off={} ran={} (rect mean {:.2f} p99 {}, tube mean {:.2f} p99 {})", o.rect, o.tube,
-               o.contact, o.off, o.ran, o.rectMean, o.rectFar, o.tubeMean, o.tubeFar);
-  bdg::LogInfo("arealight test: scene pass GPU ms at 1920x1080 High: {:.2f} with area lights and contact shadows, {:.2f} with point lights", o.onMs,
-               o.offMs);
+  bdg::LogInfo("arealight test: rect={} tube={} wall={} contact={} off={} ran={} (rect mean {:.2f} p99 {}, tube mean {:.2f} p99 {}, wall mean {:.2f} p99 {} middle {} end {})",
+               o.rect, o.tube, o.wall, o.contact, o.off, o.ran, o.rectMean, o.rectFar, o.tubeMean, o.tubeFar, o.wallMean, o.wallFar, o.midLum, o.endLum);
+  bdg::LogInfo("arealight test: scene pass GPU ms at 1920x1080 High: {:.2f} with area lights and contact shadows, {:.2f} area lights alone, {:.2f} point lights",
+               o.onMs, o.areaMs, o.offMs);
 }
 BDG_EDITOR_TEST("BDG_AREALIGHT_TEST", InjectAreaLightTest, ReportAreaLightTest)
