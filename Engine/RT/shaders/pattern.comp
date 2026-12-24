@@ -1,0 +1,10 @@
+#version 460
+// GFX-9 step 1: a pattern that depends on the pixel and the frame, to see that what Vulkan wrote is what OpenGL reads.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba16f) uniform writeonly image2D uOut;
+layout(push_constant) uniform Push { uint frame; } pc;
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(p, imageSize(uOut)))) return;
+  imageStore(uOut, p, vec4(float(p.x % 256), float(p.y % 256), float(pc.frame % 1024u), 1.0));
+}

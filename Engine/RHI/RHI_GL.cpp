@@ -553,6 +553,7 @@ void RHI::DestroyTexture(TextureHandle t) {
   texInfo_.erase(t.id);
   texAniso_.erase(t.id);
   glDeleteTextures(1, &t.id);
+  ReleaseImported(t.id);
 }
 
 void RHI::BindTexture(uint32_t slot, TextureHandle t) { glBindTextureUnit(slot, t.id); }
