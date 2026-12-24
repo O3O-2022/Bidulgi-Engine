@@ -453,6 +453,24 @@ export type UIScreen = {
   [string]: any,
 }
 
+export type Water = {
+  width: number,
+  length: number,
+  depth: number,
+  waveHeight: number,
+  waveLength: number,
+  waveSpeed: number,
+  direction: number,
+  shallow: any,
+  deep: any,
+  clarity: number,
+  foam: number,
+  roughness: number,
+  buoyancy: number,
+  drag: number,
+  [string]: any,
+}
+
 export type WorldSettings = {
   fog: boolean,
   fogColor: any,

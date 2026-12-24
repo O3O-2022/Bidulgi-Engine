@@ -8,6 +8,8 @@
 #include "Scripting/NativeModule.h"
 #include "Scripting/GameSettings.h"
 #include "Scene/Components.h"
+#include "Core/Space.h"
+#include "Render3D/Water.h"
 #include "Scene/SceneFile.h"
 #include "Assets/AssetDatabase.h"
 #include "Core/Utf8Path.h"
@@ -272,8 +274,66 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
   TickShakes(m, (float)dt);
 }
 
+// Water components push the dynamic bodies in them up (GFX-2), through the same accumulators as scripts' AddForce.
+static void ApplyBuoyancy(Scene& scene, float time) {
+  struct Pool { WaterSurface3D surface; float buoyancy, drag; };
+  std::vector<Pool> pools;
+  std::vector<std::pair<std::string, Rigidbody*>> bodies;
+  std::vector<std::string> stack(scene.Roots().begin(), scene.Roots().end());
+  while (!stack.empty()) {
+    const std::string id = stack.back();
+    stack.pop_back();
+    SceneObject* o = scene.Find(id);
+    if (!o) continue;
+    stack.insert(stack.end(), o->children.begin(), o->children.end());
+    if (Component* c = o->Find("Water")) {
+      const Water& wa = *static_cast<const Water*>(c->data);
+      WaterSurface3D s;
+      s.center = glm::vec3(scene.WorldMatrix(id)[3]);
+      s.size = {wa.width, wa.length};
+      s.depth = wa.depth;
+      s.waveHeight = wa.waveHeight;
+      s.waveLength = wa.waveLength;
+      s.waveSpeed = wa.waveSpeed;
+      s.direction = wa.direction;
+      s.time = time;
+      pools.push_back({s, wa.buoyancy, wa.drag});
+    }
+    if (Component* c = o->Find("Rigidbody")) {
+      Rigidbody* rb = static_cast<Rigidbody*>(c->data);
+      if (rb->type == RigidbodyType::Dynamic || rb->type == RigidbodyType::Character) bodies.emplace_back(id, rb);
+    }
+  }
+  if (pools.empty()) return;
+  for (auto& [id, rb] : bodies) {
+    const glm::mat4 world = scene.WorldMatrix(id);
+    glm::mat3 axes(world);
+    glm::vec3 scale(glm::length(axes[0]), glm::length(axes[1]), glm::length(axes[2]));
+    for (int i = 0; i < 3; ++i) axes[i] /= std::max(scale[i], 1e-6f);
+    glm::vec3 half = scale * 0.5f, centre(world[3]); // the unit primitives, unless a Collider says otherwise
+    if (Component* c = scene.Find(id)->Find("Collider")) {
+      const Collider& col = *static_cast<const Collider*>(c->data);
+      centre += glm::mat3(world) * space::ToGlm(col.center);
+      if (col.shape == ColliderShape::Box) half = scale * space::ToGlm(col.size) * 0.5f;
+      else if (col.shape == ColliderShape::Sphere) half = glm::vec3(col.radius * std::max({scale.x, scale.y, scale.z}));
+      else if (col.shape == ColliderShape::Capsule) half = {col.radius * scale.x, col.height * scale.y * 0.5f, col.radius * scale.z};
+    }
+    for (const Pool& p : pools) {
+      glm::vec3 force(0), torque(0);
+      const glm::vec3 spin = glm::radians(space::ToGlm(rb->angularVelocity));
+      if (WaterBuoyancy(p.surface, centre, axes, half, space::ToGlm(rb->velocity), spin, rb->mass, 9.81f * rb->gravityScale, p.buoyancy, p.drag,
+                        force, torque) <= 0)
+        continue;
+      rb->AddForce({force.x, force.y, force.z});
+      if (!rb->freezeRotation) rb->AddTorque({torque.x, torque.y, torque.z});
+      break;
+    }
+  }
+}
+
 void PlayMode::StepPhysics(EditorModel& m, double step) {
   if (!physics_.Active()) return;
+  ApplyBuoyancy(m.scene, (float)time_);
   physics_.Step(m.scene, (float)step);
   if (graphs_.Active()) graphs_.FixedStep(m.scene, m.bus, step); // FixedUpdate events (after the physics step)
   if (lua_.Active()) lua_.FixedStep(m.scene, m.bus, step);

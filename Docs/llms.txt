@@ -16,7 +16,7 @@
 ## 레퍼런스
 
 - [api/cli.md](api/cli.md): `bdg` 명령 19개
-- [api/components.md](api/components.md): 장면 컴포넌트 45개와 필드·타입·기본값
+- [api/components.md](api/components.md): 장면 컴포넌트 46개와 필드·타입·기본값
 - [api/csharp.md](api/csharp.md): C# 공개 API 396개
 - [QUEUE.md](QUEUE.md): 작업 큐, 빌드 방법, 자동 검사 환경 변수(`BDG_*_TEST`), 코드 지도
 
@@ -57,3 +57,4 @@
 - [지형과 풀·나무 (6라운드, 2026-11-25)](features/terrain.md): 넓은 바깥 장면의 바닥과 그 위의 풀·나무. 유니티 Terrain(높이맵·레이어 칠하기·나무/디테일 칠하기)과 언리얼 Landscape(청크 LOD·레이어·스컬프트 도구)를 따라, 처음 쓰는 사람도 **컴포넌트 하나 + 브러시**로 만들 수 있게 했습니다. 코드는 `Engine/T…
 - [UI 위젯 시스템](features/ui-widgets.md): > **한눈에 보기** — 게임 UI는 `.ui` 위젯 에셋으로 만들고 **UI Designer** 작업 공간에서 배치합니다. 어디에 띄울지(화면·월드)는 컴포넌트에서 고릅니다.
 - [비주얼 스크립팅 (그래프)](features/visual-scripting.md): > **한눈에 보기** — `.graph`(JSONL) 파일로 저장되는 비주얼 스크립팅입니다. 언리얼 블루프린트와 같은 구조에 식 노드·텍스트 저장·AI 편집을 더했습니다.
+- [물 (GFX-2)](features/water.md): `Water` 컴포넌트를 오브젝트에 붙이면 그 오브젝트 높이에 파도치는 사각형 물이 생깁니다 (Inspector › 컴포넌트 추가 › 월드 › Water, 또는 만들기 › 물).
