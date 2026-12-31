@@ -128,7 +128,7 @@ void InjectBtreeTest(bdg_engine* e, int frame, float) {
     next();
   } else if (step == 6 && f > 3) {
     back = running("guard", "patrol") && !running("guard", "fight") ? 1 : 0;
-    csharp = !m->scene.Find("clown")->Find("BtProbe") ? 1
+    csharp = !m->scene.Find("clown")->Find("BtProbe") ? 0
              : e->play.Scripts().FieldsOf("clown").find("\"taunts\":0") == std::string::npos ? 1 : 0;
     TogglePlay(e);
     bdg::LogInfo("btree test: view={} patrol={} interrupt={} attack={} marked={} back={} csharp={} lua_errors={}", view, patrol, interrupt, attack,
