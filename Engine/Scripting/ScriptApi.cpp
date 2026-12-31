@@ -1,5 +1,6 @@
 #include "Tasks/GameTasks.h"
 #include "Scripting/ScriptApi.h"
+#include "GameUI/OnGui.h"
 #include "AI/BtWorld.h"
 #include "AI/NavComponents.h"
 #include "AI/SenseWorld.h"
@@ -139,6 +140,11 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
   const std::string op = Str(r, "op"), target = Str(r, "target");
   if (!CheckGameThread("the script API (Game, Transform, Find, Spawn ...)")) // 4-6c: from Task.Run / a worker
     return Fail("game-thread-only API '" + op + "' called from a worker thread: use the result of RunOnWorker on the game thread");
+  if (op == "gui.take") return Ok(OnGui::Instance().Take(Str(r, "owner"))); // GUI-5: OnGUI's news, then its list
+  if (op == "gui.submit") {
+    OnGui::Instance().Submit(Str(r, "owner"), yyjson_obj_get(r, "cmds"));
+    return Ok();
+  }
   if (op == "events.emit") { // 4-6b: one event list for every language (WaitForEvent)
     GameTasks::Get().Emit(Str(r, "name"));
     return Ok();

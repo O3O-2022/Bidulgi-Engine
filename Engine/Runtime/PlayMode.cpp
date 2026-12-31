@@ -1,5 +1,7 @@
 #include "Tasks/GameTasks.h"
 #include "Runtime/PlayMode.h"
+#include "GameUI/OnGui.h"
+#include "Input/InputActions.h"
 #include "Graph/GraphTrace.h"
 #include "Spline/SplineCurve.h"
 #include "Core/Log.h"
@@ -52,6 +54,11 @@ bool PlayMode::Start(EditorModel& m) {
   physicsCounts_ = {};
   physicsAcc_ = 0;
   nav_.Begin(m.scene, m.assets);                       // navigation mesh (AI-1), before the scripts' Start
+  OnGui::Instance().Reset();                           // OnGUI (GUI-5): the game does not get what its windows take
+  InputSystem::Instance().guard = [](glm::vec2 mouse, bool down) {
+    const OnGui::Capture c = OnGui::Instance().Guard(mouse, down);
+    return InputSystem::Held{c.pointer, c.keyboard, c.pad};
+  };
   trees_.Begin(m.assets);                              // behavior trees (AI-2)
   senses_.Begin();                                     // sight and hearing (AI-3)
   scripts_.beforeFixedStep = [this, &m](double step) { StepPhysics(m, step); };
@@ -112,6 +119,8 @@ bool PlayMode::Stop(EditorModel& m) {
   NetWorld::SetGame(nullptr, {});
   physics_.End();
   nav_.End();
+  OnGui::Instance().Reset();
+  InputSystem::Instance().guard = nullptr;
   trees_.End();
   senses_.End();
   audio_.End();
@@ -258,6 +267,13 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
   }
   TickNav(m, (float)dt); // AI-1 / AI-2: after every script has started and given its orders (a character body moves next step)
   changed = changed || nav_.Agents() > 0;
+  { // GUI-5: OnGUI after every Update, so it shows this frame's values
+    const auto guiStart = std::chrono::steady_clock::now();
+    OnGui::Instance().BeginFrame();
+    if (lua_.Active()) lua_.Gui(m.scene, m.bus);
+    if (scripts_.Active()) scripts_.Gui(m.scene, m.bus);
+    guiMs_ = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - guiStart).count();
+  }
   { // animation (7-1): after the scripts, so their calls apply this frame; events go straight back to them
     std::vector<AnimationSystem::Event> events;
     anim_.Tick(m.scene, (float)dt, events, &physics_); // physics: foot IK raycasts, ragdolls (7-1b)

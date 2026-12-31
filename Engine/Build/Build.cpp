@@ -667,6 +667,10 @@ void Build(Plan& p) {
     rows.push_back({f.path, pak.Entries().back().size, pak.Entries().back().stored});
     p.res.rawBytes += bytes.size();
   }
+  { // what the player needs to know of this build (Player.cpp: debug windows of OnGUI)
+    const std::string config = ConfigName(p.config);
+    if (!pak.Add("build.config", std::vector<uint8_t>(config.begin(), config.end()), false, &err)) fail("묶기", "build.config", err, "출력 폴더 권한을 확인하세요");
+  }
   if (!pak.Finish(&err)) fail("묶기", p.res.pakPath, err, "디스크 공간을 확인하세요");
   p.res.files = rows.size();
   p.res.pakBytes = pak.BytesWritten();

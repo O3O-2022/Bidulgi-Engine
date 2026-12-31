@@ -53,7 +53,7 @@ public static class Time {
 // Instances and event dispatch; driven by the engine (BehaviourRunner) through Host's entry points.
 internal static class Behaviours {
   sealed class Events {
-    public Action<Behaviour>? Awake, OnEnable, Start, Update, FixedUpdate, LateUpdate, OnDisable, OnDestroy;
+    public Action<Behaviour>? Awake, OnEnable, Start, Update, FixedUpdate, LateUpdate, OnDisable, OnDestroy, OnGUI;
     public int Place; // NetPlace: [ServerOnly] / [ClientOnly] (N-5)
   }
   sealed class Instance {
@@ -170,6 +170,7 @@ internal static class Behaviours {
     }
     e.Awake = Find("Awake"); e.OnEnable = Find("OnEnable"); e.Start = Find("Start"); e.Update = Find("Update");
     e.FixedUpdate = Find("FixedUpdate"); e.LateUpdate = Find("LateUpdate"); e.OnDisable = Find("OnDisable"); e.OnDestroy = Find("OnDestroy");
+    e.OnGUI = Find("OnGUI");
     e.Place = NetPlace.Of(t);
     s_events[t] = e;
     return e;
@@ -370,7 +371,11 @@ internal static class Behaviours {
     if (phase == 1) Input.BeginFixed(); // input presses count per fixed step there (6-4)
     foreach (int h in s_order.ToArray()) { // a snapshot: behaviours may disable each other while running
       if (!s_instances.TryGetValue(h, out var i) || !i.Enabled) continue;
-      if (phase == 0) {
+      if (phase == 4) { // OnGUI (GUI-5): the GUI calls are collected and sent in one request
+        if (!i.Started || i.E.OnGUI == null) continue;
+        GUI.Begin(i.B.gameObject.Id + ":" + i.B.GetType().Name);
+        try { Run(i, i.E.OnGUI, "OnGUI"); } finally { GUI.End(); }
+      } else if (phase == 0) {
         if (!i.Started) { i.Started = true; Run(i, i.E.Start, "Start"); }
         if (i.Enabled) Run(i, i.E.Update, "Update");
       } else if (phase == 1) {

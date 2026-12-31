@@ -78,6 +78,7 @@
 #include "UI/UI.h"
 #include "UI/IconAtlas.h"
 #include "Runtime/PlayMode.h"
+#include "GameUI/OnGui.h"
 #include "Input/GameInput.h"
 #include "Input/InputActions.h"
 #include "Scene/SampleComponents.h"
@@ -2226,10 +2227,21 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   const bdg::GameUI::Rect r = gf.aspect > 0 ? bdg::GameUI::Rect{gf.sx, gf.sy, gf.sw, gf.sh} : bdg::GameUI::Rect{w.x, w.y, w.w, w.h};
   bdg::InputSystem& in = bdg::InputSystem::Instance();
   const bdg::InputSystem::UIKeys keys = in.TakeUIKeys(); // typed text, Backspace, Enter, wheel (input fields, scroll views)
-  if (e->play.Playing() && in.gameFocused)
-    GameViewUI().Input(e->model->scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate});
+  bdg::OnGui& gui = bdg::OnGui::Instance(); // OnGUI (GUI-5) is over the game's UI and takes what is on its windows
+  const bool live = e->play.Playing() && in.gameFocused;
+  bdg::OnGui::Capture held;
+  if (live) {
+    gui.Update({in.MousePosition(), in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate, keys.back},
+               {r.x, r.y, r.w, r.h});
+    held = gui.Guard(in.MousePosition(), in.MouseButton(1));
+  } else gui.Update({}, {r.x, r.y, r.w, r.h});
+  if (live)
+    GameViewUI().Input(e->model->scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1) && !held.pointer, held.pointer ? 0.f : keys.wheel,
+                                            held.keyboard ? std::string() : keys.text, held.keyboard ? 0 : keys.backspaces, !held.keyboard && keys.enter,
+                                            held.pad ? 0 : keys.navX, held.pad ? 0 : keys.navY, !held.pad && !held.keyboard && keys.activate});
   const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
   GameViewUI().Draw(e->model->scene, ui.Batch(), e->hasFont ? &e->font : nullptr, e->rhi, r, assets);
+  if (e->play.Playing()) gui.Draw(ui.Batch(), e->hasFont ? &e->font : nullptr, &e->rhi, assets);
   if (e->play.Playing() && e->sceneView) { // Debug.Draw* shapes over the game's picture (4-4b)
     bdg::Camera3D cam;
     int32_t pw = 0, ph = 0;
@@ -2386,6 +2398,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/btree.inl"    // AI-2: behavior trees
 #include "Runtime/EditorTests/senses.inl"   // AI-3: sight and hearing
 #include "Runtime/EditorTests/enemyai.inl"  // AI: the sample game, 50 enemies
+#include "Runtime/EditorTests/ongui.inl"    // GUI-5: OnGUI
 #include "Runtime/EditorTests/tasks.inl"    // 4-6b / 4-6c: waiting (C++, Lua, graphs), jobs, thread check
 #include "Runtime/EditorTests/packages.inl" // packages: Package Manager panel, read-only package assets, embed
 #include "Runtime/EditorTests/physanim.inl" // 7-1b: foot placement on a slope, ragdoll from Lua, spring bones

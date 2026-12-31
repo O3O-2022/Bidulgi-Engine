@@ -48,6 +48,7 @@ public:
   void Frame(Scene& scene, CommandBus& bus, double dt); // Start (first frame), Update, hot reload check
   void FixedStep(Scene& scene, CommandBus& bus, double step);
   void LateFrame(Scene& scene, CommandBus& bus, double dt);
+  void Gui(Scene& scene, CommandBus& bus); // GUI-5: OnGUI of every running script
   void SendEvent(Scene& scene, CommandBus& bus, const std::string& object, const std::string& method, const std::string& json);
   void End();
   bool Active() const { return active_; }

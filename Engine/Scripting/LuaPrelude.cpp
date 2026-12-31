@@ -230,6 +230,95 @@ end
 function AI.CanSee(go, other) return call("ai.cansee", { target = go.id, other = other.id }).value end
 function AI.Target(go) return obj(call("ai.target", { target = go.id }).value) end
 
+)LUA"
+         R"LUA(
+-- GUI-5 OnGUI: the calls are collected and go to the engine in one request; what was clicked or changed comes back
+-- the next frame (Docs/features/on-gui.md). Ids: the window's, then the key or the label, numbered when repeated.
+GUI = {}
+do
+  local cmds, seen, path, news, debugOn
+  local function add(kind, label, key, value, a, b, items, rect)
+    if not cmds then error("GUI." .. kind .. ": only inside OnGUI", 3) end
+    local base = path .. "/" .. (key or (kind .. ":" .. tostring(label)))
+    local n = (seen[base] or 0) + 1
+    seen[base] = n
+    local id = n == 1 and base or (base .. "#" .. n)
+    cmds[#cmds + 1] = { kind, id, label or "", value or 0, a or 0, b or 0, items or false, rect or false }
+    return id, news[id]
+  end
+  local function opt(o) if type(o) == "string" then return { key = o } end return o or {} end
+  local function box(o) return o.rect and { o.rect[1], o.rect[2], o.rect[3], o.rect[4] } end
+  local function control(kind, label, o, value, a, b, items)
+    o = opt(o)
+    local _, r = add(kind, label, o.key, value, a, b, items, box(o))
+    return r
+  end
+  local function group(kind, key, fn, a)
+    local id = add(kind, "", key, 0, a)
+    local outer = path
+    path = id
+    fn()
+    path = outer
+    cmds[#cmds + 1] = { "end" }
+  end
+  function GUI.Window(key, title, x, y, width, fn, o)
+    o = opt(o)
+    if o.debug and not debugOn then return end
+    local id = add("win", title, key, o.debug and 1 or 0, x, y, nil, { 0, 0, width or 0, o.height or 0 })
+    local outer = path
+    path = id
+    fn()
+    path = outer
+    cmds[#cmds + 1] = { "end" }
+  end
+  function GUI.Horizontal(fn) group("h", nil, fn) end
+  function GUI.Vertical(fn) group("v", nil, fn) end
+  function GUI.Scroll(key, height, fn) group("scroll", key, fn, height) end
+  function GUI.Label(text, o) control("label", tostring(text), opt(o).key and o or { key = "label", rect = opt(o).rect }) end
+  function GUI.Button(label, o) return control("button", label, o) == true end
+  function GUI.RepeatButton(label, o) return control("repeat", label, o) == true end
+  function GUI.Toggle(label, value, o)
+    local r = control("toggle", label, o, value and 1 or 0)
+    if r == nil then return value end
+    return r
+  end
+  function GUI.Slider(label, value, min, max, o) return control("slider", label, o, value, min, max) or value end
+  function GUI.TextField(key, text, o)
+    o = opt(o)
+    local _, r = add("field", text, key, 0, 0, 0, nil, box(o))
+    return r or text
+  end
+  function GUI.TextArea(key, text, lines, o)
+    o = opt(o)
+    local _, r = add("area", text, key, 0, lines or 3, 0, nil, box(o))
+    return r or text
+  end
+  -- the chosen index counts from 1, as Lua's lists do
+  function GUI.Toolbar(key, selected, items, o)
+    o = opt(o)
+    local _, r = add("toolbar", "", key, selected - 1, 0, 0, items, box(o))
+    return r and r + 1 or selected
+  end
+  function GUI.SelectionGrid(key, selected, items, columns, o)
+    o = opt(o)
+    local _, r = add("grid", "", key, selected - 1, columns or 2, 0, items, box(o))
+    return r and r + 1 or selected
+  end
+  function GUI.ProgressBar(fraction, label, o) control("progress", label or "", opt(o).key and o or { key = "progress", rect = opt(o).rect }, fraction) end
+  function GUI.Image(path_, width, height, o) control("image", path_, o, 0, width, height) end
+  function GUI.Space(pixels) add("space", "", nil, 0, pixels or 8) end
+
+  function __ongui(self, owner)
+    local state = call("gui.take", { owner = owner })
+    cmds, seen, path, news, debugOn = {}, {}, "", state.r, state.debug
+    local ok, err = pcall(self.OnGUI, self)
+    local list = cmds
+    cmds = nil
+    if #list > 0 then call("gui.submit", { owner = owner, cmds = list }) end
+    if not ok then error(err, 0) end
+  end
+end
+
 Physics = {}
 function Physics.Raycast(origin, direction, maxDistance, ...)
   local ignore = {}
