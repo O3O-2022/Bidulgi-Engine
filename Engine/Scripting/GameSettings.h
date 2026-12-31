@@ -7,6 +7,7 @@
 //   graphics.quality     "Auto" | "Potato" | "Low" | "Medium" | "High" | "Ultra"
 //   graphics.resolution  "1920x1080" ("" = the window as it is)      graphics.windowMode "Windowed" | "Borderless" | "Fullscreen"
 //   graphics.vsync       bool                                        graphics.frameLimit  0 (off) .. 500
+//   graphics.rayShadows / rayReflections / rayIndirect   "Default" (the project's) | "On" | "Off"; only a ray tracing GPU shows them
 //   audio.master / music / effects / voice   0..1 (the audio mixer's groups)
 //   controls.sensitivity 0.1..5   controls.invertY bool   controls.bindings {"Jump":["Space","Gamepad.South"], ...}
 //   language             "en" | "ko" ...  (the game's own list)
@@ -39,6 +40,10 @@ public:
   std::vector<std::string> Keys() const;
   std::vector<std::string> Choices(const std::string& key) const; // an enum key's values (empty: not an enum)
   bool Changed() const { return dirty_; }                         // set since the last Save
+  // Can this PC show what the setting turns on? (A settings menu greys out what cannot.) False for an unknown key and
+  // for the ray traced effects without a ray tracing GPU; true for everything else.
+  bool Supported(const std::string& key) const;
+  std::function<bool()> rayTracing; // the host's renderer (none: no ray tracing)
 
   // Makes the values count. `hooks` (the player program) apply what only it can: window, vsync, frame limit, quality.
   void Apply();

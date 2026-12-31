@@ -45,6 +45,9 @@ public:
   BPROPERTY(Edit) bool visible = true;
   BPROPERTY(Edit, Tooltip = "A menu screen: Escape / pad B closes it (a screen opened by UI.Open), and only the topmost such canvas takes input") bool closeOnBack = false;
   bool backRequested = false; // not saved: Back was pressed on it (UIRuntime closes it)
+  BPROPERTY(Edit, Tooltip = "While it shows, the game stands still (the UI goes on): pause menus, dialogue, results") bool pausesGame = false;
+  BPROPERTY(Edit, Tooltip = "Escape / pad B with no menu up shows this canvas (by object name) or opens this screen: a HUD opening its pause menu") std::string backOpens;
+  bool openRequested = false; // not saved
 };
 
 BCLASS(Component)
@@ -111,10 +114,11 @@ public:
   BPROPERTY(Edit) Color knobOutlineColor{1, 1, 1, 1};
   BPROPERTY(Edit, Tooltip = "Radio marks drawn as diamonds") bool knobDiamond = false;
   BPROPERTY(Edit, Header = "Text", Tooltip = "Font file (Assets-relative): .ttf or .otf; empty = the engine's") std::string font;
+  BPROPERTY(Edit, Range = "0,6", Tooltip = "Heavier letters: each grows by this much (reference pixels)") float textWeight = 0.f;
   BPROPERTY(Edit) bool textGradient = false;
   BPROPERTY(Edit, ShowIf = "textGradient") Color textGradientColor{1, 0.6f, 0.1f, 1};
   BPROPERTY(Edit, ShowIf = "textGradient", Range = "0,360") float textGradientAngle = 90.f;
-  BPROPERTY(Edit, Range = "0,40", Tooltip = "Line around the letters (reference pixels, up to about a sixth of the text size)") float textOutlineWidth = 0.f;
+  BPROPERTY(Edit, Range = "0,40", Tooltip = "Line around the letters (reference pixels, up to 6% of the text size)") float textOutlineWidth = 0.f;
   BPROPERTY(Edit) Color textOutlineColor{0, 0, 0, 1};
   BPROPERTY(Edit, Tooltip = "Text shadow; alpha 0 = none") Color textShadowColor{0, 0, 0, 0};
   BPROPERTY(Edit) Vec2 textShadowOffset{0, 3};
@@ -151,6 +155,8 @@ public:
   BPROPERTY(Edit, Range = "0,10", Tooltip = "Seconds before it appears (stagger the buttons of a menu)") float delay = 0.f;
   BPROPERTY(Edit, Range = "0,2000", Tooltip = "How far it slides in (reference pixels)") float distance = 80.f;
   BPROPERTY(Edit) UIEase ease = UIEase::Out;
+  BPROPERTY(Edit, Range = "0,1", Tooltip = "A quick pop when the text or value changes (0.3 = grows by 30% and settles): combo counters, scores") float bump = 0.f;
+  BPROPERTY(Edit, Range = "0,60", Tooltip = "Shakes when the value goes down (reference pixels): a health bar taking a hit") float shake = 0.f;
   BPROPERTY(Edit, Header = "Value", Range = "0,5", Tooltip = "Bar: seconds to reach a new value; 0 = at once") float valueTime = 0.f;
   BPROPERTY(Edit, Tooltip = "Bar: the lost part stays for a moment, then shrinks (a fighting game's health bar)") bool ghost = false;
   BPROPERTY(Edit, ShowIf = "ghost") Color ghostColor{1, 1, 1, 0.85f};
@@ -201,7 +207,7 @@ BCLASS(Component)
 struct UIList {
   GENERATED_BODY()
 public:
-  BPROPERTY(Edit, Tooltip = "One item a line; in a tree, leading tabs put a line under the one above") std::string items;
+  BPROPERTY(Edit, Tooltip = "One item a line: name, or name|icon|count (icon: an image file, or shape:potion / mana / bomb / key / map / torch / gem / sword / shield / coin); in a tree, leading tabs put a line under the one above") std::string items;
   BPROPERTY(Edit, Range = "8,400") float itemHeight = 48.f;
   BPROPERTY(Edit, Range = "8,1000", Tooltip = "Tile view: width of a tile") float tileWidth = 120.f;
 };

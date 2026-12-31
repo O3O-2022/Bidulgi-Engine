@@ -4,6 +4,7 @@
 #include "GameUI/GameUIComponents.h"
 #include "GameUI/UIStyle.h"
 #include "Scripting/GameSettings.h"
+#include "Scripting/ScriptApi.h"
 #include "Scene/Prefab.h"
 #include "Scene/Scene.h"
 #include <algorithm>
@@ -14,6 +15,26 @@
 namespace bdg {
 
 namespace {
+std::vector<std::string> Parts(const std::string& s) {
+  std::vector<std::string> out;
+  for (size_t a = 0; a <= s.size();) {
+    size_t n = s.find('|', a);
+    if (n == std::string::npos) n = s.size();
+    if (n > a) out.push_back(s.substr(a, n - a));
+    a = n + 1;
+  }
+  return out;
+}
+std::vector<std::string> Lines(const std::string& s) {
+  std::vector<std::string> out;
+  for (size_t a = 0; a < s.size();) {
+    size_t n = s.find('\n', a);
+    if (n == std::string::npos) n = s.size();
+    out.push_back(s.substr(a, n - a));
+    a = n + 1;
+  }
+  return out;
+}
 std::map<std::string, std::string>& Opened() { // screen name (lower case, no extension) -> root object id
   static std::map<std::string, std::string> m;
   return m;
@@ -149,6 +170,56 @@ bool UIRuntime::AnyOpen(const Scene& scene) {
   return false;
 }
 
+bool UIRuntime::PausesGame(const Scene& scene) {
+  bool pauses = false;
+  ForEachObject(const_cast<Scene&>(scene), [&](SceneObject& o) {
+    if (Component* c = o.Find("UICanvas")) {
+      const UICanvas& cv = *static_cast<const UICanvas*>(c->data);
+      pauses = pauses || (cv.visible && cv.pausesGame);
+    }
+  });
+  return pauses;
+}
+
+bool UIRuntime::MenuUp(const Scene& scene) {
+  bool up = false;
+  ForEachObject(const_cast<Scene&>(scene), [&](SceneObject& o) {
+    if (Component* c = o.Find("UICanvas")) {
+      const UICanvas& cv = *static_cast<const UICanvas*>(c->data);
+      up = up || (cv.visible && (cv.closeOnBack || cv.pausesGame));
+    }
+  });
+  return up;
+}
+
+// An element or canvas by name, shown or hidden (hidden ones play their way out first).
+void UIRuntime::Show(Scene& scene, CommandBus& bus, const std::string& name, bool on) {
+  const std::string id = FindByName(scene, name);
+  SceneObject* o = id.empty() ? nullptr : scene.Find(id);
+  if (!o) {
+    if (on && Open(scene, bus, name).empty()) LogWarn("ui: nothing named \"{}\" to show", name);
+    else if (!on) Close(scene, bus, name);
+    return;
+  }
+  if (Component* c = o->Find("UICanvas")) static_cast<UICanvas*>(c->data)->visible = on;
+  if (Component* c = o->Find("UIElement")) static_cast<UIElement*>(c->data)->visible = on;
+}
+
+bool UIRuntime::Action(Scene& scene, CommandBus& bus, const std::string& action) {
+  if (action == "quit") {
+    if (quit) quit();
+    else RequestGameQuit();
+    return true;
+  }
+  const size_t colon = action.find(':');
+  const std::string verb = action.substr(0, colon), name = colon == std::string::npos ? std::string() : action.substr(colon + 1);
+  if (verb == "show" || verb == "hide") Show(scene, bus, name, verb == "show");
+  else if (verb == "open") Open(scene, bus, name);
+  else if (verb == "close") Close(scene, bus, name);
+  else return false;
+  return true;
+}
+
 void UIRuntime::Begin(Scene& scene, CommandBus& bus) {
   End();
   std::vector<std::string> screens;
@@ -197,7 +268,17 @@ bool UIRuntime::ReadBinding(Scene& scene, const std::string& path, std::string& 
 
 void UIRuntime::Dispatch(Scene& scene, CommandBus& bus, const std::string& target, const std::string& valueJson) {
   if (target.empty()) return;
+  if (target.find(';') != std::string::npos) { // several in a row
+    for (size_t a = 0; a < target.size();) {
+      size_t n = target.find(';', a);
+      if (n == std::string::npos) n = target.size();
+      Dispatch(scene, bus, target.substr(a, n - a), valueJson);
+      a = n + 1;
+    }
+    return;
+  }
   ++fired_;
+  if (Action(scene, bus, target)) return;
   const size_t colon = target.find(':');
   if (colon != std::string::npos) { // "Object:Method": an event to the object's behaviours
     const std::string id = FindByName(scene, target.substr(0, colon));
@@ -229,6 +310,45 @@ void UIRuntime::HideSubtitle(Scene& scene) {
   });
 }
 
+// The control shows the setting; when the player moves it, the setting takes it, counts at once and is saved. Sliders
+// hold 0..1 of the key's own range only for volumes (0..1); a selector the index among `options`, a toggle 0 / 1.
+void UIRuntime::BindSetting(UIElement& e, const std::string& key, State& st) {
+  GameSettings& gs = GameSettings::Instance();
+  if (gs.GetJson(key).empty()) return;
+  const bool choice = e.kind == UIKind::Selector || e.kind == UIKind::Dropdown || e.kind == UIKind::RadioGroup || e.kind == UIKind::Tabs;
+  if (st.setting && e.value != st.set) { // the player moved it
+    std::string json;
+    if (choice) {
+      const std::vector<std::string> names = Parts(e.options);
+      const int at = (int)std::lround(e.value);
+      if (at >= 0 && at < (int)names.size()) json = Q(names[(size_t)at]);
+    } else if (e.kind == UIKind::Toggle) {
+      json = e.value >= 0.5f ? "true" : "false";
+    } else {
+      json = std::format("{}", std::round(e.value * 1000.f) / 1000.f);
+    }
+    std::string why;
+    if (!json.empty() && gs.SetJson(key, json, &why)) {
+      gs.Apply();
+      gs.Save();
+    } else if (!why.empty()) {
+      LogWarn("ui: {}", why);
+    }
+  }
+  if (choice) {
+    const std::vector<std::string> names = Parts(e.options);
+    const std::string now = gs.Str(key);
+    for (size_t k = 0; k < names.size(); ++k)
+      if (names[k] == now) e.value = (float)k;
+  } else if (e.kind == UIKind::Toggle) {
+    e.value = gs.Bool(key) ? 1.f : 0.f;
+  } else {
+    e.value = (float)gs.Num(key);
+  }
+  st.setting = true;
+  st.set = e.value;
+}
+
 void UIRuntime::Frame(Scene& scene, CommandBus& bus, double dt) {
   for (size_t k = 0; k < Closing().size();) {
     Leaving& l = Closing()[k];
@@ -241,10 +361,15 @@ void UIRuntime::Frame(Scene& scene, CommandBus& bus, double dt) {
     Closing().erase(Closing().begin() + (std::ptrdiff_t)k);
   }
   { // Escape / pad B on a menu (UICanvas.closeOnBack): a screen closes, a canvas of the scene hides
-    std::vector<std::string> back;
+    std::vector<std::string> back, opens;
     ForEachObject(scene, [&](SceneObject& o) {
-      if (Component* c = o.Find("UICanvas"); c && static_cast<UICanvas*>(c->data)->backRequested) back.push_back(o.id);
+      if (Component* c = o.Find("UICanvas")) {
+        auto* cv = static_cast<UICanvas*>(c->data);
+        if (cv->backRequested) back.push_back(o.id);
+        if (cv->openRequested) opens.push_back(cv->backOpens), cv->openRequested = false;
+      }
     });
+    for (const std::string& name : opens) Show(scene, bus, name, true);
     for (const std::string& id : back) {
       auto* canvas = static_cast<UICanvas*>(scene.Find(id)->Find("UICanvas")->data);
       canvas->backRequested = false;
@@ -275,7 +400,9 @@ void UIRuntime::Frame(Scene& scene, CommandBus& bus, double dt) {
       if (e.visible != shown) e.visible = shown;
     }
     State& st = states_[o.id];
-    if (!e.bind.empty()) { // value -> element
+    if (e.bind.rfind("settings:", 0) == 0) { // a settings menu: the control and the player's setting, both ways
+      BindSetting(e, e.bind.substr(9), st);
+    } else if (!e.bind.empty()) { // value -> element
       std::string json;
       if (ReadBinding(scene, e.bind, json)) {
         switch (e.kind) {
@@ -311,14 +438,26 @@ void UIRuntime::Frame(Scene& scene, CommandBus& bus, double dt) {
       }
     }
     if (!st.seen) { // first sight: what is there now is not an event
-      st = {e.clicks, e.value, e.text, true};
+      st.clicks = e.clicks, st.value = e.value, st.text = e.text, st.seen = true;
       return;
     }
+    if (Component* lc = e.kind == UIKind::RichText ? o.Find("UIList") : nullptr) {
+      const std::vector<std::string> lines = Lines(static_cast<const UIList*>(lc->data)->items);
+      if (e.clicks != st.clicks) e.value += 1;
+      int at = (int)std::lround(e.value);
+      if (at >= (int)lines.size()) { // said it all: its canvas goes, and it starts over next time
+        e.value = 0;
+        at = 0;
+        for (SceneObject* up = &o; up; up = up->parent.empty() ? nullptr : scene.Find(up->parent))
+          if (Component* cv = up->Find("UICanvas")) static_cast<UICanvas*>(cv->data)->visible = false;
+      }
+      if (at >= 0 && at < (int)lines.size()) e.text = lines[(size_t)at];
+    }
     if (e.clicks != st.clicks && !e.onClick.empty()) events.push_back({e.onClick, ""});
-    const bool changed = e.bind.empty() && ((e.kind != UIKind::InputField && e.value != st.value) || (e.kind == UIKind::InputField && e.text != st.text));
+    const bool changed = (e.bind.empty() || e.bind.rfind("settings:", 0) == 0) && ((e.kind != UIKind::InputField && e.value != st.value) || (e.kind == UIKind::InputField && e.text != st.text));
     if (changed && !e.onChanged.empty())
       events.push_back({e.onChanged, e.kind == UIKind::InputField ? Q(e.text) : e.kind == UIKind::Toggle ? (e.value >= 0.5f ? "true" : "false") : std::format("{}", e.value)});
-    st = {e.clicks, e.value, e.text, true};
+    st.clicks = e.clicks, st.value = e.value, st.text = e.text, st.seen = true;
   });
   for (const Ev& v : events) Dispatch(scene, bus, v.target, v.value);
 }

@@ -8,6 +8,7 @@
 #include "Assets/ModelImport.h"
 #include "Scene/Components.h"
 #include "bdg_test.h"
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -153,18 +154,26 @@ TEST_CASE("morph targets: an FBX blend shape deformer is read like the glTF one 
   ImportedModel m;
   std::string err;
   CHECK(ImportModel(file, m, &err, false));
-  CHECK(m.morphNames.size() == 2);
-  CHECK(m.morphNames == (std::vector<std::string>{"Smile", "Wide"}));
-  CHECK(m.morphRest.size() == 2 && std::fabs(m.morphRest[0] - 0.5f) < 1e-5f && std::fabs(m.morphRest[1]) < 1e-6f); // DeformPercent 50 -> 0.5
-  CHECK(m.primitives.size() == 1 && m.primitives[0].morphs.size() == 2);
+  CHECK(m.morphNames.size() == 3);
+  CHECK(m.morphNames == (std::vector<std::string>{"Smile", "Wide", "Fold"}));
+  CHECK(m.morphRest.size() == 3 && std::fabs(m.morphRest[0] - 0.5f) < 1e-5f && std::fabs(m.morphRest[1]) < 1e-6f); // DeformPercent 50 -> 0.5
+  CHECK(m.primitives.size() == 1 && m.primitives[0].morphs.size() == 3);
   const ImportedPrimitive& p = m.primitives[0];
   const size_t top = VertexAt(p.mesh, 1, 1), right = VertexAt(p.mesh, 1, 0), bottom = VertexAt(p.mesh, 0, 0);
   CHECK(top < p.mesh.vertices.size() && right < p.mesh.vertices.size() && bottom < p.mesh.vertices.size());
   std::vector<Vertex3D> out;
-  CHECK(ApplyMorph(p.mesh.vertices, p.morphs, {1.f, 0.f}, out) == 1);
+  CHECK(ApplyMorph(p.mesh.vertices, p.morphs, {1.f, 0.f, 0.f}, out) == 1);
   CHECK(std::fabs(out[top].py - 1.5f) < 1e-5f && std::fabs(out[bottom].py) < 1e-6f);
-  CHECK(ApplyMorph(p.mesh.vertices, p.morphs, {0.f, 1.f}, out) == 1);
+  CHECK(ApplyMorph(p.mesh.vertices, p.morphs, {0.f, 1.f, 0.f}, out) == 1);
   CHECK(std::fabs(out[right].px - 1.5f) < 1e-5f && std::fabs(out[bottom].px) < 1e-6f);
+  // the Fold shape has no normals in the file: they are derived. The top edge rises by 0.5 (z), so the flat quad tips and its
+  // normal turns toward -y; the bottom corners' faces turn too (one triangle each side, all on one smooth surface)
+  CHECK(p.morphs[2].dNormal.size() == p.mesh.vertices.size());
+  CHECK(ApplyMorph(p.mesh.vertices, p.morphs, {0.f, 0.f, 1.f}, out) == 1);
+  float turned = 0;
+  for (const Vertex3D& v : out) turned = std::max(turned, -v.ny);
+  CHECK(turned > 0.3f);
+  for (const Vertex3D& v : out) CHECK(std::fabs(std::sqrt(v.nx * v.nx + v.ny * v.ny + v.nz * v.nz) - 1.f) < 1e-4f);
   std::filesystem::remove_all(dir, ec);
 }
 
@@ -184,4 +193,28 @@ TEST_CASE("morph targets: a model with blend shapes but no skeleton still plays 
   // a model without clips keeps the plain static path
   ImportedModel plain;
   CHECK(Import(kStatic, plain) && plain.skinned == nullptr);
+}
+
+TEST_CASE("cpu skinning: twenty characters of 10,000 vertices and 52 joints cost well under a frame (number printed, loose bound)") {
+  const size_t n = 10000, joints = 52;
+  std::vector<Vertex3D> bind(n);
+  std::vector<SkinVertex> skin(n);
+  for (size_t i = 0; i < n; ++i) {
+    bind[i] = Vertex3D{(float)(i % 100) * 0.01f, (float)(i / 100) * 0.02f, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+    const size_t j = std::min<size_t>(i / 200, joints - 2);
+    skin[i].joint[0] = (uint16_t)j;
+    skin[i].joint[1] = (uint16_t)(j + 1);
+    skin[i].weight[0] = 0.6f;
+    skin[i].weight[1] = 0.4f;
+  }
+  std::vector<glm::mat4> pose(joints);
+  for (size_t k = 0; k < joints; ++k) pose[k] = glm::rotate(glm::mat4(1.f), 0.02f * (float)k, glm::vec3(0, 0, 1));
+  std::vector<Vertex3D> out;
+  SkinVerticesCpu(bind, skin, pose, out); // warm up
+  const auto t0 = std::chrono::steady_clock::now();
+  for (int c = 0; c < 20; ++c) SkinVerticesCpu(bind, skin, pose, out);
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  std::printf("  cpu skinning: 20 x 10,000 vertices, 52 joints: %.2f ms (native, this PC, shared)\n", ms);
+  CHECK(out.size() == n);
+  CHECK(ms < 40.0); // 20 characters well within a 60 fps frame even on a busy machine
 }

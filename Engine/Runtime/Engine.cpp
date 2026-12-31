@@ -1,4 +1,5 @@
 // C API hub implementation: every bdg_api.h function forwards into the C++ engine here.
+#include "Scripting/GameSettings.h"
 #include "bdg/bdg_api.h"
 #include "Core/Crash.h"
 #include "Spline/SplineCurve.h"
@@ -2407,6 +2408,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/senses.inl"   // AI-3: sight and hearing
 #include "Runtime/EditorTests/enemyai.inl"  // AI: the sample game, 50 enemies
 #include "Runtime/EditorTests/ongui.inl"    // GUI-5: OnGUI
+#include "Runtime/EditorTests/lodload.inl"  // how long opening a heavy scene stops the main thread
 #include "Runtime/EditorTests/tasks.inl"    // 4-6b / 4-6c: waiting (C++, Lua, graphs), jobs, thread check
 #include "Runtime/EditorTests/packages.inl" // packages: Package Manager panel, read-only package assets, embed
 #include "Runtime/EditorTests/physanim.inl" // 7-1b: foot placement on a slope, ragdoll from Lua, spring bones
@@ -2447,6 +2449,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
+#include "Runtime/EditorTests/settingsapi.inl" // player settings from C#
 #include "Runtime/EditorTests/gameui.inl"     // lane E: game UI looks, motion, styles, widgets
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
 
@@ -2497,6 +2500,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
   if (!e) return BDG_ERR_PLATFORM;
   e->createdAt = std::chrono::steady_clock::now();
   e->maxFrames = desc->max_frames;
+  // automated runs draw the same pictures every time: they wait for the levels of detail (BDG_LOD_ASYNC=1: as interactive)
+  bdg::LodBuilder::Instance().SetWait(desc->max_frames > 0 && !std::getenv("BDG_LOD_ASYNC"));
   e->stress = std::getenv("BDG_BATCH_STRESS") != nullptr;
   e->selfTest = std::getenv("BDG_UI_SELFTEST") != nullptr;
   e->dockTest = std::getenv("BDG_DOCK_TEST") != nullptr;
@@ -2612,7 +2617,10 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
     e->r3d = std::make_unique<bdg::Renderer3D>();
     e->sceneView = std::make_unique<bdg::SceneView>();
     if (e->r3d->Init(e->rhi) && e->sceneView->Init(e->rhi, *e->r3d)) {
+      bdg::GameSettings::Instance().rayTracing = [r = e->r3d.get()] { return r->RayTracingAvailable(); }; // Settings.IsSupported in Play
       e->sceneView->onQuick = [e](const std::string& name) { QuickAction(e, name); }; // UX-1
+      // models appear when they have been read; automated runs read them at once, so their frames are the same every run
+      e->sceneView->asyncModels = !AutomatedRun(e) || std::getenv("BDG_LOD_ASYNC");
       e->materials.Init(e->rhi);
       e->sceneView->SetMaterials(&e->materials);
       e->previews.Init(e->rhi, *e->r3d, &e->materials);
@@ -3065,6 +3073,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     bdg::UIContext& active = Screen(e);
     int32_t waitMs = 0;
     caretDue = {};
+    // models being read and levels of detail being made arrive without any input: keep drawing until they are in
+    if (onDemand && pending == 0 && ((e->sceneView && e->sceneView->ModelsLoading() > 0) || bdg::LodBuilder::Instance().Pending() > 0)) pending = 1;
     if (onDemand && pending == 0 && !idleShown) { // about to sleep: say so once (one more frame)
       idleShown = true;
       pending = 1;
@@ -3567,6 +3577,9 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         e->sceneView->gameShake = e->play.Shake(); // camera shake while playing (E-9)
         e->sceneView->gameFrame = bdg::FitGameFrame(game->x, game->y, game->w, game->h, e->gameDevice, e->gameLandscape);
         e->sceneView->renderScalePercent = e->project.display.renderScale; // GFX-8
+        e->sceneView->rayShadows = e->project.display.rayShadows;
+        e->sceneView->rayReflections = e->project.display.rayReflections;
+        e->sceneView->rayIndirect = e->project.display.rayIndirect;
         e->sceneView->targetFps = e->project.display.targetFps;
         e->sceneView->RenderGame(*e->model, e->assetsOpen ? &e->assets : nullptr, *game, scale);
         GameViewPictures().Render(GameViewUI(), e->rhi, *e->r3d, e->sceneView->Materials(), *e->model, e->assetsOpen ? &e->assets : nullptr, *e->sceneView);

@@ -1,4 +1,3 @@
-#include <meshoptimizer.h>
 #include "Render3D/Renderer3D.h"
 #include "Render3D/RtReflect.h"
 #include "Render3D/GpuShadowCull.h"
@@ -3021,6 +3020,7 @@ void Renderer3D::ReleaseTemporal(Temporal& t) {
 
 void Renderer3D::Shutdown() {
   if (!rhi_) return;
+  LodBuilder::Instance().Cancel();
   for (auto& [id, t] : temporal_) ReleaseTemporal(t);
   temporal_.clear();
   rhi_->DestroyBuffer(temporalUbo_);
@@ -3149,41 +3149,14 @@ Mesh3D Renderer3D::CreateMesh(const MeshData& d, bool autoLods) {
   m.indices = rhi_->CreateBuffer(BufferUsage::Index, d.indices.data(), d.indices.size() * sizeof(uint32_t));
   m.indexCount = (uint32_t)d.indices.size();
   m.source = std::make_shared<const MeshData>(d);
-  m.contentHash = 1469598103934665603ull;
-  auto fold = [&](const void* p, size_t n) {
-    const uint8_t* b = static_cast<const uint8_t*>(p);
-    for (size_t i = 0; i < n; ++i) m.contentHash = (m.contentHash ^ b[i]) * 1099511628211ull;
-  };
-  fold(d.vertices.data(), d.vertices.size() * sizeof(Vertex3D));
-  fold(d.indices.data(), d.indices.size() * sizeof(uint32_t));
+  m.contentHash = MeshContentHash(d);
   for (size_t i = 0; i < d.vertices.size(); ++i) {
     glm::vec3 p(d.vertices[i].px, d.vertices[i].py, d.vertices[i].pz);
     m.boundsMin = i ? glm::min(m.boundsMin, p) : p;
     m.boundsMax = i ? glm::max(m.boundsMax, p) : p;
   }
-  // Levels of detail (GFX-7): the full mesh's indices thinned to about 1/2, 1/4 and 1/10 (meshoptimizer, normals and UVs kept as
-  // attributes so seams hold). Same vertex buffer. Small meshes have none.
-  if (autoLods && d.indices.size() >= 3 * 400 && d.vertices.size() > 0) {
-    const float scale = meshopt_simplifyScale(&d.vertices[0].px, d.vertices.size(), sizeof(Vertex3D));
-    const float weights[5] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f}; // normal xyz, uv
-    size_t lastCount = d.indices.size();
-    for (float keep : {0.5f, 0.25f, 0.1f}) {
-      const size_t target = std::max<size_t>((size_t)((float)d.indices.size() * keep) / 3 * 3, 3 * 40);
-      if (target >= lastCount * 9 / 10) continue;
-      std::vector<uint32_t> out(d.indices.size());
-      float relErr = 0.f;
-      const size_t n = meshopt_simplifyWithAttributes(out.data(), d.indices.data(), d.indices.size(), &d.vertices[0].px, d.vertices.size(), sizeof(Vertex3D),
-                                                      &d.vertices[0].nx, sizeof(Vertex3D), weights, 5, nullptr, target, 1.f, 0, &relErr);
-      if (n < 3 || n >= lastCount * 9 / 10) continue; // stalled (topology): this level would not save anything
-      out.resize(n);
-      Mesh3D::Lod lod;
-      lod.indices = rhi_->CreateBuffer(BufferUsage::Index, out.data(), out.size() * sizeof(uint32_t));
-      lod.indexCount = (uint32_t)n;
-      lod.error = relErr * scale;
-      m.lods.push_back(lod);
-      lastCount = n;
-    }
-  }
+  // Levels of detail (GFX-7) are made off the main thread and arrive in a later frame (LodBuilder::Pump in Render).
+  if (autoLods && WantsLods(*m.source)) LodBuilder::Instance().Request(m.lods.Own(), m.source, m.contentHash);
   return m;
 }
 
@@ -3244,12 +3217,10 @@ void Renderer3D::DestroySkinSource(SkinSource& s) {
 }
 
 Mesh3D Renderer3D::CreateSkinTarget(const MeshData& bind) {
-  Mesh3D m = CreateMesh(bind);
+  Mesh3D m = CreateMesh(bind, false); // the bind pose's levels would not follow the pose
   m.bind = std::move(m.source); // (GFX-12: the ray tracer)
   m.source.reset();      // the pose changes every frame: no lightmap unwrap or baked-GI cache for it
   m.contentHash = 0;
-  for (Mesh3D::Lod& l : m.lods) rhi_->DestroyBuffer(l.indices); // the bind pose's levels would not follow the pose
-  m.lods.clear();
   return m;
 }
 
@@ -3285,6 +3256,7 @@ void Renderer3D::DestroyMesh(Mesh3D& m) {
   rhi_->DestroyBuffer(m.indices);
   rhi_->DestroyBuffer(m.prevVertices);
   for (Mesh3D::Lod& l : m.lods) rhi_->DestroyBuffer(l.indices);
+  m.lods.Kill(); // levels still being made for it are dropped
   m = {};
 }
 
@@ -3337,6 +3309,13 @@ TextureHandle Renderer3D::UploadDDS(const DdsImage& img, bool srgb, bool repeat,
 }
 
 Model3D Renderer3D::UploadModel(const ImportedModel& im) {
+  Model3D m = BeginModel(im);
+  for (size_t i = 0; i < im.primitives.size(); ++i) AddModelPrimitive(m, im, i);
+  FinishModel(m, im);
+  return m;
+}
+
+Model3D Renderer3D::BeginModel(const ImportedModel& im) {
   Model3D m;
   for (const ImportedTexture& t : im.textures) {
     if (t.dds) { m.textures.push_back(UploadDDS(*t.dds, t.srgb, !t.clamp, t.nearest)); continue; }
@@ -3350,8 +3329,13 @@ Model3D Renderer3D::UploadModel(const ImportedModel& im) {
     d.nearest = t.nearest;
     m.textures.push_back(rhi_->CreateTexture(d, t.rgba.data()));
   }
+  return m;
+}
+
+void Renderer3D::AddModelPrimitive(Model3D& m, const ImportedModel& im, size_t index) {
   auto tex = [&](int i) { return i >= 0 && i < (int)m.textures.size() ? m.textures[i] : TextureHandle{}; };
-  for (const ImportedPrimitive& p : im.primitives) {
+  {
+    const ImportedPrimitive& p = im.primitives[index];
     m.meshes.push_back(p.mesh.indices.empty() ? Mesh3D{} : CreateMesh(p.mesh));
     Material3D mat; // glTF default material: white, metallic 1, roughness 1
     mat.baseColor = {1, 1, 1, 1};
@@ -3377,10 +3361,12 @@ Model3D Renderer3D::UploadModel(const ImportedModel& im) {
     }
     m.materials.push_back(mat);
   }
+}
+
+void Renderer3D::FinishModel(Model3D& m, const ImportedModel& im) {
   for (const ImportedModel::Instance& in : im.instances) m.instances.push_back({in.primitive, in.world});
   m.boundsMin = im.boundsMin;
   m.boundsMax = im.boundsMax;
-  return m;
 }
 
 void Renderer3D::DestroyModel(Model3D& m) {
@@ -3519,6 +3505,8 @@ bool Renderer3D::GpuCullSurvivors(std::vector<std::pair<uint32_t, uint8_t>>& out
 void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camera3D& camIn, const Light3D& light,
                         const std::vector<DrawItem3D>& itemsIn, Color clear, const RenderExtras* extras, const QualitySettings* quality) {
   if (!rhi_ || !rt.Valid() || w <= 0 || h <= 0) return;
+  // levels of detail that workers have finished since the last frame become index buffers, a few megabytes a frame
+  LodBuilder::Instance().Pump([this](const void* data, size_t bytes) { return rhi_->CreateBuffer(BufferUsage::Index, data, bytes); });
   gPhases.Mark("begin");
   // Lightmapped items draw their own mesh copy (atlas coordinates) while mesh and placement match the bake.
   std::vector<DrawItem3D> swapped;

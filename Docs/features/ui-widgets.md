@@ -120,7 +120,8 @@ UIElement가 있는 오브젝트에 **UILook** 컴포넌트를 더하면(Details
 | | `shadowColor`(alpha 0 = 없음) · `shadowOffset` · `shadowBlur` | 부드러운 그림자(상자 안쪽은 도려내서 반투명 상자가 깨끗함) |
 | | `corners` | 왼쪽 위·오른쪽 위·오른쪽 아래·왼쪽 아래 둥글기. -1 = 요소의 `cornerRadius` |
 | 글자 | `font` | Assets 기준 `.ttf` / `.otf`. 그 글꼴에 없는 글자(한글 등)는 엔진 글꼴로 |
-| | `textOutlineWidth` · `textOutlineColor` | 글자 외곽선(글자 크기의 약 1/6까지) |
+| | `textWeight` | 굵은 글자(글자를 사방으로 키움, 16px 이하에서는 0, 클수록 더 굵게까지) |
+| | `textOutlineWidth` · `textOutlineColor` | 글자 외곽선(작은 글자에서 뭉개지지 않게 글자 크기의 6%까지) |
 | | `textShadowColor` · `textShadowOffset` · `textShadowBlur` | 글자 그림자 |
 | | `textGradient` · `textGradientColor` · `textGradientAngle` | 글자 두 색 |
 | 손잡이·체크 상자 | `knobColor` · `knobCorner`(-1 = 둥근 손잡이, 0 = 네모) · `knobOutlineWidth` · `knobOutlineColor` | 슬라이더 손잡이·트랙과 토글 상자. 기본값은 원래 모습 |
@@ -228,6 +229,34 @@ UI Designer 팔레트에서 끌어다 놓습니다. 모두 마우스·터치와 
 | 화면 쌓기 | `UICanvas.closeOnBack`: Escape·패드 B로 닫히고, 가장 위의 메뉴만 입력을 받음 |
 
 검사: `BDG_UILISTS_TEST`(1만 줄 목록의 한 프레임 입력+배치+그리기 CPU 시간을 로그 `uilists time`으로 남김).
+
+## 완성품 (GUI-4)
+
+UI Designer 팔레트 아래쪽에서 끌어다 놓습니다. 그림 파일 없이 만들었고 `action` 스타일을 씁니다(화면 캔버스의 `UILook.style`만 바꾸면 전체가 바뀝니다). 놓은 뒤에는 보통 요소라 글자·위치·색을 마음대로 고칩니다.
+
+| 완성품 | 내용 | 스크립트에서 |
+|---|---|---|
+| `HealthBar` | 체력(잔상·흔들림)과 기력 | `UI.Bar("health").value = hp / maxHp` |
+| `BossBar` | 위에서 내려오는 보스 이름과 체력 | `UI.Panel("boss").visible = true`, `UI.Bar("bossHealth")`, `UI.Text("bossName")` |
+| `Combo` | 바뀔 때마다 통 튀는 콤보 글자 | `UI.Text("combo").text = n .. " HIT"` |
+| `TitleScreen` | 제목, 시작·설정·끝내기 | 버튼에 이미 동작이 있음 |
+| `PauseMenu` | 이어 하기·설정·타이틀로, 게임이 멈춤. 처음에는 숨김 | HUD 캔버스의 `backOpens: "PauseMenu"`면 Escape·패드 B로 열림 |
+| `SettingsScreen` | 소리 4종, 화질·창 모드·수직 동기·UI 크기, 키 바꾸기. **플레이어 설정에 바로 연결·저장** | `show:SettingsScreen` |
+| `Inventory` | 타일 목록 | `UI.List("items").items`, `.index` |
+| `Dialogue` | 누를 때마다 다음 말, 마지막 뒤에 닫힘 | `UIList.items`(한 줄 = 한 마디), `UI.Text("speaker")` |
+| `Result` | 승리·점수·시간이 차례로 들어옴 | `UI.Text("resultScore")` |
+
+### 코드 없이 잇기
+
+- `onClick`에 쓰는 내장 동작: `show:이름` · `hide:이름`(요소나 캔버스) · `open:화면` · `close:화면` · `quit`. `;`로 여러 개.
+- `bind: "settings:audio.master"`: 플레이어 설정과 양방향(슬라이더·토글·선택). 바꾸면 바로 적용·저장.
+- `UICanvas.pausesGame`: 떠 있는 동안 게임(스크립트·물리·애니메이션)이 멈추고 UI와 소리만 돎.
+- `UICanvas.backOpens`: 메뉴가 없을 때 Escape·패드 B로 그 캔버스를 띄움.
+- `UIMotion.bump`(글자·값이 바뀌면 통 튐), `shake`(값이 줄면 흔들림).
+
+검사: `BDG_UIPARTS_TEST`(9종을 마우스·패드로 끝까지, 1280x720·1920x1080·세로에서 잘림 없음), `BDG_UIPAUSE_TEST`(일시 정지 중 물리·C#·Lua가 멈추고 뒤에 다시 돎).
+
+**확인하지 못한 것:** 실제 게임패드와 터치 기기에서는 시험하지 않았습니다. 패드·터치 검사는 모두 입력을 코드로 만들어 넣은 것입니다.
 
 ## UI Designer 워크스페이스
 

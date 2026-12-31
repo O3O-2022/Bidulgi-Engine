@@ -133,7 +133,7 @@ public sealed class UIListView : UIWidget {
   }
   public int index { get => (int)MathF.Round(Element?.Value ?? 0); set { if (Element != null && index != value) Element.Value = value; } }
   // The chosen line without its tree indent ("" when there is none).
-  public string selected { get { string[] o = items; int i = index; return i >= 0 && i < o.Length ? o[i].TrimStart('\t') : ""; } }
+  public string selected { get { string[] o = items; int i = index; return i >= 0 && i < o.Length ? o[i].TrimStart('\t').Split('|')[0] : ""; } }
   public Timer OnChanged(Action<int> action) => UI.Watch(() => index, action);
 }
 

@@ -592,6 +592,8 @@
 | `order` | 그리는 순서 | int | `0` |
 | `visible` | 보이기 | bool | `true` |
 | `closeOnBack` |  | bool | `false` |
+| `pausesGame` |  | bool | `false` |
+| `backOpens` |  | string | — |
 
 ## UIElement (UI 요소)
 
@@ -713,6 +715,8 @@
 | `delay` |  | float | `0` |
 | `distance` |  | float | `80` |
 | `ease` |  | UIEase | `Out` |
+| `bump` |  | float | `0` |
+| `shake` |  | float | `0` |
 | `valueTime` |  | float | `0` |
 | `ghost` |  | bool | `false` |
 | `ghostColor` |  | color | `1,1,1,0.85` |

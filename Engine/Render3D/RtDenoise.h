@@ -15,6 +15,13 @@
 #include <glm/glm.hpp>
 
 namespace bdg {
+// How hard to work: the indirect light's one cosine ray is far noisier than a mirror ray.
+struct RtDenoiseSettings {
+  float minWeight = 0.08f; // of a new frame against a long history
+  float room = 1.f;        // times the neighbourhood's spread the history may stand off from its mean
+  int passes = 3;          // a-trous steps 1, 2, 4, ...
+};
+
 class RtDenoise {
 public:
   struct Camera {
@@ -30,12 +37,7 @@ public:
   };
   // Of the last Run: history length, view depth (< 0: no ray there), s. For putting a half-size result on a full picture.
   TextureHandle Info(const View& view) const;
-  // How hard to work: the indirect light's one cosine ray is far noisier than a mirror ray.
-  struct Settings {
-    float minWeight = 0.08f; // of a new frame against a long history
-    float room = 1.f;        // times the neighbourhood's spread the history may stand off from its mean
-    int passes = 3;          // a-trous steps 1, 2, 4, ...
-  };
+  using Settings = RtDenoiseSettings;
   // `base`: a full-screen triangle pipeline without its fragment shader.
   bool Init(RHI& rhi, PipelineDesc base);
   void Shutdown();

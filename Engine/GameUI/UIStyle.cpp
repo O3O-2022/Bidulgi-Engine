@@ -46,7 +46,7 @@ const char* kClean = R"JSON({
   "danger":      { "UIElement": { "color": [0.85,0.22,0.25,1], "fillColor": [0.95,0.3,0.3,1] } }
 })JSON";
 const char* kAction = R"JSON({
-  "*":           { "UILook": { "textOutlineWidth": 2, "textOutlineColor": [0.14,0.05,0.04,1], "textShadowColor": [0,0,0,0.5], "textShadowOffset": [0,3] } },
+  "*":           { "UILook": { "textOutlineColor": [0.14,0.05,0.04,1], "textShadowColor": [0,0,0,0.75], "textShadowOffset": [0,2] } },
   "Panel":       { "UIElement": { "color": [0.08,0.06,0.1,0.88], "cornerRadius": 6 },
                    "UILook": { "gradient": true, "gradientColor": [0.02,0.02,0.04,0.92], "outlineWidth": 3, "outlineColor": [1,0.72,0.25,0.95],
                                "shadowColor": [0,0,0,0.55], "shadowOffset": [0,10], "shadowBlur": 18, "corners": [26,4,26,4] } },
@@ -85,9 +85,9 @@ const char* kAction = R"JSON({
   "Hints": { "UILook": { "knobColor": [1,0.72,0.25,1], "knobCorner": 6 } },
   "tooltip": { "UIElement": { "color": [0.16,0.07,0.08,0.98], "cornerRadius": 4 }, "UILook": { "gradient": false, "corners": [10,2,10,2], "outlineWidth": 3, "outlineColor": [1,0.72,0.25,1] } },
   "title":       { "UIElement": { "fontSize": 84 },
-                   "UILook": { "textGradient": true, "textGradientColor": [1,0.5,0.08,1], "textOutlineWidth": 6, "textShadowOffset": [0,8], "textShadowBlur": 6 } },
+                   "UILook": { "textGradient": true, "textGradientColor": [1,0.5,0.08,1], "textWeight": 2.2, "textOutlineWidth": 5, "textShadowOffset": [0,8], "textShadowBlur": 6 } },
   "combo":       { "UIElement": { "fontSize": 110 },
-                   "UILook": { "textGradient": true, "textGradientColor": [1,0.3,0.05,1], "textOutlineWidth": 8, "textShadowOffset": [0,8], "textShadowBlur": 8 },
+                   "UILook": { "textGradient": true, "textGradientColor": [1,0.3,0.05,1], "textWeight": 3, "textOutlineWidth": 6, "textShadowOffset": [0,8], "textShadowBlur": 8 },
                    "UIMotion": { "appear": "Pop", "duration": 0.18 } },
   "danger":      { "UIElement": { "color": [0.85,0.12,0.16,1] }, "UILook": { "gradientColor": [0.42,0.02,0.1,1] } }
 })JSON";
