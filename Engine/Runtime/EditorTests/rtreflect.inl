@@ -466,6 +466,8 @@ namespace edtest_rtgi {
 struct Out {
   int ran = 0, pipeline = 0, teeth = 0, blotch = 0, ghost = 0;
   double err = -1, offErr = -1, worst = -1, ghostErr = -1, ms = -1;
+  int gpu = 0;        // the ray tracing GPU passed the same, and the walking camera (-1: none here)
+  double walk = -1, flicker = -1;
 };
 Out out;
 using edtest_rtreflect::Stage;
@@ -529,8 +531,10 @@ void Compare(const std::vector<uint8_t>& px, const Expect& e, double& mean, doub
   p99 = errs[std::min(errs.size() - 1, errs.size() * 99 / 100)];
 }
 
-void Run(bdg::RHI& rhi) {
+// The checks with the CPU's rays or the ray tracing GPU's. false: the GPU source is not there (and the setting changed nothing).
+bool Check(bdg::RHI& rhi, bool cpu, Out& res) {
   Stage s(rhi);
+  s.q.rtGiCpu = cpu ? 60 : 0;
   const auto* box = s.Mesh(bdg::MakeBox(1, 1, 1));
   s.Add(box, {0, -0.05f, 0}, {6, 0.1f, 6}, {0.8f, 0.8f, 0.8f, 1}, 0.9f, 0.f);       // 0: floor
   s.Add(box, {-3.f, 1.5f, 0}, {0.1f, 3, 6}, {0.8f, 0.1f, 0.1f, 1}, 0.9f, 0.f);      // 1: red wall
@@ -553,23 +557,27 @@ void Run(bdg::RHI& rhi) {
   };
   s.q.rtGi = 0;
   const std::vector<uint8_t> off = s.Shot(3, bdg::DebugView::Indirect);
-  s.q.rtGi = 60;
+  s.q.rtGi = 1;
   const auto t0 = std::chrono::steady_clock::now();
   const std::vector<uint8_t> on = s.Shot(30, bdg::DebugView::Indirect);
-  out.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 30.0;
+  if (!cpu && !s.r.Stats().rtGiGpu) {
+    res.teeth = on == off; // no ray tracing: the picture stays
+    return false;
+  }
+  res.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 30.0;
   edtest_rtreflect::Save(on, "gi-on");
   edtest_rtreflect::Save(off, "gi-off");
   Expect e = expectNow(96);
   double p99 = 0, offP99 = 0;
-  Compare(on, e, out.err, p99);
-  Compare(off, e, out.offErr, offP99);
+  Compare(on, e, res.err, p99);
+  Compare(off, e, res.offErr, offP99);
   // blotch: the sun dims to a fifth; 60 frames later (about the first second of a real run) the worst percent is near the new value
   s.light.intensity = 0.6f;
   const std::vector<uint8_t> dim = s.Shot(60, bdg::DebugView::Indirect);
   edtest_rtreflect::Save(dim, "gi-dim");
   Expect e2 = expectNow(96);
   double dimMean = 0;
-  Compare(dim, e2, dimMean, out.worst);
+  Compare(dim, e2, dimMean, res.worst);
   // ghost: the box moves to the other side; where it stood is wall and floor again, where it stands now is shaded
   s.items[6].model = glm::scale(glm::translate(glm::mat4(1), glm::vec3(1.2f, 0.5f, -1.2f)), glm::vec3(1, 1, 1));
   const std::vector<uint8_t> moved = s.Shot(12, bdg::DebugView::Indirect);
@@ -577,12 +585,38 @@ void Run(bdg::RHI& rhi) {
   Expect e3 = expectNow(96);
   double movedMean = 0, movedP99 = 0;
   Compare(moved, e3, movedMean, movedP99);
-  out.ghostErr = movedMean;
-  out.pipeline = out.err >= 0 && out.err < 0.12 ? 1 : 0;
-  out.teeth = out.offErr > 1.3 * out.err ? 1 : 0;
-  out.blotch = out.worst >= 0 && out.worst < 0.5 && dimMean < 0.12 ? 1 : 0;
-  out.ghost = movedMean >= 0 && movedMean < 0.15 && movedP99 < 0.6 ? 1 : 0;
-  out.ran = 1;
+  res.ghostErr = movedMean;
+  res.pipeline = res.err >= 0 && res.err < 0.12 ? 1 : 0;
+  res.teeth = res.offErr > 1.3 * res.err ? 1 : 0;
+  res.blotch = res.worst >= 0 && res.worst < 0.5 && dimMean < 0.12 ? 1 : 0;
+  res.ghost = movedMean >= 0 && movedMean < 0.15 && movedP99 < 0.6 ? 1 : 0;
+  res.ran = 1;
+  if (!cpu) { // a camera that walks: its last frame against the same view standing still; then two still frames (flicker)
+    s.light.intensity = 3.f;
+    s.Shot(40, bdg::DebugView::Indirect);
+    std::vector<uint8_t> walking;
+    for (int i = 1; i <= 20; ++i) s.cam.position.x = 0.04f * i, s.cam.target.x = 0.04f * i, walking = s.Shot(1, bdg::DebugView::Indirect);
+    const std::vector<uint8_t> stood = s.Shot(60, bdg::DebugView::Indirect), next = s.Shot(1, bdg::DebugView::Indirect);
+    edtest_rtreflect::Save(walking, "gi-walking");
+    edtest_rtreflect::Save(stood, "gi-stood");
+    res.walk = edtest_rtreflect::MeanDiff(walking, stood, 0, 0, kW, kH);
+    res.flicker = edtest_rtreflect::MeanDiff(next, stood, 0, 0, kW, kH);
+  }
+  return true;
+}
+
+void Run(bdg::RHI& rhi) {
+  Check(rhi, true, out);
+  Out g;
+  if (!Check(rhi, false, g)) {
+    out.gpu = g.teeth ? -1 : 0;
+    return;
+  }
+  out.walk = g.walk;
+  out.flicker = g.flicker;
+  out.gpu = g.pipeline && g.teeth && g.blotch && g.ghost && g.walk < 0.02 && g.flicker < 0.005;
+  bdg::LogInfo("rtgi test: ray tracing GPU: pipeline={} teeth={} blotch={} ghost={}; error {:.3f}, worst 1 % after the sun dims {:.3f}, after a box moved {:.3f}; walking camera differs {:.4f}, frame to frame {:.5f}",
+               g.pipeline, g.teeth, g.blotch, g.ghost, g.err, g.worst, g.ghostErr, g.walk, g.flicker);
 }
 } // namespace edtest_rtgi
 
@@ -591,7 +625,7 @@ void InjectRtGiTest(bdg_engine* e, int frame, float) {
 }
 void ReportRtGiTest(bdg_engine*) {
   const auto& o = edtest_rtgi::out;
-  bdg::LogInfo("rtgi test: ran={} pipeline={} teeth={} blotch={} ghost={}", o.ran, o.pipeline, o.teeth, o.blotch, o.ghost);
+  bdg::LogInfo("rtgi test: ran={} pipeline={} teeth={} blotch={} ghost={} gpu={}", o.ran, o.pipeline, o.teeth, o.blotch, o.ghost, o.gpu < 0 ? "unsupported" : std::to_string(o.gpu));
   bdg::LogInfo("rtgi test: relative error against the mean ray sample: rays {:.3f}, without {:.3f}; worst 1 % a second after the sun dims {:.3f}; after a box moved {:.3f}; CPU rays {:.1f} ms a frame here", o.err,
                o.offErr, o.worst, o.ghostErr, o.ms);
 }

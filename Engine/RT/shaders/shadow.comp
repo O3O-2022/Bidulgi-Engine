@@ -20,7 +20,9 @@ layout(set = 0, binding = 2, std430) readonly buffer Frame {
   ivec4 probeCount; // w: 1 = there are probes
   uvec4 grid;    // width, height, frame
   uvec4 misc;    // y: lights
-  vec4 limits;   // y: mirror below this roughness; z: no ray above it
+  vec4 limits;   // y: mirror below this roughness; z: no ray above it; w: how far rays stand for the light (GI)
+  vec4 zenith;   // w: 1 = a sky is drawn; its colours, else sky / ground above
+  vec4 horizon, skyGround;
   Light lights[];
 } f;
 
