@@ -925,7 +925,7 @@ void RHI::Dispatch(PipelineHandle p, uint32_t x, uint32_t y, uint32_t z) {
   glDispatchCompute(x, y, z);
 }
 
-void RHI::ComputeBarrier() { glMemoryBarrier(GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT | GL_ELEMENT_ARRAY_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT); }
+void RHI::ComputeBarrier() { glMemoryBarrier(GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT | GL_ELEMENT_ARRAY_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT); }
 #endif
 
 void RHI::DestroyPipeline(PipelineHandle p) {
@@ -1022,6 +1022,20 @@ void RHI::DrawIndexedInstanced(PipelineHandle p, BufferHandle vertices, BufferHa
   glDrawElementsInstancedBaseInstance(GL_TRIANGLES, (GLsizei)count, GL_UNSIGNED_INT, nullptr, (GLsizei)instances, firstInstance);
 #endif
   ++drawCalls_;
+}
+
+void RHI::DrawIndexedIndirect(PipelineHandle p, BufferHandle vertices, BufferHandle indices, BufferHandle instanceData, BufferHandle commands, uint32_t index) {
+#ifndef BDG_GLES
+  const PipelineGL* g = Bind(p, vertices);
+  if (!g || !commands.Valid()) return;
+  if (g->instanceStride && instanceData.Valid()) glVertexArrayVertexBuffer(g->vao, 1, instanceData.id, 0, (GLsizei)g->instanceStride);
+  glVertexArrayElementBuffer(g->vao, indices.id);
+  glBindBuffer(GL_DRAW_INDIRECT_BUFFER, commands.id);
+  glDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, (const void*)((size_t)index * 20));
+  ++drawCalls_;
+#else
+  (void)p; (void)vertices; (void)indices; (void)instanceData; (void)commands; (void)index;
+#endif
 }
 
 bool RHI::VideoMemoryKB(int64_t& total, int64_t& available) const {

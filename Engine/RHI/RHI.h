@@ -149,6 +149,10 @@ public:
   void DrawIndexedInstanced(PipelineHandle pipeline, BufferHandle vertices, BufferHandle indices, uint32_t indexCount,
                             uint32_t instances, uint32_t firstInstance, BufferHandle instanceData);
 
+  // Indirect (GFX-15, desktop GL 4.3): the counts come from element `index` of `commands` (5 uints: indexCount, instanceCount, firstIndex,
+  // baseVertex, baseInstance), written by a compute shader; the binding-1 stream is `instanceData` as above. Nothing without compute.
+  void DrawIndexedIndirect(PipelineHandle pipeline, BufferHandle vertices, BufferHandle indices, BufferHandle instanceData, BufferHandle commands, uint32_t index);
+
   // Video memory this RHI has allocated (exact byte counts of its own objects; drivers add their overhead).
   struct MemoryStats { uint64_t textures = 0, buffers = 0, targets = 0; uint64_t Total() const { return textures + buffers + targets; } };
   const MemoryStats& Memory() const { return mem_; }

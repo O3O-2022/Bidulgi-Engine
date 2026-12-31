@@ -97,6 +97,7 @@ struct QualitySettings {
   bool shadowSweepCull = false; // GFX-7: a caster whose shadow cannot reach the camera frustum slice of the cascade is left out of it
   float lodPixelError = 0.f;  // GFX-7: a coarser level is drawn while its error stays under this many pixels (0 = always the full mesh)
   int rtGi = 0;               // GFX-11: fine indirect light from rays, a cosine ray per pixel at half size, near light by rays and the rest by the probes (0 = off; N = CPU rays per frame in thousands until the GPU tracer is in); replaces SSAO where on
+  bool gpuCull = false;       // GFX-15: the opaque objects of the scene pass are picked by a compute shader (frustum, last frame's depth) and drawn by indirect draws; needs GL 4.3, never on the web
   int rtReflect = 0;          // GFX-10: reflections of what is off screen from rays (0 = off; N = CPU rays per frame in thousands until the GPU tracer is in); mirror below roughness 0.1, off above 0.6
   bool occlusionCull = false; // GFX-7: objects hidden behind others in the previous frames' depth are not drawn (read back a frame late, tested on the CPU)
   bool shadowStagger = false; // the far cascades are redrawn every 2nd and 3rd frame while the camera moves slowly
