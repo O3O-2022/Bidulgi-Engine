@@ -97,6 +97,10 @@ public:
   BPROPERTY(Edit) Vec2 shadowOffset{0, 6};
   BPROPERTY(Edit, Range = "0,200", Tooltip = "How soft the shadow's edge is") float shadowBlur = 12.f;
   BPROPERTY(Edit, Tooltip = "Radius of the top left, top right, bottom right, bottom left corner; -1 = the element's cornerRadius") Vec4 corners{-1, -1, -1, -1};
+  BPROPERTY(Edit, Header = "Knob / box", Tooltip = "Slider knob and toggle box; alpha 0 = as usual (white knob, dark box)") Color knobColor{0, 0, 0, 0};
+  BPROPERTY(Edit, Range = "-1,200", Tooltip = "Their corner radius (and the slider track's); -1 = round knob, slightly rounded box; 0 = square") float knobCorner = -1.f;
+  BPROPERTY(Edit, Range = "-1,40", Tooltip = "Line around them; -1 = as usual") float knobOutlineWidth = -1.f;
+  BPROPERTY(Edit) Color knobOutlineColor{1, 1, 1, 1};
   BPROPERTY(Edit, Header = "Text", Tooltip = "Font file (Assets-relative): .ttf or .otf; empty = the engine's") std::string font;
   BPROPERTY(Edit) bool textGradient = false;
   BPROPERTY(Edit, ShowIf = "textGradient") Color textGradientColor{1, 0.6f, 0.1f, 1};

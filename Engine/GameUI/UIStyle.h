@@ -25,6 +25,9 @@ public:
   int Apply(const std::string& style, const std::string& styleClass, const std::string& assetsDir, UIElement& e, UILook& look,
             UIMotion& motion);
   static const char* BuiltIn(const std::string& name); // the text of "clean" / "action" / "pixel", or nullptr
+  // The project's Assets folder as the last view drew with it (UI.Close looks its styles up there).
+  static void SetAssetsDir(const std::string& dir);
+  static const std::string& AssetsDir();
   int Loads() const { return loads_; }                 // files parsed so far (tests: hot reload)
 
 private:

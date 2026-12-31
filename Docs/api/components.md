@@ -641,6 +641,10 @@
 | `shadowOffset` |  | vec2 | `0,6` |
 | `shadowBlur` |  | float | `12` |
 | `corners` |  | vec4 | `-1,-1,-1,-1` |
+| `knobColor` |  | color | `0,0,0,0` |
+| `knobCorner` |  | float | `-1` |
+| `knobOutlineWidth` |  | float | `-1` |
+| `knobOutlineColor` |  | color | `1,1,1,1` |
 | `font` |  | string | — |
 | `textGradient` |  | bool | `false` |
 | `textGradientColor` |  | color | `1,0.6,0.1,1` |

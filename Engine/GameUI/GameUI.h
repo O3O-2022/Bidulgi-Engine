@@ -24,6 +24,7 @@ class Scene;
 class Batch2D;
 class Font;
 class UIStyles;
+class UIPaint;
 
 class GameUI {
 public:
@@ -60,7 +61,7 @@ public:
   struct Placed { std::string object, parent, canvas; Rect r, parentRect; float scale = 1; bool clipped = false; Rect clip; bool laidOut = false; };
   std::vector<Placed> Placement() const;
   size_t Elements() const { return layout_.size(); }
-  uint64_t ImageBytes() const { uint64_t b = 0; for (const auto& [k, im] : images_) b += (uint64_t)im.w * (uint64_t)im.h * 4; return b; } // the UI images on the GPU (Profiler)
+  uint64_t ImageBytes() const; // the UI images on the GPU (Profiler)
   int Clicks() const { return clicks_; } // clicks seen since the view started (tests)
   const std::string& Focused() const { return focused_; } // the input field that has the keyboard ("" = none)
   // Keyboard / pad navigation only works while a menu is up (a screen opened with UIScreen / UI.Open), so a game that uses the
@@ -109,11 +110,7 @@ private:
   const Item* Hit(float x, float y, bool controlsOnly) const;
   std::vector<std::string> Options(const UIElement& e) const;
   std::vector<Item> layout_; // drawing order
-  struct Image { TextureHandle t; int w = 0, h = 0; };
-  std::map<std::string, Image> images_;
-  const Image& ImageFor(RHI& rhi, const std::string& assetsDir, const std::string& path);
-  std::map<std::string, std::unique_ptr<Font>> fonts_; // UILook.font (null: could not be loaded)
-  Font* FontFor(RHI& rhi, const std::string& assetsDir, const std::string& path, Font* main);
+  std::unique_ptr<UIPaint> paint_; // drawing helpers and the image / font caches
   std::string pressedOn_;    // object id of the control the press started on
   std::string sliding_;      // slider being dragged
   std::string focused_;      // input field with the keyboard
