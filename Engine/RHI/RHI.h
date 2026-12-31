@@ -199,6 +199,7 @@ public:
   BufferHandle ImportBuffer(void* win32Handle, uint64_t size); // memory of the other API as a buffer; DestroyBuffer frees it
   void WaitSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count);
   void Flush(); // hands the commands so far to the GPU now (another API waits on them)
+  void CopyTexture(TextureHandle from, TextureHandle to, int32_t w, int32_t h); // level 0, same format and size
   bool ReadTexture(TextureHandle t, int32_t w, int32_t h, std::vector<float>& rgba, int32_t level = 0); // one level of a 2D texture
   bool TextureSize(TextureHandle t, int32_t& w, int32_t& h, int32_t level = 0) const; // false for a level it does not have                  // of level 0
 

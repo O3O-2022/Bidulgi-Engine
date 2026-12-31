@@ -449,6 +449,8 @@ private:
     RtDenoise::View denoise; // the reflections (GFX-12)
     TextureHandle shared; // the same image written by the ray tracing GPU (an rt::SharedImage)
     uint32_t sharedId = 0;
+    TextureHandle surface; // GFX-13: the prepass as the ray tracing GPU reads it
+    uint32_t surfaceId = 0;
     uint32_t buildFrames = 0; // while the traced scene is still being built a few meshes per frame
     double buildWorst = 0;    // the longest such step (CPU ms)
   };

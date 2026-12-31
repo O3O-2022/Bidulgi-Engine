@@ -9,7 +9,8 @@
 namespace edtest_rtshadow {
 using namespace edtest_rtreflect;
 struct Out {
-  int ran = 0, sharp = 0, soft = 0, skinned = 0, leaf = 0, ghost = 0, unsupported = 0, same = 0;
+  int ran = 0, sharp = 0, soft = 0, skinned = 0, leaf = 0, ghost = 0, unsupported = 0, same = 0, width = 0, fence = 0;
+  double wider = -1, fenceErr = -1, fenceSeen = -1;
   double err[2] = {}, edge[2] = {}, skin = -1, leafErr = -1, left = -1;
   int edgeN[2] = {};
 };
@@ -17,7 +18,7 @@ Out out;
 
 float Grey(const std::vector<uint8_t>& px, int x, int y) { return px[At(x, y)] / 255.f; }
 // Mean error over the surface pixels against the traced visibility; `edge`: over the pixels in half shadow.
-void Compare(const Stage& s, const std::vector<bdg::DrawItem3D>& casters, const std::vector<uint8_t>& px, float sunDeg, int onlyItem, double& err, double& edge, int& edgeN) {
+void Compare(const Stage& s, const std::vector<bdg::DrawItem3D>& casters, const std::vector<uint8_t>& px, float sunDeg, int onlyItem, double& err, double& edge, int& edgeN, int* halfGot = nullptr) {
   bdg::PathReference ref;
   ref.Build(casters);
   const glm::mat4 inv = glm::inverse(s.ViewProj());
@@ -46,6 +47,7 @@ void Compare(const Stage& s, const std::vector<bdg::DrawItem3D>& casters, const 
       sum += std::fabs(got - want);
       ++n;
       if (want > 0.1f && want < 0.9f) sumEdge += std::fabs(got - want), ++edgeN;
+      if (halfGot && got > 0.1f && got < 0.9f) ++*halfGot;
     }
   err = n ? sum / n : -1;
   edge = edgeN ? sumEdge / edgeN : 0;
@@ -79,7 +81,10 @@ void Run(bdg::RHI& rhi) {
   s.q.rtSunSize = 4.f;
   const std::vector<uint8_t> soft = s.Shot(48, bdg::DebugView::Shadow);
   Save(soft, "shadow-soft");
-  Compare(s, s.items, soft, 4.f, 0, out.err[1], out.edge[1], out.edgeN[1]);
+  int halfGot = 0;
+  Compare(s, s.items, soft, 4.f, 0, out.err[1], out.edge[1], out.edgeN[1], &halfGot);
+  out.wider = out.edgeN[1] ? halfGot / (double)out.edgeN[1] : -1; // the penumbra's width against the reference's
+  out.width = out.wider > 0.5 && out.wider <= 1.3;
   out.soft = out.err[1] >= 0 && out.err[1] < 0.03 && out.edgeN[1] > 100 && out.edge[1] < 0.12;
   // a jumping box: what is left of its old shadow
   s.q.rtSunSize = 0.5f;
@@ -115,6 +120,38 @@ void Run(bdg::RHI& rhi) {
     rhi.DestroyBuffer(joints);
     s.r.DestroyMesh(target);
     s.r.DestroySkinSource(source);
+  }
+  // a fence: bars 4 cm thick, 0.6 m above the floor, cast thin shadows that must stay
+  {
+    std::vector<bdg::DrawItem3D> keep = s.items;
+    for (int k = 0; k < 8; ++k) s.Add(box, {-2.f + 0.45f * k, 0.6f, -2.2f}, {0.04f, 0.04f, 2.f}, {0.3f, 0.3f, 0.3f, 1}, 0.8f, 0.f);
+    s.q.rtSunSize = 0.265f;
+    const std::vector<uint8_t> bars = s.Shot(40, bdg::DebugView::Shadow);
+    Save(bars, "shadow-fence");
+    // the pixels the reference says the bars darken: compare there
+    bdg::PathReference with, without;
+    with.Build(s.items);
+    without.Build(keep);
+    const glm::mat4 inv = glm::inverse(s.ViewProj());
+    const glm::vec3 L = glm::normalize(s.light.toLight);
+    double sum = 0, seen = 0;
+    int n = 0;
+    for (int y = 1; y < kH - 1; ++y)
+      for (int x = 1; x < kW - 1; ++x) {
+        const glm::vec2 ndc = glm::vec2((x + 0.5f) / kW, 1.f - (y + 0.5f) / kH) * 2.f - 1.f;
+        const glm::vec4 farP = inv * glm::vec4(ndc, 1.f, 1.f);
+        const glm::vec3 d = glm::normalize(glm::vec3(farP) / farP.w - s.cam.position);
+        bdg::RayHit h;
+        if (!with.scene.Intersect(s.cam.position, d, 1e30f, h) || h.tri >= 12) continue; // the floor
+        const glm::vec3 p = s.cam.position + d * h.t + glm::vec3(0, 0.002f, 0);
+        if (!with.scene.Occluded(p, L, 1e30f) || without.scene.Occluded(p, L, 1e30f)) continue; // shadow of a bar alone
+        const float got = Grey(bars, x, y);
+        sum += got, seen += got < 0.5f, ++n;
+      }
+    out.fenceErr = n ? sum / n : -1;  // how lit the engine leaves what the bars shadow
+    out.fenceSeen = n ? seen / n : -1; // ... and the share of it that is more dark than light
+    out.fence = n > 200 && out.fenceErr < 0.35 && out.fenceSeen > 0.7;
+    s.items = keep;
   }
   // an alpha-masked sheet: the left half of its picture is see-through
   {
@@ -160,7 +197,8 @@ void ReportRtShadowTest(bdg_engine*) {
     bdg::LogInfo("rtshadow test: unsupported same={} ran={}", o.same, o.ran);
     return;
   }
-  bdg::LogInfo("rtshadow test: ran={} sharp={} soft={} skinned={} leaf={} ghost={}", o.ran, o.sharp, o.soft, o.skinned, o.leaf, o.ghost);
+  bdg::LogInfo("rtshadow test: ran={} sharp={} soft={} skinned={} leaf={} ghost={} width={} fence={}", o.ran, o.sharp, o.soft, o.skinned, o.leaf, o.ghost, o.width, o.fence);
+  bdg::LogInfo("rtshadow test: penumbra width against the reference {:.2f}; under thin bars the floor is left {:.2f} lit, {:.2f} of it dark", o.wider, o.fenceErr, o.fenceSeen);
   bdg::LogInfo("rtshadow test: visibility error against 128 rays: small sun {:.4f} (half shadow {:.3f}, {} px), wide sun {:.4f} (half shadow {:.3f}, {} px), leaf {:.4f}; skinned against plain {:.5f}; old shadow left after a jump {:.2f}",
                o.err[0], o.edge[0], o.edgeN[0], o.err[1], o.edge[1], o.edgeN[1], o.leafErr, o.skin, o.left);
 }

@@ -23,6 +23,7 @@ layout(set = 0, binding = 2, std430) readonly buffer Frame {
   vec4 limits;   // y: mirror below this roughness; z: no ray above it; w: how far rays stand for the light (GI)
   vec4 zenith;   // w: 1 = a sky is drawn; its colours, else sky / ground above
   vec4 horizon, skyGround;
+  vec4 camFwd;
   Light lights[];
 } f;
 

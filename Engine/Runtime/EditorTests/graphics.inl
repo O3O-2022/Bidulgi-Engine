@@ -1477,6 +1477,7 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
   bdg::SceneView* sv = e->sceneView.get();
   if (!sv) return;
   if (frame == 3) { sv->showGrid = false; sv->iconSize = 0; } // no editor overlays: an upscaled picture needs none (BDG_QUALITY_SET="scale=0.67" works)
+  if (const char* view = std::getenv("BDG_PERFSCENE_VIEW"); view && frame == 3) sv->debugView = (bdg::DebugView)std::atoi(view); // 6: the sun's visibility
   if (std::getenv("BDG_PERFMOVER") && e->model) { // a cube that moves every frame (GI scene rebuilds, GFX-7 follow-up)
     if (frame == 4) {
       gfxtest::Run(e->model.get(), "add", "", R"({"id":"pmover","name":"Mover"})");

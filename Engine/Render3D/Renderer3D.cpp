@@ -913,7 +913,8 @@ float RaySun(float mapped) {
     float seen = texelFetch(uRtSunInfo, q, 0).y;
     if (seen < 0.0 || abs(z - seen) > 0.04 * z + 0.04) continue;
     float w = ((k & 1) != 0 ? f.x : 1.0 - f.x) * ((k >> 1) != 0 ? f.y : 1.0 - f.y) + 1e-4;
-    sum += texelFetch(uRtSunLit, q, 0).a * w;
+    vec4 lit = texelFetch(uRtSunLit, q, 0);
+    sum += lit.r * lit.a * w; // (rgb 1 = a hit of the sun; a = the share of them)
     weight += w;
   }
   return weight > 0.0 ? sum / weight * CloudShadow(vWorld) : mapped;
@@ -3096,6 +3097,17 @@ void Renderer3D::Shutdown() {
     for (RenderTargetHandle t : {st.acc[0], st.acc[1], st.blur}) rhi_->DestroyRenderTarget(t);
     rtDenoise_.Destroy(st.denoise);
   }
+  for (auto& [id, st] : rtShadows_) {
+#ifndef __EMSCRIPTEN__
+    if (st.sharedId) {
+      rt::SharedImage old{st.shared, st.w, st.h, st.sharedId}, seen{st.surface, st.w, st.h, st.surfaceId};
+      vk_->DestroyImage(old);
+      vk_->DestroyImage(seen);
+    }
+#endif
+    rtDenoise_.Destroy(st.denoise);
+  }
+  rtShadows_.clear();
   rtDenoise_.Shutdown();
   rtRefl_.clear();
   rtGi_.clear();
@@ -5201,7 +5213,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rf.frame = rs.frame;
       if (gi) {
         rf.pass = rt::RtReflectFrame::Pass::IndirectLight;
-        rf.giRange = RtReflect::kGiRange;
+        rf.giRange = q.rtGiRef ? 1e9f : RtReflect::kGiRange;
       }
       rf.skyDrawn = light.background.draw;
       const SkyBackground3D& bg = light.background;
@@ -5250,7 +5262,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     if (denoised_) // GFX-12: the shared denoiser (history of the surface point, clamped to the neighbourhood, then a-trous)
       denoised = rtDenoise_.Run(rs.denoise, gpu && rs.sharedId ? rs.shared : rs.rays, rhi_->RenderTargetColor(geoRT_), hw, hh,
                                 {invVP, rs.valid ? rs.prevVP : vp0, cam.position, fwdNow, rs.prevPos, rs.prevFwd}, rs.valid, fullscreen_,
-                                gi ? RtDenoise::Settings{0.03f, 2.f, 5} : RtDenoise::Settings{});
+                                gi ? (q.rtGiRef ? RtDenoise::Settings{0.f, 1000.f, 0} : RtDenoise::Settings{0.03f, 2.f, 5}) : RtDenoise::Settings{});
     const int prev = rs.cur, next = 1 - rs.cur;
     if (!denoised_) {
       struct RtData { float invVP[16], prevVP[16], pos[4], fwd[4], p[4], qq[4]; } rd{};
@@ -5310,15 +5322,18 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     const auto start = std::chrono::steady_clock::now();
     RtState& rs = rtShadows_[rt.id];
     const glm::vec3 fwdNow = glm::normalize(cam.target - cam.position);
-    const int sw = q.rtShadow >= 2 ? w : std::max(w / 2, 1), sh = q.rtShadow >= 2 ? h : std::max(h / 2, 1);
+    const int sw = w, sh = h; // a ray a pixel: a shadow's edge is as fine as the picture
     if (rs.w != sw || rs.h != sh || !rs.sharedId) {
       if (rs.sharedId) {
-        rt::SharedImage old{rs.shared, rs.w, rs.h, rs.sharedId};
+        rt::SharedImage old{rs.shared, rs.w, rs.h, rs.sharedId}, seen{rs.surface, rs.w, rs.h, rs.surfaceId};
         vk_->DestroyImage(old);
+        vk_->DestroyImage(seen);
       }
-      const rt::SharedImage made = vk_->CreateImage(sw, sh);
+      const rt::SharedImage made = vk_->CreateImage(sw, sh), seen = vk_->CreateImage(sw, sh);
       rs.shared = made.texture;
       rs.sharedId = made.id;
+      rs.surface = seen.texture;
+      rs.surfaceId = seen.id;
       rs.w = sw;
       rs.h = sh;
       rs.valid = false;
@@ -5330,11 +5345,16 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rf.camPos = cam.position;
     rf.toSun = glm::normalize(light.toLight);
     rf.sunRadius = glm::radians(q.rtSunSize);
+    rf.sunRays = (uint32_t)q.rtShadowSamples;
+    rf.camFwd = fwdNow;
+    rf.surface = {rs.surface, sw, sh, rs.surfaceId};
     rf.frame = rs.frame;
+    if (rs.surfaceId) rhi_->CopyTexture(rhi_->RenderTargetColor(geoRT_), rs.surface, sw, sh);
     if (rs.sharedId && traceScene() && vk_->Reflect({rs.shared, sw, sh, rs.sharedId}, rf)) {
       const glm::mat4 invVP = rf.invViewProj;
       const TextureHandle lit = rtDenoise_.Run(rs.denoise, rs.shared, rhi_->RenderTargetColor(geoRT_), sw, sh,
-                                               {invVP, rs.valid ? rs.prevVP : vp0, cam.position, fwdNow, rs.prevPos, rs.prevFwd}, rs.valid, fullscreen_);
+                                               {invVP, rs.valid ? rs.prevVP : vp0, cam.position, fwdNow, rs.prevPos, rs.prevFwd}, rs.valid, fullscreen_,
+                                               q.rtShadowFilter ? RtDenoise::Settings{0.03f, 1.f, 1, true} : RtDenoise::Settings{1.f, 1.f, 0});
       rhi_->BindTexture(25, lit);
       rhi_->BindTexture(26, rtDenoise_.Info(rs.denoise));
       stats_.rtShadow = true;
