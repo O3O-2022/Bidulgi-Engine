@@ -3019,8 +3019,35 @@ void Renderer3D::ReleaseTemporal(Temporal& t) {
   t.valid = false;
 }
 
+const DynamicGI* Renderer3D::TracedGI() const {
+  if (dynGI_) dynGI_->Sync();
+  return dynGI_.get();
+}
+
+void Renderer3D::StartGiJob() {
+  if (!giJobLight_ || !dynGI_) return;
+  DynamicGI::Settings gs; // trace the next probes on a worker: it runs while the frame is drawn and presented and the next one's game logic runs
+  gs.probesPerUpdate = giJobProbes_;
+  gs.raysPerProbe = giJobRays_;
+  gs.hysteresis = giJobHysteresis_;
+  dynGI_->StartUpdate(*giJobLight_, gs);
+  giJobLight_ = nullptr;
+}
+
+void Renderer3D::FinishGiJob() {
+  if (!dynGI_ || !dynGI_->Pending()) return;
+  double us = 0;
+  const int traced = dynGI_->Finish(&us);
+  if (traced > 0) { // what one ray cost (microseconds of wall time, smoothed), as for the rays traced on this thread
+    const float perRay = (float)(us / ((double)traced * giJobRays_));
+    giRayUs_ = giRayUs_ <= 0.f ? perRay : giRayUs_ * 0.8f + perRay * 0.2f;
+  }
+  if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: traced {} probes, {} rays each, in {:.2f} ms on a worker", traced, giJobRays_, us / 1000.0);
+}
+
 void Renderer3D::Shutdown() {
   if (!rhi_) return;
+  FinishGiJob();
   LodBuilder::Instance().Cancel();
   for (auto& [id, t] : temporal_) ReleaseTemporal(t);
   temporal_.clear();
@@ -3977,6 +4004,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     f.shadow2[2] = band;
   }
   gPhases.Mark("setup, cascades");
+  giJobLight_ = nullptr;
+  FinishGiJob(); // the last frame's rays (traced on a worker while the frame was drawn and presented)
   { // GI Tier 1 (round 6): the probe volume traced again, a share of probes per frame, with visibility
     if (q.giOff != giOff_) {
       giOff_ = q.giOff;
@@ -4127,7 +4156,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         }
         const double fullWork = std::max((double)std::min<size_t>(gs.probesPerUpdate, dynGI_->Probes()) * gs.raysPerProbe, 1.0);
         if (q.giTimeBudget) { // every sweep gets a time budget, not a probe count: a big scene's rays cost more (the steady state a little less than the quick and refining sweeps)
-          const float budgetUs = boosting ? 4000.f : settling ? 3000.f : 1500.f;
+          const float budgetUs = boosting ? 4000.f : settling ? 900.f : 700.f; // (the steady state: wall time of the traced rays, which run on all cores)
           const int fits = (int)(budgetUs / std::max(giRayUs_ * (float)gs.raysPerProbe, 1.f));
           if (!boosting) gs.probesPerUpdate = std::clamp(fits, 1, gs.probesPerUpdate); // fewer probes, never fewer rays
           else if (fits < std::min(q.giProbesPerFrame, gs.probesPerUpdate)) { // a slow scene: fewer probes per frame (at least 8), and the rays shrink to the budget below that
@@ -4141,6 +4170,12 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
           // counted in work, not frames; a tenth of a frame at least, so a huge scene stops refining after some time too
           giSettle_ = std::max(giSettle_ - (float)std::clamp(done, 0.1, 1.0), 0.f);
         }
+        if (giAsync_) { // the rays of the settled state go to a worker, started once the frame's own work is queued (see below)
+          giJobProbes_ = gs.probesPerUpdate;
+          giJobRays_ = gs.raysPerProbe;
+          giJobHysteresis_ = gs.hysteresis;
+          giJobLight_ = &light;
+        } else {
         const auto t0 = std::chrono::steady_clock::now();
         const int traced = dynGI_->Update(light, gs);
         if (traced > 0) { // what one ray cost this time (microseconds, smoothed): the shading at the hit, the shadow ray and the grid lookup included
@@ -4148,6 +4183,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
           giRayUs_ = giRayUs_ <= 0.f ? us : giRayUs_ * 0.8f + us * 0.2f;
         }
         if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: traced {} probes, {} rays each, history {:.3f}, boost {:.1f} settle {:.1f}, in {:.2f} ms", traced, gs.raysPerProbe, gs.hysteresis, giBoost_, giSettle_, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        }
       }
       const auto tUp = std::chrono::steady_clock::now();
       const std::vector<float>& sh = dynGI_->SH();
@@ -4183,6 +4219,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     }
     dynamicGIFrame_ = want;
   }
+  if (giJobLight_ && !(q.rtReflect > 0 || q.rtGi > 0)) StartGiJob(); // (the ray stages read the grid this frame: they start it at the end)
   rhi_->UpdateBuffer(frameUbo_, &f, sizeof(f));
 
   // Draw lists (queue 3-9, 3-10). Object constants: one storage buffer element per item, in item order. Each pass
@@ -5866,6 +5903,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     Mark(timer, "overlays");
     timer.pending = true;
   }
+  StartGiJob(); // (when it did not start earlier)
   gPhases.Mark("scene and post");
   stats_.draws = draws_;
   stats_.triangles = triangles_;
