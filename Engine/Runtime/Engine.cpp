@@ -2245,6 +2245,7 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   if (live)
     GameViewUI().Input(e->model->scene, r, bdg::GamePointer(in, keys, held));
   const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
+  bdg::SafeInsets(GameViewUI().safeInset); // BDG_SAFE_AREA (a device preset places the UI inside its safe area already)
   GameViewUI().animate = e->play.Playing();
   GameViewUI().gameSpeed = e->play.Paused() ? 0.f : e->play.TimeScale();
   GameViewUI().backdrop = {e->sceneView ? e->sceneView->GameColor() : bdg::TextureHandle{}, gf.aspect > 0 ? bdg::GameUI::Rect{gf.x, gf.y, gf.w, gf.h} : r, true};
