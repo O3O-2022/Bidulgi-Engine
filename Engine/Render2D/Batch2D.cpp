@@ -74,6 +74,14 @@ void main() {
     oColor = vec4(vFill.rgb, vFill.a * mix(plain, cov, small));
     return;
   }
+  if (vUVMode.z > 8.5) {                                  // drop shadow, the box itself (moved back by vBorder.xy) cut out
+    float sr = min(vShape.x, min(vHalf.x, vHalf.y));
+    float sd9 = sdRoundBox(vLocal, vHalf, sr);
+    float soft = vUVMode.w > 0.0 ? 1.0 - smoothstep(-0.5 * vUVMode.w, 0.5 * vUVMode.w, sd9) : clamp(0.5 - sd9, 0.0, 1.0);
+    float cut = clamp(sdRoundBox(vLocal + vBorder.xy, vHalf, sr) + 0.5, 0.0, 1.0);
+    oColor = vec4(vFill.rgb, vFill.a * soft * cut);
+    return;
+  }
   if (vUVMode.z > 7.5) {                                  // grown / softened SDF glyph (outline, shadow)
     float cov = clamp((sd + vShape.x) / max(vShape.y, aa) + 0.5, 0.0, 1.0);
     oColor = vec4(vFill.rgb, vFill.a * cov);
@@ -188,27 +196,43 @@ void Batch2D::Ramp(float x, float y, float w, float h, Color to, float degrees) 
   ramp_ = true;
 }
 
-void Batch2D::ApplyRamp() {
+void Batch2D::ApplyPaint() {
   for (size_t i = vertices_.size() - 4; i < vertices_.size(); ++i) {
     Vertex& v = vertices_[i];
+    if (!ramp_) {
+      v.a *= opacity_;
+      if (v.mode < 0.5f) v.ba *= opacity_; // only rects use the border colour (arcs keep a flag there)
+      continue;
+    }
     // not clamped: the colour is linear over the quad (a pixel of anti-aliasing runs past the box by next to nothing)
     const float t = ((v.x - rampX_) * rampDirX_ + (v.y - rampY_) * rampDirY_ - rampMin_) / rampLen_;
     v.r += (rampTo_.r - v.r) * t;
     v.g += (rampTo_.g - v.g) * t;
     v.b += (rampTo_.b - v.b) * t;
     v.a += (rampTo_.a - v.a) * t;
+    v.a *= opacity_;
+    if (v.mode < 0.5f) v.ba *= opacity_;
   }
 }
 
 void Batch2D::RoundRect(float x, float y, float w, float h, const float radii[4], Color fill, float border,
                         Color borderColor, float blur) {
+  PushBox(x, y, w, h, radii, fill, border, borderColor, 0.f, blur);
+}
+
+void Batch2D::DropShadow(float x, float y, float w, float h, const float radii[4], float dx, float dy, float blur, Color color) {
+  PushBox(x + dx, y + dy, w, h, radii, color, 0.f, {dx, dy, 0, 0}, 9.f, blur);
+}
+
+void Batch2D::PushBox(float x, float y, float w, float h, const float radii[4], Color fill, float border, Color borderColor,
+                      float mode, float blur) {
   const float pad = 1.f + blur, hw = w * 0.5f, hh = h * 0.5f;
   const bool same = radii[0] == radii[1] && radii[1] == radii[2] && radii[2] == radii[3];
   auto part = [&](float lx0, float ly0, float lx1, float ly1, float radius) { // local coordinates, from the centre
     const float l[4][2] = {{lx0, ly0}, {lx1, ly0}, {lx1, ly1}, {lx0, ly1}};
     float c[4][2];
     for (int i = 0; i < 4; ++i) c[i][0] = x + hw + l[i][0], c[i][1] = y + hh + l[i][1];
-    PushQuad(c, l, hw, hh, radius, border, fill, borderColor, 0.f, blur);
+    PushQuad(c, l, hw, hh, radius, border, fill, borderColor, mode, blur);
   };
   if (same) {
     part(-hw - pad, -hh - pad, hw + pad, hh + pad, radii[0]);
@@ -229,7 +253,7 @@ void Batch2D::PushArc(float cx, float cy, float radius, float thickness, float s
                          color.r, color.g, color.b, color.a, 0, 0, 0, 0,
                          0.5f + l[i][0] / (2 * radius), 0.5f + l[i][1] / (2 * radius), mode, start,
                          clip_.x0, clip_.y0, clip_.x1, clip_.y1});
-  if (ramp_) ApplyRamp();
+  if (Painted()) ApplyPaint();
   ++quadsFrame_;
 }
 
@@ -255,7 +279,7 @@ void Batch2D::PushTextured(float x, float y, float w, float h, float u0, float v
   for (int i = 0; i < 4; ++i)
     vertices_.push_back({px[i][0], px[i][1], 0, 0, 0, 0, radius, border, c.r, c.g, c.b, c.a, 0, 0, 0, 0,
                          uv[i][0], uv[i][1], mode, blur, clip_.x0, clip_.y0, clip_.x1, clip_.y1});
-  if (ramp_) ApplyRamp();
+  if (Painted()) ApplyPaint();
   ++quadsFrame_;
 }
 
@@ -273,6 +297,7 @@ void Batch2D::Begin(int32_t w, int32_t h) {
   clips_.clear();
   clip_ = {-1e9f, -1e9f, 1e9f, 1e9f};
   ramp_ = false;
+  opacity_ = 1.f;
 }
 
 void Batch2D::PushClip(float x, float y, float w, float h) {
@@ -292,7 +317,7 @@ void Batch2D::PushQuad(const float c[4][2], const float l[4][2], float hw, float
   for (int i = 0; i < 4; ++i)
     vertices_.push_back({c[i][0], c[i][1], l[i][0], l[i][1], hw, hh, radius, border,
                          f.r, f.g, f.b, f.a, b.r, b.g, b.b, b.a, 0, 0, mode, blur, clip_.x0, clip_.y0, clip_.x1, clip_.y1});
-  if (ramp_) ApplyRamp();
+  if (Painted()) ApplyPaint();
   ++quadsFrame_;
 }
 
