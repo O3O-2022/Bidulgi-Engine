@@ -15,6 +15,7 @@
 #include "RHI/RHI.h"
 #include <deque>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -37,7 +38,16 @@ public:
   std::string assets;     // where .uistyle files are looked for (Draw sets it)
   float safeInset[4] = {0, 0, 0, 0}; // notch / rounded corners in view units: left, top, right, bottom (UIFit.safeArea)
   int StyleLoads() const; // style files parsed so far (tests)
+  int ListRows(const std::string& objectId) const; // rows a list / tree shows (tests)
   struct Rect { float x = 0, y = 0, w = 0, h = 0; };
+  // The picture behind the UI, for UILook.backgroundBlur: the texture drawn over `area` (flip: a render target).
+  struct Backdrop { TextureHandle texture; Rect area; bool flip = true; };
+  Backdrop backdrop;
+  // View3D elements: the scene as the camera object named by their `text` sees it. The host renders each one named by
+  // CameraViews() (as the last Layout placed it) and puts its picture into cameraPictures before drawing.
+  struct CameraView { std::string camera; int w = 0, h = 0; };
+  std::vector<CameraView> CameraViews() const;
+  std::map<std::string, TextureHandle> cameraPictures; // camera name -> render target colour (bottom-up)
   // One frame of input for the UI: the mouse, and what the keyboard / wheel gave since the last frame.
   struct Pointer {
     float x = 0, y = 0;
@@ -49,6 +59,7 @@ public:
     int navX = 0, navY = 0;     // arrows / d-pad: move the focus (a focused slider: left / right change it)
     bool activate = false;      // Enter / Space / pad A: press the focused control
     bool activateHeld = false;  // ... is down now (hold to confirm, repeating buttons)
+    bool back = false;          // Escape / pad B
   };
   void Layout(Scene& scene, const Rect& view);           // element rects (also done by Draw / Input)
   void Input(Scene& scene, const Rect& view, const Pointer& p);
@@ -111,9 +122,14 @@ private:
     const UIFit* fit = nullptr;
     const UIRange* range = nullptr;
     const UIPress* press = nullptr;
+    const UIList* list = nullptr;
+    const UIHint* help = nullptr;
+    bool modal = false;         // a dialog or inside one
+    bool shut = false;          // behind a dialog or a menu above: not touched
     float clipRadius = 0;       // inside a mask: the clip is rounded
     Rect head;                  // tabs / expander: the header the pointer acts on
     bool flat = false;          // a container's cell or page: no shadow from a style
+    const std::string* styleName = nullptr; // the .uistyle it is under (for its tooltip)
   };
   const Item* Hit(float x, float y, bool controlsOnly) const;
   std::vector<std::string> Options(const UIElement& e) const;
@@ -152,6 +168,31 @@ private:
   void Capture(Scene& scene);                       // KeyBind: take the key once it arrives
   void Held(Scene& scene, const Pointer& p, float dt); // repeating / hold-to-confirm buttons and spin boxes
   void DrawInputWidget(const Item& i);
+  // lists, menus, dialogs, tooltips, hint bars (UIMenus.cpp)
+  struct ListCache {
+    std::string source;
+    std::vector<std::pair<size_t, size_t>> lines; // start, length (leading tabs left out)
+    std::vector<int> depth;
+    std::set<int> closed;     // tree: folded lines
+    std::vector<int> shown;   // the lines not under a folded one
+    bool dirty = true;
+  };
+  std::map<std::string, ListCache> lists_;
+  ListCache& ListFor(const std::string& id, const UIList& list);
+  int Columns(const Item& i) const;
+  void DrawList(const Item& i);
+  void ClickList(const Item& i, const Pointer& p);
+  bool NavList(const Item& i, const Pointer& p);
+  void DrawDialog(const Item& i, const Rect& view);
+  void DrawHints(const Item& i);
+  Rect HintChip(const Item& i, int index) const;
+  Rect DialogButton(const Item& i, int index) const;
+  void DrawTooltip(const Rect& view);
+  void Blur(const Item& i, float radius);
+  int picked_ = 0;            // the highlighted row of an open menu / button of a dialog
+  float mouseX_ = 0, mouseY_ = 0;
+  std::string hintOn_;
+  double hintSince_ = 0;
   // widgets (UIWidgets.cpp)
   void DrawWidget(const Item& i);
   void DrawRichText(const Item& i);

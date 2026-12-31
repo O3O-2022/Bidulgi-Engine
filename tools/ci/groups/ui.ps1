@@ -244,6 +244,12 @@ if ($log -notmatch 'uiwidgets test: separator=1 wrap=1 overlay=1 loading=1 switc
 # GUI-6 input widgets, by the pointer and by keys / pad
 $log = Invoke-Editor 'Release' @{ BDG_UIINPUT_TEST = '1' } 6
 if ($log -notmatch 'uiinput test: spinbox=1 range=1 textarea=1 radio=1 selector=1 repeat=1 hold=1 keybind=1 joystick=1') { $errors += 'UI input widgets test failed' }
+# GUI-6 lists (10,000 lines, only the visible ones), menu, dialog, tooltip, hint bar, Back on a menu screen, blurred backdrop
+$log = Invoke-Editor 'Release' @{ BDG_UILISTS_TEST = '1' } 6
+if ($log -notmatch 'uilists test: list=1 listdrag=1 fast=1 tiles=1 tree=1 menu=1 dialog=1 tooltip=1 hints=1 back=1 blur=1 ongui=1') { $errors += 'UI lists test failed' }
+# GUI-6 View3D: the scene from a named camera inside the UI
+$log = Invoke-Editor 'Release' @{ BDG_UIVIEW3D_TEST = '1' } 6
+if ($log -notmatch 'uiview3d test: views=1 picture=1') { $errors += 'UI View3D test failed' }
 # C# UI controls: UI.Toggle / Slider / Input / Dropdown / ScrollView read, set, OnChanged once per change, missing = stand-in
 $log = Invoke-Editor 'Release' @{ BDG_UICSHARP_TEST = '1'; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 24
 if ($log -notmatch 'uicsharp test: ui probe: read=1 set=1 changed=1 missing=1') { $errors += 'C# UI controls test failed' }

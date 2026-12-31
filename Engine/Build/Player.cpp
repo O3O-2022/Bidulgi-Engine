@@ -10,6 +10,8 @@
 #include "Assets/AssetDatabase.h"
 #include "Audio/Audio.h"
 #include "GameUI/GameUI.h"
+#include "GameUI/HostInput.h"
+#include "Runtime/UIViews.h"
 #include "Text/Font.h"
 #include "GameUI/OnGui.h"
 #include "Input/GameInput.h"
@@ -374,6 +376,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     if (!haveFont) bdg::LogWarn("player: no font for the game UI (Fonts/Pretendard-Regular.otf)");
   }
   bdg::GameUI gameUi;
+  bdg::UIViews uiViews; // View3D
   auto renderer = std::make_unique<bdg::Renderer3D>();
   auto view = std::make_unique<bdg::SceneView>();
   bdg::MaterialLibrary materials;
@@ -483,6 +486,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     view->gameShake = play.Shake();
     view->waterTime = play.Time();
     view->RenderGame(model, haveAssets ? &assets : nullptr, area, 1.f);
+    uiViews.Render(gameUi, rhi, *renderer, &materials, model, haveAssets ? &assets : nullptr, *view);
     PROF(2);
     rhi.BeginFrame(w, h, {0, 0, 0, 1});
     batch.Begin(w, h);
@@ -498,12 +502,11 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
         gui.Update({in.MousePosition(), in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate, keys.back},
                    {r.x, r.y, r.w, r.h});
         held = gui.Guard(in.MousePosition(), in.MouseButton(1));
-        gameUi.Input(model.scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1) && !held.pointer, held.pointer ? 0.f : keys.wheel,
-                                      held.keyboard ? std::string() : keys.text, held.keyboard ? 0 : keys.backspaces, !held.keyboard && keys.enter,
-                                      held.pad ? 0 : keys.navX, held.pad ? 0 : keys.navY, !held.pad && !held.keyboard && keys.activate, !held.pad && !held.keyboard && in.UIActivateHeld()});
+        gameUi.Input(model.scene, r, bdg::GamePointer(in, keys, held));
       }
       gameUi.gameSpeed = play.Paused() ? 0.f : play.TimeScale();
       if (maxFrames > 0) gameUi.fixedDt = (float)dt; // automated runs: the same motion on every machine
+      gameUi.backdrop = {view->GameColor(), r, true}; // UILook.backgroundBlur
       gameUi.Draw(model.scene, batch, haveFont ? &font : nullptr, rhi, r, U(content / "Assets"));
       gui.Draw(batch, haveFont ? &font : nullptr, &rhi, U(content / "Assets"));
     }
@@ -546,6 +549,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
   play.Stop(model); // OnDisable / OnDestroy of the behaviours
   bdg::NativeModules::Instance().UnloadAll(); // before the scene they talk to goes
   bdg::NativeModules::Instance().Attach(nullptr, nullptr);
+  uiViews.Shutdown();
   gameUi.Shutdown(rhi);
   if (haveFont) font.Shutdown();
   materials.Shutdown();

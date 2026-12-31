@@ -3,6 +3,10 @@
 #include "GameUI/GameUI.h"
 #include "GameUI/GameUIComponents.h"
 #include "GameUI/UIStyle.h"
+#include "GameUI/HostInput.h"
+#include <yyjson.h>
+#include "GameUI/UIRuntime.h"
+#include "Runtime/UIViews.h"
 #include "Input/InputActions.h"
 #include "Scripting/GameSettings.h"
 #include <fstream>
@@ -853,3 +857,303 @@ void InjectUIInputTest(bdg_engine* e, int frame, float) {
 }
 void ReportUIInputTest(bdg_engine*) { bdg::LogInfo("uiinput test: {}", uiinputtest::line); }
 BDG_EDITOR_TEST("BDG_UIINPUT_TEST", InjectUIInputTest, ReportUIInputTest)
+
+// BDG_UILISTS_TEST=1 (GUI-6, lists and windows): list / tile / tree views of thousands of lines (only the visible ones
+// drawn), a menu, a dialog that holds the input, tooltips, the hint bar, Back on a menu screen and the blurred backdrop.
+// BDG_UILISTS_DUMP=<png>: them in the three built-in styles.
+namespace uiliststest {
+std::string line = "(not run)";
+}
+void InjectUIListsTest(bdg_engine* e, int frame, float) {
+  using namespace gameuitest;
+  if (frame != 3 || !e->model) return;
+  e->model->NewScene(bdg::SceneTemplate::Empty);
+  Stage st;
+  st.Open(e, 400, 300, {});
+  st.ui.navigateAlways = true;
+  st.ui.fixedDt = 0;
+  const bdg::GameUI::Rect view{0, 0, 400, 300};
+  auto element = [&](const char* id) -> bdg::UIElement& {
+    bdg::SceneObject* o = e->model->scene.Find(id);
+    static bdg::UIElement none;
+    bdg::Component* c = o ? o->Find("UIElement") : nullptr;
+    return c ? *static_cast<bdg::UIElement*>(c->data) : none;
+  };
+  auto comp = [&](const char* id, const char* type, const std::string& json) {
+    gfxtest::Run(e->model.get(), "addcomp", id, std::format(R"({{"type":"{}","value":{}}})", type, json));
+  };
+  auto at = [&](float x, float y, bool down, float wheel = 0) {
+    bdg::GameUI::Pointer p{x, y, down};
+    p.wheel = wheel;
+    st.ui.Input(e->model->scene, view, p);
+  };
+  auto click = [&](float x, float y) {
+    at(x, y, false);
+    at(x, y, true);
+    at(x, y, false);
+  };
+  auto key = [&](int x, int y, bool activate = false, bool back = false) {
+    bdg::GameUI::Pointer p;
+    p.x = p.y = -100;
+    p.navX = x;
+    p.navY = y;
+    p.activate = activate;
+    p.back = back;
+    st.ui.Input(e->model->scene, view, p);
+  };
+  std::string out;
+  auto check = [&](const char* name, bool ok) { out += std::format(" {}={}", name, ok ? 1 : 0); };
+  using C = std::array<int, 3>;
+  std::string many, tree = "A\\n\\ta1\\n\\ta2\\nB";
+  for (int k = 0; k < 10000; ++k) many += std::format("item {}\\n", k);
+  auto one = [&](const char* json, const std::string& list = {}) {
+    st.Build({{"c", json, "", ""}});
+    if (!list.empty()) comp("c", "UIList", list);
+    st.ui.SetNavFocus({});
+  };
+
+  one(R"({"kind":"ListView","size":[300,200],"fontSize":20})", std::format(R"({{"items":"{}","itemHeight":40}})", many));
+  (void)st.Draw();
+  const uint32_t quads = st.batch.QuadsThisFrame();
+  const bool few = st.ui.ListRows("c") == 10000 && quads < 200;
+  click(100, 60);
+  const bool picked = element("c").value == 1;
+  at(100, 60, false, -10); // ten notches down
+  const bool scrolled = element("c").scroll.y == 400;
+  st.ui.SetNavFocus("c");
+  key(0, 1);
+  check("list", few && picked && scrolled && element("c").value == 2 && element("c").scroll.y == 80);
+  element("c").scroll.y = 0;
+  at(100, 150, false), at(100, 150, true), at(100, 100, true), at(100, 50, true), at(100, 50, false); // drag (touch)
+  check("listdrag", std::fabs(element("c").scroll.y - 100) < 1 && element("c").value == 2);
+
+  { // the cost of a frame with 10,000 lines while it scrolls: input, layout and drawing (the CPU part)
+    one(R"({"kind":"ListView","size":[300,200],"fontSize":20})", std::format(R"({{"items":"{}","itemHeight":40}})", many));
+    (void)st.Draw();
+    bdg::Font* font = e->hasFont ? &e->font : nullptr;
+    double total = 0;
+    for (int k = 0; k < 120; ++k) {
+      element("c").scroll.y = (float)(k * 997 % 390000);
+      const auto t0 = std::chrono::steady_clock::now();
+      at(100, 100, false);
+      e->rhi.BeginRenderTarget(st.rt, {0, 0, 0, 1});
+      st.batch.Begin(st.w, st.h);
+      st.ui.Draw(e->model->scene, st.batch, font, e->rhi, view, st.assets);
+      st.batch.End();
+      total += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      e->rhi.EndRenderTarget();
+    }
+    bdg::LogInfo("uilists time: {:.3f} ms a frame, {} quads (10,000 lines)", total / 120, st.batch.QuadsThisFrame());
+    check("fast", total / 120 < 1.0);
+  }
+  one(R"({"kind":"TileView","size":[300,200],"fontSize":20})", std::format(R"({{"items":"{}","itemHeight":50,"tileWidth":100}})", many));
+  (void)st.Draw();
+  click(250, 60);
+  const bool tile = element("c").value == 5;
+  st.ui.SetNavFocus("c");
+  key(-1, 0);
+  check("tiles", tile && element("c").value == 4);
+
+  one(R"({"kind":"TreeView","size":[300,200],"fontSize":20})", std::format(R"({{"items":"{}","itemHeight":40}})", tree));
+  (void)st.Draw();
+  const bool open = st.ui.ListRows("c") == 4;
+  click(14, 20); // the triangle folds A
+  (void)st.Draw();
+  const bool folded = st.ui.ListRows("c") == 2;
+  st.ui.SetNavFocus("c");
+  element("c").value = 0;
+  key(1, 0); // right opens it again
+  (void)st.Draw();
+  check("tree", open && folded && st.ui.ListRows("c") == 4);
+
+  one(R"({"kind":"Menu","size":[160,40],"text":"File","options":"New|Load|Quit","fontSize":20})");
+  click(50, 20);
+  (void)st.Draw();
+  click(50, 100); // the second row
+  const bool menu = element("c").value == 1 && element("c").clicks == 1;
+  st.ui.SetNavFocus("c");
+  key(0, 0, true);
+  key(0, 1);
+  key(0, 1);
+  key(0, 0, true);
+  check("menu", menu && element("c").value == 2 && element("c").clicks == 2);
+
+  st.Build({{"b", R"({"kind":"Button","size":[100,40]})", "", ""},
+            {"d", R"({"kind":"Dialog","anchor":"Center","size":[300,160],"text":"Sure?","options":"Yes|No","fontSize":20})", "", ""}});
+  st.ui.SetNavFocus({});
+  click(50, 20); // behind the dialog
+  const bool blocked = element("b").clicks == 0;
+  const Picture dim = st.Draw({1, 1, 1, 1});
+  key(1, 0);
+  key(1, 0);
+  key(0, 0, true);
+  const bool answered = element("d").value == 1 && !element("d").visible;
+  click(50, 20);
+  const bool freed = element("b").clicks == 1;
+  element("d").visible = true;
+  key(0, 0, false, true); // Escape / pad B
+  check("dialog", blocked && dim.At(10, 290)[0] < 140 && answered && freed && element("d").value == -1 && !element("d").visible);
+
+  one(R"({"kind":"Button","size":[100,40],"text":""})");
+  comp("c", "UIHint", R"({"tooltip":"Help","delay":0.3})");
+  at(50, 20, false);
+  const Picture before = st.Draw();
+  st.ui.fixedDt = 0.2f;
+  (void)st.Draw();
+  const Picture after = st.Draw();
+  st.ui.fixedDt = 0;
+  int changed = 0;
+  for (int y = 45; y < 90; ++y)
+    for (int x = 55; x < 140; ++x) changed += before.At(x, y) != after.At(x, y);
+  check("tooltip", changed > 500);
+
+  one(R"({"kind":"Hints","size":[400,40],"options":"A:Select|B:Back","fontSize":20})");
+  const Picture hints = st.Draw();
+  click(390, 20);
+  check("hints", element("c").value == 1 && element("c").clicks == 1 && hints.Count(200, 0, 400, 40, {255, 255, 255}, 60) > 100);
+
+  st.Build({{"b", R"({"kind":"Button","size":[100,40]})", "", ""}});
+  gfxtest::Run(e->model.get(), "add", "", R"({"id":"menu","name":"Menu"})");
+  gfxtest::Run(e->model.get(), "addcomp", "menu", R"({"type":"UICanvas","value":{"referenceSize":[400,300],"order":2,"closeOnBack":true}})");
+  gfxtest::Run(e->model.get(), "add", "", R"({"id":"m1","name":"m1","parent":"menu"})");
+  gfxtest::Run(e->model.get(), "addcomp", "m1", R"({"type":"UIElement","value":{"kind":"Button","position":[0,100],"size":[100,40]}})");
+  click(50, 20); // the screen under the menu takes nothing
+  click(50, 120);
+  auto* menuCanvas = static_cast<bdg::UICanvas*>(e->model->scene.Find("menu")->Find("UICanvas")->data);
+  key(0, 0, false, true);
+  const bool asked = menuCanvas->backRequested;
+  bdg::UIRuntime runtime;
+  runtime.Frame(e->model->scene, e->model->bus, 0.016);
+  check("back", element("b").clicks == 0 && element("m1").clicks == 1 && asked && !menuCanvas->visible);
+  runtime.End();
+
+  // blur: a picture of black and white halves behind a clear panel
+  std::vector<uint8_t> halves(400 * 300 * 4, 255);
+  for (int y = 0; y < 300; ++y)
+    for (int x = 0; x < 200; ++x) std::memset(&halves[(size_t)(y * 400 + x) * 4], 0, 3);
+  bdg::TextureDesc d;
+  d.w = 400;
+  d.h = 300;
+  const bdg::TextureHandle picture = e->rhi.CreateTexture(d, halves.data());
+  st.ui.backdrop = {picture, view, false};
+  st.Build({{"c", R"({"kind":"Panel","position":[100,50],"size":[200,100],"text":"","cornerRadius":0})", R"({"backgroundBlur":20})", ""}});
+  const Picture blurred = st.Draw();
+  st.ui.backdrop = {};
+  e->rhi.DestroyTexture(picture);
+  check("blur", blurred.At(197, 100)[0] > 60 && blurred.At(197, 100)[0] < 200 && blurred.At(110, 100)[0] < 10 && blurred.At(290, 100)[0] > 245);
+  { // while OnGUI types, or the pad is in its windows, Escape / pad B do not close the game's menu
+    bdg::OnGui& gui = bdg::OnGui::Instance();
+    gui.Reset();
+    const char* list = R"([["win","w","T",0,10,10,[],[0,0,200,150]],["field","f","",0,0,0,[]],["end"]])";
+    yyjson_doc* doc = yyjson_read(list, std::strlen(list), 0);
+    (void)gui.Submit("t", yyjson_doc_get_root(doc));
+    const bdg::OnGui::Rect screen{0, 0, 400, 300};
+    gui.Update({}, screen);
+    bdg::OnGui::Rect field;
+    const bool found = gui.Find("t", "f", field);
+    const glm::vec2 mid{field.x + field.w * 0.5f, field.y + field.h * 0.5f};
+    gui.Update({mid, true}, screen);
+    gui.Update({mid, false}, screen);
+    st.Build({});
+    gfxtest::Run(e->model.get(), "add", "", R"({"id":"menu","name":"Menu"})");
+    gfxtest::Run(e->model.get(), "addcomp", "menu", R"({"type":"UICanvas","value":{"referenceSize":[400,300],"closeOnBack":true}})");
+    gfxtest::Run(e->model.get(), "add", "", R"({"id":"m1","name":"m1","parent":"menu"})");
+    gfxtest::Run(e->model.get(), "addcomp", "m1", R"({"type":"UIElement","value":{"kind":"Button","size":[100,40]}})");
+    auto* canvas = static_cast<bdg::UICanvas*>(e->model->scene.Find("menu")->Find("UICanvas")->data);
+    bdg::InputSystem::UIKeys keys;
+    keys.cancel = true;
+    auto back = [&](const bdg::OnGui::Capture& held) {
+      canvas->backRequested = false;
+      st.ui.Input(e->model->scene, view, bdg::GamePointer(bdg::InputSystem::Instance(), keys, held));
+      return canvas->backRequested;
+    };
+    const bdg::OnGui::Capture typing = gui.Guard({-10, -10}, false);
+    const bool keptTyping = found && typing.keyboard && !back(typing);
+    bdg::OnGui::Input pad;
+    pad.padToggle = true;
+    gui.Update(pad, screen);
+    const bdg::OnGui::Capture inWindows = gui.Guard({-10, -10}, false);
+    const bool keptPad = inWindows.pad && !back(inWindows);
+    gui.Reset();
+    check("ongui", keptTyping && keptPad && back(gui.Guard({-10, -10}, false)));
+    yyjson_doc_free(doc);
+  }
+  st.Close();
+  uiliststest::line = out.substr(1);
+
+  if (const char* dump = std::getenv("BDG_UILISTS_DUMP")) {
+    Stage hud;
+    hud.Open(e, 420, 640, {});
+    std::vector<uint8_t> sheet((size_t)1260 * 640 * 4, 255);
+    int k = 0;
+    for (const char* name : {"clean", "action", "pixel"}) {
+      const std::string root = std::format(R"({{"style":"{}"}})", name);
+      hud.Build({{"bg", R"({"kind":"Panel","position":[10,10],"size":[400,620],"text":""})", root, ""},
+                 {"lv", R"({"kind":"ListView","position":[20,18],"size":[175,200],"value":1,"fontSize":20})", "", "bg"},
+                 {"tv", R"({"kind":"TreeView","position":[205,18],"size":[175,200],"value":2,"fontSize":20})", "", "bg"},
+                 {"ti", R"({"kind":"TileView","position":[20,230],"size":[360,160],"value":2,"fontSize":20})", "", "bg"},
+                 {"mn", R"({"kind":"Menu","position":[20,400],"size":[160,48],"text":"메뉴","options":"새 게임|불러오기","fontSize":22})", "", "bg"},
+                 {"tt", R"({"kind":"Button","position":[200,400],"size":[180,48],"text":"도움말","fontSize":22})", "", "bg"},
+                 {"hb", R"({"kind":"Hints","position":[20,464],"size":[360,44],"options":"A:확인|B:뒤로|Y:설정","fontSize":20})", "", "bg"},
+                 {"dg", R"({"kind":"Panel","position":[20,520],"size":[360,90],"text":"흐린 유리 판","fontSize":22,"color":[1,1,1,0.12]})", "", "bg"}});
+      comp("lv", "UIList", R"({"items":"체력 물약\nMP 물약\n해독제\n귀환석\n폭탄\n열쇠","itemHeight":36})");
+      comp("tv", "UIList", R"({"items":"무기\n\t검\n\t활\n방어구\n\t투구","itemHeight":36})");
+      comp("ti", "UIList", R"({"items":"1\n2\n3\n4\n5\n6\n7\n8","itemHeight":76,"tileWidth":88})");
+      comp("tt", "UIHint", R"({"tooltip":"버튼 위에 잠시 두면 뜹니다","delay":0})");
+      const bdg::GameUI::Rect r{0, 0, 420, 640};
+      hud.ui.Input(e->model->scene, r, {290, 424, false});
+      hud.ui.fixedDt = 0.1f;
+      (void)hud.Draw({0.3f, 0.42f, 0.46f, 1});
+      const Picture pic = hud.Draw({0.3f, 0.42f, 0.46f, 1});
+      for (int y = 0; y < 640; ++y) std::memcpy(&sheet[((size_t)y * 1260 + (size_t)k * 420) * 4], &pic.px[(size_t)y * 420 * 4], 420 * 4);
+      ++k;
+    }
+    hud.Close();
+    bdg::WritePNG(dump, 1260, 640, sheet.data(), false);
+  }
+}
+void ReportUIListsTest(bdg_engine*) { bdg::LogInfo("uilists test: {}", uiliststest::line); }
+BDG_EDITOR_TEST("BDG_UILISTS_TEST", InjectUIListsTest, ReportUIListsTest)
+
+// BDG_UIVIEW3D_TEST=1 (GUI-6): a View3D element shows the scene from the camera object it names (a box only that
+// camera sees), through the Game view's host.
+namespace uiview3dtest {
+std::string line = "(not run)";
+}
+void InjectUIView3DTest(bdg_engine* e, int frame, float) {
+  using namespace gameuitest;
+  if (frame != 3 || !e->model) return;
+  bdg::EditorModel* m = e->model.get();
+  m->NewScene(bdg::SceneTemplate::Empty);
+  for (const std::string& id : std::vector<std::string>(m->scene.Roots())) gfxtest::Run(m, "del", id, "{}");
+  gfxtest::Run(m, "add", "", R"({"id":"main","name":"Main"})");
+  gfxtest::Run(m, "addcomp", "main", R"({"type":"Camera"})");
+  gfxtest::Run(m, "add", "", R"({"id":"pc","name":"PreviewCamera"})");
+  gfxtest::Run(m, "addcomp", "pc", R"({"type":"Camera"})");
+  gfxtest::Run(m, "set", "pc", R"({"path":"Transform.position","value":[100,0,4]})");
+  gfxtest::Run(m, "add", "", R"({"id":"box","name":"Box"})");
+  gfxtest::Run(m, "addcomp", "box", R"({"type":"MeshRenderer","value":{"mesh":"Cube"}})");
+  gfxtest::Run(m, "add", "", R"({"id":"sun","name":"Sun"})");
+  gfxtest::Run(m, "set", "sun", R"({"path":"Transform.rotation","value":[-50,30,0]})");
+  gfxtest::Run(m, "addcomp", "sun", R"({"type":"Light","value":{"type":"Directional","intensity":4}})");
+  gfxtest::Run(m, "set", "box", R"({"path":"Transform.position","value":[100,0,0]})");
+  gfxtest::Run(m, "add", "", R"({"id":"can","name":"HUD"})");
+  gfxtest::Run(m, "addcomp", "can", R"({"type":"UICanvas","value":{"referenceSize":[400,300]}})");
+  gfxtest::Run(m, "add", "", R"({"id":"v","name":"v","parent":"can"})");
+  gfxtest::Run(m, "addcomp", "v", R"({"type":"UIElement","value":{"kind":"View3D","anchor":"TopLeft","position":[100,50],"size":[200,200],"text":"PreviewCamera"}})");
+  Stage st;
+  st.Open(e, 400, 300, {});
+  (void)st.Draw();
+  bdg::UIViews views;
+  views.Render(st.ui, e->rhi, *e->r3d, e->sceneView->Materials(), *m, nullptr, *e->sceneView);
+  const Picture p = st.Draw();
+  const auto c = p.At(200, 150), corner = p.At(105, 55);
+  // the lit box in the middle, the empty scene in the corner; the game's own camera (at the origin) sees neither
+  const int apart = std::abs(c[0] - corner[0]) + std::abs(c[1] - corner[1]) + std::abs(c[2] - corner[2]);
+  bdg::LogInfo("uiview3d pixels: middle {} {} {} corner {} {} {}", c[0], c[1], c[2], corner[0], corner[1], corner[2]);
+  uiview3dtest::line = std::format("views={} picture={}", (int)st.ui.CameraViews().size(), apart > 40 ? 1 : 0);
+  views.Shutdown();
+  st.Close();
+}
+void ReportUIView3DTest(bdg_engine*) { bdg::LogInfo("uiview3d test: {}", uiview3dtest::line); }
+BDG_EDITOR_TEST("BDG_UIVIEW3D_TEST", InjectUIView3DTest, ReportUIView3DTest)

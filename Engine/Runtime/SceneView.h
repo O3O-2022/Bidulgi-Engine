@@ -65,6 +65,7 @@ struct EditorCamera {
 class SceneView {
 public:
   bool Init(RHI& rhi, Renderer3D& renderer);
+  MaterialLibrary* Materials() const { return materials_; }
   void SetMaterials(MaterialLibrary* lib) { materials_ = lib; } // the project's .material / .matinst assets
   void Shutdown();
   const SpriteRenderer& Sprites() const { return sprites_; }
@@ -144,6 +145,7 @@ public:
   // Scene icons (E-3): size 0 off, 1 small, 2 medium, 3 large (the "Icons" chip steps through them).
   int iconSize = 2;
   bool showGrid = true; // the editor ground grid (drawn over the finished picture)
+  std::string viewCamera; // RenderGame: the Camera of the object with this name, not the first one (UI View3D)
   ShakeOffset gameShake;  // camera shake added to the Game view camera this frame (E-9, from play mode)
   // Test hook (E-7): whether the Scene view's last render drew light shafts
   bool RenderStatsSun(const Renderer3D*) const { return lastShafts_; }

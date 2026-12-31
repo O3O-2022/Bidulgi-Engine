@@ -591,6 +591,7 @@
 | `matchHeight` | 높이 맞춤 비율 | float | `1` |
 | `order` | 그리는 순서 | int | `0` |
 | `visible` | 보이기 | bool | `true` |
+| `closeOnBack` |  | bool | `false` |
 
 ## UIElement (UI 요소)
 
@@ -638,6 +639,21 @@
 | `safeArea` |  | bool | `false` |
 | `mask` |  | bool | `false` |
 
+## UIHint
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `tooltip` |  | string | — |
+| `delay` |  | float | `0.4` |
+
+## UIList
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `items` |  | string | — |
+| `itemHeight` |  | float | `48` |
+| `tileWidth` |  | float | `120` |
+
 ## UILook
 
 | 필드 | 한국어 | 타입 | 기본값 |
@@ -648,6 +664,7 @@
 | `gradientColor` |  | color | `0,0,0,1` |
 | `gradientAngle` |  | float | `90` |
 | `outlineWidth` |  | float | `0` |
+| `backgroundBlur` |  | float | `0` |
 | `outlineColor` |  | color | `0,0,0,1` |
 | `shadowColor` |  | color | `0,0,0,0` |
 | `shadowOffset` |  | vec2 | `0,6` |
@@ -657,6 +674,7 @@
 | `knobCorner` |  | float | `-1` |
 | `knobOutlineWidth` |  | float | `-1` |
 | `knobOutlineColor` |  | color | `1,1,1,1` |
+| `knobDiamond` |  | bool | `false` |
 | `font` |  | string | — |
 | `textGradient` |  | bool | `false` |
 | `textGradientColor` |  | color | `1,0.6,0.1,1` |

@@ -101,6 +101,42 @@ public sealed class UIScrollView : UIWidget {
   public float scroll { get => Element?.Scroll.Y ?? 0; set { if (Element != null) Element.Scroll = new Vector2(Element.Scroll.X, MathF.Max(value, 0)); } }
 }
 
+// The ready-made widgets (GUI-6). SpinBox / Number: the number itself; the others hold the index of the choice.
+public sealed class UINumber : UIWidget {
+  internal UINumber(GameObject go) : base(go) {}
+  public float value { get => Element?.Value ?? 0; set { if (Element != null && MathF.Abs(Element.Value - value) > 1e-4f) Element.Value = value; } }
+  public Timer OnChanged(Action<float> action) => UI.Watch(() => value, action);
+}
+public sealed class UIChoice : UIWidget {
+  internal UIChoice(GameObject go) : base(go) {}
+  public int index { get => (int)MathF.Round(Element?.Value ?? 0); set { if (Element != null && index != value) Element.Value = value; } }
+  public string[] options {
+    get => (Element?.Options ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries);
+    set { if (Element != null) Element.Options = string.Join("|", value); }
+  }
+  public string selected { get { string[] o = options; int i = index; return i >= 0 && i < o.Length ? o[i] : ""; } }
+  public Timer OnChanged(Action<int> action) => UI.Watch(() => index, action);
+}
+// A dialog: show it with visible = true; it hides itself when answered (index: the button, -1: Back).
+public sealed class UIDialog : UIWidget {
+  internal UIDialog(GameObject go) : base(go) {}
+  public void Show() { if (Element != null) Element.Visible = true; }
+  public Timer OnAnswered(Action<int> action) => UI.Watch(() => Element?.Clicks ?? 0, _ => action((int)MathF.Round(Element?.Value ?? -1)));
+}
+// List / tile / tree view (UIList): the lines and the chosen one.
+public sealed class UIListView : UIWidget {
+  readonly UIList? list;
+  internal UIListView(GameObject go) : base(go) { list = go.Id.Length > 0 ? go.GetComponent<UIList>() : null; }
+  public string[] items {
+    get => (list?.Items ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+    set { if (list != null) list.Items = string.Join("\n", value); }
+  }
+  public int index { get => (int)MathF.Round(Element?.Value ?? 0); set { if (Element != null && index != value) Element.Value = value; } }
+  // The chosen line without its tree indent ("" when there is none).
+  public string selected { get { string[] o = items; int i = index; return i >= 0 && i < o.Length ? o[i].TrimStart('\t') : ""; } }
+  public Timer OnChanged(Action<int> action) => UI.Watch(() => index, action);
+}
+
 public static class UI {
   static readonly Dictionary<string, GameObject> s_byName = new();
   static readonly Dictionary<string, int> s_seen = new();
@@ -120,6 +156,13 @@ public static class UI {
   public static UIInput Input(string name) => new(Get(name));
   public static UIDropdown Dropdown(string name) => new(Get(name));
   public static UIScrollView ScrollView(string name) => new(Get(name));
+  public static UINumber SpinBox(string name) => new(Get(name));
+  public static UIChoice Selector(string name) => new(Get(name));
+  public static UIChoice Radio(string name) => new(Get(name));
+  public static UIChoice Tabs(string name) => new(Get(name));
+  public static UIChoice Menu(string name) => new(Get(name));
+  public static UIDialog Dialog(string name) => new(Get(name));
+  public static UIListView List(string name) => new(Get(name));
 
   // Calls `action` with the value each time it differs from the last one seen (checked every frame).
   internal static Timer Watch<T>(Func<T> read, Action<T> action) {

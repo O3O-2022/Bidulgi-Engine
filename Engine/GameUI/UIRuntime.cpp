@@ -240,6 +240,21 @@ void UIRuntime::Frame(Scene& scene, CommandBus& bus, double dt) {
     if (scene.Find(l.object)) Delete(bus, l.object);
     Closing().erase(Closing().begin() + (std::ptrdiff_t)k);
   }
+  { // Escape / pad B on a menu (UICanvas.closeOnBack): a screen closes, a canvas of the scene hides
+    std::vector<std::string> back;
+    ForEachObject(scene, [&](SceneObject& o) {
+      if (Component* c = o.Find("UICanvas"); c && static_cast<UICanvas*>(c->data)->backRequested) back.push_back(o.id);
+    });
+    for (const std::string& id : back) {
+      auto* canvas = static_cast<UICanvas*>(scene.Find(id)->Find("UICanvas")->data);
+      canvas->backRequested = false;
+      std::string screen;
+      for (const auto& [name, root] : Opened())
+        if (root == id) screen = name;
+      if (!screen.empty()) Close(scene, bus, screen);
+      else canvas->visible = false;
+    }
+  }
   struct Ev { std::string target, value; };
   const double subSize = GameSettings::Instance().Num("access.subtitleSize");
   std::vector<Ev> events;
@@ -286,7 +301,8 @@ void UIRuntime::Frame(Scene& scene, CommandBus& bus, double dt) {
               std::string mj;
               if (!e.bindMax.empty() && ReadBinding(scene, e.bindMax, mj)) Number(mj, mx);
               const bool index = e.kind == UIKind::Toggle || e.kind == UIKind::Dropdown || e.kind == UIKind::Switcher || e.kind == UIKind::Tabs || e.kind == UIKind::Expander || e.kind == UIKind::RadioGroup || e.kind == UIKind::Selector ||
-                                 e.kind == UIKind::SpinBox || e.kind == UIKind::RangeSlider; // numbers as they are
+                                 e.kind == UIKind::SpinBox || e.kind == UIKind::RangeSlider || e.kind == UIKind::ListView ||
+                                 e.kind == UIKind::TileView || e.kind == UIKind::TreeView || e.kind == UIKind::Menu; // numbers as they are
               const float nv = index ? (float)v : (float)std::clamp(mx > 0 ? v / mx : 0.0, 0.0, 1.0);
               if (e.value != nv) e.value = nv;
             }
