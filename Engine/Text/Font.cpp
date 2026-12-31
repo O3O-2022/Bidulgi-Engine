@@ -74,7 +74,8 @@ float Font::DrawStyled(Batch2D& batch, float x, float y, float sizePx, Color col
   const float scale = sizePx / (float)basePx_, baseline = y + ascender_ * scale;
   // the atlas holds distances of +-8 base pixels as 0..1: a screen pixel is 1 / (16 * scale)
   const float unit = 1.f / (16.f * std::max(scale, 1e-4f));
-  const float grow = std::clamp(growPx * unit, 0.f, 0.45f), soft = std::clamp(softPx * unit, 0.f, 0.9f);
+  // the atlas knows nothing further than 0.5 out: the grown edge and its blur must end before that, or the whole quad tints
+  const float grow = std::clamp(growPx * unit, 0.f, 0.42f), soft = std::clamp(softPx * unit, 0.f, 2.f * (0.47f - grow));
   float pen = x;
   for (size_t i = 0; i < s.size();) {
     const Glyph& g = Get(NextCodepoint(s, i), false);
