@@ -33,7 +33,7 @@ tools/ci/run.ps1 -Group all       # 전부 차례로
 
 `build/Release`와 `build/Debug`가 먼저 빌드되어 있어야 합니다. CI의 창은 드로어블 1280x720(표시 배율 1)입니다.
 배율이 다른 PC에서는 스크립트가 그 드로어블이 되는 창 크기(UI 단위)를 `BDG_WINDOW_SIZE`로 넘깁니다
-(배율 150 %면 853x480). 그래서 좁은 화면에서 실패하는 것은 CI에서도 실패합니다. `-Size WxH`로 바꿀 수 있고,
+(배율 150 %면 854x480). 그래서 좁은 화면에서 실패하는 것은 CI에서도 실패합니다. `-Size WxH`로 바꿀 수 있고,
 `-Software`는 Mesa 소프트웨어 GL, `-KeepFiles`는 끝난 뒤 `Bidulgi.log`·`BugReports/`·`ci-*`를 지우지 않습니다.
 
 ## 성능 회귀 (perf 그룹)
