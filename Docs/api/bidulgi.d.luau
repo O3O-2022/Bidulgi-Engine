@@ -575,6 +575,17 @@ export type UIElement = {
   [string]: any,
 }
 
+export type UIFit = {
+  minSize: Vector3,
+  maxSize: Vector3,
+  aspect: number,
+  scaleContent: boolean,
+  designSize: Vector3,
+  safeArea: boolean,
+  mask: boolean,
+  [string]: any,
+}
+
 export type UILook = {
   style: string,
   styleClass: string,
@@ -634,6 +645,15 @@ export type UIMotion = {
   ghostDelay: number,
   ghostTime: number,
   unscaledTime: boolean,
+  [string]: any,
+}
+
+export type UIRange = {
+  min: number,
+  max: number,
+  step: number,
+  low: number,
+  page: number,
   [string]: any,
 }
 

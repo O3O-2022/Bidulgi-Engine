@@ -179,6 +179,26 @@ UIElement 오브젝트에 **UIMotion**을 더하면 코드 없이 움직입니�
 
 검사: `BDG_UISTYLE_TEST`(상속, 종류·클래스, 요소 값 우선, 핫 리로드, 내장 3종).
 
+## 기본 위젯: 배치와 표시 (GUI-6)
+
+UI Designer 팔레트에서 끌어다 놓습니다. 모두 마우스·터치와 키보드·게임패드(방향키·A)로 조작됩니다.
+
+| 위젯 (`kind` / 팔레트) | 쓰는 법 |
+|---|---|
+| `WrapBox` · `Overlay` | `layout: "Wrap"`(자리가 없으면 다음 줄) · `"Overlay"`(자식을 모두 겹쳐 꽉 채움) |
+| `Separator` · `Spacer` | 긴 쪽 방향의 선 · 배치 안의 빈 자리 |
+| `Throbber` · `Spinner` | 로딩 표시(점 세 개 · 도는 고리), 색은 `fillColor` 또는 `color` |
+| `Gauge` | 원형 게이지 (ProgressBar + `UILook.fillShape: "Radial"`) |
+| `RichText` | `<color=#ffcc33>…</color>`, `<b>…</b>`, `<icon=Assets 경로>`, `<br>`; 폭에 맞춰 줄 바꿈 |
+| `Switcher` | 자식 페이지 중 `value`번째만 보임 |
+| `Tabs` | `options`의 이름이 탭, `value` = 고른 탭, 자식 = 페이지. 좌우 키로 넘김 |
+| `Expander` | 머리줄(`text`)을 누르면 자식을 접고 폄 (`value` 1/0) |
+| `Split` | 자식 둘을 나눠 놓고 가운데 선을 끌어 비율(`value`) 바꿈. `layout: "Vertical"`이면 위아래 |
+| `ScrollBar` | `value` 0..1, 손잡이 크기 `UIRange.page`. ScrollView는 막대를 끌거나 내용을 끌어(터치) 굴림 |
+| `SizeBox` · `ScaleBox` · `SafeZone` · `Mask` | Panel + **UIFit**: `minSize`·`maxSize`·`aspect`(비율 유지), `scaleContent`+`designSize`(통째로 확대·축소), `safeArea`(노치 피하기), `mask`(모서리 모양대로 자식을 자름) |
+
+검사: `BDG_UIWIDGETS_TEST`.
+
 ## UI Designer 워크스페이스
 
 ```

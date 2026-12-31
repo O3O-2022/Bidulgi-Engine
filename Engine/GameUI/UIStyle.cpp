@@ -25,6 +25,11 @@ const char* kClean = R"JSON({
   "Toggle":      { "UIElement": { "fillColor": [0.25,0.55,1,1] } },
   "InputField":  { "UIElement": { "cornerRadius": 10 } },
   "Dropdown":    { "UIElement": { "color": [0.16,0.18,0.24,1], "cornerRadius": 10 } },
+  "Tabs":        { "UIElement": { "fillColor": [0.3,0.62,1,1], "cornerRadius": 12 } },
+  "Expander":    { "UIElement": { "color": [0.13,0.15,0.2,0.95], "cornerRadius": 10 } },
+  "Spinner":     { "UIElement": { "fillColor": [0.3,0.68,1,1] } },
+  "Throbber":    { "UIElement": { "fillColor": [0.3,0.68,1,1] } },
+  "Split":       { "UIElement": { "fillColor": [0.3,0.68,1,1] } },
   "title":       { "UIElement": { "fontSize": 64 } },
   "danger":      { "UIElement": { "color": [0.85,0.22,0.25,1], "fillColor": [0.95,0.3,0.3,1] } }
 })JSON";
@@ -46,6 +51,12 @@ const char* kAction = R"JSON({
   "Toggle":      { "UIElement": { "fillColor": [1,0.55,0.12,1] },
                    "UILook": { "knobCorner": 3, "knobOutlineWidth": 3, "knobOutlineColor": [1,0.72,0.25,1] } },
   "Dropdown":    { "UIElement": { "color": [0.2,0.1,0.12,0.95], "cornerRadius": 4 }, "UILook": { "outlineWidth": 2, "outlineColor": [1,0.72,0.25,0.9] } },
+  "Tabs":        { "UIElement": { "fillColor": [1,0.66,0.16,1], "cornerRadius": 4 } },
+  "Expander":    { "UIElement": { "color": [0.14,0.08,0.1,0.95], "cornerRadius": 4 }, "UILook": { "outlineWidth": 2, "outlineColor": [1,0.72,0.25,0.9] } },
+  "ScrollBar":   { "UILook": { "knobColor": [1,0.66,0.16,1], "knobCorner": 3, "knobOutlineWidth": 2, "knobOutlineColor": [1,0.93,0.72,1] } },
+  "Spinner":     { "UIElement": { "fillColor": [1,0.6,0.14,1] } },
+  "Throbber":    { "UIElement": { "fillColor": [1,0.6,0.14,1] } },
+  "Split":       { "UIElement": { "fillColor": [1,0.66,0.16,1] } },
   "title":       { "UIElement": { "fontSize": 84 },
                    "UILook": { "textGradient": true, "textGradientColor": [1,0.5,0.08,1], "textOutlineWidth": 6, "textShadowOffset": [0,8], "textShadowBlur": 6 } },
   "combo":       { "UIElement": { "fontSize": 110 },
@@ -68,6 +79,12 @@ const char* kPixel = R"JSON({
                    "UILook": { "knobCorner": 0, "knobOutlineWidth": 4, "knobOutlineColor": [0.95,0.95,0.9,1] } },
   "InputField":  { "UIElement": { "cornerRadius": 0 } },
   "Dropdown":    { "UIElement": { "color": [0.2,0.22,0.36,1], "cornerRadius": 0 }, "UILook": { "outlineWidth": 4, "outlineColor": [0.95,0.95,0.9,1] } },
+  "Tabs":        { "UIElement": { "fillColor": [0.95,0.75,0.25,1], "cornerRadius": 0 } },
+  "Expander":    { "UIElement": { "color": [0.18,0.2,0.32,1], "cornerRadius": 0 }, "UILook": { "outlineWidth": 4, "outlineColor": [0.95,0.95,0.9,1] } },
+  "ScrollBar":   { "UIElement": { "color": [0.1,0.1,0.16,1] }, "UILook": { "knobColor": [0.95,0.75,0.25,1], "knobCorner": 0, "knobOutlineWidth": 3, "knobOutlineColor": [0.95,0.95,0.9,1] } },
+  "Spinner":     { "UIElement": { "fillColor": [0.95,0.75,0.25,1] } },
+  "Throbber":    { "UIElement": { "fillColor": [0.95,0.75,0.25,1] } },
+  "Split":       { "UIElement": { "fillColor": [0.95,0.75,0.25,1] } },
   "title":       { "UIElement": { "fontSize": 72 }, "UILook": { "textShadowOffset": [5,5] } },
   "danger":      { "UIElement": { "color": [0.75,0.22,0.22,1] } }
 })JSON";

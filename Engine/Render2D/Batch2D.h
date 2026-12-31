@@ -53,6 +53,9 @@ public:
              Color tint = {1, 1, 1, 1});
   // Clip rectangles (intersected when nested). Stored per vertex, so clipping never splits the batch.
   void PushClip(float x, float y, float w, float h);
+  // What is drawn until EndMask() is also cut to this rounded rect (the game UI's masks; it starts a new draw call).
+  void Mask(float x, float y, float w, float h, float radius);
+  void EndMask();
   void PopClip();
   void End(); // flushes remaining quads
 
@@ -84,6 +87,8 @@ private:
   float opacity_ = 1.f;
 
   bool ramp_ = false;
+  float frame_[12] = {}; // the uniform block: viewport, mask rect, mask radius
+  void UploadFrame();
   Color rampTo_{0, 0, 0, 0};
   float rampX_ = 0, rampY_ = 0, rampDirX_ = 1, rampDirY_ = 0, rampMin_ = 0, rampLen_ = 1;
 

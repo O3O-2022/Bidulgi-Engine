@@ -238,6 +238,9 @@ if ($log -notmatch 'uimotion test: fade=1 framerate=1 slide=1 pop=1 disappear=1 
 # GUI-3 .uistyle: one file for many elements (inherited from the parent), kind / class sections, own values win, hot reload
 $log = Invoke-Editor 'Release' @{ BDG_UISTYLE_TEST = '1' } 6
 if ($log -notmatch 'uistyle test: kind=1 class=1 own=1 builtin=1 reload=1 three=1') { $errors += 'UI style test failed' }
+# GUI-6 widgets (layout and display), worked by the pointer and the arrows
+$log = Invoke-Editor 'Release' @{ BDG_UIWIDGETS_TEST = '1' } 6
+if ($log -notmatch 'uiwidgets test: separator=1 wrap=1 overlay=1 loading=1 switcher=1 tabs=1 expander=1 split=1 scrollbar=1 dragscroll=1 sizebox=1 scalebox=1 safezone=1 mask=1 richtext=1') { $errors += 'UI widgets test failed' }
 # C# UI controls: UI.Toggle / Slider / Input / Dropdown / ScrollView read, set, OnChanged once per change, missing = stand-in
 $log = Invoke-Editor 'Release' @{ BDG_UICSHARP_TEST = '1'; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 24
 if ($log -notmatch 'uicsharp test: ui probe: read=1 set=1 changed=1 missing=1') { $errors += 'C# UI controls test failed' }
