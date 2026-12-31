@@ -672,10 +672,22 @@ bool EditorModel::RenameProjectItem(const std::string& newName) {
   return true;
 }
 
+std::vector<std::pair<std::string, std::string>> EditorModel::RefDocuments() {
+  std::vector<std::pair<std::string, std::string>> docs = {{"열린 장면", WriteSceneText(scene, sceneName)}};
+  const std::filesystem::path open = PathU8(scenePath).filename();
+  std::error_code ec;
+  for (std::filesystem::directory_iterator it(PathU8(assets->Root()).parent_path() / "Scenes", ec), end; !ec && it != end; it.increment(ec)) {
+    if (it->path().extension() != ".scene" || it->path().filename() == open) continue;
+    std::ifstream in(it->path(), std::ios::binary);
+    docs.emplace_back("Scenes/" + PathToU8(it->path().filename()), std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+  }
+  return docs;
+}
+
 std::vector<AssetRef> EditorModel::FindReferences(const std::string& assetPath) {
   if (!assets) return {};
   AssetRefIndex index;
-  index.Build(*assets, {{"열린 장면", WriteSceneText(scene, sceneName)}});
+  index.Build(*assets, RefDocuments());
   std::vector<AssetRef> out;
   for (const std::string& f : ProjectItemFiles(assetPath)) { // a C++ class: both files
     std::vector<AssetRef> r = index.RefsTo(f);
@@ -816,7 +828,7 @@ std::vector<AssetIssue> EditorModel::CheckAssetRules(const std::vector<std::stri
 std::vector<std::string> EditorModel::FindUnused() {
   if (!assets) return {};
   AssetRefIndex index;
-  index.Build(*assets, {{"열린 장면", WriteSceneText(scene, sceneName)}});
+  index.Build(*assets, RefDocuments());
   return index.Unused();
 }
 

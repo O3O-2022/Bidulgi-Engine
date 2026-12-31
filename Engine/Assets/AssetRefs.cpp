@@ -1,9 +1,11 @@
 #include "Assets/AssetRefs.h"
+#include "Assets/ModelImport.h"
 #include <yyjson.h>
 #include <algorithm>
 #include <format>
 #include <fstream>
 #include <functional>
+#include <mutex>
 #include <unordered_map>
 
 namespace bdg {
@@ -27,9 +29,10 @@ std::string Stem(const std::string& p) {
   size_t dot = f.find_last_of('.');
   return dot == std::string::npos ? f : f.substr(0, dot);
 }
-bool IsJsonDoc(const std::string& e) {
+bool IsJsonDoc(const std::string& e) { // documents ReplaceReferencesOnDisk rewrites
   return e == ".scene" || e == ".material" || e == ".matinst" || e == ".prefab" || e == ".json" || e == ".jsonl" || e == ".animgraph" || // 7-1: a graph names its skeleton
-         e == ".terrain"; // round 6: a terrain names its height, splat and foliage maps and layer textures
+         e == ".terrain" || // round 6: a terrain names its height, splat and foliage maps and layer textures
+         e == ".ui" || e == ".graph" || e == ".btree" || e == ".anim" || e == ".animedit" || e == ".vfx" || e == ".camshake" || e == ".widget";
 }
 bool IsScript(const std::string& e) { return e == ".cs" || e == ".lua" || e == ".py" || e == ".h" || e == ".hpp" || e == ".cpp" || e == ".c"; }
 bool IsMaterial(const std::string& e) { return e == ".material" || e == ".matinst"; }
@@ -42,19 +45,70 @@ fs::path Abs(const AssetDatabase& db, const std::string& rel) {
   return fs::path(std::u8string((const char8_t*)db.Root().c_str())) / fs::path(std::u8string((const char8_t*)rel.c_str()));
 }
 
+// How the engine may be given a name, folded so that writing it another way still counts: '/' separators, no
+// "Assets/" in front, no "#part" behind, lower case (Windows does not care).
+std::string Fold(std::string s) {
+  for (char& c : s) c = c == '\\' ? '/' : (char)std::tolower((unsigned char)c);
+  if (s.starts_with("./")) s.erase(0, 2);
+  if (s.starts_with("assets/")) s.erase(0, 7);
+  if (size_t hash = s.find('#'); hash != std::string::npos && hash > 0) s.erase(hash);
+  return s;
+}
+
+// The files a model names, read once per content.
+std::vector<std::string> ModelRefs(const AssetDatabase& db, const AssetRecord& r) {
+  struct Entry { uint64_t hash; std::vector<std::string> files; };
+  static std::unordered_map<std::string, Entry> cache;
+  static std::mutex mutex;
+  std::lock_guard<std::mutex> lock(mutex);
+  const std::string key = db.Root() + "/" + r.path;
+  if (auto it = cache.find(key); it != cache.end() && it->second.hash == r.hash) return it->second.files;
+  Entry e{r.hash, {}};
+  std::vector<fs::path> found;
+  if (!ModelFiles(Abs(db, r.path), found)) return {}; // the engine cannot load it either; tried again next time
+  const fs::path root = Abs(db, "").lexically_normal();
+  for (const fs::path& f : found) {
+    const std::u8string u = f.lexically_relative(root).generic_u8string();
+    e.files.emplace_back(u.begin(), u.end());
+  }
+  cache[key] = e;
+  return e.files;
+}
+
+// Project files outside Assets that are packed or compiled and may name assets.
+std::vector<std::pair<std::string, fs::path>> ProjectDocuments(const AssetDatabase& db) {
+  std::vector<std::pair<std::string, fs::path>> out;
+  fs::path assets = Abs(db, "").lexically_normal();
+  if (assets.filename().empty()) assets = assets.parent_path();
+  if (Lower(assets.filename().string()) != "assets") return out;
+  const fs::path root = assets.parent_path();
+  std::error_code ec;
+  auto add = [&](const fs::path& p) {
+    const std::u8string u = p.lexically_relative(root).generic_u8string();
+    out.emplace_back(std::string(u.begin(), u.end()), p);
+  };
+  for (const char* dir : {"Data", "ProjectSettings", "Input", "Native", "Scripts", "Source"})
+    for (fs::recursive_directory_iterator it(root / dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
+      if (it->is_regular_file(ec) && it->file_size(ec) < 16 * 1024 * 1024) add(it->path());
+  for (fs::directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
+    if (const std::string e = Lower(it->path().extension().string()); it->is_regular_file(ec) && (e == ".cs" || e == ".lua")) add(it->path());
+  return out;
+}
+
 // Every string value of every JSON line, with a readable place: "g6 Player · MeshRenderer.mesh" for scene lines
 // (id, name and the key path), the key path otherwise ("BaseColorMap" for a material's {"param":...,"value"}).
 void JsonStrings(const std::string& text, const std::function<void(const std::string& value, const std::string& where)>& fn) {
   size_t pos = 0;
   int line = 0;
+  yyjson_doc* whole = yyjson_read(text.data(), text.size(), 0); // indented JSON: one document over many lines
   while (pos < text.size()) {
-    size_t eol = text.find('\n', pos);
+    size_t eol = whole ? text.size() : text.find('\n', pos);
     if (eol == std::string::npos) eol = text.size();
     std::string_view l(text.data() + pos, eol - pos);
     pos = eol + 1;
     ++line;
     if (l.find('"') == std::string_view::npos) continue;
-    yyjson_doc* doc = yyjson_read(l.data(), l.size(), 0);
+    yyjson_doc* doc = whole ? whole : yyjson_read(l.data(), l.size(), 0);
     if (!doc) continue;
     yyjson_val* root = yyjson_doc_get_root(doc);
     std::string who;
@@ -109,46 +163,96 @@ void AssetRefIndex::Build(const AssetDatabase& db, const std::vector<std::pair<s
   roots_.clear();
   extraNames_.clear();
   documents_ = 0;
-  std::unordered_map<std::string, std::vector<std::string>> byToken; // token -> asset paths (a file name may be shared)
+  std::unordered_map<std::string, std::vector<std::string>> byName; // folded name -> asset paths (a file name may be shared)
+  std::unordered_map<std::string, std::string> byPath;              // folded path -> asset path
   const std::vector<const AssetRecord*> all = db.All();
   for (const AssetRecord* r : all) {
     assets_.insert(r->path);
-    if (IsRoot(r->path)) roots_.insert(r->path);
-    for (const std::string& t : RefTokens(*r)) byToken[t].push_back(r->path);
-  }
-  auto scan = [&](const std::string& from, const std::string& text, bool json) {
-    ++documents_;
-    if (json) {
-      JsonStrings(text, [&](const std::string& value, const std::string& where) {
-        auto it = byToken.find(value);
-        if (it == byToken.end()) return;
-        for (const std::string& a : it->second)
-          if (a != from) refs_.push_back({a, from, where, value});
-      });
-      return;
+    if (IsRoot(r->path) || Ext(r->path) == ".widget") roots_.insert(r->path); // custom nodes are found by scanning
+    byPath[Fold(r->path)] = r->path;
+    std::set<std::string> names;
+    for (const std::string& t : RefTokens(*r)) names.insert(Fold(t));
+    // loaded by name without the extension too (prefabs, effects, camera shakes)
+    if (const std::string e = Ext(r->path); e == ".prefab" || e == ".ui" || e == ".vfx" || e == ".camshake") {
+      names.insert(Fold(Stem(r->path)));
+      names.insert(Fold(r->path.substr(0, r->path.size() - e.size())));
     }
-    // scripts: quoted names only ("Textures/grass.png", 'Knight.glb')
-    for (const auto& [token, paths] : byToken) {
-      if (token.size() < 3) continue;
-      for (char q : {'"', '\''}) {
-        const std::string needle = std::string(1, q) + token + q;
-        for (size_t at = text.find(needle); at != std::string::npos; at = text.find(needle, at + 1)) {
-          const int line = 1 + (int)std::count(text.begin(), text.begin() + (std::ptrdiff_t)at, '\n');
-          for (const std::string& a : paths)
-            if (a != from) refs_.push_back({a, from, std::format("line {}", line), token});
+    for (const std::string& n : names) byName[n].push_back(r->path);
+  }
+  auto match = [&](const std::string& from, const std::string& name, const std::string& where) {
+    auto it = byName.find(Fold(name));
+    if (it == byName.end()) return false;
+    for (const std::string& a : it->second)
+      if (a != from) refs_.push_back({a, from, where, name});
+    return true;
+  };
+  // quoted names only: "Textures/grass.png", 'Knight.glb' (scripts, expressions inside JSON values)
+  auto quoted = [&](const std::string& from, const std::string& text, const std::string& where) {
+    std::string low = text;
+    for (char& c : low) c = c == '\\' ? '/' : (char)std::tolower((unsigned char)c);
+    if (low.find_first_of("\"'") == std::string::npos) return;
+    for (const auto& [name, paths] : byName) {
+      if (name.size() < 3) continue;
+      for (char q : {'"', '\''})
+        for (const char* before : {"", "assets/"}) {
+          const std::string needle = std::string(1, q) + before + name + q;
+          for (size_t at = low.find(needle); at != std::string::npos; at = low.find(needle, at + 1)) {
+            const std::string at_line = where.empty() ? std::format("line {}", 1 + (int)std::count(low.begin(), low.begin() + (std::ptrdiff_t)at, '\n')) : where;
+            for (const std::string& a : paths)
+              if (a != from) refs_.push_back({a, from, at_line, text.substr(at + 1, needle.size() - 2)});
+          }
         }
+    }
+  };
+  auto scan = [&](const std::string& from, const std::string& text, const std::string& ext) {
+    if (text.find('\0') != std::string::npos) return; // binary
+    ++documents_;
+    if (IsScript(ext)) return quoted(from, text, "");
+    bool json = false;
+    std::vector<std::string> models; // a clip or clip edit is found through the model it names
+    JsonStrings(text, [&](const std::string& value, const std::string& where) {
+      json = true;
+      if (match(from, value, where)) {
+        if (ext == ".anim" || ext == ".animedit")
+          for (const std::string& a : byName[Fold(value)])
+            if (IsModelFile(a)) models.push_back(a);
+      } else if (value.find_first_of("\"'") != std::string::npos) quoted(from, value, where);
+    });
+    for (const std::string& m : models) refs_.push_back({from, m, "애니메이션의 모델", m});
+    if (json) return;
+    if (ext == ".csv" || ext == ".tsv" || ext == ".txt" || ext == ".table") { // unquoted fields
+      int line = 1;
+      for (size_t at = 0; at <= text.size();) {
+        size_t end = text.find_first_of(",;\t\r\n", at);
+        if (end == std::string::npos) end = text.size();
+        std::string field = text.substr(at, end - at);
+        while (!field.empty() && (field.front() == ' ' || field.front() == '"')) field.erase(0, 1);
+        while (!field.empty() && (field.back() == ' ' || field.back() == '"')) field.pop_back();
+        if (!field.empty()) match(from, field, std::format("line {}", line));
+        if (end < text.size() && text[end] == '\n') ++line;
+        at = end + 1;
       }
     }
+    quoted(from, text, "");
   };
   for (const AssetRecord* r : all) {
     const std::string e = Ext(r->path);
-    if (IsJsonDoc(e)) scan(r->path, ReadText(Abs(db, r->path)), true);
-    else if (IsScript(e)) scan(r->path, ReadText(Abs(db, r->path)), false);
+    if (r->importer == "model") {
+      for (const std::string& f : ModelRefs(db, *r))
+        if (auto it = byPath.find(Fold(f)); it != byPath.end() && it->second != r->path)
+          refs_.push_back({it->second, r->path, "모델 파일", FileName(f)});
+    } else if (r->importer != "texture" && r->importer != "audio" && r->importer != "font") {
+      scan(r->path, ReadText(Abs(db, r->path)), e);
+    }
+  }
+  for (const auto& [name, file] : ProjectDocuments(db)) {
+    roots_.insert(name);
+    scan(name, ReadText(file), Ext(name));
   }
   for (const auto& [name, text] : extra) {
     extraNames_.insert(name);
     roots_.insert(name);
-    scan(name, text, true);
+    scan(name, text, Ext(name) == ".scene" ? ".scene" : ".jsonl");
   }
   std::stable_sort(refs_.begin(), refs_.end(), [](const AssetRef& a, const AssetRef& b) {
     return std::tie(a.asset, a.from) < std::tie(b.asset, b.from);
