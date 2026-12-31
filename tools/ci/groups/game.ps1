@@ -58,6 +58,14 @@ New-Item -ItemType Directory -Force "$ap/Assets" | Out-Null
 $log = Invoke-Editor 'Release' @{ BDG_AIPERF_TEST = '1'; BDG_ASSETS = "$ap/Assets" } 1300
 if ($log -notmatch 'ai perf test: enemies=50 [^\r\n]* under2ms=1') { $errors += '50 enemy AI time test failed' }
 if ($log -match '(ai perf test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# GUI-5 OnGUI: Lua and C# controls over the game take real clicks and typing, the game does not get them, a debug
+# window goes in Shipping, 200 controls under 1 ms
+$og = Join-Path $env:RUNNER_TEMP 'bdg-ongui'
+Remove-Item -Recurse -Force $og -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$og/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_ONGUI_TEST = '1'; BDG_ASSETS = "$og/Assets" } 900
+if ($log -notmatch 'ongui test: draw=1 click=1 block=1 toggle=1 slider=1 text=1 toolbar=1 passthrough=1 debug=1 csharp=1 many=1 [^\r\n]*under1ms=1 lua_errors=0') { $errors += 'OnGUI test failed' }
+if ($log -match '(ongui test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 # Packages: Package Manager panel adds a package folder, its prefab shows in Project (read-only), Embed makes it editable
 foreach ($pkScale in @('1', $narrowScale)) {
   $pk = Join-Path $env:RUNNER_TEMP 'bdg-pkg'

@@ -26,6 +26,7 @@
 #include "Platform/Window.h"
 #include <glm/glm.hpp>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -98,7 +99,11 @@ public:
   bool MouseButton(int button) const { return button >= 0 && button < 4 && mouse_[button]; }
   // For the game UI's input fields and scroll views (7-3): what was typed, Backspaces, Enter, wheel notches since
   // the last call (then cleared).
-  struct UIKeys { std::string text; int backspaces = 0; bool enter = false; float wheel = 0; int navX = 0, navY = 0; bool activate = false; }; // nav: arrows, d-pad, stick, Tab; activate: Enter, Space, pad A
+  struct UIKeys { std::string text; int backspaces = 0; bool enter = false; float wheel = 0; int navX = 0, navY = 0; bool activate = false; bool back = false; }; // nav: arrows, d-pad, stick, Tab; activate: Enter, Space, pad A; back: the pad's Back button
+  // What a UI over the game keeps to itself (OnGUI, GUI-5): asked with the mouse position and whether a button is held;
+  // bindings of those devices read as nothing.
+  struct Held { bool pointer = false, keyboard = false, pad = false; };
+  std::function<Held(glm::vec2 mouse, bool down)> guard;
   UIKeys TakeUIKeys();
 
 private:

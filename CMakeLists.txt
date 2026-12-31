@@ -326,6 +326,7 @@ add_library(BidulgiEngine STATIC
   Engine/AI/NavMesh.h Engine/AI/NavMesh.cpp Engine/AI/NavCrowd.h Engine/AI/NavCrowd.cpp Engine/AI/NavComponents.h Engine/AI/NavWorld.h Engine/AI/NavWorld.cpp Engine/AI/NavView.h Engine/AI/NavView.cpp
   Engine/AI/BehaviorTree.h Engine/AI/BehaviorTree.cpp Engine/AI/BtComponents.h Engine/AI/BtWorld.h Engine/AI/BtWorld.cpp Engine/AI/BtGraphDoc.h Engine/AI/BtGraphDoc.cpp
   Engine/AI/Perception.h Engine/AI/Perception.cpp Engine/AI/AiComponents.h Engine/AI/SenseWorld.h Engine/AI/SenseWorld.cpp
+  Engine/GameUI/OnGui.h Engine/GameUI/OnGui.cpp
   Engine/Runtime/Engine.cpp)
 if(EMSCRIPTEN)
   # Web player: what is Windows-only or editor-only stays out; the stand-ins are in Platform/WebStubs.cpp (docs: Docs/architecture/web-export.md)
@@ -467,6 +468,7 @@ add_executable(BidulgiTests # one file per line: branches that add tests then me
   Tests/NavTests.cpp
   Tests/BehaviorTreeTests.cpp
   Tests/PerceptionTests.cpp
+  Tests/OnGuiTests.cpp
   Tests/TaskTests.cpp
   Tests/PackageTests.cpp
   Tests/ReflectionTests.cpp
