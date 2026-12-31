@@ -29,6 +29,7 @@
 #include "VFX/VfxRender.h"
 #include "Render3D/Atmosphere.h"
 #include "Spline/SplineCurve.h"
+#include "Anim/CpuSkin.h"
 #include "Anim/Morph.h"
 #include "Spline/SplineTool.h"
 #include "Tilemap/TileTool.h"
@@ -182,6 +183,12 @@ void SceneView::DestroySkinInst(SkinInst& s) {
   s = {};
 }
 
+// Skinning on the GPU needs compute shaders; without them (the web) the CPU skins. BDG_CPU_SKIN=1 forces the CPU path on the desktop (checks).
+bool SceneView::GpuSkinning() const {
+  static const bool forced = std::getenv("BDG_CPU_SKIN") != nullptr;
+  return rhi_ && rhi_->SupportsCompute() && !forced;
+}
+
 void SceneView::DestroyMorphInst(MorphInst& m) {
   for (Mesh3D& mesh : m.meshes) r_->DestroyMesh(mesh);
   for (Renderer3D::SkinSource& src : m.sources) r_->DestroySkinSource(src);
@@ -219,7 +226,9 @@ const SceneView::MeshEntry* SceneView::Resolve(const std::string& name, const As
         RememberSkinnedModel(name, rec->hash, im.skinned); // the animation system reuses this import
         const size_t joints = im.skinned->skeleton.joints.size();
         for (const ImportedPrimitive& p : im.primitives) {
-          e.skinSrc.push_back(p.skin.empty() ? Renderer3D::SkinSource{} : r_->CreateSkinSource(p.mesh, p.skin));
+          const bool gpuSkin = GpuSkinning(); // else the CPU skins (the web)
+          e.skinSrc.push_back(p.skin.empty() || !gpuSkin ? Renderer3D::SkinSource{} : r_->CreateSkinSource(p.mesh, p.skin));
+          e.cpuSkin.push_back(gpuSkin ? std::vector<SkinVertex>{} : p.skin);
           e.jointBoxes.emplace_back();
           if (!p.skin.empty()) JointBoxes(&p.mesh.vertices[0].px, sizeof(Vertex3D) / sizeof(float), p.skin, joints, e.jointBoxes.back());
         }
@@ -615,11 +624,13 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
         mi->gen = e->gen;
         mi->meshes.assign(e->cpuPrims.size(), Mesh3D{});
         mi->sources.assign(e->cpuPrims.size(), Renderer3D::SkinSource{});
+        mi->cpuBind.assign(e->cpuPrims.size(), {});
         for (size_t p = 0; p < e->cpuPrims.size() && p < info.targets.size(); ++p) {
           if (info.targets[p].empty()) continue;
           // the vertex buffers are made again as dynamic ones: the renderer's own are immutable (written once at creation)
           const std::vector<Vertex3D>& base = e->cpuPrims[p].vertices;
-          if (!info.skin[p].empty() && rhi_->SupportsCompute()) { // (without compute shaders, the web: the morphed bind pose is drawn instead)
+          if (!info.skin[p].empty() && !GpuSkinning()) continue; // CPU skinning: the morphed bind pose is kept in cpuBind
+          if (!info.skin[p].empty()) {
             mi->sources[p] = r_->CreateSkinSource(e->cpuPrims[p], info.skin[p]);
             rhi_->DestroyBuffer(mi->sources[p].vertices);
             mi->sources[p].vertices = rhi_->CreateBuffer(BufferUsage::Storage, base.data(), base.size() * sizeof(Vertex3D), true);
@@ -638,6 +649,10 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
         for (size_t p = 0; p < e->cpuPrims.size() && p < info.targets.size(); ++p) {
           if (info.targets[p].empty()) continue;
           ApplyMorph(e->cpuPrims[p].vertices, info.targets[p], w, morphed);
+          if (!info.skin[p].empty() && !GpuSkinning()) { // skinned on the CPU below: keep the morphed bind pose
+            mi->cpuBind[p] = morphed;
+            continue;
+          }
           const BufferHandle dst = mi->sources[p].vertices.Valid() ? mi->sources[p].vertices : mi->meshes[p].vertices;
           if (dst.Valid()) {
             rhi_->UpdateBuffer(dst, morphed.data(), morphed.size() * sizeof(Vertex3D));
@@ -658,8 +673,16 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
         si->gen = e->gen;
         si->jointCount = e->restSkin.size();
         si->joints = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, si->jointCount * sizeof(glm::mat4), true);
-        for (size_t p = 0; p < e->cpuPrims.size(); ++p)
-          si->targets.push_back(e->skinSrc[p].vertices.Valid() ? r_->CreateSkinTarget(e->cpuPrims[p]) : Mesh3D{});
+        for (size_t p = 0; p < e->cpuPrims.size(); ++p) {
+          const bool cpu = p < e->cpuSkin.size() && !e->cpuSkin[p].empty(); // skinned on the CPU: a dynamic vertex buffer the pose is written to
+          si->targets.push_back(e->skinSrc[p].vertices.Valid() || cpu ? r_->CreateSkinTarget(e->cpuPrims[p]) : Mesh3D{});
+          if (cpu) {
+            Mesh3D& t = si->targets.back();
+            const std::vector<Vertex3D>& base = e->cpuPrims[p].vertices;
+            rhi_->DestroyBuffer(t.vertices);
+            t.vertices = rhi_->CreateBuffer(BufferUsage::Vertex, base.data(), base.size() * sizeof(Vertex3D), true);
+          }
+        }
       }
       si->used = builds_;
       const uint64_t serial = pose ? pose->serial : 0;
@@ -667,8 +690,15 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
       if (serial != si->serial || morphChanged) {
         rhi_->UpdateBuffer(si->joints, skin->data(), skin->size() * sizeof(glm::mat4));
         for (size_t p = 0; p < si->targets.size(); ++p) {
-          const Renderer3D::SkinSource& source = mi && p < mi->sources.size() && mi->sources[p].vertices.Valid() ? mi->sources[p] : e->skinSrc[p];
-          if (!source.vertices.Valid() || !r_->Skin(source, si->joints, si->targets[p])) continue;
+          if (p < e->cpuSkin.size() && !e->cpuSkin[p].empty()) { // no compute shaders: skin here and upload (every pass then draws this pose)
+            if (!si->targets[p].vertices.Valid()) continue;
+            const std::vector<Vertex3D>& bind = mi && p < mi->cpuBind.size() && !mi->cpuBind[p].empty() ? mi->cpuBind[p] : e->cpuPrims[p].vertices;
+            SkinVerticesCpu(bind, e->cpuSkin[p], *skin, cpuSkinned_);
+            rhi_->UpdateBuffer(si->targets[p].vertices, cpuSkinned_.data(), cpuSkinned_.size() * sizeof(Vertex3D));
+          } else {
+            const Renderer3D::SkinSource& source = mi && p < mi->sources.size() && mi->sources[p].vertices.Valid() ? mi->sources[p] : e->skinSrc[p];
+            if (!source.vertices.Valid() || !r_->Skin(source, si->joints, si->targets[p])) continue;
+          }
           glm::vec3 lo, hi;
           if (PoseBounds(e->jointBoxes[p], *skin, lo, hi)) { si->targets[p].boundsMin = lo; si->targets[p].boundsMax = hi; }
           ++skinPasses_;
@@ -683,8 +713,7 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
       for (const Model3D::Instance& in : e->model.instances) {
         if (in.mesh < 0 || in.mesh >= (int)e->model.meshes.size() || !e->model.meshes[in.mesh].indexCount) continue;
         if (sel) extras_.outlined.push_back(items_.size());
-        const bool morphedBind = mi && in.mesh < (int)mi->meshes.size() && mi->meshes[in.mesh].indexCount && !mi->sources[in.mesh].vertices.Valid(); // skinned but no GPU skinning here
-        const bool posed = si && in.mesh < (int)si->targets.size() && si->targets[in.mesh].indexCount && !morphedBind;
+        const bool posed = si && in.mesh < (int)si->targets.size() && si->targets[in.mesh].indexCount;
         const bool morphed = !posed && mi && in.mesh < (int)mi->meshes.size() && mi->meshes[in.mesh].indexCount;
         items_.push_back({posed ? &si->targets[in.mesh] : morphed ? &mi->meshes[in.mesh] : &e->model.meshes[in.mesh], world * in.world, e->model.materials[in.mesh]});
         items_.back().lightmapped = mr->bakeLightmap && !posed;

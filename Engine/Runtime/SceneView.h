@@ -267,6 +267,7 @@ private:
     // 7-1 skinned models: per primitive the skin weights (empty = rigid), GPU source and per-joint boxes
     std::shared_ptr<const SkinnedModelData> skinned;
     std::vector<Renderer3D::SkinSource> skinSrc;
+    std::vector<std::vector<SkinVertex>> cpuSkin; // without compute shaders (the web): the skin weights per primitive, skinned on the CPU
     std::vector<std::vector<JointBox>> jointBoxes;
     std::vector<glm::mat4> restSkin; // rest pose (outside play mode)
     uint64_t gen = 0;                // import number (skinned instances made for an older import are rebuilt)
@@ -286,9 +287,12 @@ private:
     std::vector<float> weights;
     std::vector<Mesh3D> meshes;
     std::vector<Renderer3D::SkinSource> sources;
+    std::vector<std::vector<Vertex3D>> cpuBind; // CPU skinning: the morphed bind pose of a skinned primitive
   };
   std::unordered_map<std::string, MorphInst> morphInsts_;
   size_t morphUploads_ = 0;
+  bool GpuSkinning() const;
+  std::vector<Vertex3D> cpuSkinned_; // scratch of the CPU skinning
   void DestroyMorphInst(MorphInst& m);
   // 7-1: an object drawing a skinned model owns its posed meshes (one per skinned primitive) and joint buffer.
   struct SkinInst {

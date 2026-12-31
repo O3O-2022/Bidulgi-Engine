@@ -1,12 +1,14 @@
 // Morph targets (queue ANIM-8): the glTF importer reads blend shapes and weight animation, ApplyMorph moves the vertices, clips
 // animate weights next to joints, the component and its Callable functions. The glTFs are made by code (a quad with two targets,
 // the second with normals; the skinned one has a jaw joint and a clip with a joint and a weights channel).
+#include "Anim/CpuSkin.h"
 #include "Anim/Morph.h"
 #include "Anim/Skeleton.h"
 #include "Assets/GltfImport.h"
 #include "Scene/Components.h"
 #include "bdg_test.h"
 #include <cmath>
+#include <glm/gtc/matrix_transform.hpp>
 #include <cstring>
 #include <string>
 
@@ -109,4 +111,29 @@ TEST_CASE("morph targets: MorphTargets sets and reads weights by name, lists the
   const std::vector<float> w = MorphWeightsFor(&mt, names, rest);
   CHECK(w.size() == 3 && std::fabs(w[1] - 0.7f) < 1e-6f);
   CHECK(MorphWeightsFor(nullptr, names, rest) == rest); // no component: the file's weights
+}
+
+TEST_CASE("cpu skinning: the same linear blend as the GPU pass (web skinning)") {
+  std::vector<Vertex3D> bind(3);
+  bind[0] = Vertex3D{1, 0, 0, 1, 0, 0, 0.25f, 0.75f, 0, 1, 0, 1}; // position, normal (+x), uv, tangent (+y, sign 1)
+  bind[1] = bind[0];
+  bind[2] = bind[0];
+  std::vector<SkinVertex> skin(3);
+  skin[0].joint[0] = 0; skin[0].weight[0] = 1.f;                                              // joint 0 only
+  skin[1].joint[0] = 1; skin[1].weight[0] = 1.f;                                              // joint 1 only
+  skin[2].joint[0] = 0; skin[2].joint[1] = 1; skin[2].weight[0] = 0.5f; skin[2].weight[1] = 0.5f; // half and half
+  std::vector<glm::mat4> joints{glm::mat4(1.f), glm::translate(glm::mat4(1.f), glm::vec3(0, 2, 0)) * glm::rotate(glm::mat4(1.f), glm::radians(90.f), glm::vec3(0, 0, 1))};
+  std::vector<Vertex3D> out;
+  SkinVerticesCpu(bind, skin, joints, out);
+  CHECK(out.size() == 3);
+  CHECK(std::fabs(out[0].px - 1.f) < 1e-6f && std::fabs(out[0].py) < 1e-6f && std::fabs(out[0].nx - 1.f) < 1e-6f); // untouched
+  CHECK(std::fabs(out[1].px) < 1e-5f && std::fabs(out[1].py - 3.f) < 1e-5f);                                        // turned to +y, then up by 2
+  CHECK(std::fabs(out[1].nx) < 1e-5f && std::fabs(out[1].ny - 1.f) < 1e-5f);                                        // the normal turned with it
+  CHECK(std::fabs(out[1].tx + 1.f) < 1e-5f && std::fabs(out[1].ty) < 1e-5f);                                        // +y turned to -x
+  CHECK(std::fabs(out[2].px - 0.5f) < 1e-5f && std::fabs(out[2].py - 1.5f) < 1e-5f);                              // the average of the two positions
+  const float nl = std::sqrt(out[2].nx * out[2].nx + out[2].ny * out[2].ny + out[2].nz * out[2].nz);
+  CHECK(std::fabs(nl - 1.f) < 1e-5f);                                                                               // the blended normal is renormalised
+  CHECK(out[1].u == 0.25f && out[1].v == 0.75f && out[1].tw == 1.f);                                               // uv and the tangent sign stay
+  SkinVerticesCpu(bind, skin, {}, out); // no joints: the bind pose, no crash
+  CHECK(out[1].px == 1.f);
 }
