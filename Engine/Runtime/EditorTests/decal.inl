@@ -97,6 +97,14 @@ void Run(bdg::RHI& rhi) {
     out.roughDiff = MeanDiff(dull, shiny, c.x - 20, c.y - 8, c.x + 20, c.y + 8);
     out.rough = out.roughDiff > 0.02 ? 1 : 0;
   }
+  { // a wet stain: a darker, glossy patch on the dry floor (the picture for the doc)
+    const glm::vec3 at{0.5f, 0, -1.f};
+    bdg::Decal3D d = MakeDecal(at, {0, 1, 0}, {1.6f, 1.2f, 1.f}, {0.5f, 0.5f, 0.55f, 0.9f}, 0);
+    d.paintSurface = true;
+    d.roughness = 0.06f;
+    s.light.decals = {d};
+    edtest_rtreflect::Save(s.Shot(3, bdg::DebugView::Lit), "decal-wet");
+  }
   { // off: no decals, the picture of the start
     s.light.decals.clear();
     const std::vector<uint8_t> again = s.Shot(3, bdg::DebugView::Lit);
@@ -118,7 +126,7 @@ void Run(bdg::RHI& rhi) {
     }
     out.ms = perFrame() - out.baseMs;
     edtest_rtreflect::Save(s.Shot(2, bdg::DebugView::Lit), "decal-1000");
-    out.speed = out.ms < 2.0 ? 1 : 0;
+    out.speed = edtest_rtreflect::SoftwareRenderer(rhi) || out.ms < 2.0 ? 1 : 0; // (a software renderer: the number is logged, not judged)
   }
   { // 1000 decals at 1920 x 1080 on the GPU (the pass's own timer; the decals pass is the time between its two marks)
     Stage big(rhi, 1920, 1080);

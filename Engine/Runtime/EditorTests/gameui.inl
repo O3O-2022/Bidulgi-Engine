@@ -3,6 +3,8 @@
 #include "GameUI/GameUI.h"
 #include "GameUI/GameUIComponents.h"
 #include "GameUI/UIStyle.h"
+#include "Input/InputActions.h"
+#include "Scripting/GameSettings.h"
 #include <fstream>
 #include <thread>
 #include "Core/Image.h"
@@ -474,3 +476,380 @@ void InjectUIStyleTest(bdg_engine* e, int frame, float) {
 }
 void ReportUIStyleTest(bdg_engine*) { bdg::LogInfo("uistyle test: {}", uistyletest::line); }
 BDG_EDITOR_TEST("BDG_UISTYLE_TEST", InjectUIStyleTest, ReportUIStyleTest)
+
+// BDG_UIWIDGETS_TEST=1 (GUI-6, layout and display): separator, wrap and overlay layouts, loading dots and ring, switcher,
+// tabs, expander, split, scroll bar, dragging a scroll view, size / scale / safe / mask boxes and rich text, worked by
+// the pointer and by the arrows. BDG_UIWIDGETS_DUMP=<png>: all of them in the three built-in styles.
+namespace uiwidgetstest {
+std::string line = "(not run)";
+}
+void InjectUIWidgetsTest(bdg_engine* e, int frame, float) {
+  using namespace gameuitest;
+  if (frame != 3 || !e->model) return;
+  e->model->NewScene(bdg::SceneTemplate::Empty);
+  Stage st;
+  st.Open(e, 400, 300, {});
+  st.ui.navigateAlways = true;
+  const bdg::GameUI::Rect view{0, 0, 400, 300};
+  auto element = [&](const char* id) -> bdg::UIElement& {
+    bdg::SceneObject* o = e->model->scene.Find(id);
+    static bdg::UIElement none;
+    bdg::Component* c = o ? o->Find("UIElement") : nullptr;
+    return c ? *static_cast<bdg::UIElement*>(c->data) : none;
+  };
+  auto comp = [&](const char* id, const char* type, const char* json) {
+    gfxtest::Run(e->model.get(), "addcomp", id, std::format(R"({{"type":"{}","value":{}}})", type, json));
+  };
+  auto click = [&](float x, float y) {
+    st.ui.Input(e->model->scene, view, x, y, false);
+    st.ui.Input(e->model->scene, view, x, y, true);
+    st.ui.Input(e->model->scene, view, x, y, false);
+  };
+  auto drag = [&](float x, float y, float tx, float ty) {
+    st.ui.Input(e->model->scene, view, x, y, false);
+    st.ui.Input(e->model->scene, view, x, y, true);
+    for (int k = 1; k <= 4; ++k) st.ui.Input(e->model->scene, view, x + (tx - x) * (float)k / 4, y + (ty - y) * (float)k / 4, true);
+    st.ui.Input(e->model->scene, view, tx, ty, false);
+  };
+  auto key = [&](int x, int y, bool activate = false) {
+    bdg::GameUI::Pointer p;
+    p.x = p.y = -100;
+    p.navX = x;
+    p.navY = y;
+    p.activate = activate;
+    st.ui.Input(e->model->scene, view, p);
+  };
+  auto rect = [&](const char* id) {
+    bdg::GameUI::Rect r;
+    st.ui.Layout(e->model->scene, view);
+    if (!st.ui.ElementRect(id, r)) r = {-1, -1, -1, -1};
+    return r;
+  };
+  std::string out;
+  auto check = [&](const char* name, bool ok) { out += std::format(" {}={}", name, ok ? 1 : 0); };
+  using C = std::array<int, 3>;
+  const C red{255, 0, 0}, green{0, 255, 0}, black{0, 0, 0};
+  auto box = [](const char* extra) {
+    return std::format(R"({{"kind":"Panel","cornerRadius":0,"text":""{}}})", extra);
+  };
+
+  st.Build({{"s", R"({"kind":"Separator","position":[20,20],"size":[200,20],"color":[0,1,0,1]})", "", ""}});
+  Picture p = st.Draw();
+  check("separator", p.At(100, 30) == green && p.At(100, 22) == black);
+
+  const std::string cell = box(R"(,"size":[80,40],"color":[1,0,0,1])");
+  st.Build({{"w", box(R"(,"size":[200,200],"layout":"Wrap","spacing":10,"padding":0)"), "", ""}, {"a", cell, "", "w"}, {"b", cell, "", "w"}, {"c", cell, "", "w"}});
+  check("wrap", rect("b").x == 90 && rect("c").x == 0 && rect("c").y == 50);
+  st.Build({{"o", box(R"(,"size":[200,100],"layout":"Overlay","padding":10)"), "", ""}, {"a", cell, "", "o"}, {"b", cell, "", "o"}});
+  check("overlay", rect("a").w == 180 && rect("b").w == 180 && rect("b").y == 10);
+
+  st.Build({{"t", R"({"kind":"Throbber","position":[20,20],"size":[120,30],"color":[1,1,1,1]})", "", ""},
+            {"r", R"({"kind":"Spinner","position":[200,20],"size":[60,60],"color":[1,1,1,1]})", "", ""}});
+  st.ui.fixedDt = 0.1f;
+  const Picture a = st.Draw(), bb = st.Draw();
+  st.ui.fixedDt = 0;
+  int dots = 0, ring = 0;
+  for (int y = 0; y < 90; ++y)
+    for (int x = 0; x < 140; ++x) dots += a.At(x, y) != bb.At(x, y);
+  for (int y = 0; y < 90; ++y)
+    for (int x = 190; x < 270; ++x) ring += a.At(x, y) != bb.At(x, y);
+  check("loading", dots > 20 && ring > 20);
+
+  const std::string red1 = box(R"(,"anchor":"Stretch","position":[0,0],"size":[0,0],"color":[1,0,0,1])");
+  const std::string green1 = box(R"(,"anchor":"Stretch","position":[0,0],"size":[0,0],"color":[0,1,0,1])");
+  st.Build({{"sw", R"({"kind":"Switcher","size":[200,100],"value":0})", "", ""}, {"a", red1, "", "sw"}, {"b", green1, "", "sw"}});
+  p = st.Draw();
+  const bool first = p.At(100, 50) == red;
+  element("sw").value = 1;
+  p = st.Draw();
+  check("switcher", first && p.At(100, 50) == green && rect("a").w < 0);
+
+  st.Build({{"tb", R"({"kind":"Tabs","size":[300,200],"options":"One|Two|Three","value":0,"fontSize":20})", "", ""},
+            {"a", red1, "", "tb"}, {"b", green1, "", "tb"}, {"c", red1, "", "tb"}});
+  p = st.Draw();
+  const bool under = p.At(150, 100) == red && rect("a").y == 36;
+  click(150, 18); // the second tab
+  p = st.Draw();
+  const bool clicked = element("tb").value == 1 && p.At(150, 100) == green;
+  st.ui.SetNavFocus("tb");
+  key(1, 0);
+  check("tabs", under && clicked && element("tb").value == 2);
+
+  st.Build({{"v", box(R"(,"size":[300,300],"layout":"Vertical","spacing":0,"padding":0)"), "", ""},
+            {"ex", R"({"kind":"Expander","size":[300,120],"text":"More","value":1,"fontSize":20})", "", "v"},
+            {"in", green1, "", "ex"}, {"after", box(R"(,"size":[300,40],"color":[1,0,0,1])"), "", "v"}});
+  p = st.Draw();
+  const bool open = p.At(150, 80) == green && rect("after").y == 120;
+  click(100, 18);
+  p = st.Draw();
+  const bool shut = element("ex").value == 0 && rect("in").w < 0 && rect("after").y == 36;
+  st.ui.SetNavFocus("ex");
+  key(0, 0, true);
+  check("expander", open && shut && element("ex").value == 1);
+
+  st.Build({{"sp", R"({"kind":"Split","size":[310,100],"value":0.5})", "", ""}, {"a", red1, "", "sp"}, {"b", green1, "", "sp"}});
+  const bool halves = rect("a").w == 150 && rect("b").x == 160;
+  drag(155, 50, 95, 50);
+  const bool dragged = std::fabs(element("sp").value - 95.f / 310.f) < 0.01f;
+  st.ui.SetNavFocus("sp");
+  key(1, 0);
+  check("split", halves && dragged && std::fabs(element("sp").value - 95.f / 310.f - 0.05f) < 0.01f);
+
+  st.Build({{"sb", R"({"kind":"ScrollBar","position":[20,20],"size":[20,200],"value":0})", "", ""}});
+  comp("sb", "UIRange", R"({"page":0.5})");
+  drag(30, 70, 30, 170);
+  const bool bar = element("sb").value == 1;
+  st.ui.SetNavFocus("sb");
+  key(0, -1);
+  check("scrollbar", bar && std::fabs(element("sb").value - 0.75f) < 0.01f);
+
+  st.Build({{"sv", R"({"kind":"ScrollView","size":[200,100],"layout":"Vertical","spacing":0,"padding":0})", "", ""},
+            {"a", R"({"kind":"Button","size":[200,80]})", "", "sv"}, {"b", R"({"kind":"Button","size":[200,80]})", "", "sv"}, {"c", R"({"kind":"Button","size":[200,80]})", "", "sv"}});
+  (void)st.Draw();
+  drag(100, 80, 100, 30); // the content, starting on a button
+  check("dragscroll", std::fabs(element("sv").scroll.y - 50) < 0.5f && element("a").clicks == 0 && element("b").clicks == 0);
+
+  st.Build({{"m", box(R"(,"size":[50,50])"), "", ""}, {"a", box(R"(,"position":[0,60],"size":[300,100])"), "", ""}});
+  comp("m", "UIFit", R"({"minSize":[120,80]})");
+  comp("a", "UIFit", R"({"aspect":1})");
+  check("sizebox", rect("m").w == 120 && rect("m").h == 80 && rect("a").w == 100 && rect("a").x == 100);
+  st.Build({{"sc", box(R"(,"anchor":"Stretch","position":[0,0],"size":[0,0])"), "", ""}, {"a", box(R"(,"size":[100,100])"), "", "sc"}});
+  element("sc").anchor = bdg::UIAnchor::TopLeft;
+  element("sc").size = {200, 150};
+  comp("sc", "UIFit", R"({"scaleContent":true})");
+  const bool same = rect("a").w == 100;
+  st.Build({{"sc", box(R"(,"size":[200,150])"), "", ""}, {"a", box(R"(,"size":[100,100])"), "", "sc"}});
+  comp("sc", "UIFit", R"({"scaleContent":true,"designSize":[100,100]})");
+  check("scalebox", same && rect("a").w == 150 && rect("a").x == 25);
+  st.Build({{"z", box(R"(,"anchor":"Stretch","position":[0,0],"size":[0,0])"), "", ""}});
+  comp("z", "UIFit", R"({"safeArea":true})");
+  st.ui.safeInset[0] = 30, st.ui.safeInset[1] = 20;
+  const bool safe = rect("z").x == 30 && rect("z").y == 20 && rect("z").w == 370;
+  st.ui.safeInset[0] = st.ui.safeInset[1] = 0;
+  check("safezone", safe);
+  st.Build({{"mk", box(R"(,"position":[20,20],"size":[100,100],"color":[0,0,1,1],"cornerRadius":50)"), "", ""},
+            {"a", box(R"(,"size":[100,100],"color":[1,0,0,1])"), "", "mk"}});
+  comp("mk", "UIFit", R"({"mask":true})");
+  p = st.Draw();
+  check("mask", p.At(70, 70) == red && p.At(24, 24) != red && p.At(115, 115) != red);
+
+  st.Build({{"rt", R"({"kind":"RichText","size":[220,200],"fontSize":30,"text":"<color=#ff0000>WWWW</color> <color=#00ff00>WWWW</color> <b>bold</b>"})", "", ""}});
+  p = st.Draw();
+  check("richtext", p.Count(0, 0, 220, 100, red, 60) > 50 && p.Count(0, 60, 220, 200, green, 60) > 50 && p.Count(0, 0, 220, 60, green, 60) == 0);
+  st.Close();
+  uiwidgetstest::line = out.substr(1);
+
+  if (const char* dump = std::getenv("BDG_UIWIDGETS_DUMP")) {
+    Stage hud;
+    hud.Open(e, 420, 640, {});
+    std::vector<uint8_t> sheet((size_t)1260 * 640 * 4, 255);
+    int k = 0;
+    for (const char* name : {"clean", "action", "pixel"}) {
+      const std::string root = std::format(R"({{"style":"{}"}})", name);
+      hud.Build({{"bg", R"({"kind":"Panel","position":[10,10],"size":[400,620],"text":""})", root, ""},
+                 {"tb", R"({"kind":"Tabs","position":[14,14],"size":[372,150],"options":"소리|화면|조작","value":1,"fontSize":22})", "", "bg"},
+                 {"tp1", box(""), "", "tb"}, {"tp2", R"({"kind":"RichText","anchor":"Stretch","position":[4,4],"size":[4,4],"fontSize":22,"text":"<b>굵게</b>, <color=#ffcc33>색</color> 있는 글자와 <color=#66ddff>줄 바꿈</color>이 되는 긴 설명 글"})", "", "tb"},
+                 {"sep", R"({"kind":"Separator","position":[14,176],"size":[372,8]})", "", "bg"},
+                 {"ex", R"({"kind":"Expander","position":[14,192],"size":[372,110],"text":"접는 칸","value":1,"fontSize":22})", "", "bg"},
+                 {"exin", R"({"kind":"Text","anchor":"Stretch","position":[0,0],"size":[0,0],"text":"안에 든 내용","fontSize":20})", "", "ex"},
+                 {"sp", R"({"kind":"Split","position":[14,314],"size":[372,90],"value":0.4})", "", "bg"},
+                 {"spa", R"({"kind":"Panel","fontSize":20,"text":"왼쪽"})", "", "sp"}, {"spb", R"({"kind":"Panel","fontSize":20,"text":"오른쪽"})", "", "sp"},
+                 {"sb", R"({"kind":"ScrollBar","position":[14,420],"size":[372,22],"value":0.3})", "", "bg"},
+                 {"th", R"({"kind":"Throbber","position":[40,470],"size":[120,40]})", "", "bg"},
+                 {"spin", R"({"kind":"Spinner","position":[190,462],"size":[56,56]})", "", "bg"},
+                 {"gauge", R"({"kind":"ProgressBar","position":[290,456],"size":[70,70],"value":0.65})", R"({"fillShape":"Radial","thickness":10,"roundCaps":true})", "bg"},
+                 {"mk", R"({"kind":"Panel","position":[150,536],"size":[76,76],"color":[0.3,0.5,0.9,1],"cornerRadius":38})", "", "bg"},
+                 {"mkin", R"({"kind":"Panel","position":[0,40],"size":[76,36],"color":[1,0.8,0.3,1],"cornerRadius":0})", "", "mk"}});
+      comp("mk", "UILook", R"({"corners":[38,38,38,38]})");
+      comp("mk", "UIFit", R"({"mask":true})");
+      hud.ui.fixedDt = 0.3f;
+      const Picture pic = hud.Draw({0.3f, 0.42f, 0.46f, 1});
+      for (int y = 0; y < 640; ++y) std::memcpy(&sheet[((size_t)y * 1260 + (size_t)k * 420) * 4], &pic.px[(size_t)y * 420 * 4], 420 * 4);
+      ++k;
+    }
+    hud.Close();
+    bdg::WritePNG(dump, 1260, 640, sheet.data(), false);
+  }
+}
+void ReportUIWidgetsTest(bdg_engine*) { bdg::LogInfo("uiwidgets test: {}", uiwidgetstest::line); }
+BDG_EDITOR_TEST("BDG_UIWIDGETS_TEST", InjectUIWidgetsTest, ReportUIWidgetsTest)
+
+// BDG_UIINPUT_TEST=1 (GUI-6, inputs): spin box, range slider, text area, radio group, selector, repeating and
+// hold-to-confirm buttons, key rebinding and the on-screen joystick, by the pointer and by keys / pad.
+// BDG_UIINPUT_DUMP=<png>: all of them in the three built-in styles.
+namespace uiinputtest {
+std::string line = "(not run)";
+}
+void InjectUIInputTest(bdg_engine* e, int frame, float) {
+  using namespace gameuitest;
+  if (frame != 3 || !e->model) return;
+  e->model->NewScene(bdg::SceneTemplate::Empty);
+  bdg::InputSystem::Instance().UseDefaults(); // Jump and Move, as a project without its own input files
+  Stage st;
+  st.Open(e, 400, 300, {});
+  st.ui.navigateAlways = true;
+  st.ui.fixedDt = 0;
+  const bdg::GameUI::Rect view{0, 0, 400, 300};
+  auto element = [&](const char* id) -> bdg::UIElement& {
+    bdg::SceneObject* o = e->model->scene.Find(id);
+    static bdg::UIElement none;
+    bdg::Component* c = o ? o->Find("UIElement") : nullptr;
+    return c ? *static_cast<bdg::UIElement*>(c->data) : none;
+  };
+  auto comp = [&](const char* id, const char* type, const char* json) {
+    gfxtest::Run(e->model.get(), "addcomp", id, std::format(R"({{"type":"{}","value":{}}})", type, json));
+  };
+  auto at = [&](float x, float y, bool down) { st.ui.Input(e->model->scene, view, x, y, down); };
+  auto click = [&](float x, float y) {
+    at(x, y, false);
+    at(x, y, true);
+    at(x, y, false);
+  };
+  auto key = [&](int x, int y, bool activate = false, bool held = false) {
+    bdg::GameUI::Pointer p;
+    p.x = p.y = -100;
+    p.navX = x;
+    p.navY = y;
+    p.activate = activate;
+    p.activateHeld = held;
+    st.ui.Input(e->model->scene, view, p);
+  };
+  std::string out;
+  auto check = [&](const char* name, bool ok) { out += std::format(" {}={}", name, ok ? 1 : 0); };
+  auto one = [&](const char* json) {
+    st.Build({{"c", json, "", ""}});
+    st.ui.SetNavFocus({});
+  };
+
+  one(R"({"kind":"SpinBox","size":[200,50],"value":5})");
+  comp("c", "UIRange", R"({"min":0,"max":8,"step":1})");
+  click(180, 25);
+  const bool up = element("c").value == 6;
+  click(20, 25);
+  at(180, 25, true); // held: repeats after 0.4 s, ten a second
+  st.ui.fixedDt = 0.1f;
+  for (int k = 0; k < 7; ++k) at(180, 25, true);
+  st.ui.fixedDt = 0;
+  at(180, 25, false);
+  const bool repeated = element("c").value == 8;
+  st.ui.SetNavFocus("c");
+  key(-1, 0);
+  check("spinbox", up && repeated && element("c").value == 7);
+
+  one(R"({"kind":"RangeSlider","size":[330,40],"value":75})");
+  comp("c", "UIRange", R"({"min":0,"max":100,"step":1,"low":25})");
+  auto low = [&] { return static_cast<bdg::UIRange*>(e->model->scene.Find("c")->Find("UIRange")->data)->low; };
+  at(92, 20, false), at(92, 20, true), at(165, 20, true), at(165, 20, false); // the lower knob to the middle
+  const bool lower = low() == 50 && element("c").value == 75;
+  click(329, 20); // the upper end to the top
+  st.ui.SetNavFocus("c");
+  key(-1, 0);
+  check("range", lower && element("c").value == 99 && low() == 50);
+
+  one(R"({"kind":"TextArea","size":[240,120],"fontSize":20})");
+  click(50, 30);
+  {
+    bdg::GameUI::Pointer p;
+    p.x = 50, p.y = 30;
+    p.text = "ab";
+    p.enter = true;
+    st.ui.Input(e->model->scene, view, p);
+    p.enter = false;
+    p.text = "cd";
+    st.ui.Input(e->model->scene, view, p);
+  }
+  check("textarea", element("c").text == "ab\ncd" && st.ui.Focused() == "c");
+  click(390, 290); // elsewhere ends typing
+
+  one(R"({"kind":"RadioGroup","size":[200,150],"options":"A|B|C","value":0})");
+  click(20, 125);
+  const bool picked = element("c").value == 2;
+  st.ui.SetNavFocus("c");
+  key(0, -1);
+  check("radio", picked && element("c").value == 1);
+
+  one(R"({"kind":"Selector","size":[240,50],"options":"Easy|Normal|Hard","value":1})");
+  click(220, 25);
+  const bool right = element("c").value == 2;
+  click(20, 25);
+  st.ui.SetNavFocus("c");
+  key(-1, 0);
+  check("selector", right && element("c").value == 0);
+
+  one(R"({"kind":"Button","size":[120,60],"text":"+"})");
+  comp("c", "UIPress", R"({"repeatRate":5,"repeatDelay":0.3})");
+  at(60, 30, false), at(60, 30, true);
+  st.ui.fixedDt = 0.1f;
+  for (int k = 0; k < 10; ++k) at(60, 30, true);
+  st.ui.fixedDt = 0;
+  at(60, 30, false);
+  check("repeat", element("c").clicks >= 4 && element("c").clicks <= 6); // at once, at 0.3 s, then every 0.2 s
+
+  one(R"({"kind":"Button","size":[200,60],"text":"hold"})");
+  comp("c", "UIPress", R"({"holdTime":0.5})");
+  click(60, 30);
+  const bool not_yet = element("c").clicks == 0;
+  at(60, 30, true);
+  st.ui.fixedDt = 0.1f;
+  for (int k = 0; k < 8; ++k) at(60, 30, true);
+  st.ui.fixedDt = 0;
+  at(60, 30, false);
+  const bool once = element("c").clicks == 1;
+  st.ui.SetNavFocus("c");
+  st.ui.fixedDt = 0.1f;
+  for (int k = 0; k < 8; ++k) key(0, 0, k == 0, true);
+  st.ui.fixedDt = 0;
+  check("hold", not_yet && once && element("c").clicks == 2);
+
+  one(R"({"kind":"KeyBind","size":[200,60],"text":"Jump"})");
+  bdg::InputSystem& in = bdg::InputSystem::Instance();
+  const std::vector<std::string> before = bdg::GameSettings::Instance().Bindings("Jump");
+  click(50, 30);
+  const bool waiting = in.Capturing();
+  bdg::InputEvent down{bdg::InputEvent::Type::KeyDown};
+  down.key = bdg::Key::J;
+  in.Feed(down);
+  at(50, 30, false);
+  const std::vector<std::string> after = bdg::GameSettings::Instance().Bindings("Jump");
+  bdg::GameSettings::Instance().ResetBindings("Jump");
+  check("keybind", waiting && after == std::vector<std::string>{"J"} && bdg::GameSettings::Instance().Bindings("Jump") == before);
+
+  one(R"({"kind":"Joystick","position":[20,20],"size":[200,200]})");
+  at(120, 120, false), at(120, 120, true), at(320, 120, true); // dragged far right: full deflection
+  in.Update(1.0 / 60);
+  const bdg::ActionState* move = in.State("Move");
+  const bool pushed = move && move->value.x > 0.9f;
+  at(320, 120, false);
+  in.Update(1.0 / 60);
+  move = in.State("Move");
+  check("joystick", pushed && move && move->value.x == 0);
+  st.Close();
+  uiinputtest::line = out.substr(1);
+
+  if (const char* dump = std::getenv("BDG_UIINPUT_DUMP")) {
+    Stage hud;
+    hud.Open(e, 420, 640, {});
+    std::vector<uint8_t> sheet((size_t)1260 * 640 * 4, 255);
+    int k = 0;
+    for (const char* name : {"clean", "action", "pixel"}) {
+      const std::string root = std::format(R"({{"style":"{}"}})", name);
+      hud.Build({{"bg", R"({"kind":"Panel","position":[10,10],"size":[400,620],"text":""})", root, ""},
+                 {"sp", R"({"kind":"SpinBox","position":[20,16],"size":[180,48],"value":5,"fontSize":24})", "", "bg"},
+                 {"rs", R"({"kind":"RangeSlider","position":[20,78],"size":[360,36],"value":80})", "", "bg"},
+                 {"ta", R"({"kind":"TextArea","position":[20,126],"size":[360,104],"fontSize":20,"text":"여러 줄 입력: 긴 글은 폭에 맞춰 다음 줄로 넘어갑니다.\n둘째 줄"})", "", "bg"},
+                 {"rg", R"({"kind":"RadioGroup","position":[20,244],"size":[170,110],"options":"낮음|보통|높음","value":1,"fontSize":22})", "", "bg"},
+                 {"rh", R"({"kind":"RadioGroup","position":[20,366],"size":[360,48],"layout":"Horizontal","options":"창|테두리 없음|전체","value":0,"fontSize":20})", "", "bg"},
+                 {"sl", R"({"kind":"Selector","position":[20,428],"size":[360,48],"options":"쉬움|보통|어려움","value":1,"fontSize":24})", "", "bg"},
+                 {"kb", R"({"kind":"KeyBind","position":[20,490],"size":[160,52],"text":"Jump","fontSize":22})", "", "bg"},
+                 {"hb", R"({"kind":"Button","position":[20,556],"size":[200,54],"text":"길게 눌러 확인","fontSize":22})", "", "bg"},
+                 {"js", R"({"kind":"Joystick","position":[250,490],"size":[120,120]})", "", "bg"}});
+      const Picture pic = hud.Draw({0.3f, 0.42f, 0.46f, 1});
+      for (int y = 0; y < 640; ++y) std::memcpy(&sheet[((size_t)y * 1260 + (size_t)k * 420) * 4], &pic.px[(size_t)y * 420 * 4], 420 * 4);
+      ++k;
+    }
+    hud.Close();
+    bdg::WritePNG(dump, 1260, 640, sheet.data(), false);
+  }
+}
+void ReportUIInputTest(bdg_engine*) { bdg::LogInfo("uiinput test: {}", uiinputtest::line); }
+BDG_EDITOR_TEST("BDG_UIINPUT_TEST", InjectUIInputTest, ReportUIInputTest)

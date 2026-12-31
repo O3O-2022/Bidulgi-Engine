@@ -86,7 +86,7 @@ Font* UIPaint::FontFor(const std::string& path) {
   return f ? f : main;
 }
 
-void UIPaint::Box(const UILook& L, float s, const Rect& r, Color fill, float radius, float border, Color borderColor, float shade) {
+void UIPaint::Box(const UILook& L, float s, const Rect& r, Color fill, float radius, float border, Color borderColor, float shade, bool shadows) {
   Batch2D& b = *batch;
   if (&L == &PlainLook()) {
     if (fill.a > 0 || border > 0) b.Rect(r.x, r.y, r.w, r.h, fill, radius, border, borderColor);
@@ -94,7 +94,7 @@ void UIPaint::Box(const UILook& L, float s, const Rect& r, Color fill, float rad
   }
   float rr[4];
   Radii(L, radius, s, rr);
-  if (L.shadowColor.a > 0)
+  if (shadows && L.shadowColor.a > 0)
     b.DropShadow(r.x, r.y, r.w, r.h, rr, L.shadowOffset.x * s, L.shadowOffset.y * s, L.shadowBlur * s, L.shadowColor);
   if (fill.a > 0 || L.gradient) {
     if (L.gradient) b.Ramp(r.x, r.y, r.w, r.h, Shade(L.gradientColor, shade), L.gradientAngle);
