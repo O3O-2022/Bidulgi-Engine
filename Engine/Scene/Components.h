@@ -44,6 +44,41 @@ public:
   BPROPERTY(Edit, Tooltip = "The point of the image that sits on the object: 0,0 bottom left, 0.5,0.5 centre, 1,1 top right") Vec2 pivot{0.5f, 0.5f};
   BPROPERTY(Edit, Range = "-100,100", Tooltip = "Sorting layer: a higher layer is drawn over a lower one") int32_t layer = 0;
   BPROPERTY(Edit, Range = "-32768,32767", Tooltip = "Order inside the layer: a higher number is drawn over a lower one") int32_t order = 0;
+  // Sprite sheet (queue 2D-3): the image is cut into columns x rows equal cells, numbered row by row from the top left; the
+  // sprite shows cell `frame` (a SpriteAnimator changes it). One cell is the sprite's size: cell pixels / pixelsPerUnit.
+  BPROPERTY(Edit, Range = "1,256", Header = "Sheet", Tooltip = "Cells across (1 = the whole image)") int32_t columns = 1;
+  BPROPERTY(Edit, Range = "1,256", Tooltip = "Cells down") int32_t rows = 1;
+  BPROPERTY(Edit, Range = "0,65535", Tooltip = "The cell shown, counted row by row from the top left") int32_t frame = 0;
+};
+
+// One animation of a sprite sheet: the cells first..last (inclusive) played at fps.
+BSTRUCT()
+struct SpriteClip {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "Name used by Play(\"name\")") std::string name;
+  BPROPERTY(Edit, Range = "0,65535", Tooltip = "First cell") int32_t first = 0;
+  BPROPERTY(Edit, Range = "0,65535", Tooltip = "Last cell (inclusive)") int32_t last = 0;
+  BPROPERTY(Edit, Range = "0.1,240", Tooltip = "Cells per second") float fps = 10.f;
+  BPROPERTY(Edit, Tooltip = "Start over after the last cell (off: stop on it)") bool loop = true;
+};
+
+// Plays clips on the object's Sprite while the game runs (queue 2D-3). Play("Walk") from C#, Lua or a Graph; the clip named
+// in `clip` starts with the game when playOnStart is on. Not playing: the Sprite shows its own `frame`.
+BCLASS(Component)
+struct SpriteAnimator {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "The animations of the sheet") std::vector<SpriteClip> clips;
+  BPROPERTY(Edit, Tooltip = "Clip played when the game starts") std::string clip;
+  BPROPERTY(Edit, Tooltip = "Start `clip` with the game") bool playOnStart = true;
+  BPROPERTY(Edit, Range = "0,10", Tooltip = "Playback speed (1 = as set in the clips)") float speed = 1.f;
+  BFUNCTION(Callable) void Play(std::string name) { if (name != clip || !playing) time = 0; clip = std::move(name); playing = true; }
+  BFUNCTION(Callable) void Stop() { playing = false; }
+  BFUNCTION(Callable) bool IsPlaying() const { return playing; }
+  float time = 0;     // not saved: seconds into the clip
+  bool playing = false; // not saved
+  bool started = false; // not saved: playOnStart was applied
 };
 
 BENUM()

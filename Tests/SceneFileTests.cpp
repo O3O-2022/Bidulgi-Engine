@@ -5,6 +5,7 @@
 #include "Scene/SampleComponents.h"
 #include "Scene/DefaultScene.h"
 #include "Scene/SceneFile.h"
+#include "Scene/SpriteAnimation.h"
 #include "bdg_test.h"
 #include <cmath>
 #include <filesystem>
@@ -196,4 +197,52 @@ TEST_CASE("scene file: orthographic camera fields are additive (old scenes stay 
   const auto* cam = static_cast<const Camera*>(a.Find("c2")->Find("Camera")->data);
   CHECK(cam->orthographic);
   CHECK_EQ(cam->orthographicSize, 3.f);
+}
+
+TEST_CASE("sprite sheets: clips pick the cell from the time, the animator drives the Sprite (queue 2D-3)") {
+  SpriteClip loop;
+  loop.first = 4;
+  loop.last = 7;
+  loop.fps = 10.f;
+  CHECK_EQ(SpriteClipFrame(loop, 0.f), 4);
+  CHECK_EQ(SpriteClipFrame(loop, 0.099f), 4);
+  CHECK_EQ(SpriteClipFrame(loop, 0.1f), 5);
+  CHECK_EQ(SpriteClipFrame(loop, 0.35f), 7);
+  CHECK_EQ(SpriteClipFrame(loop, 0.4f), 4); // starts over
+  SpriteClip once = loop;
+  once.loop = false;
+  bool finished = true;
+  CHECK_EQ(SpriteClipFrame(once, 0.35f, &finished), 7);
+  CHECK(!finished);
+  CHECK_EQ(SpriteClipFrame(once, 5.f, &finished), 7); // stays on the last cell
+  CHECK(finished);
+
+  Scene a;
+  CommandBus bus(a);
+  auto run = [&](const char* name, const char* target, const char* args) {
+    Command c;
+    c.name = name; c.target = target; c.args = args;
+    bus.Execute(c);
+  };
+  run("add", "", R"({"name":"Hero","id":"h"})");
+  run("addcomp", "h", R"({"type":"Sprite","value":{"image":"hero.png","columns":4,"rows":2}})");
+  run("addcomp", "h", R"({"type":"SpriteAnimator","value":{"clip":"Idle","clips":[{"name":"Idle","first":0,"last":1,"fps":2},{"name":"Run","first":4,"last":7,"fps":8,"loop":false}]}})");
+  auto* sprite = static_cast<Sprite*>(a.Find("h")->Find("Sprite")->data);
+  auto* anim = static_cast<SpriteAnimator*>(a.Find("h")->Find("SpriteAnimator")->data);
+  CHECK_EQ((int)anim->clips.size(), 2);
+  TickSpriteAnimators(a, 0.f); // playOnStart: Idle from its first cell
+  CHECK(anim->playing);
+  CHECK_EQ(sprite->frame, 0);
+  TickSpriteAnimators(a, 0.5f);
+  CHECK_EQ(sprite->frame, 1);
+  anim->Play("Run");
+  TickSpriteAnimators(a, 0.26f); // 2 cells in at 8 fps
+  CHECK_EQ(sprite->frame, 6);
+  TickSpriteAnimators(a, 1.f); // past the end of a clip that does not loop
+  CHECK_EQ(sprite->frame, 7);
+  CHECK(!anim->IsPlaying());
+  // nothing of the playback state is saved
+  const std::string text = WriteSceneText(a, "Main");
+  CHECK(text.find("\"time\"") == std::string::npos);
+  CHECK(text.find("\"playing\"") == std::string::npos);
 }

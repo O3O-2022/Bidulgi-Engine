@@ -404,6 +404,17 @@ export type Sprite = {
   pivot: Vector3,
   layer: number,
   order: number,
+  columns: number,
+  rows: number,
+  frame: number,
+  [string]: any,
+}
+
+export type SpriteAnimator = {
+  clips: any,
+  clip: string,
+  playOnStart: boolean,
+  speed: number,
   [string]: any,
 }
 

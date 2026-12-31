@@ -442,6 +442,18 @@
 | `pivot` |  | vec2 | `0.5,0.5` |
 | `layer` |  | int | `0` |
 | `order` |  | int | `0` |
+| `columns` |  | int | `1` |
+| `rows` |  | int | `1` |
+| `frame` |  | int | `0` |
+
+## SpriteAnimator
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `clips` |  | vector | — |
+| `clip` |  | string | — |
+| `playOnStart` |  | bool | `true` |
+| `speed` |  | float | `1` |
 
 ## SubtitleText
 

@@ -216,11 +216,26 @@ function Input.Value(action) return Input.Action(action).value end
 function Input.EnableContext(name, on) call("inputcontext", { name = name, on = on ~= false }) end
 
 UI = {}
+local uiSeenClicks = {}
 for _, kind in ipairs({ "Text", "Button", "Image", "Panel", "Bar", "Toggle", "Slider", "Input", "Dropdown", "ScrollView" }) do
   UI[kind] = function(name)
     local g = Game.Find(name)
     if g == nil then error("UI." .. kind .. ": no object named " .. name, 2) end
-    return component(g.id, "UIElement")
+    local id = g.id
+    local c = component(id, "UIElement")
+    -- clicked: true once per click (reading it takes the click, like C#); down / held: the button is held now; hovered
+    return setmetatable({}, {
+      __index = function(_, k)
+        if k == "clicked" then
+          local n, was = c.clicks, uiSeenClicks[id] or 0
+          uiSeenClicks[id] = n
+          return n > was
+        end
+        if k == "down" or k == "held" then return c.pressed == true end
+        return c[k]
+      end,
+      __newindex = function(_, k, v) c[k] = v end,
+    })
   end
 end
 

@@ -123,8 +123,12 @@ void SpriteRenderer::AddOne(RHI& rhi, const std::string& owner, const Sprite& sp
   q.layer = sp.layer;
   q.order = sp.order;
   q.color = {sp.color.r, sp.color.g, sp.color.b, sp.color.a};
-  q.uv = {sp.flipX ? 1.f : 0.f, sp.flipY ? 1.f : 0.f, sp.flipX ? 0.f : 1.f, sp.flipY ? 0.f : 1.f};
-  const float inv = 1.f / std::max(sp.pixelsPerUnit, 1e-3f), w = (float)img.w * inv, h = (float)img.h * inv;
+  const int cols = std::max(sp.columns, 1), rows = std::max(sp.rows, 1), cell = std::clamp(sp.frame, 0, cols * rows - 1);
+  { // the cell's rectangle in the image (v = 0 at the top row), then the flips
+    const float cu = 1.f / (float)cols, cv = 1.f / (float)rows, u0 = (float)(cell % cols) * cu, v0 = (float)(cell / cols) * cv;
+    q.uv = {sp.flipX ? u0 + cu : u0, sp.flipY ? v0 + cv : v0, sp.flipX ? u0 : u0 + cu, sp.flipY ? v0 : v0 + cv};
+  }
+  const float inv = 1.f / std::max(sp.pixelsPerUnit, 1e-3f), w = (float)img.w / (float)cols * inv, h = (float)img.h / (float)rows * inv;
   const float x0 = -sp.pivot.x * w, x1 = (1 - sp.pivot.x) * w, y0 = -sp.pivot.y * h, y1 = (1 - sp.pivot.y) * h;
   const glm::vec3 right(world[0]), up(world[1]), at(world[3]);
   q.origin = at + right * x0 + up * y0;
