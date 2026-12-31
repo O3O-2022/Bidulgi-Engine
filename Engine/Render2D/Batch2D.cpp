@@ -6,7 +6,7 @@
 namespace bdg {
 namespace {
 const char* kVS = R"(#version 450 core
-layout(std140, binding = 0) uniform Frame { vec2 uViewport; };
+layout(std140, binding = 0) uniform Frame { vec4 uViewport; vec4 uMask; vec4 uMaskRadius; };
 layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec2 aLocal;
 layout(location = 2) in vec2 aHalf;
@@ -20,7 +20,7 @@ out vec2 vPos; flat out vec4 vClip;
 void main() {
   vLocal = aLocal; vHalf = aHalf; vShape = aShape; vFill = aFill; vBorder = aBorder; vUVMode = aUVMode;
   vPos = aPos; vClip = aClip;
-  vec2 ndc = aPos / uViewport * 2.0 - 1.0;
+  vec2 ndc = aPos / uViewport.xy * 2.0 - 1.0;
   gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
 }
 )";
@@ -31,6 +31,7 @@ layout(binding = 2) uniform sampler2D uIcons; // editor icon atlas (mode 4)
 in vec2 vLocal; in vec2 vHalf; in vec2 vShape; in vec4 vFill; in vec4 vBorder; in vec4 vUVMode;
 in vec2 vPos; flat in vec4 vClip;
 out vec4 oColor;
+layout(std140, binding = 0) uniform Frame { vec4 uViewport; vec4 uMask; vec4 uMaskRadius; };
 float sdRoundBox(vec2 p, vec2 b, float r) {
   vec2 q = abs(p) - b + r;
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
@@ -49,7 +50,7 @@ float sdTriangleRight(vec2 p, vec2 h) {
                    vec2(dot(pq2, pq2), s * (v2.x * e2.y - v2.y * e2.x)));
   return -sqrt(d.x) * sign(d.y);
 }
-void main() {
+void shade() {
   // Sample and take derivatives outside any branch (derivatives need uniform control flow).
   float sd = texture(uAtlas, vUVMode.xy).r - 0.5;
   float aa = max(fwidth(sd), 1e-4);
@@ -131,6 +132,10 @@ void main() {
   }
   oColor = vec4(color.rgb, color.a * coverage);
 }
+void main() {
+  shade();
+  if (uMaskRadius.x > 0.0) oColor.a *= clamp(0.5 - sdRoundBox(vPos - uMask.xy - uMask.zw * 0.5, uMask.zw * 0.5, uMaskRadius.x), 0.0, 1.0);
+}
 )";
 }
 
@@ -161,7 +166,7 @@ bool Batch2D::Init(RHI& rhi) {
   }
   indexBuffer_ = rhi.CreateBuffer(BufferUsage::Index, indices.data(), indices.size() * sizeof(uint32_t));
   vertexBuffer_ = rhi.CreateBuffer(BufferUsage::Vertex, nullptr, kMaxQuads * 4 * sizeof(Vertex), true);
-  uniformBuffer_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, 16, true);
+  uniformBuffer_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(frame_), true);
   const uint8_t zero = 0;
   dummyTexture_ = rhi.CreateTexture2D(1, 1, TextureFormat::R8, &zero);
   vertices_.reserve(kMaxQuads * 4);
@@ -288,9 +293,10 @@ void Batch2D::GlyphStyled(float x, float y, float w, float h, float u0, float v0
 }
 
 void Batch2D::Begin(int32_t w, int32_t h) {
-  float vp[4] = {(float)w, (float)h, 0, 0};
-  rhi_->UpdateBuffer(uniformBuffer_, vp, sizeof(vp));
-  rhi_->BindUniformBuffer(0, uniformBuffer_);
+  std::fill(std::begin(frame_), std::end(frame_), 0.f);
+  frame_[0] = (float)w;
+  frame_[1] = (float)h;
+  UploadFrame();
   vertices_.clear();
   image_ = {};
   quadsFrame_ = flushesFrame_ = 0;
@@ -298,6 +304,25 @@ void Batch2D::Begin(int32_t w, int32_t h) {
   clip_ = {-1e9f, -1e9f, 1e9f, 1e9f};
   ramp_ = false;
   opacity_ = 1.f;
+}
+
+void Batch2D::UploadFrame() {
+  rhi_->UpdateBuffer(uniformBuffer_, frame_, sizeof(frame_));
+  rhi_->BindUniformBuffer(0, uniformBuffer_);
+}
+
+void Batch2D::Mask(float x, float y, float w, float h, float radius) {
+  Flush();
+  const float m[5] = {x, y, w, h, radius};
+  std::copy(m, m + 4, frame_ + 4);
+  frame_[8] = m[4];
+  UploadFrame();
+}
+
+void Batch2D::EndMask() {
+  Flush();
+  frame_[8] = 0;
+  UploadFrame();
 }
 
 void Batch2D::PushClip(float x, float y, float w, float h) {

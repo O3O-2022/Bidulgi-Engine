@@ -22,7 +22,8 @@ using uistyle::kFieldFill;
 namespace {
 bool Inside(const GameUI::Rect& r, float x, float y) { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; }
 bool IsControl(UIKind k) {
-  return k == UIKind::Button || k == UIKind::Toggle || k == UIKind::Slider || k == UIKind::InputField || k == UIKind::Dropdown;
+  return k == UIKind::Button || k == UIKind::Toggle || k == UIKind::Slider || k == UIKind::InputField || k == UIKind::Dropdown ||
+         k == UIKind::Tabs || k == UIKind::Expander || k == UIKind::Split || k == UIKind::ScrollBar;
 }
 void PopUtf8(std::string& s) { // removes the last UTF-8 character
   if (s.empty()) return;
@@ -144,13 +145,15 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
   std::string canvasId;
   // children of a canvas (or of an element), placed inside `parent`; inside scroll views they are shifted by its
   // scroll and clipped to it
-  struct Fade { float alpha = 1; bool leaving = false; const std::string* style = nullptr; const UIElement* group = nullptr; }; // style: the nearest UILook.style above
+  struct Fade { float alpha = 1; bool leaving = false; const std::string* style = nullptr; const UIElement* group = nullptr; float clipRadius = 0; }; // style: the nearest UILook.style above
   auto place = [&](auto&& self, const SceneObject& o, const Rect& parent, float s, bool clipped, const Rect& clip, Fade fade, std::vector<Item>& out) -> float {
     float bottom = 0; // the lowest child edge below the parent's top (reference pixels): a scroll view's content height
     const UIElement* group = fade.group; // the element whose children these are, as styled
     const UILayout layout = group ? group->layout : UILayout::None;
     float cursor = 0; // layout: where the next child goes (reference pixels from the padded edge)
     int slot = 0;     // grid: the next cell
+    int nth = -1;     // which element child this is (switcher pages, split sides)
+    float wrapY = 0, rowH = 0; // wrap: the row's top and height
     for (const std::string& id : o.children) {
       SceneObject* c = scene.Find(id);
       if (!c) continue;
@@ -181,16 +184,42 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
       if (!animate) motion = nullptr;
       const Anim* anim = motion ? Move(c->id, *e, *motion) : nullptr;
       if (!e->visible && !anim) continue; // hidden with its children
+      ++nth;
+      const UIKind holder = group ? group->kind : UIKind::Panel;
+      if ((holder == UIKind::Switcher || holder == UIKind::Tabs) && nth != (int)std::lround(group->value)) continue; // one page at a time
+      if (holder == UIKind::Split && nth > 1) continue;
       Rect r;
       const bool laidOut = layout != UILayout::None;
-      if (laidOut) { // the parent's layout group places it
+      if (holder == UIKind::Split) { // two sides, `value` of the space to the first; a gap for the divider
+        const float gap = 10 * s, cut = std::clamp(group->value, 0.05f, 0.95f);
+        if (layout == UILayout::Vertical) {
+          const float top = (parent.h - gap) * cut;
+          r = nth == 0 ? Rect{parent.x, parent.y, parent.w, top} : Rect{parent.x, parent.y + top + gap, parent.w, parent.h - top - gap};
+        } else {
+          const float left = (parent.w - gap) * cut;
+          r = nth == 0 ? Rect{parent.x, parent.y, left, parent.h} : Rect{parent.x + left + gap, parent.y, parent.w - left - gap, parent.h};
+        }
+      } else if (layout == UILayout::Overlay) { // every child over the whole of it
+        const float pad = group->padding * s;
+        r = {parent.x + pad, parent.y + pad, parent.w - 2 * pad, parent.h - 2 * pad};
+      } else if (layout == UILayout::Wrap) { // a row, then the next when it is full
+        const float pad = group->padding, gap = group->spacing, inner = parent.w / std::max(s, 1e-6f) - 2 * pad;
+        if (cursor > 0 && cursor + v->size.x > inner + 0.5f) {
+          wrapY += rowH + gap;
+          cursor = rowH = 0;
+        }
+        r = {parent.x + (pad + cursor) * s, parent.y + (pad + wrapY) * s, v->size.x * s, v->size.y * s};
+        cursor += v->size.x + gap;
+        rowH = std::max(rowH, v->size.y);
+      } else if (laidOut) { // the parent's layout group places it
         const float pad = group->padding, gap = group->spacing;
         if (layout == UILayout::Horizontal) {
           r = {parent.x + (pad + cursor) * s, parent.y + pad * s, v->size.x * s, v->size.y * s};
           cursor += v->size.x + gap;
         } else if (layout == UILayout::Vertical) {
-          r = {parent.x + pad * s, parent.y + (pad + cursor) * s, v->size.x * s, v->size.y * s};
-          cursor += v->size.y + gap;
+          const float h = v->kind == UIKind::Expander && v->value < 0.5f ? v->fontSize * 1.8f : v->size.y; // shut: its header
+          r = {parent.x + pad * s, parent.y + (pad + cursor) * s, v->size.x * s, h * s};
+          cursor += h + gap;
         } else { // grid: as many cells across as fit
           const Vec2 cell{std::max(group->cellSize.x, 1.f), std::max(group->cellSize.y, 1.f)};
           const int cols = std::max(1, (int)std::floor((parent.w / std::max(s, 1e-6f) - 2 * pad + gap) / (cell.x + gap)));
@@ -208,6 +237,27 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
         r.h = v->size.y * s;
         r.x = parent.x + ax * parent.w + v->position.x * s - ax * r.w;
         r.y = parent.y + ay * parent.h + v->position.y * s - ay * r.h;
+      }
+      const Component* fc = c->Find("UIFit");
+      const UIFit* fit = fc ? static_cast<const UIFit*>(fc->data) : nullptr;
+      const Component* rc = c->Find("UIRange");
+      const UIRange* range = rc ? static_cast<const UIRange*>(rc->data) : nullptr;
+      if (fit) {
+        if (fit->safeArea) {
+          const float x0 = std::max(r.x, view.x + safeInset[0]), y0 = std::max(r.y, view.y + safeInset[1]);
+          const float x1 = std::min(r.x + r.w, view.x + view.w - safeInset[2]), y1 = std::min(r.y + r.h, view.y + view.h - safeInset[3]);
+          r = {x0, y0, std::max(x1 - x0, 0.f), std::max(y1 - y0, 0.f)};
+        }
+        if (fit->aspect > 0 && r.h > 0) { // the largest of that ratio inside, centred
+          const float w = std::min(r.w, r.h * fit->aspect), h = w / fit->aspect;
+          r = {r.x + (r.w - w) * 0.5f, r.y + (r.h - h) * 0.5f, w, h};
+        }
+        float w = r.w, h = r.h;
+        if (fit->minSize.x > 0) w = std::max(w, fit->minSize.x * s);
+        if (fit->minSize.y > 0) h = std::max(h, fit->minSize.y * s);
+        if (fit->maxSize.x > 0) w = std::min(w, fit->maxSize.x * s);
+        if (fit->maxSize.y > 0) h = std::min(h, fit->maxSize.y * s);
+        r = {r.x + (r.w - w) * 0.5f, r.y + (r.h - h) * 0.5f, w, h};
       }
       bottom = std::max(bottom, (r.y + r.h - parent.y) / std::max(s, 1e-6f));
       Fade mine = below;
@@ -238,15 +288,41 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
         k *= size;
       }
       out.push_back({c->id, e, v, look, r, s * k, 0, o.id, canvasId, parent, clipped, clip, 0, laidOut,
-                     hit, mine.alpha, mine.leaving, motion, anim});
+                     hit, mine.alpha, mine.leaving, motion, anim, fit, range, fade.clipRadius, r});
       const size_t self_ = out.size() - 1;
       mine.group = v;
-      const float cs = s * k; // what the children are laid out with
+      float cs = s * k; // what the children are laid out with
+      Rect area = r;    // and where
+      if (v->kind == UIKind::Tabs || v->kind == UIKind::Expander) { // a header on top, the content below
+        const float head = std::min(v->fontSize * 1.8f * cs, r.h);
+        out[self_].head = {r.x, r.y, r.w, head};
+        out[self_].hit = hit;
+        area = {r.x, r.y + head, r.w, r.h - head};
+        if (v->kind == UIKind::Expander && v->value < 0.5f) continue;
+      }
+      const Vec2 design = !fit || !fit->scaleContent ? Vec2{0, 0} : fit->designSize.x > 0 && fit->designSize.y > 0 ? fit->designSize : v->size;
+      if (design.x > 0 && design.y > 0) { // laid out in the design size, scaled into its place
+        const float to = std::min(area.w / (design.x * cs), area.h / (design.y * cs));
+        const float w = design.x * cs * to, h = design.y * cs * to;
+        area = {area.x + (area.w - w) * 0.5f, area.y + (area.h - h) * 0.5f, w, h};
+        cs *= to;
+      }
+      bool inClip = clipped;
+      Rect cut = clip;
+      if (fit && fit->mask) { // children cut to its shape
+        cut = area;
+        if (clipped) {
+          const float x0 = std::max(cut.x, clip.x), y0 = std::max(cut.y, clip.y), x1 = std::min(cut.x + cut.w, clip.x + clip.w), y1 = std::min(cut.y + cut.h, clip.y + clip.h);
+          cut = {x0, y0, std::max(x1 - x0, 0.f), std::max(y1 - y0, 0.f)};
+        }
+        inClip = true;
+        mine.clipRadius = std::min(v->cornerRadius * cs, std::min(cut.w, cut.h) * 0.5f);
+      }
       if (v->kind == UIKind::ScrollView) { // the content moves up by the scroll and is cut at the view's edges
-        Rect inner = r;
+        Rect inner = area;
         inner.x -= e->scroll.x * cs;
         inner.y -= e->scroll.y * cs;
-        Rect cl = r;
+        Rect cl = area;
         if (clipped) { // inside another scroll view: both
           const float x0 = std::max(cl.x, clip.x), y0 = std::max(cl.y, clip.y), x1 = std::min(cl.x + cl.w, clip.x + clip.w), y1 = std::min(cl.y + cl.h, clip.y + clip.h);
           cl = {x0, y0, std::max(x1 - x0, 0.f), std::max(y1 - y0, 0.f)};
@@ -254,7 +330,7 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
         const float h = self(self, *c, inner, cs, true, cl, mine, out);
         out[self_].contentH = h;
       } else {
-        self(self, *c, r, cs, clipped, clip, mine, out);
+        self(self, *c, area, cs, inClip, cut, mine, out);
       }
     }
     return bottom;
@@ -355,16 +431,43 @@ void GameUI::Input(Scene& scene, const Rect& view, const Pointer& p) {
   if (pressed) {
     pressedOn_ = top ? top->object : std::string();
     if (focused_ != pressedOn_) focused_.clear(); // a press elsewhere ends typing
-    if (top && top->e->kind == UIKind::Slider) sliding_ = top->object;
+    if (top && (top->e->kind == UIKind::Slider || WidgetPress(*top, p))) sliding_ = top->object;
+    // a press inside a scroll view can become a drag of its content (touch), or takes its bar
+    scrolling_.clear();
+    scrollMoved_ = barDrag_ = false;
+    for (const Item& i : layout_)
+      if (i.e->kind == UIKind::ScrollView && !i.leaving && Inside(i.r, p.x, p.y) && i.contentH * i.scale > i.r.h + 0.5f && sliding_.empty()) {
+        scrolling_ = i.object;
+        dragFrom_ = p.y;
+        scrollFrom_ = i.e->scroll.y;
+        barDrag_ = p.x >= i.r.x + i.r.w - 16 * i.scale;
+      }
   }
+  if (!scrolling_.empty() && p.down) {
+    for (const Item& i : layout_)
+      if (i.object == scrolling_) {
+        if (std::fabs(p.y - dragFrom_) > 8 * i.scale || barDrag_) scrollMoved_ = true;
+        if (scrollMoved_) {
+          const float viewH = i.r.h / i.scale, most = std::max(i.contentH - viewH, 0.f);
+          const float moved = (p.y - dragFrom_) / i.scale;
+          i.e->scroll.y = std::clamp(scrollFrom_ + (barDrag_ ? moved * i.contentH / std::max(viewH, 1.f) : -moved), 0.f, most);
+          pressedOn_.clear(); // no longer a click
+        }
+      }
+  }
+  if (!p.down) scrolling_.clear();
   if (p.down && top && top->object == pressedOn_) top->e->pressed = true;
   if (!sliding_.empty()) { // the slider follows the pointer while held
     for (const Item& i : layout_)
-      if (i.object == sliding_ && i.r.w > 0) i.e->value = std::clamp((p.x - i.r.x) / i.r.w, 0.f, 1.f);
+      if (i.object == sliding_ && i.r.w > 0) {
+        if (i.e->kind == UIKind::Slider) i.e->value = std::clamp((p.x - i.r.x) / i.r.w, 0.f, 1.f);
+        else WidgetDrag(i, p);
+      }
     if (!p.down) sliding_.clear();
   }
   if (released) {
     if (top && top->object == pressedOn_) { // released on the control it was pressed on: a click
+      WidgetClick(*top, p);
       UIElement& e = *top->e;
       switch (e.kind) {
         case UIKind::Toggle: e.value = e.value >= 0.5f ? 0.f : 1.f; break;
@@ -408,7 +511,7 @@ void GameUI::Input(Scene& scene, const Rect& view, const Pointer& p) {
 void GameUI::Navigate(Scene& scene, const Pointer& p) {
   auto focusable = [](const Item& i) {
     const UIElement& e = *i.e;
-    const bool control = e.kind == UIKind::Button || e.kind == UIKind::Toggle || e.kind == UIKind::Slider || e.kind == UIKind::InputField || e.kind == UIKind::Dropdown;
+    const bool control = IsControl(e.kind);
     return control && !i.leaving && e.visible && e.interactable && e.navigable && i.r.w > 0 && i.r.h > 0;
   };
   const Item* cur = nullptr;
@@ -426,6 +529,7 @@ void GameUI::Navigate(Scene& scene, const Pointer& p) {
       case UIKind::Toggle: e.value = e.value >= 0.5f ? 0.f : 1.f; break;
       case UIKind::InputField: focused_ = cur->object; break;
       case UIKind::Dropdown: openList_ = cur->object; break;
+      case UIKind::Expander: e.value = e.value >= 0.5f ? 0.f : 1.f; break;
       default: break;
     }
     ++e.clicks;
@@ -433,6 +537,7 @@ void GameUI::Navigate(Scene& scene, const Pointer& p) {
     LogInfo("ui: {} pressed", scene.Find(cur->object) ? scene.Find(cur->object)->name : cur->object);
     return;
   }
+  if (WidgetNav(*cur, p)) return;
   if (e.kind == UIKind::Slider && p.navX != 0) {
     e.value = std::clamp(e.value + (float)p.navX * 0.05f, 0.f, 1.f);
     return;
@@ -456,6 +561,7 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
   const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
   dt_ = fixedDt >= 0 ? fixedDt : lastClock_ > 0 ? (float)std::min(now - lastClock_, 0.1) : 0.f;
   lastClock_ = now;
+  time_ += dt_ * (animate ? 1.f : 0.f);
   if (!animate) anims_.clear();
   assets = assetsDir;
   UIStyles::SetAssetsDir(assetsDir);
@@ -493,7 +599,7 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
         b.Arc(cx + L.shadowOffset.x * s, cy + L.shadowOffset.y * s, radius, th, start, sweep, L.shadowColor, L.roundCaps);
       if (e.image.empty() || !picture(i, e.image, i.r, e.color.a > 0 ? e.color : white)) {
         if (L.outlineWidth > 0) {
-          const float ow = L.outlineWidth * s;
+          const float ow = th > 0 ? std::min(L.outlineWidth * s, th * 0.15f) : L.outlineWidth * s; // thin rings keep their colour
           b.Arc(cx, cy, radius, th, start, sweep, L.outlineColor, L.roundCaps);
           radius -= ow;
           if (th > 0) th = std::max(th - 2 * ow, 1.f);
@@ -502,7 +608,8 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
         b.Arc(cx, cy, radius, th, start, sweep, back, L.roundCaps);
         b.EndRamp();
       }
-      const float fr = radius - inset, ft = th > 0 ? std::max(th - 2 * inset, 1.f) : 0.f;
+      const float gap = th > 0 ? std::min(inset, th * 0.18f) : inset;
+      const float fr = radius - gap, ft = th > 0 ? std::max(th - 2 * gap, 1.f) : 0.f;
       if (i.anim && i.motion->ghost && i.anim->ghost > v) b.Arc(cx, cy, fr, ft, start, sweep * i.anim->ghost, i.motion->ghostColor, L.roundCaps);
       if (L.fillGradient) b.Ramp(i.r.x, i.r.y, i.r.w, i.r.h, L.fillGradientColor, L.fillGradientAngle);
       const UIPaint::Image& img = paint.ImageFor(L.fillImage);
@@ -579,6 +686,7 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
     const UIElement& e = *i.e;
     const float rad = e.cornerRadius * i.scale, s = i.scale;
     if (i.clipped) b.PushClip(i.clip.x, i.clip.y, i.clip.w, i.clip.h);
+    if (i.clipRadius > 0) b.Mask(i.clip.x, i.clip.y, i.clip.w, i.clip.h, i.clipRadius);
     switch (e.kind) {
       case UIKind::Panel:
       case UIKind::Text:
@@ -692,7 +800,9 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
         if (e.open && i.object == openList_) openDropdown = i, openElement = e, openDropdown.e = &openElement, anyOpen = true;
         break;
       }
+      default: DrawWidget(i); break;
     }
+    if (i.clipRadius > 0) b.EndMask();
     if (i.clipped) b.PopClip();
     b.Opacity(1);
   }
@@ -709,7 +819,7 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
   }
   if (!navFocus_.empty()) // where keyboard / gamepad navigation is
     for (const Item& i : layout_)
-      if (i.object == navFocus_ && i.r.w > 0 && i.e->visible && !i.leaving && i.alpha > 0.5f) b.Rect(i.r.x - 4 * i.scale, i.r.y - 4 * i.scale, i.r.w + 8 * i.scale, i.r.h + 8 * i.scale, {0, 0, 0, 0}, (i.v->cornerRadius + 4) * i.scale, 2 * i.scale, Color{1.f, 0.8f, 0.25f, 1.f});
+      if (const Rect r = i.e->kind == UIKind::Tabs || i.e->kind == UIKind::Expander ? i.head : i.r; i.object == navFocus_ && r.w > 0 && i.e->visible && !i.leaving && i.alpha > 0.5f) b.Rect(r.x - 4 * i.scale, r.y - 4 * i.scale, r.w + 8 * i.scale, r.h + 8 * i.scale, {0, 0, 0, 0}, (i.v->cornerRadius + 4) * i.scale, 2 * i.scale, Color{1.f, 0.8f, 0.25f, 1.f});
   b.PopClip();
 }
 

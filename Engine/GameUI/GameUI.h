@@ -35,6 +35,7 @@ public:
   float gameSpeed = 1.f;  // the game's time next to real time: 0 while paused (elements with unscaledTime off stop)
   float fixedDt = -1.f;   // seconds per Draw; < 0 = measured with a clock (tests and fixed-frame runs give it)
   std::string assets;     // where .uistyle files are looked for (Draw sets it)
+  float safeInset[4] = {0, 0, 0, 0}; // notch / rounded corners in view units: left, top, right, bottom (UIFit.safeArea)
   int StyleLoads() const; // style files parsed so far (tests)
   struct Rect { float x = 0, y = 0, w = 0, h = 0; };
   // One frame of input for the UI: the mouse, and what the keyboard / wheel gave since the last frame.
@@ -106,6 +107,10 @@ private:
     bool leaving = false;       // on its way out: drawn, not touched
     const UIMotion* motion = nullptr;
     const Anim* anim = nullptr;
+    const UIFit* fit = nullptr;
+    const UIRange* range = nullptr;
+    float clipRadius = 0;       // inside a mask: the clip is rounded
+    Rect head;                  // tabs / expander: the header the pointer acts on
   };
   const Item* Hit(float x, float y, bool controlsOnly) const;
   std::vector<std::string> Options(const UIElement& e) const;
@@ -127,6 +132,17 @@ private:
   uint64_t frame_ = 1;      // Draw count
   bool stepping_ = false;   // the Layout inside Draw moves the motion on
   float dt_ = 0;
+  double time_ = 0;         // shown time so far (spinners)
+  std::string scrolling_;   // a scroll view being dragged by its content or bar
+  float dragFrom_ = 0, scrollFrom_ = 0;
+  bool scrollMoved_ = false, barDrag_ = false;
+  // widgets (UIWidgets.cpp)
+  void DrawWidget(const Item& i);
+  void DrawRichText(const Item& i);
+  bool WidgetPress(const Item& i, const Pointer& p);   // true: it takes the drag
+  void WidgetDrag(const Item& i, const Pointer& p);
+  void WidgetClick(const Item& i, const Pointer& p);
+  bool WidgetNav(const Item& i, const Pointer& p);     // true: the arrows were used
   double lastClock_ = 0;
   Anim* Move(const std::string& id, const UIElement& e, const UIMotion& m);
 };

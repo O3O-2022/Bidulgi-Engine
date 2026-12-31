@@ -18,11 +18,14 @@ namespace bdg {
 BENUM()
 enum class UIAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight, Stretch };
 BENUM()
-enum class UIKind { Panel, Text, Image, Button, ProgressBar, Toggle, Slider, InputField, ScrollView, Dropdown };
+enum class UIKind {
+  Panel, Text, Image, Button, ProgressBar, Toggle, Slider, InputField, ScrollView, Dropdown,
+  Separator, Spacer, Throbber, Spinner, Switcher, Tabs, Expander, Split, ScrollBar, RichText
+};
 BENUM()
 enum class UITextAlign { Left, Center, Right };
 BENUM()
-enum class UILayout { None, Horizontal, Vertical, Grid };
+enum class UILayout { None, Horizontal, Vertical, Grid, Wrap, Overlay };
 BENUM()
 enum class UIFillShape { Right, Left, Up, Down, Radial };
 BENUM()
@@ -148,6 +151,33 @@ public:
   BPROPERTY(Edit, ShowIf = "ghost", Range = "0,5") float ghostDelay = 0.5f;
   BPROPERTY(Edit, ShowIf = "ghost", Range = "0,5") float ghostTime = 0.35f;
   BPROPERTY(Edit, Header = "Time", Tooltip = "Moves while the game is paused or slowed (menus); off = follows the game's time") bool unscaledTime = true;
+};
+
+// Sizing (GUI-6), on the same object as a UIElement: limits, a fixed ratio, scaled content, the notch-free area and a
+// shaped cut.
+BCLASS(Component)
+struct UIFit {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "Never smaller than this (reference pixels); 0 = no limit") Vec2 minSize{0, 0};
+  BPROPERTY(Edit, Tooltip = "Never larger than this; 0 = no limit") Vec2 maxSize{0, 0};
+  BPROPERTY(Edit, Range = "0,10", Tooltip = "Width / height kept, as large as fits in its place; 0 = free") float aspect = 0.f;
+  BPROPERTY(Edit, Tooltip = "The children are laid out in designSize and scaled to fill the element's place (letterboxed)") bool scaleContent = false;
+  BPROPERTY(Edit, ShowIf = "scaleContent", Tooltip = "0 = the element's size") Vec2 designSize{0, 0};
+  BPROPERTY(Edit, Tooltip = "Keeps out of the screen's notch and rounded corners") bool safeArea = false;
+  BPROPERTY(Edit, Tooltip = "Children are cut to its shape (rounded by its corner radius: a round portrait)") bool mask = false;
+};
+
+// Numbers of a control that steps (scroll bars; spin boxes and range sliders), on the same object as a UIElement.
+BCLASS(Component)
+struct UIRange {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit) float min = 0.f;
+  BPROPERTY(Edit) float max = 100.f;
+  BPROPERTY(Edit, Range = "0,1000", Tooltip = "One press of an arrow or a button") float step = 1.f;
+  BPROPERTY(Edit, Tooltip = "Range slider: the lower end (the element's value is the upper one)") float low = 25.f;
+  BPROPERTY(Edit, Range = "0.02,1", Tooltip = "Scroll bar: the thumb's share of the track") float page = 0.2f;
 };
 
 // A UI screen that opens when play starts: the .ui asset (a UI prefab) named by `screen`. UI.Open / UI.Close do it by name
