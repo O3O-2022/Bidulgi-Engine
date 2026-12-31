@@ -145,6 +145,13 @@ void InjectAnimModesTest(bdg_engine* e, int frame, float scale) {
           ag.EditTransition(*m, tr, t);
         }
         ag.OpenMachine(-1);
+        // the longest node titles and the wires between them: Slot -> Output Pose, Layered Blend per Bone (nothing is cut)
+        using Op = bdg::AnimGraphDef::PoseNode::Op;
+        const int lay = ag.AddNode(*m, Op::Layered, 260.f, 140.f);
+        const int slot = ag.AddNode(*m, Op::Slot, 520.f, 140.f);
+        ag.Connect(*m, 0, lay, 0);
+        ag.Connect(*m, lay, slot, 0);
+        if (auto d = ag.Doc()) ag.Connect(*m, slot, d->OutputNode(), 0);
       }
       if (since == 3) {
         if (ed.ControlCenter("mode.graph", x, y)) click(x, y);
@@ -196,6 +203,7 @@ void InjectAnimModesTest(bdg_engine* e, int frame, float scale) {
       }
       if (sub == 3) {
         if (shot == 3) return;
+        if (shot == 5) { ag.OpenMachine(-1); return; } // the AnimGraph (pose graph) for a picture
         next();
       }
       break;

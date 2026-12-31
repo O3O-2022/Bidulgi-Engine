@@ -107,6 +107,7 @@ private:
   Drag drag_ = Drag::None;
   int dragIndex_ = -1, dragPin_ = -1;
   float downX_ = 0, downY_ = 0, mouseX_ = 0, mouseY_ = 0, dragDX_ = 0, dragDY_ = 0;
+  int textCut_ = 0; // node texts the last draw had to shorten (Fits)
   bool rightDown_ = false, moved_ = false, live_ = false;
   double lastClick_ = 0, clock_ = 0;
   int lastClickIndex_ = -2;

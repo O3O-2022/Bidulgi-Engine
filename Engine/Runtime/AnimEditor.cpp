@@ -1036,6 +1036,7 @@ std::shared_ptr<DockState> AnimEditor::MakeLayout(const DockState& level, Mode m
   d->minWidth["anim.timeline"] = 320.f;
   d->minWidth["anim.mygraph"] = 200.f;
   d->minWidth["anim.graph"] = 260.f;
+  d->spill = mode == Mode::Animation || mode == Mode::Montage ? "anim.timeline" : "anim.details"; // Hierarchy, Project ...: from the Window menu, they join these tabs
   const int det = d->AddLeaf({"anim.details"});
   if (mode == Mode::Graph) { // preview over "내 그래프" | the graph | Details
     const int pre = d->AddLeaf({"scene"});

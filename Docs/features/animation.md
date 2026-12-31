@@ -435,7 +435,7 @@ public class SwordTrail : AnimNotifyState {            // event 구간 "SwordTra
 
 ## 애니메이션 그래프 편집기 (7-1, 2026-12-11)
 
-언리얼 **Animation Blueprint**(AnimGraph + 상태 머신)처럼 `.animgraph`를 그림으로 편집합니다. 코드: `Anim/AnimGraph.*`(형식·런타임), `Anim/AnimationSystem.*`(포즈 그래프 평가), `Runtime/AnimGraphEditor.*`(편집기). 선 배치는 레인 B 그래프 편집기의 `RouteWires`(직각 선, 세로 구간마다 자기 차선)를 그대로 씁니다.
+언리얼 **Animation Blueprint**(AnimGraph + 상태 머신)처럼 `.animgraph`를 그림으로 편집합니다. 코드: `Anim/AnimGraph.*`(형식·런타임), `Anim/AnimationSystem.*`(포즈 그래프 평가), `Runtime/AnimGraphEditor.*`(편집기). 노드·핀·선 그리기는 레인 E의 공용 모듈 `Runtime/NodeStyle.*`을 씁니다(종류별 머리 띠 색, 핀은 상자 안, 부드러운 곡선 선, 선택·실행 표시). 노드 글자가 말줄임으로 잘리지 않는지는 `Fits`가 확인합니다.
 
 ### 언리얼 이름 대응표
 
