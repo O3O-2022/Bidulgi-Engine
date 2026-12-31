@@ -260,3 +260,28 @@ not json
   SetDataFolders({});
   std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("decal.spawn lays a Decal on a surface: +Z looks into it, the size and material are kept (GFX-14)") {
+  Scene s;
+  CommandBus bus(s);
+  auto req = [&](const char* json) { return HandleScriptRequest(s, bus, json); };
+  for (const glm::vec3 n : {glm::vec3(0, 1, 0), glm::vec3(0, 0, 1), glm::normalize(glm::vec3(1, 1, 0)), glm::vec3(0, -1, 0)}) {
+    const std::string json = std::format(R"({{"op":"decal.spawn","position":[1,2,3],"normal":[{},{},{}],"size":0.4,"material":"M_Hole","lifetime":5}})", n.x, n.y, n.z);
+    const std::string r = req(json.c_str());
+    CHECK(r.find(R"("ok":true)") != std::string::npos);
+    const size_t q = r.find("\"value\":\"") + 9;
+    const std::string id = r.substr(q, r.find('"', q) - q);
+    SceneObject* o = s.Find(id);
+    if (!o) continue;
+    Component* c = o->Find("Decal");
+    if (!c) continue;
+    const Decal& d = *static_cast<const Decal*>(c->data);
+    CHECK(d.material == "M_Hole");
+    CHECK(d.size.x == 0.4f);
+    CHECK(d.lifetime == 5.f);
+    CHECK(s.WorldPosition(id).y == 2.f);
+    const glm::mat4 w = s.WorldMatrix(id);
+    const glm::vec3 z = glm::normalize(glm::vec3(w[2]));
+    CHECK(glm::dot(z, -n) > 0.999f); // the decal looks into the surface
+  }
+}

@@ -185,6 +185,24 @@ public:
   BPROPERTY(Edit, Range = "0,10") float intensity = 1.f;
 };
 
+// Decal (graphics GFX-14): a box that paints its material's colour and normal map onto the surfaces inside it, along its local +Z axis
+// (bullet holes, dirt, paint, blood). The material gives the base colour, base map (alpha = shape) and normal map. Surfaces turned
+// further than `fadeAngle` from the decal's face are left alone, so nothing stretches at edges. Drawn in `order` (higher on top).
+BCLASS(Component)
+struct Decal {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "Material asset: its base colour, base map (alpha = shape) and normal map are painted onto the surfaces inside the box") std::string material;
+  BPROPERTY(Edit, Tooltip = "Size of the box in metres; it paints along its local +Z axis (depth)") Vec3 size{1, 1, 0.5f};
+  BPROPERTY(Edit, Tooltip = "Multiplies the material's colour") Color color{1, 1, 1, 1};
+  BPROPERTY(Edit, Range = "0,1", Tooltip = "Opacity; scripts and the sequencer can animate it to fade a decal out") float opacity = 1.f;
+  BPROPERTY(Edit, Range = "-100,100", Tooltip = "Drawing order: a higher number is painted over a lower one") int32_t order = 0;
+  BPROPERTY(Edit, Range = "1,89", Tooltip = "Surfaces turned more than this many degrees away from the decal's face are not painted (no stretching at edges)") float fadeAngle = 75.f;
+  BPROPERTY(Edit, Range = "0,4", Tooltip = "Strength of the material's normal map") float normalScale = 1.f;
+  BPROPERTY(Edit, Range = "0,3600", Tooltip = "Seconds the decal stays before it fades out (0 = for ever)") float lifetime = 0.f;
+  BPROPERTY(Edit, Range = "0,60", ShowIf = "lifetime > 0", Tooltip = "Seconds the fade at the end takes") float fadeTime = 1.f;
+};
+
 // Sky and ambient light (queue 3-4): the background of the scene view and the light it gives to every surface.
 // The sun disk follows the first directional light.
 BCLASS(Component)

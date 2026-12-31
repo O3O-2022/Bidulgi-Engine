@@ -603,6 +603,41 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     if (!bus.Execute(c, &err)) return Fail("spawn: " + (err.empty() ? std::string("could not create the object") : err));
     return Ok(Q(id));
   }
+  if (op == "decal.spawn") { // GFX-14: Decal.Spawn(position, normal, size, material, lifetime): an object with a Decal laid on a surface (its +Z looks into it)
+    auto vec = [&](const char* k, glm::vec3 def) {
+      yyjson_val* v = yyjson_obj_get(r, k);
+      if (yyjson_is_arr(v) && yyjson_arr_size(v) == 3) return glm::vec3((float)yyjson_get_num(yyjson_arr_get(v, 0)), (float)yyjson_get_num(yyjson_arr_get(v, 1)), (float)yyjson_get_num(yyjson_arr_get(v, 2)));
+      if (yyjson_is_num(v)) return glm::vec3((float)yyjson_get_num(v));
+      return def;
+    };
+    const glm::vec3 pos = vec("position", {0, 0, 0}), size = vec("size", {0.5f, 0.5f, 0.5f});
+    glm::vec3 n = vec("normal", {0, 1, 0});
+    n = glm::length(n) > 1e-4f ? glm::normalize(n) : glm::vec3(0, 1, 0);
+    const glm::vec3 z = -n, up = std::fabs(z.y) > 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
+    const glm::vec3 bx = glm::normalize(glm::cross(up, z)), by = glm::cross(z, bx);
+    const Vec3 e = space::QuatToEulerDegrees(glm::quat_cast(glm::mat3(bx, by, z)));
+    yyjson_val* lt = yyjson_obj_get(r, "lifetime");
+    const float lifetime = yyjson_is_num(lt) ? (float)yyjson_get_num(lt) : 0.f;
+    const std::string snap = std::format(R"({{"id":"","name":"Decal","parent":"","index":-1,"prefab":false,"components":[{{"type":"Transform","value":{{"position":[{},{},{}],"rotation":[{},{},{}]}}}},{{"type":"Decal","value":{{"material":{},"size":[{},{},{}],"lifetime":{}}}}}],"children":[]}})",
+                                         pos.x, pos.y, pos.z, e.x, e.y, e.z, Q(Str(r, "material")), size.x, size.y, size.z, lifetime);
+    std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> in(yyjson_read(snap.data(), snap.size(), 0), yyjson_doc_free);
+    std::unique_ptr<yyjson_mut_doc, decltype(&yyjson_mut_doc_free)> d(yyjson_doc_mut_copy(in.get(), nullptr), yyjson_mut_doc_free);
+    yyjson_mut_val* root = d ? yyjson_mut_doc_get_root(d.get()) : nullptr;
+    if (!root) return Fail("decal.spawn: could not make the object");
+    Renumber(scene, d.get(), root, "");
+    yyjson_mut_obj_put(root, yyjson_mut_strcpy(d.get(), "index"), yyjson_mut_sint(d.get(), -1));
+    const std::string id = yyjson_mut_get_str(yyjson_mut_obj_get(root, "id"));
+    char* text = yyjson_mut_val_write(root, 0, nullptr);
+    const std::string json = text ? text : "";
+    std::free(text);
+    Command c;
+    c.name = "add";
+    c.args = "{\"snapshot\":" + json + "}";
+    c.source = "script";
+    std::string err;
+    if (!bus.Execute(c, &err)) return Fail("decal.spawn: " + (err.empty() ? std::string("could not create the object") : err));
+    return Ok(Q(id));
+  }
   if (op != "name" && op != "rename" && op != "children" && op != "destroy" && op != "has" && op != "get" && op != "set" && op != "call" &&
       op.rfind("ragdoll.", 0) != 0)
     return Fail(std::format("unknown op \"{}\"", op));

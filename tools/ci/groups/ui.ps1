@@ -115,6 +115,9 @@ if ($log -notmatch 'rtreflect test: ran=1 floor=1 wall=1 rough=1 off=1 edge=1') 
 # GFX-11 fine indirect light (rays, off by default): the picture agrees with the mean ray sample, differs without rays, settles after the sun dims, leaves no ghost where a box was
 $log = Invoke-Editor 'Release' @{ BDG_RTGI_TEST = '1' } 12
 if ($log -notmatch 'rtgi test: ran=1 pipeline=1 teeth=1 blotch=1 ghost=1') { $errors += 'fine indirect light test failed' }
+# GFX-14 decals: paint, nothing outside, no stretch at a wall, order, normal map, off = the picture of the start
+$log = Invoke-Editor 'Release' @{ BDG_DECAL_TEST = '1' } 12
+if ($log -notmatch 'decal test: ran=1 paint=1 outside=1 edge=1 order=1 normal=1 off=1 speed=1') { $errors += 'decal test failed' }
 # The cached shadow map (GFX-7): moving, turning the sun and scaling a caster must each refresh the shadow in the same frame
 $log = Invoke-Editor 'Release' @{ BDG_SHADOWCACHE_TEST = '1' } 74
 if ($log -notmatch 'shadowcache test: ran=1 cube=1 sun=1 scale=1 changed=1') { $errors += 'shadow cache test failed' }

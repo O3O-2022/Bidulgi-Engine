@@ -123,6 +123,13 @@ function Game.Spawn(original, position, rotation, parent)
   local name = type(original) == "string" and original or ""
   return obj(call("spawn", { source = src, name = name, position = position, rotation = rotation, parent = parent and parent.id or "" }))
 end
+-- GFX-14: a decal laid on a surface: Game.SpawnDecal(hit.point, hit.normal, 0.4, "M_BulletHole", 20). It fades and goes after `lifetime` seconds (0 = stays).
+function Game.SpawnDecal(position, normal, size, material, lifetime)
+  local life = lifetime or 0
+  local go = obj(call("decal.spawn", { position = position, normal = normal, size = size or 0.5, material = material or "", lifetime = life }))
+  if life > 0 then Game.Destroy(go, life + 1.0) end
+  return go
+end
 function Game.Destroy(go, after)
   if after and after > 0 then
     Game.After(after, function() call("destroy", { target = go.id }) end)

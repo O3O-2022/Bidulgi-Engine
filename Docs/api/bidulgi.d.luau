@@ -577,6 +577,7 @@ declare Game: {
   NextFrame: () -> any,
   Quit: () -> any,
   Spawn: (original: any, position: any, rotation: any, parent: any) -> any,
+  SpawnDecal: (position: any, normal: any, size: any, material: any, lifetime: any) -> any,
   Wait: (seconds: any) -> any,
   WaitForEvent: (name: any) -> any,
   WaitUntil: (condition: any) -> any,

@@ -463,6 +463,28 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
         ic.b = s.size.y;
         icons_.push_back(ic);
       }
+      if (c.type == &Decal::StaticType() && light_.decals.size() < 4032) { // GFX-14
+        const Decal& dc = *static_cast<const Decal*>(c.data);
+        static std::unordered_map<std::string, double> born; // when a timed decal was first seen (its lifetime counts from there)
+        float fade = 1.f;
+        if (dc.lifetime > 0.f) {
+          const double age = waterTime - born.try_emplace(id, waterTime).first->second;
+          fade = dc.fadeTime > 0.f ? std::clamp(1.f - (float)(age - dc.lifetime) / dc.fadeTime, 0.f, 1.f) : (age > dc.lifetime ? 0.f : 1.f);
+        }
+        if (fade > 0.f) {
+          Material3D dm;
+          if (!dc.material.empty()) dm = MaterialFor(dc.material);
+          Decal3D d;
+          d.model = world * glm::scale(glm::mat4(1.f), glm::abs(space::ToGlm(dc.size)));
+          d.color = {dm.baseColor.r * dc.color.r, dm.baseColor.g * dc.color.g, dm.baseColor.b * dc.color.b, dm.baseColor.a * dc.color.a * dc.opacity * fade};
+          d.fadeAngle = dc.fadeAngle;
+          d.normalScale = dc.normalScale * dm.normalScale;
+          d.order = dc.order;
+          d.baseMap = dm.baseMap;
+          d.normalMap = dm.normalMap;
+          light_.decals.push_back(d);
+        }
+      }
       if (c.type == &PostProcessVolume::StaticType()) { // E-6
         const PostProcessVolume& pv = *static_cast<const PostProcessVolume*>(c.data);
         PostVolume3D v;
