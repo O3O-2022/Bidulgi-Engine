@@ -3,6 +3,7 @@
 // drawn in linear light into an HDR target (RGBA16F, MSAA by tier); post-processing (bloom, ACES tone mapping,
 // FXAA, queue 3-5) writes the display-encoded result into the caller's RGBA8 target, which the UI shows as an
 // image. Editor overlays (grid, selection outline) go on top of the final picture with the scene's depth.
+#include "Render3D/RtDenoise.h"
 #include "Anim/Skeleton.h"
 #include "Render3D/MeshGen.h"
 #include "Render3D/ColorGrading.h"
@@ -24,6 +25,7 @@ struct Mesh3D {
   uint32_t indexCount = 0;
   glm::vec3 boundsMin{0}, boundsMax{0}; // local box (culling); equal = unknown, never culled
   std::shared_ptr<const MeshData> source; // CPU copy (lightmap unwrap and ray casts); null for meshes made elsewhere
+  std::shared_ptr<const MeshData> bind;   // skinned targets: the bind pose (the ray tracer takes indices and UVs from it)
   uint64_t contentHash = 0;               // of the vertex and index data (baked GI cache keys)
   // Skinned targets (GFX-5): the pose before the last Skin call, for motion vectors, and which call posed it.
   BufferHandle prevVertices;
@@ -411,6 +413,7 @@ private:
     glm::vec3 prevPos{0.f}, prevFwd{0.f, 0.f, -1.f};
     bool valid = false;
     uint32_t frame = 0, sceneAge = 0;
+    RtDenoise::View denoise; // the reflections (GFX-12)
     TextureHandle shared; // the same image written by the ray tracing GPU (an rt::SharedImage)
     uint32_t sharedId = 0;
     uint32_t buildFrames = 0; // while the traced scene is still being built a few meshes per frame
@@ -421,6 +424,7 @@ private:
   bool vkTried_ = false;
   std::unordered_map<uint32_t, RtState> rtRefl_, rtGi_; // the same stages for the reflections (GFX-10) and the fine indirect light (GFX-11)
   PipelineHandle rtAccum_, rtBlur_;
+  RtDenoise rtDenoise_;
   BufferHandle rtUbo_;
   std::shared_ptr<RtReflect> rtReflect_;
   int32_t shadowSize_ = 0, shadowTiles_ = 0;

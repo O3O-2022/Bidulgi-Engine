@@ -185,7 +185,8 @@ public:
   SemaphoreHandle ImportSemaphore(void* win32Handle);
   void            DestroySemaphore(SemaphoreHandle s);
   // Hands the textures to the other API (signal) or takes them back (wait); they stay in the "general" layout.
-  void SignalSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count);
+  void SignalSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count, const BufferHandle* buffers = nullptr, uint32_t bufferCount = 0);
+  BufferHandle ImportBuffer(void* win32Handle, uint64_t size); // memory of the other API as a buffer; DestroyBuffer frees it
   void WaitSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count);
   void Flush(); // hands the commands so far to the GPU now (another API waits on them)
   bool ReadTexture(TextureHandle t, int32_t w, int32_t h, std::vector<float>& rgba, int32_t level = 0); // one level of a 2D texture
@@ -215,6 +216,8 @@ private:
   std::unordered_map<uint32_t, float> texAniso_;
   std::unordered_map<uint32_t, uint32_t> imported_; // texture -> the GL memory object behind it
   void ReleaseImported(uint32_t texture);
+  std::unordered_map<uint32_t, uint32_t> importedBuffers_;
+  void ReleaseImportedBuffer(uint32_t buffer);
   std::vector<TargetGL> targets_ = std::vector<TargetGL>(1);
   uint32_t currentTarget_ = 0;
   int32_t frameW_ = 0, frameH_ = 0;

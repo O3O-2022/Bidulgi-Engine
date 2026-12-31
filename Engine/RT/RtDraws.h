@@ -14,6 +14,11 @@ inline void RtInstances(const std::vector<DrawItem3D>& items, std::vector<RtInst
     if (!it.mesh || m.alpha == Material3D::Alpha::Blend) continue;
     RtInstance& r = out[i];
     r.mesh = it.mesh->source;
+    if (!r.mesh && it.mesh->bind && it.mesh->poseSerial) { // a skinned target: its posed vertices live on the GPU
+      r.mesh = it.mesh->bind;
+      r.posed = it.mesh->vertices;
+      r.pose = it.mesh->poseSerial;
+    }
     r.model = it.model;
     r.material = {{m.baseColor.r, m.baseColor.g, m.baseColor.b}, {m.emissive.r, m.emissive.g, m.emissive.b}, m.metallic, m.roughness, m.alphaCutoff,
                   m.baseMap, m.emissiveMap, m.alpha == Material3D::Alpha::Mask};

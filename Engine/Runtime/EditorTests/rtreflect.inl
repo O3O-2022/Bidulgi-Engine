@@ -272,6 +272,146 @@ bool Check(bdg::RHI& rhi, bool cpu, Out& res) {
   return true;
 }
 
+// GFX-12: rough surfaces against the same triangles traced through the lobe, and no trails behind what moves.
+struct Rough {
+  int rough = 0, still = 0, ghost = 0, skinned = 0;
+  double skin[2] = {-1, -1};
+  double err[4] = {}, bias[4] = {};
+  double moved = -1, jumped = -1, camera = -1; // how much of the old picture is left, 0..1 (camera: mean difference)
+};
+glm::vec3 Lobe(Reference& rf, const glm::vec3& view, const glm::vec3& n, const glm::vec3& from, float rough, int samples) {
+  const glm::vec3 t = glm::normalize(std::fabs(n.x) > 0.5f ? glm::cross(n, glm::vec3(0, 1, 0)) : glm::cross(n, glm::vec3(1, 0, 0))), b = glm::cross(n, t);
+  const float a2 = rough * rough * rough * rough;
+  glm::vec3 sum(0.f);
+  for (int k = 0; k < samples; ++k) { // evenly spread over the normals' distribution
+    const float u1 = (k + 0.5f) / samples, u2 = glm::fract(k * 0.618034f);
+    const float cosT = std::sqrt((1.f - u1) / (1.f + (a2 - 1.f) * u1)), sinT = std::sqrt(std::max(1.f - cosT * cosT, 0.f)), phi = 6.2831853f * u2;
+    const glm::vec3 H = t * (sinT * std::cos(phi)) + b * (sinT * std::sin(phi)) + n * cosT;
+    glm::vec3 R = glm::reflect(view, H);
+    if (glm::dot(R, n) <= 0.f) R = glm::reflect(view, n);
+    bdg::RayHit h;
+    sum += glm::min(rf.ref.scene.Intersect(from, R, 1e30f, h) && !h.backface ? rf.ref.Radiance(from, R, 11) : rf.ref.sky(R), glm::vec3(1.f));
+  }
+  return sum / (float)samples;
+}
+void CompareRough(const Stage& s, Reference& rf, const std::vector<uint8_t>& px, float rough, double& err, double& bias) {
+  const glm::mat4 inv = glm::inverse(s.ViewProj());
+  double sum = 0, off = 0;
+  int n = 0;
+  for (int y = 4; y < kH - 4; y += 6)
+    for (int x = 4; x < kW - 4; x += 6) {
+      const glm::vec2 ndc = glm::vec2((x + 0.5f) / kW, 1.f - (y + 0.5f) / kH) * 2.f - 1.f;
+      const glm::vec4 farP = inv * glm::vec4(ndc, 1.f, 1.f);
+      const glm::vec3 d = glm::normalize(glm::vec3(farP) / farP.w - s.cam.position);
+      bdg::RayHit h, h2;
+      if (!rf.ref.scene.Intersect(s.cam.position, d, 1e30f, h) || h.backface || rf.ItemOf(h.tri) != 0) continue;
+      const glm::vec3 nrm = rf.ref.normal[h.tri], from = s.cam.position + d * h.t + nrm * 0.01f;
+      if (!rf.ref.scene.Intersect(from, glm::reflect(d, nrm), 1e30f, h2) || rf.ItemOf(h2.tri) < 2) continue; // where a box shows
+      const glm::vec3 e = Lobe(rf, d, nrm, from, rough, 128), a = Linear(px, x, y);
+      sum += (std::fabs(a.x - e.x) + std::fabs(a.y - e.y) + std::fabs(a.z - e.z)) / 3.0;
+      off += ((a.x + a.y + a.z) - (e.x + e.y + e.z)) / 3.0;
+      ++n;
+    }
+  err = n > 50 ? sum / n : -1;
+  bias = n ? off / n : 0;
+}
+// The share of the change from `before` to `settled` that `now` has not made yet.
+double Left(const std::vector<uint8_t>& before, const std::vector<uint8_t>& now, const std::vector<uint8_t>& settled) {
+  double left = 0, whole = 0;
+  for (int y = 0; y < kH; ++y)
+    for (int x = 0; x < kW; ++x) {
+      const glm::vec3 a = Linear(before, x, y), b = Linear(now, x, y), c = Linear(settled, x, y);
+      const double w = std::fabs(a.x - c.x) + std::fabs(a.y - c.y) + std::fabs(a.z - c.z);
+      if (w < 0.1) continue; // only where the picture had to change
+      whole += w;
+      left += std::fabs(b.x - c.x) + std::fabs(b.y - c.y) + std::fabs(b.z - c.z);
+    }
+  return whole > 0 ? left / whole : -1;
+}
+void CheckRough(bdg::RHI& rhi, Rough& o) {
+  Stage s(rhi);
+  const auto* box = s.Mesh(bdg::MakeBox(1, 1, 1));
+  s.Add(box, {0, -0.1f, 0}, {40, 0.2f, 40}, {0.9f, 0.9f, 0.9f, 1}, 0.2f, 1.f);
+  s.Add(box, {0, -5.f, 0}, {0.1f, 0.1f, 0.1f}, {0.5f, 0.5f, 0.5f, 1}, 0.9f, 0.f); // (keeps the numbering: items 2 and up are boxes)
+  s.Add(box, {0, 3.f, -8.f}, {3, 2, 3}, {0.15f, 0.7f, 0.2f, 1}, 0.8f, 0.f);
+  s.cam.fovY = 40;
+  s.cam.position = {0, 1.6f, 2.f};
+  s.cam.target = {0, 0, -2.3f};
+  s.q.rtReflect = 1;
+  const float roughness[4] = {0.12f, 0.25f, 0.4f, 0.55f};
+  o.rough = 1;
+  for (int i = 0; i < 4; ++i) {
+    s.items[0].material.roughness = roughness[i];
+    Reference rf;
+    rf.Build(s);
+    const std::vector<uint8_t> px = s.Shot(32);
+    Save(px, ("rough-" + std::to_string(i)).c_str());
+    CompareRough(s, rf, px, roughness[i], o.err[i], o.bias[i]);
+    o.rough = o.rough && o.err[i] >= 0 && o.err[i] < 0.06;
+  }
+  s.items[0].material.roughness = 0.2f;
+  auto boxAt = [&](float x) { s.items[2].model = glm::scale(glm::translate(glm::mat4(1), glm::vec3(x, 3.f, -8.f)), glm::vec3(3, 2, 3)); };
+  // a box that jumps: eight frames later
+  boxAt(-2.f);
+  const std::vector<uint8_t> before = s.Shot(32);
+  boxAt(2.f);
+  const std::vector<uint8_t> after = s.Shot(8), settled = s.Shot(40);
+  o.jumped = Left(before, after, settled);
+  // a box that walks: the frame it stops
+  boxAt(-2.f);
+  s.Shot(32);
+  std::vector<uint8_t> walking;
+  for (int i = 1; i <= 20; ++i) boxAt(-2.f + 0.2f * i), walking = s.Shot(1);
+  const std::vector<uint8_t> arrived = s.Shot(40);
+  o.moved = Left(before, walking, arrived);
+  // a camera that walks sideways: its last frame against the same view standing still
+  boxAt(0.f);
+  s.Shot(32);
+  for (int i = 1; i <= 20; ++i) s.cam.position.x = 0.05f * i, s.cam.target.x = 0.05f * i, walking = s.Shot(1);
+  const std::vector<uint8_t> stood = s.Shot(40);
+  o.camera = MeanDiff(walking, stood, 0, 0, kW, kH);
+  Save(walking, "camera-walking");
+  Save(stood, "camera-stood");
+  o.still = o.camera < 0.01;
+  o.ghost = o.jumped >= 0 && o.jumped < 0.25 && o.moved >= 0 && o.moved < 0.4;
+  // a skinned box (its vertices exist on the GPU only) shows in the mirror like the plain box it copies, and follows its joint
+  s.items[0].material.roughness = 0.02f;
+  s.cam.position = {0, 1.6f, 2.f};
+  s.cam.target = {0, 0, -2.3f};
+  const bdg::MeshData data = bdg::MakeBox(1, 1, 1);
+  bdg::Renderer3D::SkinSource source = s.r.CreateSkinSource(data, std::vector<bdg::SkinVertex>(data.vertices.size()));
+  bdg::Mesh3D target = s.r.CreateSkinTarget(data);
+  const glm::mat4 still(1.f);
+  bdg::BufferHandle joints = rhi.CreateBuffer(bdg::BufferUsage::Storage, &still, sizeof(still), true);
+  const bdg::DrawItem3D plain = s.items[2];
+  o.skinned = 1;
+  std::vector<uint8_t> first;
+  for (int k = 0; k < 2; ++k) {
+    const float x = k ? 2.f : -1.f;
+    boxAt(x);
+    const std::vector<uint8_t> expected = s.Shot(40);
+    const glm::mat4 joint = s.items[2].model;
+    rhi.UpdateBuffer(joints, &joint, sizeof(joint));
+    s.r.Skin(source, joints, target);
+    s.r.SkinBarrier();
+    bdg::DrawItem3D moved = s.items[2];
+    moved.mesh = &target;
+    moved.model = glm::mat4(1.f);
+    s.items[2] = moved;
+    const std::vector<uint8_t> got = s.Shot(40);
+    Save(expected, k ? "skinned-1-plain" : "skinned-0-plain");
+    Save(got, k ? "skinned-1" : "skinned-0");
+    o.skin[k] = MeanDiff(expected, got, 0, 0, kW, kH);
+    o.skinned = o.skinned && s.r.Stats().rtReflectGpu && o.skin[k] < 0.002;
+    if (k) o.skinned = o.skinned && MeanDiff(first, got, 0, 0, kW, kH) > 0.002; // the mirror does show it, and followed
+    first = got;
+    s.items[2] = plain;
+  }
+  rhi.DestroyBuffer(joints);
+  s.r.DestroyMesh(target);
+  s.r.DestroySkinSource(source);
+}
+
 void Run(bdg::RHI& rhi) {
   Check(rhi, true, out);
   Out g;
@@ -293,6 +433,11 @@ void Run(bdg::RHI& rhi) {
   };
   bdg::LogInfo("rtreflect test: ray tracing GPU against the CPU source, whole picture: mean difference floor {:.5f}, wall {:.5f}; floor differs in {}, wall in {}", floorApart, wallApart,
                apart(out.floorPicture, g.floorPicture), apart(out.wallPicture, g.wallPicture));
+  Rough r;
+  CheckRough(rhi, r);
+  bdg::LogInfo("rtreflect test: skinned mesh: skinned={}; difference from the plain box {:.5f}, after its joint moved {:.5f}", r.skinned, r.skin[0], r.skin[1]);
+  bdg::LogInfo("rtreflect test: rough surfaces: rough={} ghost={} camera={}; error against the lobe traced, roughness 0.12 {:.4f}, 0.25 {:.4f}, 0.4 {:.4f}, 0.55 {:.4f} (engine brighter by {:+.3f} {:+.3f} {:+.3f} {:+.3f}); left of the old picture: box jumped {:.2f} after 8 frames, box walking {:.2f}; walking camera differs {:.4f}",
+               r.rough, r.ghost, r.still, r.err[0], r.err[1], r.err[2], r.err[3], r.bias[0], r.bias[1], r.bias[2], r.bias[3], r.jumped, r.moved, r.camera);
   bdg::LogInfo("rtreflect test: ray tracing GPU: floor={} wall={} rough={} off={} edge={}; error floor {:.4f}, wall {:.4f}, edge step {:.4f}; the rays add {:.1f} ms a frame, dispatch {:.3f} ms",
                g.floorOk, g.wallOk, g.rough, g.off, g.edge, g.floorErr, g.wallErr, g.edgeStep, g.ms, g.gpuMs);
 }

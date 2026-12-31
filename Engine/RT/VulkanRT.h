@@ -35,6 +35,10 @@ struct RtInstance {
   std::shared_ptr<const MeshData> mesh;
   glm::mat4 model{1.f};
   RtMaterial material;
+  // Skinned (GFX-12): the vertex buffer the skinning pass writes (Vertex3D layout, the mesh's vertex count) and a number
+  // that changes with the pose. The mesh then gives the indices; each such buffer has its own structure, updated in place.
+  BufferHandle posed;
+  uint64_t pose = 0;
 };
 struct RtRay {
   glm::vec3 origin{0};
@@ -61,6 +65,7 @@ struct RtStats {
   double tlasMs = -1;                            // the GPU time of a recent top-level build; -1 = not measured yet
   double reflectMs = -1;                         // the GPU time of a recent Reflect dispatch
   uint32_t pending = 0;                          // instances left out of the last SetScene: its time ran out first
+  uint32_t skinned = 0, updated = 0;             // skinned structures, and how many the last SetScene brought up to date
 };
 // What Reflect needs of one frame: the camera, the lights a hit is lit by, the probe grid and which rows to trace.
 struct RtLight {
@@ -69,7 +74,7 @@ struct RtLight {
 struct RtReflectFrame {
   glm::mat4 invViewProj{1.f};
   glm::vec3 camPos{0}, toSun{0, 1, 0}, sunColor{1}, sky{0}, ground{0};
-  float sunIntensity = 0, mirrorBelow = 0.1f, offAbove = 0.3f, stamp = 1;
+  float sunIntensity = 0, mirrorBelow = 0.1f, offAbove = 0.65f;
   bool sunShadows = true;
   std::vector<RtLight> lights;
   // the GI probe grid (DynamicGI::SH / Visibility); null = hits take the sky / ground hemisphere. Copied when
@@ -80,7 +85,7 @@ struct RtReflectFrame {
   glm::ivec3 probeCount{0};
   float probeIntensity = 1;
   uint64_t probeVersion = 0;
-  uint32_t frame = 0, rows = 1, stride = 1; // row j of the frame: ((frame * rows + j) * stride) % height
+  uint32_t frame = 0; // moves the sample of a rough surface
 };
 
 class VulkanRT {

@@ -87,6 +87,54 @@ void VulkanRT::Impl::Release(Blas& b) {
   b = {};
 }
 
+void VulkanRT::Impl::Release(Skinned& s) {
+  if (s.as) vkDestroyAccelerationStructureKHR(device, s.as, nullptr);
+  if (s.gl.Valid()) rhi->DestroyBuffer(s.gl);
+  Destroy(s.vertices), Destroy(s.indices), Destroy(s.storage), Destroy(s.scratch);
+  s = {};
+}
+
+// The buffers of one skinned target: the vertices (shared with OpenGL) and the indices (the mesh's, once).
+bool VulkanRT::Impl::CreateSkinned(Skinned& s, const std::shared_ptr<const MeshData>& mesh) {
+  s.mesh = mesh;
+  const VkDeviceSize bytes = mesh->vertices.size() * sizeof(Vertex3D);
+  VkExternalMemoryBufferCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+  external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+  VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, &external};
+  info.size = s.vertices.size = bytes;
+  info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+               VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+  if (!Ok(vkCreateBuffer(device, &info, nullptr, &s.vertices.buffer), "skinned buffer")) return false;
+  VkMemoryRequirements need;
+  vkGetBufferMemoryRequirements(device, s.vertices.buffer, &need);
+  VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+  dedicated.buffer = s.vertices.buffer;
+  VkExportMemoryAllocateInfo exported{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO, &dedicated};
+  exported.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+  VkMemoryAllocateFlagsInfo flags{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, &exported};
+  flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &flags};
+  ai.allocationSize = need.size;
+  ai.memoryTypeIndex = MemoryType(need.memoryTypeBits);
+  if (!Ok(vkAllocateMemory(device, &ai, nullptr, &s.vertices.memory), "skinned memory")) return false;
+  if (!Ok(vkBindBufferMemory(device, s.vertices.buffer, s.vertices.memory, 0), "bind skinned")) return false;
+  VkMemoryGetWin32HandleInfoKHR get{VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR};
+  get.memory = s.vertices.memory;
+  get.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+  HANDLE handle = nullptr;
+  if (!Ok(vkGetMemoryWin32HandleKHR(device, &get, &handle), "skinned handle")) return false;
+  s.gl = rhi->ImportBuffer(handle, need.size);
+  CloseHandle(handle);
+  if (!s.gl.Valid()) return false;
+  const VkBufferDeviceAddressInfo address{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, s.vertices.buffer};
+  s.vertices.address = vkGetBufferDeviceAddress(device, &address);
+  if (!CreateBuffer(s.indices, mesh->indices.size() * sizeof(uint32_t),
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, true))
+    return false;
+  std::memcpy(s.indices.mapped, mesh->indices.data(), mesh->indices.size() * sizeof(uint32_t));
+  return true;
+}
+
 glm::vec3 VulkanRT::Impl::Mean(TextureHandle t) {
   if (auto it = means.find(t.id); it != means.end()) return it->second;
   float m[4] = {};
@@ -270,7 +318,7 @@ bool VulkanRT::Impl::SetScene(const std::vector<RtInstance>& instances, double b
   std::vector<std::shared_ptr<const MeshData>> missing;
   std::unordered_map<const MeshData*, bool> wanted;
   for (const RtInstance& i : instances) {
-    if (!usable(i)) continue;
+    if (!usable(i) || i.posed.Valid()) continue;
     if (auto it = blas.find(i.mesh.get()); it != blas.end()) it->second.lastUsed = sceneSerial;
     else if (wanted.emplace(i.mesh.get(), true).second) missing.push_back(i.mesh);
   }
@@ -295,6 +343,33 @@ bool VulkanRT::Impl::SetScene(const std::vector<RtInstance>& instances, double b
     if (!idle) vkDeviceWaitIdle(device), idle = true;
     Release(it->second);
     it = blas.erase(it);
+  }
+
+  // skinned targets: a structure each, its buffers made at the first sight
+  struct Change { Skinned* s; BufferHandle from; uint64_t pose; };
+  std::vector<Change> changed;
+  for (const RtInstance& i : instances) {
+    if (!usable(i) || !i.posed.Valid()) continue;
+    Skinned& s = skinned[i.posed.id];
+    if (s.mesh != i.mesh) {
+      if (s.mesh) vkDeviceWaitIdle(device), Release(s);
+      if (!CreateSkinned(s, i.mesh)) {
+        Release(s);
+        skinned.erase(i.posed.id);
+        continue;
+      }
+    }
+    if (s.lastUsed != sceneSerial && (!s.built || s.pose != i.pose)) changed.push_back({&s, i.posed, i.pose});
+    s.lastUsed = sceneSerial;
+  }
+  for (auto it = skinned.begin(); it != skinned.end();) {
+    if (sceneSerial - it->second.lastUsed < 600) {
+      ++it;
+      continue;
+    }
+    if (!idle) vkDeviceWaitIdle(device), idle = true;
+    Release(it->second);
+    it = skinned.erase(it);
   }
 
   tlasNow = (tlasNow + 1) % kTlas;
@@ -343,21 +418,75 @@ bool VulkanRT::Impl::SetScene(const std::vector<RtInstance>& instances, double b
   auto* out = static_cast<VkAccelerationStructureInstanceKHR*>(t.instances.mapped);
   uint32_t placed = 0;
   stats.pending = 0;
+  // (the structures of the skinned targets are made before the top level below refers to them: sizes and addresses now,
+  // the builds are recorded after)
+  std::vector<VkAccelerationStructureGeometryKHR> shapes(changed.size());
+  std::vector<VkAccelerationStructureBuildGeometryInfoKHR> builds(changed.size());
+  std::vector<VkAccelerationStructureBuildRangeInfoKHR> counts(changed.size());
+  for (size_t k = 0; k < changed.size(); ++k) {
+    Skinned& s = *changed[k].s;
+    VkAccelerationStructureGeometryKHR& g = shapes[k];
+    g = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+    g.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+    auto& tri = g.geometry.triangles;
+    tri = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR};
+    tri.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+    tri.vertexStride = sizeof(Vertex3D);
+    tri.maxVertex = (uint32_t)s.mesh->vertices.size() - 1;
+    tri.indexType = VK_INDEX_TYPE_UINT32;
+    tri.vertexData.deviceAddress = s.vertices.address;
+    tri.indexData.deviceAddress = s.indices.address;
+    auto& build = builds[k];
+    build = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
+    build.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+    build.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+    build.geometryCount = 1;
+    build.pGeometries = &g;
+    counts[k] = {(uint32_t)s.mesh->indices.size() / 3, 0, 0, 0};
+    if (!s.as) {
+      VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+      vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &build, &counts[k].primitiveCount, &sizes);
+      if (!CreateBuffer(s.storage, sizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, false) ||
+          !CreateBuffer(s.scratch, std::max(sizes.buildScratchSize, sizes.updateScratchSize) + scratchAlign, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false))
+        return false;
+      VkAccelerationStructureCreateInfoKHR ci{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
+      ci.buffer = s.storage.buffer;
+      ci.size = sizes.accelerationStructureSize;
+      ci.type = build.type;
+      if (!Ok(vkCreateAccelerationStructureKHR(device, &ci, nullptr, &s.as), "skinned structure")) return false;
+      const VkAccelerationStructureDeviceAddressInfoKHR address{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR, nullptr, s.as};
+      s.address = vkGetAccelerationStructureDeviceAddressKHR(device, &address);
+    }
+    build.mode = s.built ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+    build.srcAccelerationStructure = s.built ? s.as : VK_NULL_HANDLE;
+    build.dstAccelerationStructure = s.as;
+    build.scratchData.deviceAddress = Up(s.scratch.address, scratchAlign);
+  }
   for (uint32_t i = 0; i < n; ++i) {
     const RtInstance& in = instances[i];
     if (!usable(in)) continue;
-    const auto built = blas.find(in.mesh.get());
+    const auto moving = in.posed.Valid() ? skinned.find(in.posed.id) : skinned.end();
+    const auto built = in.posed.Valid() ? blas.end() : blas.find(in.mesh.get());
     const RtMaterial& m = in.material;
     const bool reads = (m.baseMap.Valid() && !means.count(m.baseMap.id)) || (m.emissiveMap.Valid() && !means.count(m.emissiveMap.id)) ||
                        (m.masked && m.baseMap.Valid() && !alphaOf.count(m.baseMap.id));
-    if (built == blas.end() || (reads && late())) { // not built yet, or its textures are read by a later call
+    if ((built == blas.end() && moving == skinned.end()) || (reads && late())) { // not built yet, or its textures are read by a later call
       ++stats.pending;
       continue;
     }
-    const Blas& b = built->second;
     Surface s;
-    s.attrs = vertexData.blocks[b.data.block].buffer.address + b.data.offset;
-    s.indices = vertexData.blocks[b.data.block].buffer.address + b.indexOffset;
+    VkDeviceAddress structure = 0;
+    if (moving != skinned.end()) { // normals and texture coordinates lie together inside each posed vertex
+      s.attrs = moving->second.vertices.address + offsetof(Vertex3D, nx);
+      s.indices = moving->second.indices.address;
+      s.stride = sizeof(Vertex3D) / sizeof(float);
+      structure = moving->second.address;
+    } else {
+      const Blas& b = built->second;
+      s.attrs = vertexData.blocks[b.data.block].buffer.address + b.data.offset;
+      s.indices = vertexData.blocks[b.data.block].buffer.address + b.indexOffset;
+      structure = b.address;
+    }
     const glm::vec3 albedo = m.baseMap.Valid() ? m.baseColor * Mean(m.baseMap) : m.baseColor;
     const glm::vec3 emissive = m.emissiveMap.Valid() ? m.emissive * Mean(m.emissiveMap) : m.emissive;
     std::memcpy(s.albedo, &albedo, sizeof(s.albedo));
@@ -380,7 +509,7 @@ bool VulkanRT::Impl::SetScene(const std::vector<RtInstance>& instances, double b
     // default agrees, so the outer side stays the front in a mirrored placement too.
     x.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR |
               (m.masked ? (uint32_t)VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR : (uint32_t)VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR);
-    x.accelerationStructureReference = b.address;
+    x.accelerationStructureReference = structure;
     std::memcpy(&out[placed++], &x, sizeof(x));
   }
   if (alphaBytes.size() != alphaUploaded) {
@@ -399,12 +528,40 @@ bool VulkanRT::Impl::SetScene(const std::vector<RtInstance>& instances, double b
   const VkAccelerationStructureBuildRangeInfoKHR* ranges = &range;
   vkCmdResetQueryPool(c, t.query, 0, 2);
   vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, t.query, 0);
+  if (!changed.empty()) { // the posed vertices are OpenGL's until here; the rays of the frame before may still read the structures
+    std::vector<VkBufferMemoryBarrier> taken;
+    for (const Change& k : changed) {
+      VkBufferMemoryBarrier b{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+      b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+      b.dstQueueFamilyIndex = family;
+      b.buffer = k.s->vertices.buffer;
+      b.size = VK_WHOLE_SIZE;
+      b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+      taken.push_back(b);
+    }
+    vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, kBuild, 0, 0, nullptr, (uint32_t)taken.size(), taken.data(), 0, nullptr);
+    std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> each;
+    for (const auto& r : counts) each.push_back(&r);
+    vkCmdBuildAccelerationStructuresKHR(c, (uint32_t)builds.size(), builds.data(), each.data());
+  }
   Barrier(vkCmdPipelineBarrier, c, kBuild, kAsWrite, kBuild, kAsRead | kAsWrite);
   vkCmdBuildAccelerationStructuresKHR(c, 1, &info, &ranges);
   Barrier(vkCmdPipelineBarrier, c, kBuild, kAsWrite, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, kAsRead);
   vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, t.query, 1);
-  if (!Submit(c, false)) return false;
+  if (!changed.empty()) { // OpenGL copies the new poses over, and the builds wait for it
+    std::vector<BufferHandle> handed;
+    for (const Change& k : changed) {
+      rhi->CopyBuffer(k.from, k.s->gl, k.s->mesh->vertices.size() * sizeof(Vertex3D));
+      handed.push_back(k.s->gl);
+    }
+    rhi->SignalSemaphore(glDoneGL, nullptr, 0, handed.data(), (uint32_t)handed.size());
+    rhi->Flush();
+    for (const Change& k : changed) k.s->pose = k.pose, k.s->built = true;
+  }
+  if (!Submit(c, false, !changed.empty())) return false;
   t.timed = true;
+  stats.updated = (uint32_t)changed.size();
+  stats.skinned = (uint32_t)skinned.size();
   hasScene = true;
   stats.instances = placed;
   stats.meshes = (uint32_t)blas.size();
@@ -497,6 +654,8 @@ bool VulkanRT::Impl::Trace(const std::vector<RtRay>& in, std::vector<RtHit>& out
 }
 
 void VulkanRT::Impl::DestroyScene() {
+  for (auto& [id, s] : skinned) Release(s);
+  skinned.clear();
   for (auto& [mesh, b] : blas) Release(b);
   blas.clear();
   for (Arena* a : {&structures, &vertexData}) {

@@ -1013,7 +1013,7 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
   vec3 env = ProbeSpecular(probe, R, vWorld, rough);   // and what the surface mirrors, blurred by roughness
   if (uRt.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // GFX-10: what rays found off screen, under the SSR below (where the picture has it, SSR wins; at its fading edge both mix)
     vec4 rtr = textureLod(uRtRefl, gl_FragCoord.xy * uScreen.zw, 0.0);
-    env = mix(env, rtr.rgb, rtr.a * (1.0 - smoothstep(0.25, 0.32, rough)));
+    env = mix(env, rtr.rgb, rtr.a * (1.0 - smoothstep(0.55, 0.65, rough)));
   }
   if (uSsr.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // (under a coat the march is the coat's) // screen-space reflection where the ray finds the picture; the probe elsewhere
     vec4 ssr = TraceSSR(vWorld, ng, R, rough);
@@ -2640,6 +2640,7 @@ bool Renderer3D::Init(RHI& rhi) {
   pp.debugName = "rtreflect.blur";
   rtBlur_ = rhi.CreatePipeline(pp);
   rtUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(float) * (16 * 2 + 4 * 4), true);
+  if (!rtDenoise_.Init(rhi, pp)) return false;
   if (!ssao_.Valid() || !aoBlur_.Valid() || !occReduce_.Valid() || !rtAccum_.Valid() || !rtBlur_.Valid()) return false;
   ssaoUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(SsaoData), true);
   { // temporal anti-aliasing (round 6)
@@ -2821,7 +2822,9 @@ void Renderer3D::Shutdown() {
     }
 #endif
     for (RenderTargetHandle t : {st.acc[0], st.acc[1], st.blur}) rhi_->DestroyRenderTarget(t);
+    rtDenoise_.Destroy(st.denoise);
   }
+  rtDenoise_.Shutdown();
   rtRefl_.clear();
   rtGi_.clear();
   vk_.reset(); // before the RHI it shares with goes
@@ -2964,6 +2967,7 @@ void Renderer3D::DestroySkinSource(SkinSource& s) {
 
 Mesh3D Renderer3D::CreateSkinTarget(const MeshData& bind) {
   Mesh3D m = CreateMesh(bind);
+  m.bind = std::move(m.source); // (GFX-12: the ray tracer)
   m.source.reset();      // the pose changes every frame: no lightmap unwrap or baked-GI cache for it
   m.contentHash = 0;
   for (Mesh3D::Lod& l : m.lods) rhi_->DestroyBuffer(l.indices); // the bind pose's levels would not follow the pose
@@ -4527,6 +4531,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       }
 #endif
       for (RenderTargetHandle t : {rs.acc[0], rs.acc[1], rs.blur}) rhi_->DestroyRenderTarget(t);
+      rtDenoise_.Destroy(rs.denoise);
       const std::vector<float> zero((size_t)hw * hh * 4, 0.f);
       TextureDesc td;
       td.w = hw;
@@ -4606,10 +4611,6 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         rf.probeVersion = world->Version();
       }
       rf.frame = rs.frame;
-      rf.stamp = RtReflect::Stamp(rs.frame);
-      rf.rows = (uint32_t)std::clamp((q.rtReflect * 1000 + hw - 1) / hw, 1, hh);
-      rf.stride = 7;
-      while (std::gcd((int)rf.stride, hh) != 1) ++rf.stride;
       if (rs.sharedId && vk_->SetScene(scene, 4.0)) // new meshes a few milliseconds at a time
         stats_.rtReflectGpu = vk_->Reflect({rs.shared, hw, hh, rs.sharedId}, rf);
       stats_.rtReflectMs = vk_->Stats().reflectMs;
@@ -4633,7 +4634,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rc.invViewProj = invVP;
       RtReflect::Rows rows;
       if (gi) rtReflect_->TraceGi(*world, light, rc, hw, hh, rs.frame, q.rtGi * 1000, rows);
-      else rtReflect_->Trace(*world, light, rc, hw, hh, rs.frame, q.rtReflect * 1000, rows);
+      else rtReflect_->Trace(*world, light, rc, hw, hh, rs.frame, hw * hh, rows); // every texel: the denoiser counts each as a new sample
       if (gi && std::getenv("BDG_RTGI_LOG") && rs.frame % 30 == 0) { // debugging: what the rays bring back
         double sum = 0;
         int n = 0, none = 0;
@@ -4644,48 +4645,53 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       }
       for (size_t k = 0; k < rows.y.size(); ++k) rhi_->UpdateTexture2D(rs.rays, 0, rows.y[k], hw, 1, TextureFormat::RGBA16F, &rows.rgba[k * (size_t)hw * 4]);
     }
-    struct RtData { float invVP[16], prevVP[16], pos[4], fwd[4], p[4], qq[4]; } rd{};
-    std::memcpy(rd.invVP, glm::value_ptr(invVP), sizeof(rd.invVP));
-    std::memcpy(rd.prevVP, glm::value_ptr(rs.valid ? rs.prevVP : vp0), sizeof(rd.prevVP));
-    Put(rd.pos, cam.position);
-    Put(rd.fwd, fwdNow);
-    rd.p[0] = (float)hw;
-    rd.p[1] = (float)hh;
-    rd.p[2] = gi ? 0.08f : 0.3f; // weight of a new sample against the history (the light is one noisy ray a frame: it averages longer)
-    rd.p[3] = RtReflect::Stamp(rs.frame);
-    rd.qq[0] = rs.valid ? 1.f : 0.f;
-    rhi_->UpdateBuffer(rtUbo_, &rd, sizeof(rd));
-    rhi_->BindUniformBuffer(8, rtUbo_);
+    TextureHandle denoised{};
+    if (!gi) // GFX-12: the shared denoiser (history of the surface point, clamped to the neighbourhood, then a-trous)
+      denoised = rtDenoise_.Run(rs.denoise, gpu && rs.sharedId ? rs.shared : rs.rays, rhi_->RenderTargetColor(geoRT_), hw, hh,
+                                {invVP, rs.valid ? rs.prevVP : vp0, cam.position, fwdNow, rs.prevPos, rs.prevFwd}, rs.valid, fullscreen_);
     const int prev = rs.cur, next = 1 - rs.cur;
-    rhi_->BeginRenderTarget(rs.acc[next], {0, 0, 0, 0});
-    rhi_->BindTexture(0, gpu && rs.sharedId ? rs.shared : rs.rays);
-    rhi_->BindTexture(1, rhi_->RenderTargetColor(rs.acc[prev]));
-    rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
-    rhi_->Draw(rtAccum_, fullscreen_, 3);
-    rhi_->EndRenderTarget();
-    rhi_->BeginRenderTarget(rs.blur, {0, 0, 0, 0});
-    rhi_->BindTexture(0, rhi_->RenderTargetColor(rs.acc[next]));
-    rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
-    rhi_->Draw(rtBlur_, fullscreen_, 3);
-    rhi_->EndRenderTarget();
-    RenderTargetHandle result = rs.blur;
-    if (gi) { // a second pass, into the target the next frame writes its accumulation to
-      rhi_->BeginRenderTarget(rs.acc[prev], {0, 0, 0, 0});
-      rhi_->BindTexture(0, rhi_->RenderTargetColor(rs.blur));
+    if (gi) {
+      struct RtData { float invVP[16], prevVP[16], pos[4], fwd[4], p[4], qq[4]; } rd{};
+      std::memcpy(rd.invVP, glm::value_ptr(invVP), sizeof(rd.invVP));
+      std::memcpy(rd.prevVP, glm::value_ptr(rs.valid ? rs.prevVP : vp0), sizeof(rd.prevVP));
+      Put(rd.pos, cam.position);
+      Put(rd.fwd, fwdNow);
+      rd.p[0] = (float)hw;
+      rd.p[1] = (float)hh;
+      rd.p[2] = gi ? 0.08f : 0.3f; // weight of a new sample against the history (the light is one noisy ray a frame: it averages longer)
+      rd.p[3] = RtReflect::Stamp(rs.frame);
+      rd.qq[0] = rs.valid ? 1.f : 0.f;
+      rhi_->UpdateBuffer(rtUbo_, &rd, sizeof(rd));
+      rhi_->BindUniformBuffer(8, rtUbo_);
+      rhi_->BeginRenderTarget(rs.acc[next], {0, 0, 0, 0});
+      rhi_->BindTexture(0, gpu && rs.sharedId ? rs.shared : rs.rays);
+      rhi_->BindTexture(1, rhi_->RenderTargetColor(rs.acc[prev]));
+      rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
+      rhi_->Draw(rtAccum_, fullscreen_, 3);
+      rhi_->EndRenderTarget();
+      rhi_->BeginRenderTarget(rs.blur, {0, 0, 0, 0});
+      rhi_->BindTexture(0, rhi_->RenderTargetColor(rs.acc[next]));
       rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
       rhi_->Draw(rtBlur_, fullscreen_, 3);
       rhi_->EndRenderTarget();
-      result = rs.acc[prev];
-      ++draws_;
-    }
-    draws_ += 2;
+      { // a second pass, into the target the next frame writes its accumulation to
+        rhi_->BeginRenderTarget(rs.acc[prev], {0, 0, 0, 0});
+        rhi_->BindTexture(0, rhi_->RenderTargetColor(rs.blur));
+        rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
+        rhi_->Draw(rtBlur_, fullscreen_, 3);
+        rhi_->EndRenderTarget();
+        denoised = rhi_->RenderTargetColor(rs.acc[prev]);
+        ++draws_;
+      }
+      draws_ += 2;
+    } else draws_ += 5;
     rs.cur = next;
     rs.prevVP = vp0;
     rs.prevPos = cam.position;
     rs.prevFwd = fwdNow;
     rs.valid = true;
     ++rs.frame;
-    rhi_->BindTexture(gi ? 22 : 21, rhi_->RenderTargetColor(result));
+    rhi_->BindTexture(gi ? 22 : 21, denoised);
     if (!gi) {
       stats_.rtReflectCpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rtStart).count();
       if (timing) Mark(timer, "rt reflections");

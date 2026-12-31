@@ -103,7 +103,7 @@ struct VulkanRT::Impl {
     float emissive[3] = {}, roughness = 0;
     uint32_t alphaOffset = 0, alphaSize = 0;
     float metallic = 0;
-    uint32_t unused = 0;
+    uint32_t stride = 5; // floats a vertex in attrs
   };
   struct Alpha { uint32_t offset = 0, size = 0; };
   struct Blas {
@@ -130,6 +130,19 @@ struct VulkanRT::Impl {
   std::vector<uint32_t> alphaBytes{0xFFFFFFFFu}; // every grid, a byte per texel
   Buffer alpha;
   size_t alphaUploaded = 0;
+  // A skinned target: its posed vertices are copied by OpenGL into a buffer both see, and its structure follows them.
+  struct Skinned {
+    Buffer vertices, indices, storage, scratch;
+    BufferHandle gl; // `vertices`, as OpenGL knows it
+    VkAccelerationStructureKHR as = VK_NULL_HANDLE;
+    VkDeviceAddress address = 0;
+    std::shared_ptr<const MeshData> mesh;
+    uint64_t pose = 0, lastUsed = 0;
+    bool built = false;
+  };
+  std::unordered_map<uint32_t, Skinned> skinned; // by OpenGL's buffer
+  bool CreateSkinned(Skinned& s, const std::shared_ptr<const MeshData>& mesh);
+  void Release(Skinned& s);
   Tlas tlas[kTlas];
   uint32_t tlasNow = 0;
   bool hasScene = false;
@@ -186,7 +199,7 @@ struct VulkanRT::Impl {
   bool Share(VkSemaphore& semaphore, SemaphoreHandle& gl);
   uint32_t MemoryType(uint32_t bits) const;
   VkCommandBuffer Begin();
-  bool Submit(VkCommandBuffer c, bool shared);
+  bool Submit(VkCommandBuffer c, bool shared, bool afterGL = false);
   bool Create(Image& image, int32_t w, int32_t h);
   void Destroy(Image& image);
   ~Impl();

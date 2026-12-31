@@ -13,7 +13,7 @@ struct Params {
   glm::vec4 camPos, sunDir, sunColor, sky, ground, boxMin, boxMax;
   glm::ivec4 probeCount;
   glm::uvec4 grid, misc;
-  glm::vec4 stamp;
+  glm::vec4 limits;
 };
 static_assert(sizeof(Params) == 64 + 7 * 16 + 4 * 16 && sizeof(RtLight) == 64);
 } // namespace
@@ -102,9 +102,9 @@ bool VulkanRT::Impl::Reflect(const SharedImage& image, const RtReflectFrame& fra
   p.boxMin = glm::vec4(frame.boxMin, frame.probeIntensity);
   p.boxMax = glm::vec4(frame.boxMax, 0);
   p.probeCount = glm::ivec4(frame.probeCount, probes ? 1 : 0);
-  p.grid = glm::uvec4(image.w, image.h, frame.frame, frame.rows);
-  p.misc = glm::uvec4(frame.stride, (uint32_t)frame.lights.size(), 0, 0);
-  p.stamp = glm::vec4(frame.stamp, frame.mirrorBelow, frame.offAbove, 0);
+  p.grid = glm::uvec4(image.w, image.h, frame.frame, 0);
+  p.misc = glm::uvec4(0, (uint32_t)frame.lights.size(), 0, 0);
+  p.limits = glm::vec4(0, frame.mirrorBelow, frame.offAbove, 0);
   std::memcpy(m.params.mapped, &p, sizeof(p));
   if (lightBytes) std::memcpy(static_cast<uint8_t*>(m.params.mapped) + sizeof(p), frame.lights.data(), lightBytes);
 
@@ -142,7 +142,7 @@ bool VulkanRT::Impl::Reflect(const SharedImage& image, const RtReflectFrame& fra
   vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m.query, 0);
   vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, reflectPipeline);
   vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, reflectLayout, 0, 1, &m.set, 0, nullptr);
-  vkCmdDispatch(c, (uint32_t)(image.w + 7) / 8, (frame.rows + 7) / 8, 1);
+  vkCmdDispatch(c, (uint32_t)(image.w + 7) / 8, (uint32_t)(image.h + 7) / 8, 1);
   vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m.query, 1);
   b.srcQueueFamilyIndex = family;
   b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;

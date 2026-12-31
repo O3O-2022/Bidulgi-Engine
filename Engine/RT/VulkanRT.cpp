@@ -226,16 +226,18 @@ VkCommandBuffer VulkanRT::Impl::Begin() {
 }
 
 // shared: after OpenGL's signal, and signalling OpenGL back.
-bool VulkanRT::Impl::Submit(VkCommandBuffer c, bool shared) {
+bool VulkanRT::Impl::Submit(VkCommandBuffer c, bool shared, bool afterGL) {
   if (!Ok(vkEndCommandBuffer(c), "end")) return false;
   const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
   VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   s.commandBufferCount = 1;
   s.pCommandBuffers = &c;
-  if (shared) {
+  if (shared || afterGL) {
     s.waitSemaphoreCount = 1;
     s.pWaitSemaphores = &glDone;
     s.pWaitDstStageMask = &stage;
+  }
+  if (shared) {
     s.signalSemaphoreCount = 1;
     s.pSignalSemaphores = &vkDone;
   }

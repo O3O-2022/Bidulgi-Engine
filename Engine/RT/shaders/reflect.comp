@@ -18,9 +18,9 @@ layout(set = 0, binding = 2, std430) readonly buffer Frame {
   vec4 boxMin;   // probe volume; w: its intensity
   vec4 boxMax;
   ivec4 probeCount; // w: 1 = there are probes
-  uvec4 grid;    // width, height, frame, rows this frame
-  uvec4 misc;    // row stride, lights
-  vec4 stamp;    // x: the frame's stamp; y: mirror below this roughness; z: no ray above it
+  uvec4 grid;    // width, height, frame
+  uvec4 misc;    // y: lights
+  vec4 limits;   // y: mirror below this roughness; z: no ray above it
   Light lights[];
 } f;
 
@@ -31,7 +31,7 @@ struct Surface {
   uvec2 attrs; uvec2 indices;
   vec4 albedo;   // a: alpha cutoff
   vec4 emissive; // a: roughness
-  uint alphaOffset; uint alphaSize; float metallic; uint unused;
+  uint alphaOffset; uint alphaSize; float metallic; uint stride;
 };
 layout(set = 0, binding = 3, std430) readonly buffer Surfaces { Surface surfaces[]; };
 layout(set = 0, binding = 4, std430) readonly buffer Coverage { uint coverage[]; };
@@ -50,7 +50,7 @@ bool Solid(Surface s, uint triangle, vec2 bary) {
   uvec3 c = Corners(s, triangle);
   vec3 w = vec3(1.0 - bary.x - bary.y, bary);
   vec2 uv = vec2(0.0);
-  for (int i = 0; i < 3; ++i) uv += w[i] * vec2(a.v[c[i] * 5u + 3u], a.v[c[i] * 5u + 4u]);
+  for (int i = 0; i < 3; ++i) uv += w[i] * vec2(a.v[c[i] * s.stride + 3u], a.v[c[i] * s.stride + 4u]);
   uvec2 size = uvec2(s.alphaSize & 0xffffu, s.alphaSize >> 16);
   uvec2 p = min(uvec2(fract(uv) * vec2(size)), size - 1u);
   uint k = p.y * size.x + p.x;
@@ -77,7 +77,7 @@ bool Trace(vec3 origin, vec3 dir, out Found h) {
   vec2 bary = rayQueryGetIntersectionBarycentricsEXT(q, true);
   vec3 w = vec3(1.0 - bary.x - bary.y, bary);
   vec3 n = vec3(0.0);
-  for (int k = 0; k < 3; ++k) n += w[k] * vec3(a.v[c[k] * 5u], a.v[c[k] * 5u + 1u], a.v[c[k] * 5u + 2u]);
+  for (int k = 0; k < 3; ++k) n += w[k] * vec3(a.v[c[k] * s.stride], a.v[c[k] * s.stride + 1u], a.v[c[k] * s.stride + 2u]);
   h.normal = normalize(n * mat3(rayQueryGetIntersectionWorldToObjectEXT(q, true)));
   return true;
 }
@@ -188,22 +188,22 @@ float U01(uint h) { return float(h >> 8) * (1.0 / 16777216.0); }
 void main() {
   uint w = f.grid.x, h = f.grid.y, frame = f.grid.z;
   uint x = gl_GlobalInvocationID.x, j = gl_GlobalInvocationID.y;
-  if (x >= w || j >= f.grid.w) return;
-  uint y = ((frame % h) * f.grid.w + j) % h * f.misc.x % h; // the rows RtReflect::Trace would take
-  float stamp = f.stamp.x;
-  vec4 result = vec4(0.0, 0.0, 0.0, -stamp);
+  if (x >= w || j >= h) return;
+  uint y = j;
+  vec4 result = vec4(0.0); // alpha: what Render3D/RtDenoise reads
   vec2 ndc = (vec2(x, y) + 0.5) / vec2(w, h) * 2.0 - 1.0;
   vec4 far = f.invViewProj * vec4(ndc, 1.0, 1.0);
   vec3 d = normalize(far.xyz / far.w - f.camPos.xyz);
   Found first, second;
   if (Trace(f.camPos.xyz, d, first) && !first.back) {
     float r = surfaces[first.instance].emissive.a;
-    if (r <= f.stamp.z) {
+    if (r <= f.limits.z) {
       vec3 n = first.normal, p = f.camPos.xyz + d * first.t;
       vec3 R = reflect(d, n);
-      if (r > f.stamp.y) { // inside the lobe: a microfacet normal by GGX, a different one every frame
-        uint s = Hash(x * 73856093u ^ y * 19349663u ^ frame * 83492791u);
-        float a2 = r * r * r * r, u1 = U01(s), u2 = U01(Hash(s + 1u));
+      if (r > f.limits.y) { // inside the lobe: a microfacet normal by GGX, a different one every frame
+        uint s = Hash(x * 73856093u ^ y * 19349663u); // a low-discrepancy step per frame from a per-pixel start
+        float step_ = float(frame % 1024u);
+        float a2 = r * r * r * r, u1 = fract(U01(s) + step_ * 0.7548776662), u2 = fract(U01(Hash(s + 1u)) + step_ * 0.5698402909);
         float cosT = sqrt((1.0 - u1) / (1.0 + (a2 - 1.0) * u1)), sinT = sqrt(max(1.0 - cosT * cosT, 0.0)), phi = 2.0 * kPi * u2;
         vec3 t = normalize(abs(n.x) > 0.5 ? cross(n, vec3(0.0, 1.0, 0.0)) : cross(n, vec3(1.0, 0.0, 0.0))), b = cross(n, t);
         vec3 H = t * (sinT * cos(phi)) + b * (sinT * sin(phi)) + n * cosT;
@@ -211,8 +211,9 @@ void main() {
         if (dot(R2, n) > 0.0) R = R2;
       }
       vec3 from = p + n * 0.01;
+      result.a = -(1.0 + r);
       if (Trace(from, R, second) && !second.back) // else nothing there (the sky): the probe knows it better
-        result = vec4(Shade(from + R * second.t, second.normal, surfaces[second.instance]), stamp);
+        result = vec4(Shade(from + R * second.t, second.normal, surfaces[second.instance]), 1.0 + r);
     }
   }
   imageStore(uOut, ivec2(x, y), result);
