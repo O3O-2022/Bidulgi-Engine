@@ -576,6 +576,8 @@ export type UIElement = {
 }
 
 export type UILook = {
+  style: string,
+  styleClass: string,
   gradient: boolean,
   gradientColor: any,
   gradientAngle: number,
