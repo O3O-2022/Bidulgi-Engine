@@ -190,6 +190,22 @@ end
 -- target: an effect from Vfx.Play, or an object with a ParticleSystem
 function Vfx.Set(target, name, value) call("vfx.set", { effect = target.id, name = name, value = value }) end
 
+-- AI-1: orders for a NavAgent; the object gets OnNavArrived / OnNavFailed
+Nav = {}
+function Nav.MoveTo(go, position) call("nav.moveto", { target = go.id, position = position }) end
+function Nav.Follow(go, other) call("nav.follow", { target = go.id, other = type(other) == "string" and other or other.id }) end
+function Nav.Stop(go) call("nav.stop", { target = go.id }) end
+function Nav.Status(go) return call("nav.status", { target = go.id }).status end
+function Nav.Remaining(go) return call("nav.remaining", { target = go.id }).remaining end
+-- the way between two points: a list of vectors, or nil when there is none
+function Nav.Path(from, to)
+  local r = call("nav.path", { from = from, to = to })
+  if not r.reachable then return nil end
+  local out = {}
+  for i, p in ipairs(r.points) do out[i] = tovec(p) end
+  return out, r.length
+end
+
 Physics = {}
 function Physics.Raycast(origin, direction, maxDistance, ...)
   local ignore = {}

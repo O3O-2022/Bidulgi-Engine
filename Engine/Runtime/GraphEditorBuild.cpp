@@ -59,6 +59,8 @@ const Info kInfo[] = {
     {"Event.OnCollisionExit", "떨어질 때", "부딪혀 있던 물체와 떨어지는 순간 실행합니다.", "충돌 끝 떨어 collision exit"},
     {"Event.OnTriggerEnter", "영역에 들어갈 때", "트리거 영역에 들어가는 순간 실행합니다.", "트리거 들어 진입 trigger"},
     {"Event.OnTriggerExit", "영역에서 나갈 때", "트리거 영역에서 나가는 순간 실행합니다.", "트리거 나가 trigger exit"},
+    {"Event.OnNavArrived", "목적지에 도착할 때", "NavAgent가 가라고 한 곳에 도착하면 실행합니다.", "길찾기 도착 이동 nav arrived"},
+    {"Event.OnNavFailed", "길이 없을 때", "NavAgent가 갈 길을 찾지 못하면 실행합니다.", "길찾기 실패 막힘 nav failed"},
     {"Branch", "만약 (분기)", "조건이 참이면 true 쪽, 거짓이면 false 쪽으로 갑니다.", "조건 if 분기 갈림 branch"},
     {"For", "반복하기", "from부터 to 전까지 body를 반복하고, 끝나면 then으로 갑니다. index가 몇 번째인지 알려 줍니다.", "루프 반복 for loop 횟수"},
     {"Set", "변수에 넣기", "var로 이름 붙인 변수에 value를 저장합니다.", "변수 저장 대입 set variable"},

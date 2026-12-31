@@ -1,4 +1,5 @@
 #pragma once
+#include "AI/NavView.h"
 #include "Render2D/SpriteRenderer.h"
 // Scene view (queue 3-2): the open scene drawn in 3D inside the Scene panel. The view renders into its own
 // target (Renderer3D) and the panel shows it as an image with overlays (camera chips, stats, light/camera icons,
@@ -76,6 +77,7 @@ public:
   }
   void Render(EditorModel& model, const AssetDatabase* assets, const Widget& view, float scale);
   void Draw(Widget& w, UIContext& ui, const EditorModel* model);
+  size_t NavQuads() const { return navView_.Quads(); } // navigation mesh rectangles drawn (AI-1 tests)
 
   void Frame(const EditorModel& model);                        // camera onto the selection (whole scene if none), at once
   void FrameSmooth(const EditorModel& model);                  // the same, eased over a quarter second (F key, menu)
@@ -284,6 +286,7 @@ private:
   Renderer3D* r_ = nullptr;
   std::shared_ptr<TerrainView> terrain_; // round 6
   std::shared_ptr<TerrainTool> terrainTool_;
+  NavView navView_; // AI-1
   std::shared_ptr<SplineTool> splineTool_; // 6-5c
   MaterialLibrary* materials_ = nullptr;
   RenderTargetHandle rt_;

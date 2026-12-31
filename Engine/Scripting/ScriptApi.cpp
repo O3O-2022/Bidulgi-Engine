@@ -1,5 +1,7 @@
 #include "Tasks/GameTasks.h"
 #include "Scripting/ScriptApi.h"
+#include "AI/NavComponents.h"
+#include "AI/NavWorld.h"
 #include "Spline/SplineCurve.h"
 #include "GameUI/UIRuntime.h"
 #include "Debug/DebugDraw.h"
@@ -258,6 +260,48 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     for (const std::string& id : world->OverlapSphere(center, (float)number("radius", 1), yyjson_get_bool(yyjson_obj_get(r, "triggers"))))
       if (scene.Find(id)) ids.push_back(id);
     return Ok(IdList(ids));
+  }
+  if (op.rfind("nav.", 0) == 0) { // AI-1: orders for a NavAgent, and questions to the baked mesh
+    SceneObject* o = scene.Find(target);
+    Component* c = o ? o->Find("NavAgent") : nullptr;
+    NavAgent* agent = c ? static_cast<NavAgent*>(c->data) : nullptr;
+    const bool order = op == "nav.moveto" || op == "nav.follow" || op == "nav.stop";
+    if ((order || op == "nav.status" || op == "nav.remaining") && !agent) return Fail(op + ": the object has no NavAgent");
+    if (op == "nav.moveto") {
+      glm::vec3 to;
+      if (!vec3("position", to)) return Fail("nav.moveto: position is [x, y, z]");
+      agent->MoveTo({to.x, to.y, to.z});
+      return Ok();
+    }
+    if (op == "nav.follow") {
+      agent->Follow(Str(r, "other"));
+      return Ok();
+    }
+    if (op == "nav.stop") {
+      agent->Stop();
+      return Ok();
+    }
+    static const char* names[] = {"Idle", "Moving", "Arrived", "Failed"};
+    if (op == "nav.status") return Ok(std::format(R"({{"status":"{}"}})", names[int(agent->status)]));
+    if (op == "nav.remaining") return Ok(std::format(R"({{"remaining":{}}})", agent->remaining));
+    NavWorld* world = NavWorld::Current();
+    if (!world) return Fail("navigation is not running (it starts with Play)");
+    if (!world->Baked()) world->Bake(scene, nullptr);
+    if (op == "nav.path") { // the way between two points: {"reachable":true,"length":12.5,"points":[[x,y,z],...]}
+      glm::vec3 from, to;
+      if (!vec3("from", from) || !vec3("to", to)) return Fail("nav.path: from and to are [x, y, z]");
+      std::vector<glm::vec3> path;
+      world->Mesh().Refresh();
+      const bool ok = world->Mesh().FindPath(from, to, path);
+      std::string points;
+      float length = 0;
+      for (size_t i = 0; i < path.size(); ++i) {
+        points += std::format("{}[{},{},{}]", i ? "," : "", path[i].x, path[i].y, path[i].z);
+        if (i) length += glm::distance(path[i - 1], path[i]);
+      }
+      return Ok(std::format(R"({{"reachable":{},"length":{},"points":[{}]}})", ok ? "true" : "false", length, points));
+    }
+    return Fail(std::format("unknown op \"{}\"", op));
   }
   if (op.rfind("net.", 0) == 0) { // multiplayer (round 7): state, RPCs, players, starting / leaving a session
     NetWorld* net = NetWorld::Game();

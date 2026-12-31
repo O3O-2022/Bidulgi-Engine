@@ -154,6 +154,24 @@ void PhysicsWorld::Begin(Scene& scene, const Settings& settings, const AssetData
   LogInfo("physics: {}", Describe());
 }
 
+std::vector<PhysicsWorld::StaticShape> PhysicsWorld::StaticShapes(Scene& scene, const AssetDatabase* assets, bool (*skip)(SceneObject&)) {
+  std::vector<StaticShape> out;
+  PhysicsWorld w;
+  w.assets_ = assets;
+  w.collect_ = &out;
+  std::vector<std::string> stack(scene.Roots().rbegin(), scene.Roots().rend());
+  while (!stack.empty()) {
+    SceneObject* o = scene.Find(stack.back());
+    stack.pop_back();
+    if (!o || (skip && skip(*o))) continue;
+    stack.insert(stack.end(), o->children.rbegin(), o->children.rend());
+    if (o->Find("Rigidbody") || o->Find("Collider")) w.MakeBody(scene, o->id, false);
+    if (o->Find("Terrain")) w.MakeTerrainBody(scene, o->id);
+    if (o->Find("SplineMesh") && o->Find("Spline")) w.MakeSplineBody(scene, o->id);
+  }
+  return out;
+}
+
 bool PhysicsWorld::MakeBody(Scene& scene, const std::string& id, bool is2D) {
   SceneObject* o = scene.Find(id);
   Body b;
@@ -257,6 +275,10 @@ bool PhysicsWorld::MakeBody(Scene& scene, const std::string& id, bool is2D) {
         s.halfExtents = 0.5f * scale;
         method = "box (nothing drawn)";
       }
+    }
+    if (collect_) {
+      if (d.motion == phys::Motion::Static && !d.trigger) collect_->push_back({std::move(d.shape), d.position, d.rotation, id});
+      return true;
     }
     b.id = jolt_->Add(d, &error);
   } else {
@@ -606,7 +628,7 @@ bool PhysicsWorld::MakeSplineBody(Scene& scene, const std::string& id) {
   SceneObject* o = scene.Find(id);
   const SplineMesh* sm = Comp<SplineMesh>(o, "SplineMesh");
   const Spline* sp = Comp<Spline>(o, "Spline");
-  if (!sm || !sp || !sm->collider || !jolt_) return false;
+  if (!sm || !sp || !sm->collider || (!jolt_ && !collect_)) return false;
   const SplineCurve curve = SplineCurve::Of(*sp);
   Drawn source;
   if (sm->shape == SplineMeshShape::Mesh) source = DrawnMesh(sm->mesh, assets_);
@@ -636,6 +658,10 @@ bool PhysicsWorld::MakeSplineBody(Scene& scene, const std::string& id) {
   for (const Vertex3D& v : mesh.vertices) d.shape.points.push_back(glm::vec3(v.px, v.py, v.pz) * scale);
   d.shape.indices = mesh.indices;
   std::string err;
+  if (collect_) {
+    collect_->push_back({std::move(d.shape), d.position, d.rotation, id});
+    return true;
+  }
   b.id = jolt_->Add(d, &err);
   bodies_.push_back(b);
   if (b.id == phys::kNoBody) {

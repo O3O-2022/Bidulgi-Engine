@@ -2215,6 +2215,7 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
   b.PushClip(w.x, w.y, w.w, w.h);
   if (camera.twoD && showGrid) DrawGrid2D(b, t);
   if (model) DrawSelectionShapes(b, t, *model); // camera frustum, light range / cone / direction (E-3)
+  if (model && !camera.twoD) navView_.Draw(b, &ui, camera.ToCamera(), pw_, ph_, vx_, vy_, vw_, vh_, *model); // navigation mesh, paths (AI-1)
   if (model && model->playing) DebugDraw::Instance().Draw(b, &ui, camera.ToCamera(), pw_, ph_, vx_, vy_, vw_, vh_); // Debug.DrawLine ... (4-4b)
   if (model && model->tool == "terrain") // the brush ring (round 6)
     terrainTool_->Draw(b, *model, [this](const glm::vec3& p, float& x, float& y) { return ProjectUI(p, x, y); });

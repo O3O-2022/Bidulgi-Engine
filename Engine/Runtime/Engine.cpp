@@ -61,6 +61,7 @@
 #include "Assets/MaterialFile.h"
 #include "Build/Build.h"
 #include "Project/ProjectSettings.h"
+#include "AI/NavComponents.h"
 #include "Runtime/EditorTests/Registry.h"
 #include "Runtime/ProjectSettingsPanel.h"
 #include "Scene/Components.h"
@@ -2374,6 +2375,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/animgraph.inl" // 7-1: the Anim Graph editor
 #include "Runtime/EditorTests/hub.inl"      // 1.0: the project hub, the first-run tutorial
 #include "Runtime/EditorTests/spline.inl"   // 6-5c: spline tools
+#include "Runtime/EditorTests/nav.inl"      // AI-1: navigation
 #include "Runtime/EditorTests/tasks.inl"    // 4-6b / 4-6c: waiting (C++, Lua, graphs), jobs, thread check
 #include "Runtime/EditorTests/packages.inl" // packages: Package Manager panel, read-only package assets, embed
 #include "Runtime/EditorTests/physanim.inl" // 7-1b: foot placement on a slope, ragdoll from Lua, spring bones
