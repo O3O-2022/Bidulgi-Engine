@@ -15,13 +15,14 @@
 namespace bdg {
 class RtReflect {
 public:
-  static constexpr float kMirrorBelow = 0.1f, kOffAbove = 0.3f; // roughness: one exact ray, no ray at all
+  static constexpr float kMirrorBelow = 0.1f, kOffAbove = 0.65f; // roughness: one exact ray, no ray at all
   struct Camera {
     glm::vec3 pos{0};
     glm::mat4 invViewProj{1.f};
   };
-  // One row of the grid: x, y of the first texel is (0, y); rgba per texel, w floats * 4. alpha = +stamp (a ray found a lit
-  // surface: rgb is its radiance), -stamp (nothing to reflect there), where stamp = Stamp(frame) (1..256).
+  // One row of the grid: x, y of the first texel is (0, y); rgba per texel, w floats * 4. For reflections the alpha is
+  // what RtDenoise reads (+(1 + roughness): hit, rgb its radiance; -(1 + roughness): nothing hit; 0: no ray here); for
+  // the indirect light (TraceGi) it is +-Stamp(frame).
   struct Rows {
     std::vector<int> y;
     std::vector<float> rgba;

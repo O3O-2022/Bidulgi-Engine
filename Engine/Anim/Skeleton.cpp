@@ -64,11 +64,14 @@ void RestPose(const Skeleton& sk, LocalPose& pose) {
     pose.r[i] = sk.joints[i].r;
     pose.s[i] = sk.joints[i].s;
   }
+  pose.w = sk.morphRest;
+  pose.wSet.assign(pose.w.size(), 0);
 }
 
 void SampleClip(const AnimClip& clip, float time, LocalPose& pose) {
   for (const AnimChannel& c : clip.channels) {
-    if (c.joint < 0 || (size_t)c.joint >= pose.Size() || c.times.empty() || c.values.size() < c.times.size()) continue;
+    const bool weight = c.path == AnimChannel::Weight;
+    if (c.joint < 0 || (size_t)c.joint >= (weight ? pose.w.size() : pose.Size()) || c.times.empty() || c.values.size() < c.times.size()) continue;
     size_t i = 0;
     float f = 0.f;
     if (time <= c.times.front()) i = 0;
@@ -80,6 +83,10 @@ void SampleClip(const AnimClip& clip, float time, LocalPose& pose) {
     }
     const glm::vec4 a = c.values[i], b = f > 0.f ? c.values[i + 1] : a;
     switch (c.path) {
+      case AnimChannel::Weight:
+        pose.w[(size_t)c.joint] = a.x + (b.x - a.x) * f;
+        if ((size_t)c.joint < pose.wSet.size()) pose.wSet[(size_t)c.joint] = 1;
+        break;
       case AnimChannel::Translation: pose.t[c.joint] = glm::mix(glm::vec3(a), glm::vec3(b), f); break;
       case AnimChannel::Scale: pose.s[c.joint] = glm::mix(glm::vec3(a), glm::vec3(b), f); break;
       case AnimChannel::Rotation: {
@@ -102,6 +109,12 @@ void BlendPose(LocalPose& a, const LocalPose& b, float w) {
     const glm::quat q(a.r[i].w + (qb.w - a.r[i].w) * w, a.r[i].x + (qb.x - a.r[i].x) * w, a.r[i].y + (qb.y - a.r[i].y) * w,
                       a.r[i].z + (qb.z - a.r[i].z) * w);
     a.r[i] = glm::normalize(q);
+  }
+  const size_t wn = std::min(a.w.size(), b.w.size());
+  if (a.wSet.size() < a.w.size()) a.wSet.resize(a.w.size(), 0);
+  for (size_t i = 0; i < wn; ++i) {
+    a.w[i] += (b.w[i] - a.w[i]) * w;
+    if (i < b.wSet.size() && b.wSet[i]) a.wSet[i] = 1;
   }
 }
 

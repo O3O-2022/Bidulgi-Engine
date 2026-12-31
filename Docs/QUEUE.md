@@ -299,6 +299,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **AI-1. 길찾기** — 직접 만든 격자 내비메시(경사·계단·키·너비, 여러 층), 경로 찾기와 부드럽게 만들기, `NavAgent`(서로 비켜 감), `NavObstacle`(다시 굽지 않고 막고 열기), 씬 뷰 표시, Lua·C#·그래프 `Nav.*`와 도착·실패 알림. 검사 `Tests/NavTests.cpp`, `BDG_NAV_TEST`. [features/navigation.md](features/navigation.md)
 - [x] **AI-2. 행동 트리** — `.btree`(JSONL), `BehaviorTree` 컴포넌트와 블랙보드, Selector·Sequence, 데코레이터(조건·abort·Loop·Cooldown·TimeLimit), 서비스, 이동·기다리기·애니메이션·바라보기, Lua·C# 작업, Graph 화면 편집과 실행 중 표시. 검사 `Tests/BehaviorTreeTests.cpp`, `BDG_BTREE_TEST`. [features/behavior-tree.md](features/behavior-tree.md)
 - [x] **AI-3. 감지(AIPerception)** — 시야(거리·각도·벽 가림·근접), 청각(`AI.MakeNoise`), 잊는 시간, 블랙보드 `target`·`seen`·`lastKnown`, Lua·C#·그래프. 검사 `Tests/PerceptionTests.cpp`, `BDG_SENSE_TEST`. [features/perception.md](features/perception.md)
+- [x] **적 AI 예제와 성능** — `Samples/EnemyAI`(순찰 → 추격 → 공격 → 놓침 → 복귀, 에디터와 `bdg build` PC 빌드), 적 50명 길찾기·트리·감지 합계 평균 0.23 ms(99% 0.69 ms, Release 에디터, 다른 작업이 없을 때 3회 중 가장 느린 값). 검사 `BDG_ENEMYAI_TEST`, `BDG_AIPERF_TEST`
 
 ## 완료된 것 (요약)
 
@@ -494,7 +495,9 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **GFX-7. 가려진 물체 안 그리기, 자동 LOD** — 큰 장면 속도 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
 - [x] **GFX-8. 업스케일** — 낮은 해상도를 선명하게, 자동 해상도 [upscaling](features/upscaling.md) (2026-12-24; 67% 차이 0.93, Bistro High 멈춤 7.6→5.8ms; 웹·빌드한 게임은 미확인)
 - [x] **GFX-9. Vulkan 광선 추적 바탕** — 그래픽 카드의 전용 기능으로 장면을 추적(GFX-10·11의 바탕) [ray-tracing](features/ray-tracing.md) (2026-12-24; CPU 추적과 일치, Bistro CPU 0.6ms·GPU 약 1ms; 스킨 메시는 아직 제외)
-- [ ] **GFX-10. 화면 밖 반사** — SSR이 놓친 곳을 광선으로 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
+- [x] **GFX-13. 광선 그림자** — 해 그림자를 광선으로 [ray-shadows](features/ray-shadows.md) (2026-12-31; 128광선 기준과 오차 0.002, Bistro 1080p 절반 해상도 1.4~1.9ms; 기본 꺼짐)
+- [x] **GFX-12. 반사 완성** — 거친 면, 잡음 제거, 스킨 메시 [ray-reflections](features/ray-reflections.md) (2026-12-31; 거칠기 0.12~0.55 오차 0.01~0.016, Bistro 반사 전체 +1.5~1.8ms)
+- [x] **GFX-10. 화면 밖 반사** — SSR이 놓친 곳을 광선으로 [ray-reflections](features/ray-reflections.md) (2026-12-31; 광선 추적 GPU, 기본 꺼짐, Bistro 반사 단계 GPU 1ms 안팎; 거친 면·스킨 메시는 제외)
 - [ ] **GFX-11. 세밀한 간접광** — 픽셀 단위 간접광 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
 - [ ] **GFX-12. 반사 완성** — 거친 면, 잡음 제거, 움직이는 캐릭터 [engine-gaps](planning/engine-gaps-2026-12.md)
 - [ ] **GFX-13. 광선 그림자** — 가까우면 또렷, 멀면 부드럽게 [engine-gaps](planning/engine-gaps-2026-12.md)

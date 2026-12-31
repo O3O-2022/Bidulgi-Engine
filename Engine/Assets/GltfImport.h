@@ -41,8 +41,16 @@ struct ImportedMaterial {
   int baseColorTex = -1, metalRoughTex = -1, normalTex = -1, occlusionTex = -1, emissiveTex = -1; // ImportedModel::textures
 };
 
+// ANIM-8: one morph target (glTF blend shape) of one primitive: how far each vertex moves (and its normal turns) at weight 1.
+struct MorphTarget {
+  int index = 0;                  // into ImportedModel::morphNames (targets with the same name share one weight)
+  std::vector<glm::vec3> dPos;    // per vertex of the primitive (after the vertex optimisation)
+  std::vector<glm::vec3> dNormal; // empty when the target has no normals
+};
+
 struct ImportedPrimitive {
   MeshData mesh;
+  std::vector<MorphTarget> morphs; // empty = a mesh without blend shapes
   int material = -1;             // -1 = default material
   std::vector<SkinVertex> skin;  // 7-1: per vertex (indices into ImportedModel::skinned->skeleton) when skinned
 };
@@ -55,6 +63,8 @@ struct ImportedModel {
   std::vector<Instance> instances; // node hierarchy flattened (world matrices of the default scene); skinned: identity
   // 7-1: skeleton and clips (null without a skin). Skinned primitives are in model space at bind time; the joints move them.
   std::shared_ptr<SkinnedModelData> skinned;
+  std::vector<std::string> morphNames; // ANIM-8: every blend shape of the file by name (one weight each, meshes share by name)
+  std::vector<float> morphRest;        // the weights the file starts with
   glm::vec3 boundsMin{0}, boundsMax{0}; // of all instances, world space
   struct Stats { size_t sourceVertices = 0, vertices = 0, triangles = 0, skippedPrimitives = 0; float acmrBefore = 0, acmrAfter = 0; } stats;
 };

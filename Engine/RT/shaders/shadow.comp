@@ -1,0 +1,123 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+// Soft sun shadows by ray (GFX-13): per texel the surface the camera sees, then one ray toward a point of the sun's
+// disc. Written for Render3D/RtDenoise: a = +(1 + s) lit, -(1 + s) in shadow, 0 where the sun does not matter.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform accelerationStructureEXT uScene;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uOut;
+
+struct Light { vec4 posRange; vec4 colorIntensity; vec4 dirSpot; vec4 cone; }; // dirSpot.w: 1 = spot; cone: cos outer, cos inner
+layout(set = 0, binding = 2, std430) readonly buffer Frame {
+  mat4 invViewProj;
+  vec4 camPos;
+  vec4 sunDir;   // w: intensity
+  vec4 sunColor; // w: 1 = the sun casts shadows
+  vec4 sky, ground;
+  vec4 boxMin;   // probe volume; w: its intensity
+  vec4 boxMax;
+  ivec4 probeCount; // w: 1 = there are probes
+  uvec4 grid;    // width, height, frame
+  uvec4 misc;    // y: lights
+  vec4 limits;   // y: mirror below this roughness; z: no ray above it
+  Light lights[];
+} f;
+
+// One per instance, as trace.comp reads it.
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Floats { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Uints { uint v[]; };
+struct Surface {
+  uvec2 attrs; uvec2 indices;
+  vec4 albedo;   // a: alpha cutoff
+  vec4 emissive; // a: roughness
+  uint alphaOffset; uint alphaSize; float metallic; uint stride;
+};
+layout(set = 0, binding = 3, std430) readonly buffer Surfaces { Surface surfaces[]; };
+layout(set = 0, binding = 4, std430) readonly buffer Coverage { uint coverage[]; };
+layout(set = 0, binding = 5, std430) readonly buffer ProbeSH { float sh[]; };    // 36 per probe
+layout(set = 0, binding = 6, std430) readonly buffer ProbeVis { float vis[]; };  // 144 per probe (DynamicGI::kVisStride)
+
+const float kPi = 3.14159265;
+
+uvec3 Corners(Surface s, uint triangle) {
+  Uints ids = Uints(s.indices);
+  return uvec3(ids.v[triangle * 3u], ids.v[triangle * 3u + 1u], ids.v[triangle * 3u + 2u]);
+}
+bool Solid(Surface s, uint triangle, vec2 bary) {
+  if (s.alphaSize == 0u) return true;
+  Floats a = Floats(s.attrs);
+  uvec3 c = Corners(s, triangle);
+  vec3 w = vec3(1.0 - bary.x - bary.y, bary);
+  vec2 uv = vec2(0.0);
+  for (int i = 0; i < 3; ++i) uv += w[i] * vec2(a.v[c[i] * s.stride + 3u], a.v[c[i] * s.stride + 4u]);
+  uvec2 size = uvec2(s.alphaSize & 0xffffu, s.alphaSize >> 16);
+  uvec2 p = min(uvec2(fract(uv) * vec2(size)), size - 1u);
+  uint k = p.y * size.x + p.x;
+  uint v = (coverage[s.alphaOffset + k / 4u] >> (8u * (k % 4u))) & 255u;
+  return float(v) / 255.0 >= s.albedo.a;
+}
+
+bool Hit(vec3 origin, vec3 dir, float far, bool first, out float t, out uint instance, out vec3 normal, out bool back) {
+  rayQueryEXT q;
+  rayQueryInitializeEXT(q, uScene, first ? gl_RayFlagsTerminateOnFirstHitEXT : gl_RayFlagsNoneEXT, 0xFF, origin, 0.0, dir, far);
+  while (rayQueryProceedEXT(q)) {
+    Surface s = surfaces[rayQueryGetIntersectionInstanceCustomIndexEXT(q, false)];
+    if (Solid(s, uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, false)), rayQueryGetIntersectionBarycentricsEXT(q, false)))
+      rayQueryConfirmIntersectionEXT(q);
+  }
+  if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
+  t = rayQueryGetIntersectionTEXT(q, true);
+  if (first) return true;
+  instance = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true));
+  back = !rayQueryGetIntersectionFrontFaceEXT(q, true);
+  Surface s = surfaces[instance];
+  Floats a = Floats(s.attrs);
+  uvec3 c = Corners(s, uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true)));
+  vec2 bary = rayQueryGetIntersectionBarycentricsEXT(q, true);
+  vec3 w = vec3(1.0 - bary.x - bary.y, bary);
+  vec3 n = vec3(0.0);
+  for (int k = 0; k < 3; ++k) n += w[k] * vec3(a.v[c[k] * s.stride], a.v[c[k] * s.stride + 1u], a.v[c[k] * s.stride + 2u]);
+  normal = normalize(n * mat3(rayQueryGetIntersectionWorldToObjectEXT(q, true)));
+  return true;
+}
+uint Hash(uint x) {
+  x ^= x >> 16;
+  x *= 0x7feb352du;
+  x ^= x >> 15;
+  x *= 0x846ca68bu;
+  x ^= x >> 16;
+  return x;
+}
+float U01(uint h) { return float(h >> 8) * (1.0 / 16777216.0); }
+
+void main() {
+  uint w = f.grid.x, h = f.grid.y, x = gl_GlobalInvocationID.x, y = gl_GlobalInvocationID.y;
+  if (x >= w || y >= h) return;
+  vec4 result = vec4(0.0);
+  vec2 ndc = (vec2(x, y) + 0.5) / vec2(w, h) * 2.0 - 1.0;
+  vec4 far = f.invViewProj * vec4(ndc, 1.0, 1.0);
+  vec3 d = normalize(far.xyz / far.w - f.camPos.xyz), n, unused;
+  float t, blocker;
+  uint instance, other;
+  bool back, otherBack;
+  if (Hit(f.camPos.xyz, d, 1e30, false, t, instance, n, back)) {
+    vec3 p = f.camPos.xyz + d * t, L = f.sunDir.xyz;
+    if (dot(n, d) > 0.0) n = -n; // the side the camera sees
+    // a point of the sun's disc: its angular radius is limits.x (radians); a low-discrepancy step per frame
+    uint seed = Hash(x * 73856093u ^ y * 19349663u);
+    float step_ = float(f.grid.z % 1024u);
+    float u1 = fract(U01(seed) + step_ * 0.7548776662), u2 = fract(U01(Hash(seed + 1u)) + step_ * 0.5698402909);
+    vec3 a = normalize(abs(L.y) < 0.9 ? cross(L, vec3(0.0, 1.0, 0.0)) : cross(L, vec3(1.0, 0.0, 0.0))), b = cross(L, a);
+    float r = sqrt(u1) * tan(f.limits.x), phi = 6.28318531 * u2;
+    vec3 dir = normalize(L + a * (r * cos(phi)) + b * (r * sin(phi)));
+    result = vec4(1.0, 1.0, 1.0, -1.2); // turned from the sun: dark either way, and a sample like the others
+    if (dot(n, dir) > 0.0) {
+      bool hidden = Hit(p + n * max(0.002, 0.001 * t), dir, 1e30, true, blocker, other, unused, otherBack);
+      // s: how wide the denoiser mixes: little next to what casts, more where the shadow is soft anyway
+      float s = hidden ? clamp(blocker * f.limits.x * 4.0, 0.1, 0.4) : 0.2;
+      result = vec4(1.0, 1.0, 1.0, hidden ? -(1.0 + s) : 1.0 + s);
+    }
+  }
+  imageStore(uOut, ivec2(x, y), result);
+}

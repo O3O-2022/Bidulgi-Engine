@@ -1,0 +1,16 @@
+{"v":1,"defaults":"1.0","scene":"EnemyAI","mode":"3d"}
+{"id":"sun","name":"Sun","rot":[-55,-30,0],"Light":{"type":"Directional","intensity":3}}
+{"id":"sky","name":"Sky","Sky":{}}
+{"id":"world","name":"World Settings","WorldSettings":{}}
+{"id":"camera","name":"Main Camera","pos":[0,24,17],"rot":[-55,0,0],"Camera":{"fov":48},"AudioListener":{}}
+{"id":"floor","name":"Floor","pos":[0,-0.5,0],"scale":[30,1,20],"MeshRenderer":{"mesh":"Cube","material":"Floor"},"Collider":{}}
+{"id":"wall1","name":"Wall","pos":[2,1.25,-6],"scale":[0.6,2.5,8],"MeshRenderer":{"mesh":"Cube","material":"Wall"},"Collider":{}}
+{"id":"wall2","name":"Wall","pos":[2,1.25,6],"scale":[0.6,2.5,8],"MeshRenderer":{"mesh":"Cube","material":"Wall"},"Collider":{}}
+{"id":"wall3","name":"Wall","pos":[8,1.25,-4],"scale":[6,2.5,0.6],"MeshRenderer":{"mesh":"Cube","material":"Wall"},"Collider":{}}
+{"id":"nav","name":"Nav Surface","NavSurface":{}}
+{"id":"player","name":"Player","pos":[10,1,0],"scale":[0.8,2,0.8],"MeshRenderer":{"mesh":"Cylinder","material":"Hero"},"Rigidbody":{"type":"Character"},"Collider":{},"LuaBehaviour":{"script":"Player.lua"}}
+{"id":"enemy","name":"Enemy","pos":[-8,1,-5],"scale":[0.8,2,0.8],"MeshRenderer":{"mesh":"Cylinder","material":"Enemy"},"NavAgent":{"speed":2.6},"AIPerception":{"sightRange":13,"sightAngle":100,"forgetTime":5},"BehaviorTree":{"tree":"Enemy.btree"},"LuaBehaviour":{"script":"Enemy.lua"}}
+{"id":"nose","name":"Nose","parent":"enemy","pos":[0,0.3,-0.55],"scale":[0.3,0.12,0.4],"MeshRenderer":{"mesh":"Cube","material":"Wall"}}
+{"id":"hud","name":"HUD","UICanvas":{}}
+{"id":"ui_hp","name":"hp","parent":"hud","UIElement":{"kind":"Text","anchor":"TopLeft","position":[36,80],"size":[520,56],"text":"HP 100","fontSize":34,"color":[0,0,0,0.4],"cornerRadius":12}}
+{"id":"ui_help","name":"help","parent":"hud","UIElement":{"kind":"Text","anchor":"Bottom","position":[0,-32],"size":[1100,56],"text":"WASD 이동 · Space 소리 내기 · 가만히 두면 자동 시연","fontSize":28,"color":[0,0,0,0.4],"cornerRadius":12}}

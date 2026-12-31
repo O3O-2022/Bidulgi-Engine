@@ -2387,6 +2387,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/nav.inl"      // AI-1: navigation
 #include "Runtime/EditorTests/btree.inl"    // AI-2: behavior trees
 #include "Runtime/EditorTests/senses.inl"   // AI-3: sight and hearing
+#include "Runtime/EditorTests/enemyai.inl"  // AI: the sample game, 50 enemies
 #include "Runtime/EditorTests/tasks.inl"    // 4-6b / 4-6c: waiting (C++, Lua, graphs), jobs, thread check
 #include "Runtime/EditorTests/packages.inl" // packages: Package Manager panel, read-only package assets, embed
 #include "Runtime/EditorTests/physanim.inl" // 7-1b: foot placement on a slope, ragdoll from Lua, spring bones
@@ -2394,6 +2395,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/netproject.inl" // N-5: a "멀티플레이 기본" project plays with two players
 #include "Runtime/EditorTests/sprites.inl"    // 2D-1: sprites (draw, pick, bounds, drop)
 #include "Runtime/EditorTests/tilemap.inl"    // 2D-4: tilemap brush, eraser, rectangle, palette
+#include "Runtime/EditorTests/morph.inl"      // ANIM-8: blend shapes (rest weights, weights, undo, cost)
 #include "Runtime/EditorTests/pixelhop.inl"   // 2D-5: the pixel hop template plays
 #include "Runtime/EditorTests/problems.inl"   // UX-2: the Problems tab
 #include "Runtime/EditorTests/ai.inl"         // 6-6: the AI panel (fake agent)
@@ -2412,7 +2414,9 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/matkinds.inl"    // GFX-3: material kinds
 #include "Runtime/EditorTests/arealights.inl"  // GFX-4: area lights, contact shadows
 #include "Runtime/EditorTests/rtreflect.inl"  // GFX-10: reflections from rays
+#include "Runtime/EditorTests/rtshadow.inl"   // GFX-13: sun shadows by ray
 #include "Runtime/EditorTests/decal.inl"      // GFX-14: decals
+#include "Runtime/EditorTests/gpucull.inl"   // GFX-15: GPU culling
 #include "Runtime/EditorTests/parallax.inl"  // GFX-6: parallax surfaces
 #include "Runtime/EditorTests/motionblur.inl"  // GFX-5: motion blur
 #include "Runtime/EditorTests/upscale.inl"     // GFX-8: temporal upscaling
@@ -2465,6 +2469,7 @@ void UseEngineFolder() {
 
 bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
   UseEngineFolder(); // before the first log line: Bidulgi.log opens in the working folder
+  if (const char* log = std::getenv("BDG_LOG")) bdg::SetLogFile(log); // two scripted editors in one folder: one log each
   if (!desc || !out) { bdg::LogWarn("bdg_engine_create: desc and out must not be null"); return BDG_ERR_INVALID_ARG; }
   *out = nullptr;
   bdg::LogInfo("Bidulgi Engine {}", bdg_version_string());

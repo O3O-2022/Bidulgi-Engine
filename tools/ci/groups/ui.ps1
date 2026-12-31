@@ -111,13 +111,21 @@ $log = Invoke-Editor 'Release' @{ BDG_GIMOVE_TEST = '1' } 150
 if ($log -notmatch 'gimove test: ran=1 smooth=1') { $errors += 'GI rebuild stalls the frame (moving cube in a big scene)' }
 # GFX-10 reflections of what is off screen: mirror floor and wall show boxes SSR cannot see, as the path trace has them; a rough panel and the setting off stay as they were
 $log = Invoke-Editor 'Release' @{ BDG_RTREFLECT_TEST = '1' } 12
-if ($log -notmatch 'rtreflect test: ran=1 floor=1 wall=1 rough=1 off=1 edge=1') { $errors += 'RT reflections differ from the path trace' }
+if ($log -notmatch 'rtreflect test: ran=1 floor=1 wall=1 rough=1 off=1 edge=1 gpu=(1|unsupported)') { $errors += 'RT reflections differ from the path trace' }
+# GFX-12, on a ray tracing GPU only: rough surfaces against the lobe traced, a skinned mesh in a mirror, no trails behind what moves
+if ($log -match 'gpu=1' -and ($log -notmatch 'skinned mesh: skinned=1;' -or $log -notmatch 'rough surfaces: rough=1 ghost=1 camera=1;')) { $errors += 'rough, skinned or moving RT reflections failed' }
+# GFX-13 sun shadows by ray against 128 rays a pixel; without ray tracing the setting leaves the picture alone
+$log = Invoke-Editor 'Release' @{ BDG_RTSHADOW_TEST = '1' } 12
+if ($log -notmatch 'rtshadow test: (ran=1 sharp=1 soft=1 skinned=1 leaf=1 ghost=1|unsupported same=1 ran=1)') { $errors += 'ray traced sun shadows test failed' }
 # GFX-11 fine indirect light (rays, off by default): the picture agrees with the mean ray sample, differs without rays, settles after the sun dims, leaves no ghost where a box was
 $log = Invoke-Editor 'Release' @{ BDG_RTGI_TEST = '1' } 12
 if ($log -notmatch 'rtgi test: ran=1 pipeline=1 teeth=1 blotch=1 ghost=1') { $errors += 'fine indirect light test failed' }
 # GFX-14 decals: paint, nothing outside, no stretch at a wall, order, normal map, off = the picture of the start
 $log = Invoke-Editor 'Release' @{ BDG_DECAL_TEST = '1' } 12
 if ($log -notmatch 'decal test: ran=1 paint=1 outside=1 edge=1 order=1 normal=1 off=1 speed=1') { $errors += 'decal test failed' }
+# GFX-15 GPU culling and indirect draws: 50 000 objects, the picture of the CPU path, at least twice as fast on the CPU
+$log = Invoke-Editor 'Release' @{ BDG_GPUCULL_TEST = '1' } 12
+if ($log -notmatch 'gpucull test: ran=1 used=1 same=1 moving=1 fast=1') { $errors += 'GPU culling test failed' }
 # The cached shadow map (GFX-7): moving, turning the sun and scaling a caster must each refresh the shadow in the same frame
 $log = Invoke-Editor 'Release' @{ BDG_SHADOWCACHE_TEST = '1' } 74
 if ($log -notmatch 'shadowcache test: ran=1 cube=1 sun=1 scale=1 changed=1') { $errors += 'shadow cache test failed' }
