@@ -283,35 +283,51 @@ vec4 TraceSSR(vec3 P, vec3 N, vec3 R, float rough) {
   // Steps spaced quadratically: short near the surface, where most reflected things are, longer far away. With equal
   // steps of maxD / steps (0.5 m on high) a ray often landed more than the thickness behind a near object's face and
   // missed it: striped reflections.
-  float prev = 0.0, hitT = -1.0, prevBehind = -1.0;
-  for (int i = 1; i <= steps; ++i) {
-    float s = (float(i) - 0.5 + (noise - 0.5) * gSsrJitter) / float(steps), t = maxD * s * s;
+  float prev = 0.0, prevBehind = -1.0, hi = -1.0, trust = 0.0;
+  // the jitter hides the steps in a blurred reflection; in a sharp one it is the noise itself (stripes on a mirror ball)
+  float jitter = gSsrJitter * smoothstep(0.1, 0.35, rough);
+  int tries = 0;
+  vec3 hit = start;
+  for (int i = 1; i <= steps && trust <= 0.0; ++i) {
+    float s = (float(i) - 0.5 + (noise - 0.5) * jitter) / float(steps), t = maxD * s * s;
     vec3 p = start + R * t;
     vec4 c = uViewProj * vec4(p, 1.0);
     if (c.w <= 0.0) break;
     vec2 uv = c.xy / c.w * 0.5 + 0.5;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
     float behind = dot(p - uCamPos.xyz, uCamFwd.xyz) - textureLod(uGeoSSR, uv, 0.0).w;
-    // a hit: just behind the surface, or a ray that crossed a thin surface between two far-apart steps (the cause of ring-shaped gaps)
-    if (behind > 0.0 && (behind < (uSsr.z + t * 0.02) * gSsrThick || (prevBehind <= 0.0 && behind < (t - prev) * 0.5 + uSsr.z))) { hitT = t; break; }
+    // worth a look: just behind the surface, or a ray that went from in front of something to behind it since the last step
+    if (behind > 0.0 && tries < 4 && (behind < (uSsr.z + t * 0.02) * gSsrThick || prevBehind <= 0.0)) {
+      ++tries;
+      float lo = prev;
+      hi = t; // bisection between the last step and this one
+      for (int k = 0; k < 6; ++k) {
+        float mid = 0.5 * (lo + hi);
+        vec3 q = start + R * mid;
+        vec4 m = uViewProj * vec4(q, 1.0);
+        if (dot(q - uCamPos.xyz, uCamFwd.xyz) - textureLod(uGeoSSR, m.xy / m.w * 0.5 + 0.5, 0.0).w > 0.0) hi = mid; else lo = mid;
+      }
+      // Trust only a hit the bisection landed on: where the ray went behind a silhouette instead of through a surface,
+      // the depth jumps and the point stays well behind what the picture shows there. The march goes on past those.
+      hit = start + R * hi;
+      // The nearest texel, not a blend: at an outline a blend is a depth no surface has. And a surface seen from behind
+      // the ray (it faces along R) is not what the ray would have struck.
+      vec4 hc = uViewProj * vec4(hit, 1.0);
+      ivec2 size = textureSize(uGeoSSR, 0);
+      vec4 seen = texelFetch(uGeoSSR, clamp(ivec2((hc.xy / hc.w * 0.5 + 0.5) * vec2(size)), ivec2(0), size - 1), 0);
+      float off = abs(dot(hit - uCamPos.xyz, uCamFwd.xyz) - seen.w);
+      trust = 1.0 - smoothstep(0.02 + hi * 0.005, 0.08 + hi * 0.02, off / gSsrThick);
+      trust *= smoothstep(0.0, 0.15, -dot(R, normalize(seen.xyz)));
+    }
     prevBehind = behind;
     prev = t;
   }
-  if (hitT < 0.0) return vec4(0.0);
-  float lo = prev, hi = hitT; // bisection between the last step in front and the hit
-  for (int k = 0; k < 5; ++k) {
-    float mid = 0.5 * (lo + hi);
-    vec3 p = start + R * mid;
-    vec4 c = uViewProj * vec4(p, 1.0);
-    float behind = dot(p - uCamPos.xyz, uCamFwd.xyz) - textureLod(uGeoSSR, c.xy / c.w * 0.5 + 0.5, 0.0).w;
-    if (behind > 0.0) hi = mid; else lo = mid;
-  }
-  vec3 hit = start + R * hi;
+  if (trust <= 0.0) return vec4(0.0);
   vec4 pc = uPrevViewProj * vec4(hit, 1.0);
   if (pc.w <= 0.0) return vec4(0.0);
   vec2 puv = pc.xy / pc.w * 0.5 + 0.5;
   vec2 edge = min(puv, 1.0 - puv);
-  float fade = smoothstep(0.0, 0.08, min(edge.x, edge.y));
+  float fade = trust * smoothstep(0.0, 0.08, min(edge.x, edge.y));
   fade *= 1.0 - smoothstep(0.6 * maxD, maxD, hi);
   fade *= 1.0 - smoothstep(0.25, 0.6, rough);
   fade *= smoothstep(-0.6, -0.1, -dot(R, -uCamFwd.xyz)); // rays coming back to the camera find little
