@@ -20,7 +20,8 @@ enum class UIAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, B
 BENUM()
 enum class UIKind {
   Panel, Text, Image, Button, ProgressBar, Toggle, Slider, InputField, ScrollView, Dropdown,
-  Separator, Spacer, Throbber, Spinner, Switcher, Tabs, Expander, Split, ScrollBar, RichText
+  Separator, Spacer, Throbber, Spinner, Switcher, Tabs, Expander, Split, ScrollBar, RichText,
+  SpinBox, RangeSlider, TextArea, RadioGroup, Selector, KeyBind, Joystick
 };
 BENUM()
 enum class UITextAlign { Left, Center, Right };
@@ -178,6 +179,16 @@ public:
   BPROPERTY(Edit, Range = "0,1000", Tooltip = "One press of an arrow or a button") float step = 1.f;
   BPROPERTY(Edit, Tooltip = "Range slider: the lower end (the element's value is the upper one)") float low = 25.f;
   BPROPERTY(Edit, Range = "0.02,1", Tooltip = "Scroll bar: the thumb's share of the track") float page = 0.2f;
+};
+
+// Held buttons (GUI-6): repeating while held, or a click only after holding (to confirm), on a Button.
+BCLASS(Component)
+struct UIPress {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Range = "0,30", Tooltip = "Clicks per second while held (after repeatDelay); 0 = once") float repeatRate = 0.f;
+  BPROPERTY(Edit, Range = "0,3") float repeatDelay = 0.4f;
+  BPROPERTY(Edit, Range = "0,5", Tooltip = "Seconds to hold before it clicks (a bar fills); 0 = an ordinary click") float holdTime = 0.f;
 };
 
 // A UI screen that opens when play starts: the .ui asset (a UI prefab) named by `screen`. UI.Open / UI.Close do it by name

@@ -702,6 +702,14 @@
 | `ghostTime` |  | float | `0.35` |
 | `unscaledTime` |  | bool | `true` |
 
+## UIPress
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `repeatRate` |  | float | `0` |
+| `repeatDelay` |  | float | `0.4` |
+| `holdTime` |  | float | `0` |
+
 ## UIRange
 
 | 필드 | 한국어 | 타입 | 기본값 |

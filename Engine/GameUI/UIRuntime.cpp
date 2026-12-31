@@ -285,7 +285,8 @@ void UIRuntime::Frame(Scene& scene, CommandBus& bus, double dt) {
             if (Number(json, v)) {
               std::string mj;
               if (!e.bindMax.empty() && ReadBinding(scene, e.bindMax, mj)) Number(mj, mx);
-              const bool index = e.kind == UIKind::Toggle || e.kind == UIKind::Dropdown || e.kind == UIKind::Switcher || e.kind == UIKind::Tabs || e.kind == UIKind::Expander;
+              const bool index = e.kind == UIKind::Toggle || e.kind == UIKind::Dropdown || e.kind == UIKind::Switcher || e.kind == UIKind::Tabs || e.kind == UIKind::Expander || e.kind == UIKind::RadioGroup || e.kind == UIKind::Selector ||
+                                 e.kind == UIKind::SpinBox || e.kind == UIKind::RangeSlider; // numbers as they are
               const float nv = index ? (float)v : (float)std::clamp(mx > 0 ? v / mx : 0.0, 0.0, 1.0);
               if (e.value != nv) e.value = nv;
             }

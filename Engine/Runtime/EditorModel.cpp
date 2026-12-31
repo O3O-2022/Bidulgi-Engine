@@ -1491,7 +1491,7 @@ std::string EditorModel::ComponentGroup(const std::string& type) {
       {"물리", {"Rigidbody", "Collider", "PhysicsMaterial", "Rigidbody2D", "Collider2D", "Ragdoll"}},
       {"애니메이션", {"Animator", "AnimatorIK", "SpringBones", "MorphTargets"}},
       {"오디오", {"AudioSource", "AudioListener"}},
-      {"UI", {"UICanvas", "UIElement", "UILook", "UIMotion", "UIFit", "UIRange"}},
+      {"UI", {"UICanvas", "UIElement", "UILook", "UIMotion", "UIFit", "UIRange", "UIPress"}},
       {"효과", {"ParticleSystem"}},
       {"월드", {"Terrain", "Water", "WorldSettings"}},
       {"네트워크", {"NetworkObject", "NetworkTransform", "GameMode", "PlayerStart"}},

@@ -3,10 +3,12 @@
 #include "Core/Log.h"
 #include "GameUI/GameUI.h"
 #include "GameUI/UIPaint.h"
+#include "Input/InputActions.h"
 #include "Render2D/Batch2D.h"
 #include "Text/Font.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 
 namespace bdg {
@@ -29,6 +31,18 @@ const UIRange& RangeOr(const UIRange* r) {
   static const UIRange plain;
   return r ? *r : plain;
 }
+// Where a number sits in its range, 0..1, and back; steps snap to min + n * step.
+float Unit(const UIRange& r, float v) { return r.max > r.min ? std::clamp((v - r.min) / (r.max - r.min), 0.f, 1.f) : 0.f; }
+float Snapped(const UIRange& r, float v) {
+  if (r.step > 0) v = r.min + std::round((v - r.min) / r.step) * r.step;
+  return std::clamp(v, std::min(r.min, r.max), std::max(r.min, r.max));
+}
+std::string Number(float v) {
+  char text[32];
+  std::snprintf(text, sizeof text, "%g", std::round(v * 1000.f) / 1000.f);
+  return text;
+}
+float SpinSide(const GameUI::Rect& r) { return std::min(r.h, r.w * 0.3f); } // the - and + squares
 // The scroll bar's thumb inside its track.
 GameUI::Rect Thumb(const GameUI::Rect& r, float value, float page) {
   const bool down = r.h > r.w;
@@ -59,7 +73,7 @@ void GameUI::DrawWidget(const Item& i) {
       for (int k = 0; k < 3; ++k) {
         const float w = 0.5f + 0.5f * std::sin((float)time_ * 7.f - (float)k * 1.1f), size = d * (0.55f + 0.45f * w);
         const float cx = i.r.x + i.r.w * (0.5f + 0.32f * (float)(k - 1)), cy = i.r.y + i.r.h * 0.5f;
-        b.Rect(cx - size * 0.5f, cy - size * 0.5f, size, size, Fade(ink, 0.45f + 0.55f * w), size * 0.5f);
+        b.Rect(cx - size * 0.5f, cy - size * 0.5f, size, size, Fade(ink, 0.45f + 0.55f * w), L.knobCorner < 0 ? size * 0.5f : std::min(L.knobCorner * s, size * 0.5f));
       }
       break;
     }
@@ -122,7 +136,7 @@ void GameUI::DrawWidget(const Item& i) {
       paint.Box(L, s, P(i.r), e.color, rad);
       DrawRichText(i);
       break;
-    default: break;
+    default: DrawInputWidget(i); break;
   }
 }
 
@@ -203,7 +217,153 @@ void GameUI::DrawRichText(const Item& i) {
   }
 }
 
+void GameUI::DrawInputWidget(const Item& i) {
+  UIPaint& paint = *paint_;
+  Batch2D& b = *paint.batch;
+  const UIElement& e = *i.e;
+  const UILook& L = *i.look;
+  const float s = i.scale, rad = e.cornerRadius * s;
+  const Color field = e.color.a > 0 ? e.color : uistyle::kFieldFill;
+  const Color knob = L.knobColor.a > 0 ? L.knobColor : Color{1, 1, 1, 1};
+  const float line = L.knobOutlineWidth > 0 ? L.knobOutlineWidth * s : 0;
+  auto corner = [&](float usual) { return L.knobCorner < 0 ? usual : std::min(L.knobCorner * s, usual); };
+  switch (e.kind) {
+    case UIKind::SpinBox: { // - value +
+      paint.Box(L, s, P(i.r), field, rad);
+      const float side = SpinSide(i.r);
+      for (int k = 0; k < 2; ++k) {
+        const Rect z{k ? i.r.x + i.r.w - side : i.r.x, i.r.y, side, i.r.h};
+        b.Rect(z.x + 3 * s, z.y + 3 * s, z.w - 6 * s, z.h - 6 * s, Color{1, 1, 1, i.object == held_ ? 0.22f : 0.12f}, corner(8 * s));
+        paint.Text(L, s, e.fontSize, P(z), k ? "+" : "-", UITextAlign::Center, e.textColor);
+      }
+      paint.Text(L, s, e.fontSize, {i.r.x + side, i.r.y, i.r.w - 2 * side, i.r.h}, Number(e.value), UITextAlign::Center, e.textColor);
+      break;
+    }
+    case UIKind::RangeSlider: {
+      const UIRange& rg = RangeOr(i.range);
+      const float k = std::min(i.r.h, 30 * s), th = std::max(6 * s, i.r.h * 0.18f), ty = i.r.y + (i.r.h - th) * 0.5f, track = corner(th * 0.5f);
+      const float lo = i.r.x + k * 0.5f + (i.r.w - k) * Unit(rg, rg.low), hi = i.r.x + k * 0.5f + (i.r.w - k) * Unit(rg, e.value);
+      paint.Box(L, s, {i.r.x, ty, i.r.w, th}, e.color.a > 0 ? e.color : uistyle::kBarFill, track);
+      b.Rect(lo, ty, std::max(hi - lo, 0.f), th, e.fillColor, track);
+      for (int n = 0; n < 2; ++n) {
+        const float x = n ? hi : lo;
+        const bool active = i.object == navFocus_ && (n == 1) == upperKnob_;
+        b.Rect(x - k * 0.5f, i.r.y + (i.r.h - k) * 0.5f, k, k, knob, corner(k * 0.5f), active ? std::max(line, 3 * s) : line,
+               active ? uistyle::kAccent : L.knobOutlineColor);
+      }
+      break;
+    }
+    case UIKind::TextArea: { // many lines, wrapped; the last ones stay in view
+      const bool on = e.focused;
+      paint.Box(L, s, P(i.r), field, rad, (on ? 2.f : 1.f) * s, on ? uistyle::kAccent : Color{1, 1, 1, e.hovered ? 0.6f : 0.3f});
+      const bool empty = e.text.empty();
+      const std::string& t = empty ? e.placeholder : e.text;
+      const float pad = 12 * s, room = i.r.w - 2 * pad, lh = e.fontSize * s * 1.3f;
+      std::vector<std::string> lines(1);
+      for (size_t a = 0; a < t.size();) {
+        if (t[a] == '\n') { lines.emplace_back(); ++a; continue; }
+        size_t n = 1;
+        while (a + n < t.size() && ((unsigned char)t[a + n] & 0xC0) == 0x80) ++n;
+        std::string next = lines.back() + t.substr(a, n);
+        if (!lines.back().empty() && paint.Width(L, s, e.fontSize, next) > room) {
+          const size_t space = lines.back().rfind(' '); // the last word goes down with it
+          std::string carry = space != std::string::npos ? lines.back().substr(space + 1) : std::string();
+          if (space != std::string::npos) lines.back().resize(space);
+          lines.push_back(carry + t.substr(a, n));
+        } else {
+          lines.back() = std::move(next);
+        }
+        a += n;
+      }
+      const int fits = std::max((int)((i.r.h - pad) / lh), 1), from = std::max((int)lines.size() - fits, 0);
+      b.PushClip(i.r.x + 2, i.r.y + 2, i.r.w - 4, i.r.h - 4);
+      float y = i.r.y + pad * 0.5f;
+      for (int k = from; k < (int)lines.size(); ++k, y += lh)
+        paint.Text(L, s, e.fontSize, {i.r.x, y, i.r.w, lh}, lines[(size_t)k], UITextAlign::Left, Fade(e.textColor, empty ? 0.45f : 1.f));
+      if (on) {
+        const float w = empty ? 0.f : paint.Width(L, s, e.fontSize, lines.back());
+        b.Rect(i.r.x + std::min(pad, i.r.w * 0.1f) + w + 1 * s, y - lh + lh * 0.15f, 2 * s, lh * 0.7f, e.textColor);
+      }
+      b.PopClip();
+      break;
+    }
+    case UIKind::RadioGroup: {
+      const std::vector<std::string> names = Split(e.options);
+      paint.Box(L, s, P(i.r), e.color, rad);
+      if (names.empty()) break;
+      const int at = (int)std::lround(e.value), n = (int)names.size();
+      if (e.layout == UILayout::Horizontal) { // a row of buttons, one of them down
+        const float w = i.r.w / (float)n;
+        for (int k = 0; k < n; ++k) {
+          const UIPaint::Rect c{i.r.x + w * (float)k + 2 * s, i.r.y, w - 4 * s, i.r.h};
+          paint.Box(L, s, c, k == at ? e.fillColor : uistyle::kButtonFill, corner(rad));
+          paint.Text(L, s, e.fontSize, c, names[(size_t)k], UITextAlign::Center, Fade(e.textColor, k == at ? 1.f : 0.7f));
+        }
+      } else { // round marks with their names
+        const float h = i.r.h / (float)n, d = std::min(h - 6 * s, 30 * s);
+        for (int k = 0; k < n; ++k) {
+          const float y = i.r.y + h * (float)k + (h - d) * 0.5f;
+          b.Rect(i.r.x + 4 * s, y, d, d, uistyle::kFieldFill, corner(d * 0.5f), line > 0 ? line : 2 * s, line > 0 ? L.knobOutlineColor : Color{1, 1, 1, 0.6f});
+          if (k == at) b.Rect(i.r.x + 4 * s + d * 0.25f, y + d * 0.25f, d * 0.5f, d * 0.5f, e.fillColor, corner(d * 0.25f));
+          paint.Text(L, s, e.fontSize, {i.r.x + d + 12 * s, i.r.y + h * (float)k, i.r.w - d - 12 * s, h}, names[(size_t)k], UITextAlign::Left, e.textColor);
+        }
+      }
+      break;
+    }
+    case UIKind::Selector: { // < choice >
+      const std::vector<std::string> names = Split(e.options);
+      paint.Box(L, s, P(i.r), e.color.a > 0 ? e.color : uistyle::kButtonFill, rad);
+      const int at = (int)std::lround(e.value);
+      const float cy = i.r.y + i.r.h * 0.5f, a = std::min(i.r.h * 0.2f, 12 * s);
+      for (int k = 0; k < 2; ++k) {
+        const float cx = k ? i.r.x + i.r.w - 26 * s : i.r.x + 26 * s, d = k ? a : -a;
+        const float tri[4][2] = {{cx - d * 0.5f, cy - a}, {cx + d * 0.7f, cy}, {cx - d * 0.5f, cy + a}, {cx - d * 0.5f, cy + a}};
+        b.Quad(tri, Fade(e.textColor, (k ? at < (int)names.size() - 1 : at > 0) ? 1.f : 0.3f));
+      }
+      paint.Text(L, s, e.fontSize, P(i.r), at >= 0 && at < (int)names.size() ? names[(size_t)at] : std::string(), UITextAlign::Center, e.textColor);
+      break;
+    }
+    case UIKind::KeyBind: { // the key bound to the action `text`; a click waits for a new one
+      const bool waiting = i.object == capture_;
+      paint.Box(L, s, P(i.r), waiting ? e.fillColor : e.color.a > 0 ? e.color : uistyle::kButtonFill, rad, e.hovered ? 2 * s : 0, {1, 1, 1, 0.5f});
+      const std::vector<std::string> keys = InputSystem::Instance().KeysOf(e.text);
+      std::string shown = waiting ? "..." : keys.empty() ? "-" : keys.front();
+      paint.Text(L, s, e.fontSize, P(i.r), shown, UITextAlign::Center, e.textColor);
+      break;
+    }
+    case UIKind::Joystick: {
+      const float d = std::min(i.r.w, i.r.h), cx = i.r.x + i.r.w * 0.5f, cy = i.r.y + i.r.h * 0.5f, k = d * 0.42f;
+      const float jx = i.object == joystick_ ? joyX_ : 0.f, jy = i.object == joystick_ ? joyY_ : 0.f;
+      b.Rect(cx - d * 0.5f, cy - d * 0.5f, d, d, e.color.a > 0 ? e.color : Color{0, 0, 0, 0.35f}, corner(d * 0.5f), 2 * s, {1, 1, 1, 0.35f});
+      b.Rect(cx + jx * (d - k) * 0.5f - k * 0.5f, cy - jy * (d - k) * 0.5f - k * 0.5f, k, k,
+             L.knobColor.a > 0 ? L.knobColor : Color{1, 1, 1, i.object == joystick_ ? 0.9f : 0.6f}, corner(k * 0.5f), line, L.knobOutlineColor);
+      break;
+    }
+    default: break;
+  }
+}
+
+void GameUI::SpinStep(const Item& i, const Pointer& p) {
+  const UIRange& rg = RangeOr(i.range);
+  const float side = SpinSide(i.r);
+  if (p.x < i.r.x + side) i.e->value = Snapped(rg, i.e->value - rg.step);
+  else if (p.x >= i.r.x + i.r.w - side) i.e->value = Snapped(rg, i.e->value + rg.step);
+}
+
 bool GameUI::WidgetPress(const Item& i, const Pointer& p) {
+  if (i.e->kind == UIKind::RangeSlider) { // the nearer end
+    const UIRange& rg = RangeOr(i.range);
+    const float at = Unit(rg, rg.min + (rg.max - rg.min) * std::clamp((p.x - i.r.x) / std::max(i.r.w, 1.f), 0.f, 1.f));
+    upperKnob_ = std::fabs(at - Unit(rg, i.e->value)) <= std::fabs(at - Unit(rg, rg.low));
+    rangeFor_ = i.object;
+    WidgetDrag(i, p);
+    return true;
+  }
+  if (i.e->kind == UIKind::Joystick) {
+    joystick_ = i.object;
+    WidgetDrag(i, p);
+    return true;
+  }
   if (i.e->kind == UIKind::ScrollBar) {
     WidgetDrag(i, p);
     return true;
@@ -219,6 +379,21 @@ bool GameUI::WidgetPress(const Item& i, const Pointer& p) {
 
 void GameUI::WidgetDrag(const Item& i, const Pointer& p) {
   UIElement& e = *i.e;
+  if (e.kind == UIKind::RangeSlider && i.range) { // the lower end lives in UIRange (the component the item points at)
+    UIRange& rg = *const_cast<UIRange*>(i.range);
+    const float v = Snapped(rg, rg.min + (rg.max - rg.min) * std::clamp((p.x - i.r.x) / std::max(i.r.w, 1.f), 0.f, 1.f));
+    if (upperKnob_) e.value = std::max(v, rg.low);
+    else rg.low = std::min(v, e.value);
+    return;
+  }
+  if (e.kind == UIKind::Joystick) {
+    const float d = std::max(std::min(i.r.w, i.r.h) * 0.5f, 1.f);
+    float x = (p.x - i.r.x - i.r.w * 0.5f) / d, y = -(p.y - i.r.y - i.r.h * 0.5f) / d;
+    if (const float len = std::sqrt(x * x + y * y); len > 1) x /= len, y /= len;
+    joyX_ = x, joyY_ = y;
+    InputSystem::Instance().SetVirtualStick(e.options == "right" ? 1 : 0, {x, y});
+    return;
+  }
   if (e.kind == UIKind::ScrollBar) {
     const bool down = i.r.h > i.r.w;
     const Rect t = Thumb(i.r, 0, RangeOr(i.range).page);
@@ -232,7 +407,14 @@ void GameUI::WidgetDrag(const Item& i, const Pointer& p) {
 
 void GameUI::WidgetClick(const Item& i, const Pointer& p) {
   UIElement& e = *i.e;
-  if (e.kind == UIKind::Tabs && In(i.head, p.x, p.y)) {
+  const int count = (int)Split(e.options).size();
+  if (e.kind == UIKind::RadioGroup && count > 0) {
+    const float t = i.v->layout == UILayout::Horizontal ? (p.x - i.r.x) / std::max(i.r.w, 1.f) : (p.y - i.r.y) / std::max(i.r.h, 1.f);
+    e.value = std::clamp(std::floor(t * (float)count), 0.f, (float)(count - 1));
+  } else if (e.kind == UIKind::Selector && count > 0) {
+    const int step = p.x < i.r.x + i.r.w / 3 ? -1 : 1;
+    e.value = (float)std::clamp((int)std::lround(e.value) + step, 0, count - 1);
+  } else if (e.kind == UIKind::Tabs && In(i.head, p.x, p.y)) {
     const int n = (int)Split(e.options).size();
     if (n > 0) e.value = std::clamp(std::floor((p.x - i.head.x) / (i.head.w / (float)n)), 0.f, (float)(n - 1));
   } else if (e.kind == UIKind::Expander && In(i.head, p.x, p.y)) {
@@ -242,6 +424,29 @@ void GameUI::WidgetClick(const Item& i, const Pointer& p) {
 
 bool GameUI::WidgetNav(const Item& i, const Pointer& p) {
   UIElement& e = *i.e;
+  if (e.kind == UIKind::SpinBox && p.navX != 0) {
+    const UIRange& rg = RangeOr(i.range);
+    e.value = Snapped(rg, e.value + rg.step * (float)p.navX);
+    return true;
+  }
+  if (e.kind == UIKind::RangeSlider && p.navX != 0 && i.range) {
+    UIRange& rg = *const_cast<UIRange*>(i.range);
+    const float by = (rg.step > 0 ? rg.step : (rg.max - rg.min) * 0.05f) * (float)p.navX;
+    if (upperKnob_) e.value = std::max(Snapped(rg, e.value + by), rg.low);
+    else rg.low = std::min(Snapped(rg, rg.low + by), e.value);
+    return true;
+  }
+  if (e.kind == UIKind::Selector && p.navX != 0) {
+    const int n = (int)Split(e.options).size();
+    e.value = (float)std::clamp((int)std::lround(e.value) + p.navX, 0, std::max(n - 1, 0));
+    return true;
+  }
+  if (e.kind == UIKind::RadioGroup) { // along its direction; past the ends the focus moves on
+    const int way = i.v->layout == UILayout::Horizontal ? p.navX : p.navY, n = (int)Split(e.options).size(), to = (int)std::lround(e.value) + way;
+    if (way == 0 || to < 0 || to >= n) return false;
+    e.value = (float)to;
+    return true;
+  }
   if (e.kind == UIKind::Tabs && p.navX != 0) {
     const int n = (int)Split(e.options).size();
     e.value = (float)std::clamp((int)std::lround(e.value) + p.navX, 0, std::max(n - 1, 0));

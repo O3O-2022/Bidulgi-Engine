@@ -276,7 +276,16 @@ InputSystem::UIKeys InputSystem::TakeUIKeys() {
   return k;
 }
 
+bool InputSystem::UIActivateHeld() const {
+  return keys_.count(Key::Enter) || keys_.count(Key::Space) || (padPrev_ & (1u << (uint32_t)PadButton::South)) != 0;
+}
+
+void InputSystem::SetVirtualStick(int stick, glm::vec2 v) {
+  if (stick >= 0 && stick < 2) virtualStick_[stick] = v;
+}
+
 void InputSystem::ReleaseAll() {
+  virtualStick_[0] = virtualStick_[1] = glm::vec2(0);
   keys_.clear();
   for (bool& b : mouse_) b = false;
   shift_ = ctrl_ = alt_ = false;
@@ -334,7 +343,7 @@ glm::vec2 InputSystem::VectorValue(const std::string& key, const GamepadState& p
 
 void InputSystem::Update(double dt, const GamepadState* padIn) {
   const GamepadState none;
-  const GamepadState& pad = padIn ? *padIn : none;
+  GamepadState pad = padIn ? *padIn : none;
   { // menu navigation from the pad (edges): d-pad or left stick moves the focus, A presses
     const uint32_t edges = pad.buttons & ~padPrev_;
     auto bit = [](PadButton b) { return 1u << (uint32_t)b; };
@@ -357,6 +366,9 @@ void InputSystem::Update(double dt, const GamepadState* padIn) {
     stickPrevX_ = sx;
     stickPrevY_ = sy;
   }
+  // after the menu's edges: an on-screen stick plays, it does not move the focus
+  if (virtualStick_[0] != glm::vec2(0)) pad.leftX = virtualStick_[0].x, pad.leftY = virtualStick_[0].y;
+  if (virtualStick_[1] != glm::vec2(0)) pad.rightX = virtualStick_[1].x, pad.rightY = virtualStick_[1].y;
   std::vector<const InputContext*> order;
   for (const InputContext& c : contexts_)
     if (c.enabled) order.push_back(&c);
