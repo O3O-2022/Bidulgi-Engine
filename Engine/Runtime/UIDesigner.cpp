@@ -59,13 +59,24 @@ const std::vector<UIDesigner::Preset>& UIDesigner::Presets() {
   return p;
 }
 
+const std::vector<std::pair<std::string, std::vector<std::string>>>& UIDesigner::PaletteGroups() {
+  static const std::vector<std::pair<std::string, std::vector<std::string>>> g = {
+      {"기본", {"Panel", "Text", "Image", "Button", "ProgressBar", "Toggle", "Slider", "InputField", "ScrollView", "Dropdown"}},
+      {"배치", {"HBox", "VBox", "Grid", "WrapBox", "Overlay", "Separator", "Spacer", "Switcher", "Tabs", "Expander", "Split", "ScrollBar", "SizeBox",
+                "ScaleBox", "SafeZone", "Mask"}},
+      {"표시", {"Gauge", "Throbber", "Spinner", "RichText", "BlurPanel", "View3D"}},
+      {"입력", {"SpinBox", "RangeSlider", "TextArea", "RadioGroup", "Selector", "RepeatButton", "HoldButton", "KeyBind", "Joystick"}},
+      {"목록·창", {"ListView", "TileView", "TreeView", "Menu", "Dialog", "HintBar", "Tooltip"}},
+      {"완성품", {"HealthBar", "BossBar", "Combo", "TitleScreen", "PauseMenu", "SettingsScreen", "Inventory", "Dialogue", "Result"}}};
+  return g;
+}
+
 const std::vector<std::string>& UIDesigner::PaletteKinds() {
-  static const std::vector<std::string> k = {"Panel", "Text", "Image", "Button", "ProgressBar", "Toggle", "Slider", "InputField", "ScrollView", "Dropdown", "HBox", "VBox", "Grid",
-                                             "WrapBox", "Overlay", "Separator", "Spacer", "Gauge", "Throbber", "Spinner", "RichText", "Switcher", "Tabs",
-                                             "Expander", "Split", "ScrollBar", "SizeBox", "ScaleBox", "SafeZone", "Mask",
-                                             "SpinBox", "RangeSlider", "TextArea", "RadioGroup", "Selector", "RepeatButton", "HoldButton", "KeyBind",
-                                             "Joystick", "ListView", "TileView", "TreeView", "Menu", "Dialog", "HintBar", "Tooltip", "BlurPanel", "View3D",
-                                             "HealthBar", "BossBar", "Combo", "TitleScreen", "PauseMenu", "SettingsScreen", "Inventory", "Dialogue", "Result"};
+  static const std::vector<std::string> k = [] {
+    std::vector<std::string> all;
+    for (const auto& [title, kinds] : PaletteGroups()) all.insert(all.end(), kinds.begin(), kinds.end());
+    return all;
+  }();
   return k;
 }
 
@@ -752,6 +763,10 @@ void UIDesigner::HandleEvents(std::vector<InputEvent>& events, const Widget& vie
         if (hit) {
           const std::string n = hit->name;
           if (n.starts_with("pal.")) { drag_ = Drag::Place; placeKind_ = n.substr(4); break; } // dragged onto the screen
+          if (n.starts_with("group.")) {
+            if (!closedGroups_.erase(n.substr(6))) closedGroups_.insert(n.substr(6));
+            break;
+          }
           if (n == "preset") OpenPresetMenu(hit->x, hit->y + hit->h + 3);
           else if (n == "zoom") OpenZoomMenu(hit->x, hit->y + hit->h + 3);
           else if (n == "empty.canvas") AddElement(model, "Panel", screen_.x + screen_.w * 0.5f, screen_.y + screen_.h * 0.5f);
@@ -984,14 +999,29 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
       py += 20;
     }
     const float ix = w.x + 6, iw = paletteW_ - 12;
-    for (const std::string& k : PaletteKinds()) {
-      const bool hot = drag_ == Drag::Place && placeKind_ == k, over = hover(ix, py, iw, 24) && py >= top && py + 24 <= top + clipH;
-      b.Rect(ix, py, iw, 24, hot ? t.C("selection") : over ? t.C("raise-hover") : WithAlpha(t.C("win"), 0.9f), t.N("radius-md", 4), 1,
-             hot ? t.C("focus") : t.C("line"));
-      DrawKindIcon(ui, k, narrow ? ix + (iw - 14) * 0.5f : ix + 6, py + 5, t.C(hot || over ? "fg" : "fg-dim"));
-      if (!narrow) ui.Text(ix + 26, py + (24 - fsChip) * 0.5f - 1, fsChip, t.C("fg"), Spaced(k));
-      if (py + 24 > top && py < top + clipH) controls_.push_back({"pal." + k, ix, std::max(py, top), iw, std::min(py + 24, top + clipH) - std::max(py, top)});
-      py += 28;
+    for (const auto& [title, kinds] : PaletteGroups()) {
+      const bool shut = closedGroups_.count(title) > 0;
+      { // the group's title: a click folds it
+        const float hh = 18;
+        if (hover(ix, py, iw, hh) && py >= top && py + hh <= top + clipH) b.Rect(ix, py, iw, hh, t.C("raise-hover"), t.N("radius-md", 4));
+        const float cx = ix + 7, cy = py + hh * 0.5f;
+        const float down[4][2] = {{cx - 3.5f, cy - 2}, {cx + 3.5f, cy - 2}, {cx, cy + 3}, {cx, cy + 3}};
+        const float right[4][2] = {{cx - 2, cy - 3.5f}, {cx + 3, cy}, {cx - 2, cy + 3.5f}, {cx - 2, cy + 3.5f}};
+        b.Quad(shut ? right : down, t.C("fg-faint"));
+        if (!narrow) ui.Text(ix + 16, py + (hh - fsChip) * 0.5f - 1, fsChip, t.C("fg-dim"), title);
+        if (py + hh > top && py < top + clipH) controls_.push_back({"group." + title, ix, std::max(py, top), iw, std::min(py + hh, top + clipH) - std::max(py, top)});
+        py += hh + 4;
+      }
+      if (shut) continue;
+      for (const std::string& k : kinds) {
+        const bool hot = drag_ == Drag::Place && placeKind_ == k, over = hover(ix, py, iw, 24) && py >= top && py + 24 <= top + clipH;
+        b.Rect(ix, py, iw, 24, hot ? t.C("selection") : over ? t.C("raise-hover") : WithAlpha(t.C("win"), 0.9f), t.N("radius-md", 4), 1,
+               hot ? t.C("focus") : t.C("line"));
+        DrawKindIcon(ui, k, narrow ? ix + (iw - 14) * 0.5f : ix + 6, py + 5, t.C(hot || over ? "fg" : "fg-dim"));
+        if (!narrow) ui.Text(ix + 26, py + (24 - fsChip) * 0.5f - 1, fsChip, t.C("fg"), Spaced(k));
+        if (py + 24 > top && py < top + clipH) controls_.push_back({"pal." + k, ix, std::max(py, top), iw, std::min(py + 24, top + clipH) - std::max(py, top)});
+        py += 28;
+      }
     }
     paletteMax_ = std::max(0.f, py + paletteScroll_ - (top + clipH) + 6);
     paletteScroll_ = std::min(paletteScroll_, paletteMax_);

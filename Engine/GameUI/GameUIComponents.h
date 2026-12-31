@@ -114,10 +114,11 @@ public:
   BPROPERTY(Edit) Color knobOutlineColor{1, 1, 1, 1};
   BPROPERTY(Edit, Tooltip = "Radio marks drawn as diamonds") bool knobDiamond = false;
   BPROPERTY(Edit, Header = "Text", Tooltip = "Font file (Assets-relative): .ttf or .otf; empty = the engine's") std::string font;
+  BPROPERTY(Edit, Range = "0,6", Tooltip = "Heavier letters: each grows by this much (reference pixels)") float textWeight = 0.f;
   BPROPERTY(Edit) bool textGradient = false;
   BPROPERTY(Edit, ShowIf = "textGradient") Color textGradientColor{1, 0.6f, 0.1f, 1};
   BPROPERTY(Edit, ShowIf = "textGradient", Range = "0,360") float textGradientAngle = 90.f;
-  BPROPERTY(Edit, Range = "0,40", Tooltip = "Line around the letters (reference pixels, up to about a sixth of the text size)") float textOutlineWidth = 0.f;
+  BPROPERTY(Edit, Range = "0,40", Tooltip = "Line around the letters (reference pixels, up to 6% of the text size)") float textOutlineWidth = 0.f;
   BPROPERTY(Edit) Color textOutlineColor{0, 0, 0, 1};
   BPROPERTY(Edit, Tooltip = "Text shadow; alpha 0 = none") Color textShadowColor{0, 0, 0, 0};
   BPROPERTY(Edit) Vec2 textShadowOffset{0, 3};
@@ -206,7 +207,7 @@ BCLASS(Component)
 struct UIList {
   GENERATED_BODY()
 public:
-  BPROPERTY(Edit, Tooltip = "One item a line; in a tree, leading tabs put a line under the one above") std::string items;
+  BPROPERTY(Edit, Tooltip = "One item a line: name, or name|icon|count (icon: an image file, or shape:potion / mana / bomb / key / map / torch / gem / sword / shield / coin); in a tree, leading tabs put a line under the one above") std::string items;
   BPROPERTY(Edit, Range = "8,400") float itemHeight = 48.f;
   BPROPERTY(Edit, Range = "8,1000", Tooltip = "Tile view: width of a tile") float tileWidth = 120.f;
 };

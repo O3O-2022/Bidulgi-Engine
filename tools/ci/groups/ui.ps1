@@ -225,8 +225,8 @@ if ($log -notmatch 'toolbar test: modes=1 grid=1 ctrl=1 rotate=1 wheel=1 popup=1
 # UI designer (7-3): the UI Designer tab shows the canvas on a device screen; real drags move, resize, snap (guide);
 # the anchor picker keeps the on-screen rect, Ctrl+Z undoes it in one step, phone portrait keeps anchored layout
 # ... and the palette (a dragged Slider, a clicked Toggle; one undo step) and Preview (a click flips the toggle, put back after)
-$log = Invoke-Editor 'Release' @{ BDG_UIDESIGNER_TEST = '1' } 43
-if ($log -notmatch 'uidesigner test: tab=1 select=1 move=1 resize=1 snap=1 anchor=1 undo=1 resolution=1 palette=1 preview=1') { $errors += 'UI designer test failed' }
+$log = Invoke-Editor 'Release' @{ BDG_UIDESIGNER_TEST = '1' } 48
+if ($log -notmatch 'uidesigner test: tab=1 select=1 move=1 resize=1 snap=1 anchor=1 undo=1 resolution=1 palette=1 preview=1 groups=1') { $errors += 'UI designer test failed' }
 # GUI-1 game UI looks (UILook): each property drawn off and on into a render target and compared pixel by pixel; a UILook
 # of defaults is the same picture as none
 $log = Invoke-Editor 'Release' @{ BDG_UILOOK_TEST = '1' } 6
@@ -253,6 +253,10 @@ if ($log -notmatch 'uiview3d test: views=1 picture=1') { $errors += 'UI View3D t
 # GUI-4 finished parts dropped from the palette and worked to the end by the pointer and the pad; nothing cut at three sizes
 $log = Invoke-Editor 'Release' @{ BDG_UIPARTS_TEST = '1' } 6
 if ($log -notmatch 'uiparts test: hud=1 title=1 pause=1 settings=1 inventory=1 dialogue=1 result=1 uncut=1') { $errors += 'UI finished parts test failed' }
+# GUI-4 a pausing canvas stops physics, C# and Lua; hidden again they go on
+$up = Join-Path $env:RUNNER_TEMP 'bdg-uipause'; New-Item -ItemType Directory -Force "$up/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_UIPAUSE_TEST = '1'; BDG_ASSETS = "$up/Assets"; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 92
+if ($log -notmatch 'uipause test: still=1 physics=1 csharp=1 lua=1') { $errors += 'UI pause test failed' }
 # C# UI controls: UI.Toggle / Slider / Input / Dropdown / ScrollView read, set, OnChanged once per change, missing = stand-in
 $log = Invoke-Editor 'Release' @{ BDG_UICSHARP_TEST = '1'; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 24
 if ($log -notmatch 'uicsharp test: ui probe: read=1 set=1 changed=1 missing=1') { $errors += 'C# UI controls test failed' }

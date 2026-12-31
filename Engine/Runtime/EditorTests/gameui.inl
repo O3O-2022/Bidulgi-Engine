@@ -1353,3 +1353,97 @@ void InjectUIPartsTest(bdg_engine* e, int frame, float) {
 }
 void ReportUIPartsTest(bdg_engine*) { bdg::LogInfo("uiparts test: {}", uipartstest::line); }
 BDG_EDITOR_TEST("BDG_UIPARTS_TEST", InjectUIPartsTest, ReportUIPartsTest)
+
+// BDG_UISHOT="<scene>=<out prefix>|...": the UI of each scene file at 1280x720 and 720x1280 (<prefix>.png, -portrait),
+// and which elements are cut: the before / after pictures of the templates.
+namespace uishottest {
+std::string line;
+}
+void InjectUIShot(bdg_engine* e, int frame, float) {
+  using namespace gameuitest;
+  if (frame != 3 || !e->model) return;
+  const std::string spec = std::getenv("BDG_UISHOT");
+  for (size_t a = 0; a < spec.size();) {
+    size_t n = spec.find('|', a);
+    if (n == std::string::npos) n = spec.size();
+    const std::string one = spec.substr(a, n - a);
+    a = n + 1;
+    const size_t eq = one.find('=');
+    if (eq == std::string::npos) continue;
+    if (!e->model->OpenScene(one.substr(0, eq))) {
+      uishottest::line += " open-failed";
+      continue;
+    }
+    const std::string prefix = one.substr(eq + 1);
+    for (const auto& [w, h, tag] : {std::tuple{1280, 720, ""}, std::tuple{720, 1280, "-portrait"}}) {
+      Stage st;
+      st.Open(e, w, h, {});
+      st.ui.animate = false;
+      (void)st.Draw({0.3f, 0.42f, 0.52f, 1});
+      st.Draw({0.3f, 0.42f, 0.52f, 1}).Save(prefix + tag + ".png");
+      for (const std::string& c : st.ui.Cut({0, 0, (float)w, (float)h})) uishottest::line += " " + std::string(tag) + ":" + c;
+      uishottest::line += std::format(" elements{}={}", tag, st.ui.Elements());
+      st.Close();
+    }
+  }
+}
+void ReportUIShot(bdg_engine*) { bdg::LogInfo("uishot:{}", uishottest::line); }
+BDG_EDITOR_TEST("BDG_UISHOT", InjectUIShot, ReportUIShot)
+
+// BDG_UIPAUSE_TEST=1 (GUI-4, BDG_SCRIPT_ASSEMBLIES = the samples): while a canvas with pausesGame shows, physics, the C#
+// behaviour (Spinner) and the Lua one stand still; hidden again, they go on.
+namespace uipausetest {
+std::string line = "(not run)";
+struct State { float fall = 0, turn = 0, walk = 0; };
+State before, during, later, resumed;
+}
+void InjectUIPauseTest(bdg_engine* e, int frame, float) {
+  using namespace uipausetest;
+  bdg::EditorModel* m = e->model.get();
+  if (!m) return;
+  auto read = [&] {
+    State s;
+    if (bdg::SceneObject* o = m->scene.Find("box")) s.fall = m->scene.WorldMatrix(o->id)[3].y;
+    if (bdg::SceneObject* o = m->scene.Find("cs")) s.turn = m->scene.WorldMatrix(o->id)[0].x;
+    if (bdg::SceneObject* o = m->scene.Find("lua")) s.walk = m->scene.WorldMatrix(o->id)[3].x;
+    return s;
+  };
+  auto canvas = [&](bool on) {
+    if (bdg::SceneObject* o = m->scene.Find("pause"))
+      if (bdg::Component* cc = o->Find("UICanvas")) static_cast<bdg::UICanvas*>(cc->data)->visible = on;
+  };
+  // Frames can take well under a millisecond here: give each one some game time, or nothing would move at all.
+  if (frame > 4 && frame < 90) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  if (frame == 2) {
+    std::ofstream(std::filesystem::path(bdg::PathU8(e->assets.Root())) / "Walk.lua", std::ios::binary)
+        << "local M = Behaviour {}\nfunction M.Update(self) local p = self.transform.position self.transform.position = Vector3(p.x + 0.05, p.y, p.z) end\nreturn M\n";
+    e->assets.Refresh();
+    m->NewScene(bdg::SceneTemplate::Empty);
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) gfxtest::Run(m, "del", id, "{}");
+    gfxtest::Run(m, "add", "", R"({"id":"box","name":"Box"})");
+    gfxtest::Run(m, "set", "box", R"({"path":"Transform.position","value":[0,50,0]})");
+    gfxtest::Run(m, "addcomp", "box", R"({"type":"Rigidbody"})");
+    gfxtest::Run(m, "addcomp", "box", R"({"type":"Collider"})");
+    gfxtest::Run(m, "add", "", R"({"id":"cs","name":"Cs"})");
+    gfxtest::Run(m, "addcomp", "cs", R"({"type":"Spinner"})");
+    gfxtest::Run(m, "add", "", R"({"id":"lua","name":"Lua"})");
+    gfxtest::Run(m, "addcomp", "lua", R"({"type":"LuaBehaviour","value":{"script":"Walk.lua"}})");
+    gfxtest::Run(m, "add", "", R"({"id":"pause","name":"PauseMenu"})");
+    gfxtest::Run(m, "addcomp", "pause", R"({"type":"UICanvas","value":{"pausesGame":true,"visible":false}})");
+  }
+  if (frame == 4) TogglePlay(e);
+  if (frame == 30) before = read(), canvas(true);
+  if (frame == 34) during = read();
+  if (frame == 60) later = read(), canvas(false);
+  if (frame == 90) {
+    resumed = read();
+    const bool still = during.fall == later.fall && during.turn == later.turn && during.walk == later.walk;
+    const bool fell = resumed.fall < later.fall - 0.05f && before.fall < 50.f, turned = std::fabs(resumed.turn - later.turn) > 0.01f,
+               walked = resumed.walk > later.walk + 0.5f && before.walk > 0.5f;
+    line = std::format("still={} physics={} csharp={} lua={}", still ? 1 : 0, fell ? 1 : 0, turned ? 1 : 0, walked ? 1 : 0);
+    bdg::LogInfo("uipause values: fall {:.2f} {:.2f} {:.2f} turn {:.3f} {:.3f} walk {:.2f} {:.2f} {:.2f}", before.fall, later.fall, resumed.fall, later.turn, resumed.turn, before.walk, later.walk, resumed.walk);
+    TogglePlay(e);
+  }
+}
+void ReportUIPauseTest(bdg_engine*) { bdg::LogInfo("uipause test: {}", uipausetest::line); }
+BDG_EDITOR_TEST("BDG_UIPAUSE_TEST", InjectUIPauseTest, ReportUIPauseTest)
