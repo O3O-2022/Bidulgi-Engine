@@ -510,7 +510,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **GUI-1~3. 게임 UI 모양·움직임·스타일** [game-ui](planning/game-ui-2026-12.md) (2026-12-31)
 - [x] **GUI-5. OnGUI** — 코드로 그리는 디버그 화면, Lua와 C# [on-gui](features/on-gui.md) (2026-12-31; 컨트롤 200개 평균 0.52ms)
 - [x] **GUI-6. 미리 만든 부품** [ui-widgets](features/ui-widgets.md) (2026-12-31; 배치·표시·입력·목록·창·3D 화면, C#과 Lua; 1만 줄 목록 프레임당 0.013ms)
-- [ ] **GUI-4, 7. 완성품 화면, 템플릿에 적용** [game-ui](planning/game-ui-2026-12.md)
+- [x] **GUI-4, 7. 완성품 화면, 템플릿에 적용** [game-ui](planning/game-ui-2026-12.md) (2026-12-31; 타이틀·일시 정지·설정·가방·대화·결과·체력·보스·콤보, 코드 없이 동작; 실제 게임패드와 터치 기기는 미확인)
 - [x] **Web** (WebGL2 백엔드, Emscripten) — `bdg build --platform web`, Lua·Graph 게임 [web-export](architecture/web-export.md)
 - [x] **2D-1. 스프라이트** — 이미지를 끌어다 놓으면 보임, 앞뒤 순서·뒤집기·색·픽셀 아트 [2d-3d](features/2d-3d.md)
 - [x] **2D-2. 2D 카메라와 2D 보기** — 원근 없는 카메라, 씬 뷰 2D 전환
