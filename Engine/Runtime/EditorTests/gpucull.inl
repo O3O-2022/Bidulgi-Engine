@@ -12,32 +12,41 @@ struct Out {
   int ran = 0, same = 0, moving = 0, fast = 0, used = 0, counts = 0, recolor = 0, sets = 0, setMismatch = 0, lodMismatch = 0, listed = 0;
   std::string firstOnly, diffBox;
   int diffPx = 0;
-  double offMs = -1, onMs = -1, sameDiff = -1, movingDiff = -1, worstPx = -1, recolorDiff = -1;
+  double offMs = -1, onMs = -1, sameDiff = -1, movingDiff = -1, worstPx = -1, recolorDiff = -1, gpuOffMs = -1, gpuOnMs = -1;
+  int objectsMade = 0;
   uint64_t objects = 0, triangles = 0, offObjects = 0;
   uint32_t draws[2] = {};
   std::string phasesOff, phasesOn;
 };
 Out out;
 
-double CpuMs(Stage& s, int frames, std::string* phases = nullptr) {
+double CpuMs(Stage& s, int frames, std::string* phases = nullptr, double* gpuMs = nullptr) {
   bdg::RenderExtras ex;
   ex.view = bdg::DebugView::Lit;
-  std::vector<double> ms;
+  std::vector<double> ms, gms;
   for (int i = 0; i < frames + 3; ++i) {
     const auto t0 = std::chrono::steady_clock::now();
     s.r.Render(s.rt, kW, kH, s.cam, s.light, s.items, {0, 0, 0, 1}, &ex, &s.q);
     const double d = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     if (i >= 3) ms.push_back(d);
+    if (i >= 3 && !s.r.Stats().passes.empty()) {
+      double t = 0;
+      for (const auto& p : s.r.Stats().passes) t += p.ms;
+      gms.push_back(t);
+    }
     if (phases && i == frames + 2) *phases = bdg::RenderCpuPhases();
   }
   std::sort(ms.begin(), ms.end());
+  std::sort(gms.begin(), gms.end());
+  if (gpuMs) *gpuMs = gms.empty() ? -1.0 : gms[gms.size() / 2]; // the GPU time of the passes (median of the newest finished frames)
   return ms[ms.size() / 2];
 }
 
 void Run(bdg::RHI& rhi) {
   Stage s(rhi);
   const bdg::Mesh3D* meshes[4] = {s.Mesh(bdg::MakeBox(1, 1, 1)), s.Mesh(bdg::MakeSphere(0.6f, 48, 24)), s.Mesh(bdg::MakeBox(2, 1, 1)), s.Mesh(bdg::MakeSphere(0.45f, 64, 32))}; // spheres have levels of detail
-  const int n = 224; // 50 176 objects
+  const int total = std::getenv("BDG_GPUCULL_N") ? std::max(4, std::atoi(std::getenv("BDG_GPUCULL_N"))) : 50176;
+  const int n = (int)std::ceil(std::sqrt((double)total)); // 224: 50 176 objects
   for (int z = 0; z < n; ++z)
     for (int x = 0; x < n; ++x) {
       const uint32_t h = (uint32_t)(x * 73856093u ^ z * 19349663u);
@@ -48,6 +57,7 @@ void Run(bdg::RHI& rhi) {
       it.material.roughness = 0.8f;
       s.items.push_back(it);
     }
+  out.objectsMade = (int)s.items.size();
   s.q.shadowSmallCull = true;
   s.q.shadowSweepCull = true;
   s.q.occlusionCull = std::getenv("BDG_GPUCULL_OCC") != nullptr;
@@ -58,11 +68,11 @@ void Run(bdg::RHI& rhi) {
   s.cam.target = {0.5f, 2.f, 60.f};
   s.q.gpuCull = false;
   const std::vector<uint8_t> offPic = s.Shot(4, bdg::DebugView::Lit);
-  out.offMs = CpuMs(s, 20, &out.phasesOff);
+  out.offMs = CpuMs(s, 20, &out.phasesOff, &out.gpuOffMs);
   out.draws[0] = s.r.Stats().draws;
   s.q.gpuCull = true;
   const std::vector<uint8_t> onPic = s.Shot(4, bdg::DebugView::Lit);
-  out.onMs = CpuMs(s, 20, &out.phasesOn);
+  out.onMs = CpuMs(s, 20, &out.phasesOn, &out.gpuOnMs);
   out.draws[1] = s.r.Stats().draws;
   out.used = s.r.Stats().gpuCull ? 1 : 0;
   out.sameDiff = MeanDiff(offPic, onPic, 0, 0, kW, kH);
@@ -157,7 +167,7 @@ void ReportGpuCullTest(bdg_engine*) {
   bdg::LogInfo("gpucull test: ran={} used={} same={} moving={} fast={} counts={} recolor={} sets={}", o.ran, o.used, o.same, o.moving, o.fast, o.counts, o.recolor, o.sets);
   bdg::LogInfo("gpucull test: survivors against the CPU lists over {} listed objects: {} only in one of them (first: {}), {} at another level of detail; picture diff {:.5f}, moving {:.5f}; {} pixels differ by more than 6 ({})", o.listed, o.setMismatch, o.firstOnly, o.lodMismatch, o.sameDiff, o.movingDiff, o.diffPx, o.diffBox);
   bdg::LogInfo("gpucull test: counts from the GPU path {} objects, {} triangles (CPU path: {} objects); recolored picture diff {:.5f}", o.objects, o.triangles, o.offObjects, o.recolorDiff);
-  bdg::LogInfo("gpucull test: CPU per Render call, 50176 objects: off {:.2f} ms ({} draws), on {:.2f} ms ({} draws); picture diff {:.5f}, moving cameras {:.5f}", o.offMs, o.draws[0], o.onMs, o.draws[1], o.sameDiff, o.movingDiff);
+  bdg::LogInfo("gpucull test: CPU per Render call, {} objects: off {:.2f} ms ({} draws), on {:.2f} ms ({} draws); GPU time of the passes off {:.2f} ms, on {:.2f} ms; picture diff {:.5f}, moving cameras {:.5f}", o.objectsMade, o.offMs, o.draws[0], o.onMs, o.draws[1], o.gpuOffMs, o.gpuOnMs, o.sameDiff, o.movingDiff);
   if (!o.phasesOff.empty()) bdg::LogInfo("gpucull test: phases off: {}", o.phasesOff);
   if (!o.phasesOn.empty()) bdg::LogInfo("gpucull test: phases on: {}", o.phasesOn);
 }
