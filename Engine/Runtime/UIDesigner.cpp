@@ -2,6 +2,9 @@
 #include "Core/Command.h"
 #include "Core/Log.h"
 #include "GameUI/GameUIComponents.h"
+#include "GameUI/UIParts.h"
+#include <map>
+#include <yyjson.h>
 #include "Render2D/Batch2D.h"
 #include "Runtime/EditorModel.h"
 #include "Scene/Prefab.h"
@@ -61,7 +64,8 @@ const std::vector<std::string>& UIDesigner::PaletteKinds() {
                                              "WrapBox", "Overlay", "Separator", "Spacer", "Gauge", "Throbber", "Spinner", "RichText", "Switcher", "Tabs",
                                              "Expander", "Split", "ScrollBar", "SizeBox", "ScaleBox", "SafeZone", "Mask",
                                              "SpinBox", "RangeSlider", "TextArea", "RadioGroup", "Selector", "RepeatButton", "HoldButton", "KeyBind",
-                                             "Joystick", "ListView", "TileView", "TreeView", "Menu", "Dialog", "HintBar", "Tooltip", "BlurPanel", "View3D"};
+                                             "Joystick", "ListView", "TileView", "TreeView", "Menu", "Dialog", "HintBar", "Tooltip", "BlurPanel", "View3D",
+                                             "HealthBar", "BossBar", "Combo", "TitleScreen", "PauseMenu", "SettingsScreen", "Inventory", "Dialogue", "Result"};
   return k;
 }
 
@@ -120,6 +124,10 @@ std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, 
   const Look* look = nullptr;
   for (const Look& l : looks)
     if (kind == l.kind) look = &l;
+  const UIPart* part = nullptr;
+  for (const UIPart& q : UIParts())
+    if (kind == q.name) part = &q;
+  if (part) return AddPart(model, *part, x, y);
   if (!look) return "";
   auto unique = [&](const std::string& base) {
     std::string id = base;
@@ -188,6 +196,78 @@ std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, 
   return id;
 }
 
+// A finished part (GUI-4): its objects, under fresh ids. Screens bring their canvas; the rest go into the canvas under
+// the drop point (or a new one). Returns the first object's id; one undo step.
+std::string UIDesigner::AddPart(EditorModel& model, const UIPart& part, float x, float y) {
+  auto run = [&](const char* name, const std::string& target, const std::string& args) {
+    Command c;
+    c.name = name;
+    c.target = target;
+    c.args = args;
+    std::string err;
+    const bool ok = model.bus.Execute(c, &err);
+    if (!ok) LogWarn("ui designer: {} {}: {}", name, target, err);
+    return ok;
+  };
+  std::string host; // the canvas for parts without their own: a HUD, never a menu screen
+  auto hud = [&](const std::string& id) {
+    SceneObject* o = model.scene.Find(id);
+    Component* c = o ? o->Find("UICanvas") : nullptr;
+    if (!c) return false;
+    const UICanvas& cv = *static_cast<const UICanvas*>(c->data);
+    return !cv.closeOnBack && !cv.pausesGame;
+  };
+  for (const GameUI::Placed& p : placed_)
+    if (Inside(screen_, x, y) && hud(p.canvas)) host = p.canvas;
+  if (host.empty())
+    for (const std::string& root : model.scene.Roots())
+      if (hud(root)) {
+        host = root;
+        break;
+      }
+  model.bus.BeginGroup(std::string("Add UI ") + part.name, "ui");
+  std::map<std::string, std::string> ids; // the part's own id -> the scene's
+  std::string first;
+  const std::string lines = part.lines;
+  for (size_t a = 0; a < lines.size();) {
+    size_t n = lines.find('\n', a);
+    if (n == std::string::npos) n = lines.size();
+    yyjson_doc* doc = yyjson_read(lines.data() + a, n - a, 0);
+    a = n + 1;
+    if (!doc) continue;
+    yyjson_val* root = yyjson_doc_get_root(doc);
+    const std::string own = yyjson_get_str(yyjson_obj_get(root, "id")), up = yyjson_get_str(yyjson_obj_get(root, "parent")),
+                      name = yyjson_get_str(yyjson_obj_get(root, "name"));
+    std::string id = std::format("ui_{}_{}", part.name, own);
+    for (int k = 2; model.scene.Find(id); ++k) id = std::format("ui_{}_{}{}", part.name, own, k);
+    ids[own] = id;
+    std::string parent = up.empty() ? std::string() : up == "*" ? host : ids[up];
+    if (up == "*" && host.empty()) {
+      const Preset& pr = Presets()[(size_t)std::clamp(preset, 0, (int)Presets().size() - 1)];
+      host = "canvas_hud";
+      for (int k = 2; model.scene.Find(host); ++k) host = std::format("canvas_hud{}", k);
+      run("add", "", std::format(R"({{"id":"{}","name":"HUD"}})", host));
+      run("addcomp", host, std::format(R"({{"type":"UICanvas","value":{{"referenceSize":[{},{}],"matchHeight":0.5}}}})", pr.w, pr.h));
+      parent = host;
+    }
+    run("add", "", parent.empty() ? std::format(R"({{"id":"{}","name":"{}"}})", id, name)
+                                  : std::format(R"({{"id":"{}","name":"{}","parent":"{}"}})", id, name, parent));
+    yyjson_obj_iter it = yyjson_obj_iter_with(root);
+    while (yyjson_val* key = yyjson_obj_iter_next(&it)) {
+      const std::string type = yyjson_get_str(key);
+      if (type == "id" || type == "parent" || type == "name") continue;
+      char* json = yyjson_val_write(yyjson_obj_iter_get_val(key), 0, nullptr);
+      run("addcomp", id, std::format(R"({{"type":"{}","value":{}}})", type, json ? json : "{}"));
+      std::free(json);
+    }
+    yyjson_doc_free(doc);
+    if (first.empty()) first = id;
+  }
+  model.bus.EndGroup();
+  model.Select(first);
+  return first;
+}
+
 void UIDesigner::DrawKindIcon(UIContext& ui, const std::string& kind, float x, float y, Color c) {
   Batch2D& b = ui.Batch();
   const Color clear{0, 0, 0, 0};
@@ -205,6 +285,8 @@ void UIDesigner::DrawKindIcon(UIContext& ui, const std::string& kind, float x, f
   if (kind == "HintBar") { b.Rect(x, y + 4, 6, 6, c, 3); b.Rect(x + 8, y + 6, 6, 2, c); return; }
   if (kind == "Tooltip") { b.Rect(x, y + 1, 14, 8, clear, 2, 1.5f, c); b.Rect(x + 5, y + 10, 4, 3, c, 1); return; }
   if (kind == "BlurPanel") { b.Rect(x, y + 1, 14, 12, {c.r, c.g, c.b, c.a * 0.35f}, 3, 1.5f, c); return; }
+  for (const UIPart& q : UIParts())
+    if (kind == q.name) { b.Rect(x, y + 1, 14, 12, {c.r, c.g, c.b, c.a * 0.4f}, 3, 1.5f, c); b.Rect(x + 3, y + 8, 8, 2.5f, c, 1); return; }
   if (kind == "View3D") { b.Rect(x, y + 1, 14, 12, clear, 2, 1.5f, c); b.Rect(x + 5, y + 4, 4, 6, c, 2); return; }
   if (kind == "Separator") { b.Rect(x, y + 6, 14, 2, c, 1); return; }
   if (kind == "Spacer") { b.Rect(x, y + 2, 2, 10, c); b.Rect(x + 12, y + 2, 2, 10, c); b.Rect(x + 3, y + 6, 8, 2, c); return; }

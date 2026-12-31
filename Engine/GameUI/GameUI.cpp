@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <filesystem>
 #include <string_view>
 
@@ -75,7 +76,10 @@ GameUI::Anim* GameUI::Move(const std::string& id, const UIElement& e, const UIMo
   }
   Anim& a = it->second;
   const float value = std::clamp(e.value, 0.f, 1.f);
+  const size_t words = std::hash<std::string>{}(e.text);
   if (!a.started) {
+    a.text = words;
+    a.raw = e.value;
     a.started = true;
     a.shown = a.start = a.target = a.ghost = a.ghostFrom = value;
   }
@@ -122,6 +126,12 @@ GameUI::Anim* GameUI::Move(const std::string& id, const UIElement& e, const UIMo
     a.target = value;
     a.valueT = 0;
   }
+  if (words != a.text || e.value != a.raw) a.bumpT = 0;
+  if (e.value < a.raw) a.shakeT = 0;
+  a.text = words;
+  a.raw = e.value;
+  a.bumpT += dt;
+  a.shakeT += dt;
   a.valueT += dt;
   a.shown = m.valueTime > 0 ? a.start + (a.target - a.start) * Ease(UIEase::Out, a.valueT / m.valueTime) : a.target;
   if (!m.ghost || a.target >= a.ghost) {
@@ -293,7 +303,13 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
           hit = r;
         }
         if (anim->hiding) mine.leaving = true;
+        if (m.shake > 0 && anim->shakeT < 0.3f) { // dies away over 0.3 s
+          const float left = 1 - anim->shakeT / 0.3f;
+          r.x += std::sin(anim->shakeT * 75.f) * m.shake * s * left;
+          r.y += std::sin(anim->shakeT * 57.f) * m.shake * 0.5f * s * left;
+        }
         float size = 1 + (m.hoverScale - 1) * anim->hover;
+        if (m.bump > 0 && anim->bumpT < 0.22f) size *= 1 + m.bump * (1 - Ease(UIEase::Out, anim->bumpT / 0.22f));
         size += (m.selectedScale - size) * anim->select;
         size += (m.pressedScale - size) * anim->press;
         r = Scaled(r, size);
@@ -408,7 +424,7 @@ std::vector<std::string> GameUI::Options(const UIElement& e) const {
 const GameUI::Item* GameUI::Hit(float x, float y, bool controlsOnly) const {
   const Item* top = nullptr; // the last drawn (topmost) under the point
   for (const Item& i : layout_)
-    if (!i.leaving && !i.shut && i.alpha > 0 && Inside(i.hit, x, y) && (!i.clipped || Inside(i.clip, x, y)) && (!controlsOnly || (IsControl(i.e->kind) && i.e->interactable))) top = &i;
+    if (!i.leaving && !i.shut && i.alpha > 0 && Inside(i.hit, x, y) && (!i.clipped || Inside(i.clip, x, y)) && (!controlsOnly || ((IsControl(i.e->kind) || (i.e->kind == UIKind::RichText && i.list)) && i.e->interactable))) top = &i;
   return top;
 }
 
@@ -473,6 +489,15 @@ void GameUI::Input(Scene& scene, const Rect& view, const Pointer& p) {
         if (cc && static_cast<UICanvas*>(cc->data)->closeOnBack) top = static_cast<UICanvas*>(cc->data);
       }
       if (top) top->backRequested = true;
+      else
+        for (const Item& i : layout_) {
+          SceneObject* canvas = scene.Find(i.canvas);
+          Component* cc = canvas ? canvas->Find("UICanvas") : nullptr;
+          if (cc && !static_cast<UICanvas*>(cc->data)->backOpens.empty()) {
+            static_cast<UICanvas*>(cc->data)->openRequested = true;
+            break;
+          }
+        }
     }
     focused_.clear();
   }
@@ -585,7 +610,7 @@ void GameUI::Input(Scene& scene, const Rect& view, const Pointer& p) {
     i.e->focused = i.object == focused_;
     i.e->open = i.object == openList_;
   }
-  if ((p.navX || p.navY || p.activate) && focused_.empty() && (navigateAlways || UIRuntime::AnyOpen(scene))) Navigate(scene, p);
+  if ((p.navX || p.navY || p.activate) && focused_.empty() && (navigateAlways || UIRuntime::AnyOpen(scene) || UIRuntime::MenuUp(scene))) Navigate(scene, p);
   if (!p.down && !joystick_.empty()) { // let go: back to the middle
     for (const Item& i : layout_)
       if (i.object == joystick_) InputSystem::Instance().SetVirtualStick(i.e->options == "right" ? 1 : 0, {0, 0});
@@ -684,7 +709,7 @@ void GameUI::Navigate(Scene& scene, const Pointer& p) {
     }
   auto focusable = [](const Item& i) {
     const UIElement& e = *i.e;
-    const bool control = IsControl(e.kind);
+    const bool control = IsControl(e.kind) || (e.kind == UIKind::RichText && i.list);
     return control && !i.leaving && !i.shut && e.visible && e.interactable && e.navigable && i.r.w > 0 && i.r.h > 0;
   };
   const Item* cur = nullptr;

@@ -195,6 +195,11 @@ void PlayMode::SetTimeScale(float s) { timeScale_ = std::clamp(s, 0.1f, 4.f); }
 void PlayMode::Tick(EditorModel& m, double realDt) {
   if (!playing_) return;
   double dt = realDt * timeScale_;
+  if (!paused_ && UIRuntime::PausesGame(m.scene)) { // a pause menu / dialogue is up: only the UI and the sound go on
+    uiRt_.Frame(m.scene, m.bus, realDt);
+    audio_.Frame(m.scene, realDt);
+    return;
+  }
   if (paused_) {
     if (!step_) {
       audio_.Frame(m.scene, realDt); // paused sounds stay paused; the mixer keeps running (silence)
