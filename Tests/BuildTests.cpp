@@ -1,6 +1,9 @@
 // Game builds (queues 7-4, 7-4b): .bpak archives, zip, the build of a small project, and the pre-check that
 // explains every problem of a deliberately broken project.
+#include "Assets/ModelImport.h"
 #include "Build/Build.h"
+#include "Render3D/LodBuilder.h"
+#include "Render3D/MeshGen.h"
 #include "Build/Pak.h"
 #include "Core/Image.h"
 #include "Project/ProjectSettings.h"
@@ -218,4 +221,30 @@ TEST_CASE("build --check: a deliberately broken project reports every problem wi
   CHECK(!fs::exists(proj / "Assets" / "Builds")); // a check writes nothing
   std::error_code ec;
   fs::remove_all(d, ec);
+}
+
+TEST_CASE("build: a model's levels of detail are made into the pack, under the name the player looks for") {
+  const fs::path d = Fresh("bdg_build_lods");
+  const fs::path proj = d / "Game";
+  const MeshData ball = MakeSphere(1.f, 64, 48);
+  std::string obj;
+  for (const Vertex3D& v : ball.vertices) obj += std::format("v {} {} {}\nvn {} {} {}\n", v.px, v.py, v.pz, v.nx, v.ny, v.nz);
+  for (size_t i = 0; i < ball.indices.size(); i += 3)
+    obj += std::format("f {0}//{0} {1}//{1} {2}//{2}\n", ball.indices[i] + 1, ball.indices[i + 1] + 1, ball.indices[i + 2] + 1);
+  Write(proj / "Assets" / "Models" / "ball.obj", obj);
+  Write(proj / "Scenes" / "Main.scene", "{\"v\":1,\"defaults\":\"1.0\",\"scene\":\"Main\",\"mode\":\"3d\"}\n"
+                                        "{\"id\":\"cam\",\"name\":\"Main Camera\",\"pos\":[0,0,5],\"Camera\":{}}\n"
+                                        "{\"id\":\"b\",\"name\":\"Ball\",\"MeshRenderer\":{\"mesh\":\"Models/ball.obj\"}}\n");
+  BuildOptions o;
+  o.project = S(proj);
+  o.output = S(d / "Out");
+  const BuildResult r = BuildGame(o);
+  CHECK(r.ok);
+  ImportedModel im;
+  std::string err;
+  CHECK(ImportModel(proj / "Assets" / "Models" / "ball.obj", im, &err));
+  CHECK_EQ(im.primitives.size(), size_t(1));
+  PakReader pak;
+  CHECK(pak.Open(S(d / "Out" / "Content" / "game.bpak"), &err));
+  CHECK(!im.primitives.empty() && pak.Find(".cache/lods/" + LodFileName(im.primitives[0].mesh)) != nullptr);
 }
