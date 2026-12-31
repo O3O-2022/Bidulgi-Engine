@@ -435,7 +435,7 @@ public class SwordTrail : AnimNotifyState {            // event 구간 "SwordTra
 
 ## 애니메이션 그래프 편집기 (7-1, 2026-12-11)
 
-언리얼 **Animation Blueprint**(AnimGraph + 상태 머신)처럼 `.animgraph`를 그림으로 편집합니다. 코드: `Anim/AnimGraph.*`(형식·런타임), `Anim/AnimationSystem.*`(포즈 그래프 평가), `Runtime/AnimGraphEditor.*`(편집기). 노드·핀·선 그리기는 레인 E의 공용 모듈 `Runtime/NodeStyle.*`을 씁니다(종류별 머리 띠 색, 핀은 상자 안, 부드러운 곡선 선, 선택·실행 표시). 노드 글자가 말줄임으로 잘리지 않는지는 `Fits`가 확인합니다.
+언리얼 **Animation Blueprint**(AnimGraph + 상태 머신)처럼 `.animgraph`를 그림으로 편집합니다. 코드: `Anim/AnimGraph.*`(형식·런타임), `Anim/AnimationSystem.*`(포즈 그래프 평가), `Runtime/AnimGraphEditor.*`(편집기). 노드·핀·선 그리기는 레인 E의 공용 모듈 `Runtime/NodeStyle.*`을 씁니다(종류별 머리 띠 색, 핀은 상자 안, 부드러운 곡선 선, 선택·실행 표시). 노드 글자가 말줄임으로 잘리지 않는지는 `Fits`가 확인합니다. 노드를 더할 때 그 자리에 있던 노드(Output 포함)는 오른쪽으로 밀려 겹치지 않고(되돌리기 한 번), 이미 겹쳐 저장된 파일은 그대로 열리며 도구줄의 **정렬**이 한 번에 왼쪽에서 오른쪽으로 펴 줍니다. 오른쪽 아래로 거꾸로 가는 선은 노드 밑으로 돌아갑니다. `Fits`는 노드끼리 겹침 0도 확인합니다.
 
 ### 언리얼 이름 대응표
 

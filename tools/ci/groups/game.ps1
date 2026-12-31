@@ -168,7 +168,7 @@ foreach ($amScale in '1', $narrowScale) {
   Remove-Item -Recurse -Force $am -ErrorAction SilentlyContinue
   & "$PWD/build/Release/bdg.exe" new $am | Out-Null
   $log = Invoke-Editor 'Release' @{ BDG_ANIMMODES_TEST = '1'; BDG_ASSETS = "$am/Assets"; BDG_UI_SCALE = $amScale } 260
-  if ($log -notmatch 'animmodes test: skeleton=1 chips=1 animation=1 assets=1 montage=1 graph=1 mine=1 preview=1') { $errors += "animation modes test failed (scale $amScale)" }
+  if ($log -notmatch 'animmodes test: skeleton=1 chips=1 animation=1 assets=1 montage=1 graph=1 mine=1 preview=1 overlap=1 arranged=1 pushed=1') { $errors += "animation modes test failed (scale $amScale)" }
 }
 # 7-2 Sequencer: new sequence from the panel's menu, K at 0 s and at 2 s (moved like the Inspector), camera cut
 # (A then B blended) and event tracks (the event section added with a right-click on its lane); scrubbing moves

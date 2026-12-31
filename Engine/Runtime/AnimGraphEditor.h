@@ -67,6 +67,7 @@ public:
   bool RemoveParam(EditorModel& model, const std::string& name);
   std::string AddParamNamed(EditorModel& model, AnimGraphDef::VarType type); // "Bool", "Bool2" ...: the name made, selected
   bool RenameParam(EditorModel& model, const std::string& from, const std::string& to); // rules and nodes follow
+  bool Arrange(EditorModel& model);                                         // the pose nodes left to right by what feeds what, none over another
   int AddMachine(EditorModel& model);                                         // a new state machine (and its node), opened
   bool RemoveSelected(EditorModel& model);
   bool Write(EditorModel& model, const AnimGraphDef& d, const std::string& label);
@@ -107,6 +108,7 @@ private:
   Drag drag_ = Drag::None;
   int dragIndex_ = -1, dragPin_ = -1;
   float downX_ = 0, downY_ = 0, mouseX_ = 0, mouseY_ = 0, dragDX_ = 0, dragDY_ = 0;
+  int nodeOverlap_ = 0; // node pairs the last draw found over each other (Fits)
   int textCut_ = 0; // node texts the last draw had to shorten (Fits)
   bool rightDown_ = false, moved_ = false, live_ = false;
   double lastClick_ = 0, clock_ = 0;
