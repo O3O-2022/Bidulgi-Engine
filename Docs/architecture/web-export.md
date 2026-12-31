@@ -74,5 +74,5 @@ bdg serve Builds/Web-Development [--port 8080]                                # 
 ### 웹으로 나가는 게임 템플릿: `webrunner`
 - `bdg new <폴더> --template webrunner --name "게임 이름"` → Lua 한 파일(`Assets/Game/Runner.lua`)로 된 작은 게임(달리기·점프·동전·저장되는 최고 점수·떨어지면 다시 시작, 키보드 + 터치 버튼). 도형과 템플릿 재질 3개, 만든 소리(Jump/Coin)뿐. `bdg build`(Windows)와 `bdg build --platform web`이 아무것도 안 고치고 둘 다 된다.
 - 시험해 보기: `tools/web/check.ps1 -Game webrunner [-Shot 그림.png]` — 템플릿을 만들고, 웹으로 빌드해 `bdg serve`로 열고, 실제 GPU Chrome에서 키(D 달리기→동전 2개→점수·최고 저장), Space 점프, 터치 점프 버튼, 떨어져서 다시 시작, 새로고침 뒤 저장된 최고 점수를 확인한다(`WEBCHECK RUNNER PASS …`, 60 fps).
-- Lua에서 알게 된 것: `UI.Button(이름).clicked`는 Lua에 없다(문서에는 있으나 속성이 아니라 호출 가능한 빈 함수가 돌아와 늘 참). 버튼은 장면에서 `"onClick":"Hero:OnLeft"`처럼 물체의 Lua 함수에 연결해야 한다(fps 템플릿의 Menus와 같은 방식). 누르고 있는 상태(`down`)는 Lua에서 읽을 수 없어 터치 버튼은 "한 번 누르면 계속 달림" 방식이다.
+- Lua 버튼: `UI.Button(이름).clicked`는 클릭 한 번에 한 번 true(읽으면 클릭을 가져간다, C#과 같다)이고 `.down`(= `.held`)은 누르고 있는 동안 true다. 장면의 `"onClick":"Hero:OnLeft"`로 물체의 Lua 함수에 잇는 방법도 그대로 된다. 터치 버튼은 `.down`으로 "누르는 동안만 달림"을 만들 수 있다.
 

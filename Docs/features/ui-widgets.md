@@ -94,6 +94,15 @@ UI.Button("help").OnClick(ToggleHelp);             // 이 Behaviour가 도는 �
 UI.Image("crosshair").visible = aiming;   UI.Panel("pause").visible = paused;
 ```
 
+Lua (`UI.Button` 등은 같은 이름으로, 값은 속성처럼 읽고 쓴다):
+
+```lua
+if UI.Button("restart").clicked then Restart() end -- 클릭 한 번에 한 번 true (읽으면 가져간다)
+if UI.Button("left").down then moveLeft() end      -- 누르고 있는 동안 true (held도 같다), hovered: 마우스가 올라와 있음
+UI.Text("score").text = "점수 " .. score
+UI.Image("crosshair").visible = aiming
+```
+
 템플릿: FPS는 점수(왼쪽 위)·탄약·무기 이름(오른쪽 아래)·조준점·라운드 끝 메시지, 2D 플랫포머는 동전·시간·도움말 버튼(패널 켜고 끔)·골 메시지 — 로그 전용이던 점수를 바꿈.
 
 검사: 단위 테스트(앵커·Stretch·중첩·배율·숨김·캔버스 순서·클릭/밖에서 떼기/비활성), `BDG_FPS_TEST`의 `hud=1`(점수 글자 "점수 0" → "점수 1"을 API로 읽고 화면 픽셀도 바뀜), `BDG_PLATFORMER_TEST`의 `button=1`(주입한 클릭 → C# OnClick → 도움말 패널 보임)·`hud=1`, 빌드한 게임 로그 `ui elements 5` / `3`(CI).
