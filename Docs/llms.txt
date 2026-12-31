@@ -17,7 +17,7 @@
 
 - [api/cli.md](api/cli.md): `bdg` 명령 20개
 - [api/components.md](api/components.md): 장면 컴포넌트 49개와 필드·타입·기본값
-- [api/csharp.md](api/csharp.md): C# 공개 API 396개
+- [api/csharp.md](api/csharp.md): C# 공개 API 403개
 - [QUEUE.md](QUEUE.md): 작업 큐, 빌드 방법, 자동 검사 환경 변수(`BDG_*_TEST`), 코드 지도
 
 ## 기능 문서
@@ -49,6 +49,7 @@
 - [모션 블러 (GFX-5)](features/motion-blur.md): 카메라와 물체가 한 프레임 동안 움직인 만큼 화면을 번지게 합니다.
 - [멀티플레이 (7라운드, 2026-11-26)](features/multiplayer.md): > **한눈에 보기** — 서버가 정답을 갖고(서버 권한), 클라이언트는 보간·예측으로 부드럽게 보여 줍니다. `[Replicated]` 값과 `[Server]`·`[Client]`·`[Multicast]` RPC로 맞춥니다.
 - [게임 C++ 모듈 (빠른 C++ 반복, 4-6)](features/native-modules.md): 게임 코드를 C++로도 쓸 수 있습니다. 엔진을 다시 빌드하지 않고, **저장하면 1~2초 뒤 실행 중인 게임에 반영**됩니다.
+- [길찾기 (AI-1): 내비메시와 NavAgent](features/navigation.md): > **한눈에 보기**: 정적 콜라이더와 지형에서 걸을 수 있는 바닥(내비메시)을 직접 굽고, `NavAgent`가 그 위를 걸어갑니다. 서로 비켜 가고, 문 같은 움직이는 장애물은 다시 굽지 않고 길을 막았다가 엽니다. 외부 라이브러리(Recast 등)는 쓰지 않습니다.
 - [가려진 물체 빼기 (GFX-7)](features/occlusion-culling.md): 앞 프레임의 깊이로 다른 물체에 가려진 물체를 그리지 않습니다. High와 Ultra에서 기본으로 켜지고 `occcull=0/1`(`BDG_QUALITY_SET`)로 바꿉니다.
 - [패키지 시스템](features/packages.md): > **한눈에 보기** — 에셋·스크립트·프리팹을 프로젝트끼리 나눠 쓰는 단위입니다. **Package Manager** 탭이나 `bdg pkg`로 추가하고, 패키지는 읽기 전용 층으로 올라갑니다(같은 경로는 위 층이 이김).
 - [파티클(VFX) 구조 설계 (2026-11-25, E-10)](features/particles.md): > 상태: **P-1(2026-11-25)·P-2~P-4(2026-12-24) 구현(아래 "구현 현황")**, P-5(2026-12-24) 구현(커스텀 모듈·그래프 편집 화면·시스템 파라미터). 아래 "결정이 필요한 것" 중 1(모듈 스택)·3(불꽃 먼저)은 P-1이 추천안대로 갔…

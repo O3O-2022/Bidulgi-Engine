@@ -51,6 +51,7 @@ bool PlayMode::Start(EditorModel& m) {
   physics_.Begin(m.scene, physicsSettings, m.assets); // bodies for Rigidbody / Collider objects (6-2)
   physicsCounts_ = {};
   physicsAcc_ = 0;
+  nav_.Begin(m.scene, m.assets);                       // navigation mesh (AI-1), before the scripts' Start
   scripts_.beforeFixedStep = [this, &m](double step) { StepPhysics(m, step); };
   GameTasks::Get().Begin(); // 4-6b: waits, events, posted worker results
   graphs_.Begin(m.scene, m.bus, m.assets);
@@ -108,6 +109,7 @@ bool PlayMode::Stop(EditorModel& m) {
   net_.Stop();
   NetWorld::SetGame(nullptr, {});
   physics_.End();
+  nav_.End();
   audio_.End();
   sequences_.End(m.scene);
   anim_.End();
@@ -227,6 +229,7 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     NativeModules::Instance().Update(dt);
     changed = true;
   }
+  TickNav(m, (float)dt); // AI-1: agents walk after the scripts gave their orders, before physics
   TickSpriteAnimators(m.scene, (float)dt); // 2D-3: sheet clips (after the scripts that call Play, before the picture)
   uiRt_.Frame(m.scene, m.bus, dt); // bindings, subtitles, then clicks / changes since the last frame
   if (debug_.Armed()) { // the break condition (7-3b): the game pauses on the frame it turns true
@@ -350,6 +353,17 @@ void PlayMode::StepPhysics(EditorModel& m, double step) {
     if (scripts_.Active())
       scripts_.SendEvent(e.self, method, std::format(R"({{"other":"{}","point":[{},{},{}],"normal":[{},{},{}]}})", e.other, e.point.x,
                                                      e.point.y, e.point.z, e.normal.x, e.normal.y, e.normal.z));
+  }
+}
+
+void PlayMode::TickNav(EditorModel& m, float dt) {
+  if (net_.IsClient()) return; // the server walks the agents; their transforms arrive
+  std::vector<NavWorld::Event> events;
+  nav_.Update(m.scene, dt, events);
+  for (const NavWorld::Event& e : events) {
+    const char* method = e.arrived ? "OnNavArrived" : "OnNavFailed";
+    const std::string json = std::format(R"({{"x":{},"y":{},"z":{}}})", e.point.x, e.point.y, e.point.z);
+    uiRt_.sendEvent(e.object, method, json); // every script language on the object
   }
 }
 

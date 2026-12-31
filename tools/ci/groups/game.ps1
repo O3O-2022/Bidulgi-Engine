@@ -21,6 +21,14 @@ $env:BDG_JOBS_SHUFFLE = '12345'
 $log = Invoke-Editor 'Release' @{ BDG_TASKS_TEST = '1'; BDG_ASSETS = "$tk/Assets" } 140
 Remove-Item Env:BDG_JOBS_SHUFFLE
 if ($log -notmatch 'tasks test: lua=1 graph=1 cpp=1 paused=1 cancel=1 event=1 worker=1 threadcheck=1 stopped=1 errors=0') { $errors += 'waiting / jobs test failed (shuffle mode)' }
+# AI-1 navigation: a baked mesh in the Scene view; a door closes and the Lua agent goes round, no way = OnNavFailed,
+# opened = straight back; a physics character and a graph follower walk; a C# NavProbe arrives
+$nv = Join-Path $env:RUNNER_TEMP 'bdg-nav'
+Remove-Item -Recurse -Force $nv -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$nv/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_NAV_TEST = '1'; BDG_ASSETS = "$nv/Assets" } 2500
+if ($log -notmatch 'nav test: view=1 around=1 arrived=1 failed=1 reopened=1 physics=1 follow=1 csharp=1 lua_errors=0') { $errors += 'navigation test failed' }
+if ($log -match '(nav test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 # Packages: Package Manager panel adds a package folder, its prefab shows in Project (read-only), Embed makes it editable
 foreach ($pkScale in @('1', $narrowScale)) {
   $pk = Join-Path $env:RUNNER_TEMP 'bdg-pkg'

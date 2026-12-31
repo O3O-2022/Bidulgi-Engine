@@ -14,7 +14,7 @@ bool PhysicsWorld::MakeTerrainBody(Scene& scene, const std::string& id) {
   SceneObject* o = scene.Find(id);
   Component* c = o ? o->Find("Terrain") : nullptr;
   const Terrain* tc = c ? static_cast<const Terrain*>(c->data) : nullptr;
-  if (!tc || !tc->collider || !jolt_) return false;
+  if (!tc || !tc->collider || (!jolt_ && !collect_)) return false;
   std::string err;
   const TerrainData* t = TerrainRegistry::Instance().Get(tc->asset, assets_ ? assets_->Root() : std::string(), &err);
   if (!t) {
@@ -40,6 +40,10 @@ bool PhysicsWorld::MakeTerrainBody(Scene& scene, const std::string& id) {
   d.shape.fieldScale = {t->SampleSpacingX(), 1.f, t->SampleSpacingZ()};
   d.shape.heights.resize(t->heights.size());
   for (size_t i = 0; i < t->heights.size(); ++i) d.shape.heights[i] = t->heights[i] * (t->height / 65535.f);
+  if (collect_) {
+    collect_->push_back({std::move(d.shape), d.position, d.rotation, id});
+    return true;
+  }
   b.id = jolt_->Add(d, &err);
   bodies_.push_back(b);
   if (b.id == phys::kNoBody) {

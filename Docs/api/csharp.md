@@ -351,6 +351,18 @@ A job started with Jobs.Run: pass it as `after` to start another job when it is 
 - `public static JobHandle Run(Action work, params JobHandle[] after)`
 - `public static void Wait(JobHandle job)` — Blocks until the job is done; rethrows what it threw.
 
+## Nav.cs
+
+
+### `public static class Nav`
+
+- `public static void MoveTo(GameObject who, Vector3 position)`
+- `public static void Follow(GameObject who, GameObject other)`
+- `public static void Stop(GameObject who)`
+- `public static string Status(GameObject who)` — <summary>"Idle", "Moving", "Arrived" or "Failed".</summary>
+- `public static float Remaining(GameObject who)` — <summary>Metres left along the path.</summary>
+- `public static bool TryPath(Vector3 from, Vector3 to, out List<Vector3> points)`
+
 ## Net.cs
 
 

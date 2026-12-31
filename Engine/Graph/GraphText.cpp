@@ -283,6 +283,8 @@ std::string GraphEventTitle(const std::string& op) {
   if (op == "Event.OnCollisionExit") return "떨어질 때";
   if (op == "Event.OnTriggerEnter") return "영역에 들어갈 때";
   if (op == "Event.OnTriggerExit") return "영역에서 나갈 때";
+  if (op == "Event.OnNavArrived") return "목적지에 도착할 때";
+  if (op == "Event.OnNavFailed") return "길이 없을 때";
   return op.rfind("Event.", 0) == 0 ? op.substr(6) + " 이벤트" : op;
 }
 
