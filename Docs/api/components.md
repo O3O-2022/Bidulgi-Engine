@@ -626,6 +626,18 @@
 | `onChanged` |  | string | — |
 | `navigable` |  | bool | `true` |
 
+## UIFit
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `minSize` |  | vec2 | `0,0` |
+| `maxSize` |  | vec2 | `0,0` |
+| `aspect` |  | float | `0` |
+| `scaleContent` |  | bool | `false` |
+| `designSize` |  | vec2 | `0,0` |
+| `safeArea` |  | bool | `false` |
+| `mask` |  | bool | `false` |
+
 ## UILook
 
 | 필드 | 한국어 | 타입 | 기본값 |
@@ -689,6 +701,16 @@
 | `ghostDelay` |  | float | `0.5` |
 | `ghostTime` |  | float | `0.35` |
 | `unscaledTime` |  | bool | `true` |
+
+## UIRange
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `min` |  | float | `0` |
+| `max` |  | float | `100` |
+| `step` |  | float | `1` |
+| `low` |  | float | `25` |
+| `page` |  | float | `0.2` |
 
 ## UIScreen
 
