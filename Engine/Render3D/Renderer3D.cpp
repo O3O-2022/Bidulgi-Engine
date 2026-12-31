@@ -4156,7 +4156,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         }
         const double fullWork = std::max((double)std::min<size_t>(gs.probesPerUpdate, dynGI_->Probes()) * gs.raysPerProbe, 1.0);
         if (q.giTimeBudget) { // every sweep gets a time budget, not a probe count: a big scene's rays cost more (the steady state a little less than the quick and refining sweeps)
-          const float budgetUs = boosting ? 4000.f : settling ? 900.f : 700.f; // (the steady state: wall time of the traced rays, which run on all cores)
+          const float budgetUs = boosting ? 4000.f : settling ? 3000.f : 1500.f; // (as before the worker: a scene with cheap rays must not get fewer probes per frame; a big scene is at the one-probe minimum either way) // (the steady state: wall time of the traced rays, which run on all cores)
           const int fits = (int)(budgetUs / std::max(giRayUs_ * (float)gs.raysPerProbe, 1.f));
           if (!boosting) gs.probesPerUpdate = std::clamp(fits, 1, gs.probesPerUpdate); // fewer probes, never fewer rays
           else if (fits < std::min(q.giProbesPerFrame, gs.probesPerUpdate)) { // a slow scene: fewer probes per frame (at least 8), and the rays shrink to the budget below that

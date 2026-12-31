@@ -398,6 +398,7 @@ void RenderCompareStep(bdg_engine* e, int frame, const char* baseDir) {
   if (e->sceneView) { // the clock must not reach the pictures: clouds, water and decals at the same time of every run
     e->sceneView->holdTime = true;
     e->sceneView->waterTime = 100.0 + frame / 60.0;
+    e->sceneView->quality.giTimeBudget = false; // from the first frame: the early sweeps must not depend on the clock either
   }
   const int slot = (frame - 4) / 4 + 1, phase = (frame - 4) % 4;
   if (frame < 4 || slot > 9) return;
