@@ -14,6 +14,9 @@
 #include <chrono>
 #include "Core/Log.h"
 #include <algorithm>
+#ifndef __EMSCRIPTEN__
+#include <execution>
+#endif
 #include <numeric>
 #include <chrono>
 #include <unordered_set>
@@ -4308,35 +4311,55 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   if (gpuMode) {
     pxPerUnitGpu = cam.orthoSize > 0.f ? (float)h / (2.f * cam.orthoSize) : (float)h / (2.f * std::tan(glm::radians(cam.fovY) * 0.5f));
     constexpr uint64_t K = 1099511628211ull, S0 = 1469598103934665603ull;
-    uint64_t L[4] = {S0, S0 + 1, S0 + 2, S0 + 3}, Dm[4] = {S0, S0 + 1, S0 + 2, S0 + 3}, Mh[4] = {S0, S0 + 1, S0 + 2, S0 + 3}; // four chains: the multiplies overlap
-    uint32_t ln = 0, dn = 0, mn = 0;
-    auto ml = [&](uint64_t v) { L[ln & 3] = (L[ln & 3] ^ v) * K; ++ln; };
-    auto md = [&](uint64_t v) { Dm[dn & 3] = (Dm[dn & 3] ^ v) * K; ++dn; };
-    auto mm = [&](uint64_t v) { Mh[mn & 3] = (Mh[mn & 3] ^ v) * K; ++mn; };
     auto pf = [](float x, float y) { uint32_t a, b; std::memcpy(&a, &x, 4); std::memcpy(&b, &y, 4); return ((uint64_t)a << 32) | b; };
-    for (size_t i = 0; i < items.size() && gpuMode; ++i) {
-      if (!drawable[i]) { ml(0xdeadull); continue; }
-      const Material3D& m = items[i].material;
-      if (m.alpha == Material3D::Alpha::Blend) { ml(0xb1e4dull); blendList.push_back(i); continue; }
-      if (m.graph || (velocityOn && (items[i].mesh->poseSerial || items[i].sharp))) { gpuMode = false; break; }
-      const Mesh3D* mesh = items[i].mesh;
-      ml((uint64_t)(uintptr_t)mesh);
-      ml((uint64_t)pipeOf(m).id | ((uint64_t)m.baseMap.id << 32));
-      ml((uint64_t)m.metalRoughMap.id | ((uint64_t)m.normalMap.id << 32));
-      ml((uint64_t)m.occlusionMap.id | ((uint64_t)m.emissiveMap.id << 32));
-      ml((uint64_t)m.heightMap.id | ((uint64_t)(mesh->boundsMin != mesh->boundsMax) << 32) | ((uint64_t)mesh->lods.size() << 40));
-      const uint64_t* wd = (const uint64_t*)&items[i].model;
-      for (int k = 0; k < 8; ++k) md(wd[k]);
-      // what the object constants are made of besides the placement
-      mm(pf(m.baseColor.r, m.baseColor.g)); mm(pf(m.baseColor.b, m.baseColor.a)); mm(pf(m.metallic, m.roughness));
-      mm(pf(m.emissive.r, m.emissive.g)); mm(pf(m.emissive.b, m.normalScale)); mm(pf(m.occlusionStrength, m.alphaCutoff));
-      mm(pf(m.anisotropyAngle, m.heightScale)); mm(pf(m.clearCoat, m.clearCoatRoughness)); mm(pf(m.subsurface, m.sheen));
-      mm(pf(m.sheenColor.r, m.sheenColor.g)); mm(pf(m.sheenColor.b, m.sheenRoughness)); mm(pf(m.subsurfaceColor.r, m.subsurfaceColor.g));
-      mm(pf(m.subsurfaceColor.b, m.anisotropy));
-      mm((uint64_t)m.unlit | ((uint64_t)m.alpha << 1) | ((uint64_t)items[i].sharp << 4) | ((uint64_t)items[i].lod << 8) | ((uint64_t)(usesLightmap.empty() ? 0 : usesLightmap[i]) << 16));
+    // the pass over the items, in chunks on all cores: each chunk's hashes (four chains each: the multiplies overlap) and its blended objects; the chunks are folded in order
+    struct Chunk { uint64_t L[4], D[4], M[4]; std::vector<size_t> blend; bool bad = false; };
+    constexpr size_t kChunk = 4096;
+    const size_t chunkCount = (items.size() + kChunk - 1) / kChunk;
+    std::vector<Chunk> chunks(chunkCount);
+    std::vector<size_t> chunkIds(chunkCount);
+    std::iota(chunkIds.begin(), chunkIds.end(), size_t{0});
+    auto hashChunk = [&](size_t c) {
+      Chunk& ch = chunks[c];
+      for (int k = 0; k < 4; ++k) ch.L[k] = ch.D[k] = ch.M[k] = S0 + (uint64_t)k;
+      uint32_t ln = 0, dn = 0, mn = 0;
+      auto ml = [&](uint64_t v) { ch.L[ln & 3] = (ch.L[ln & 3] ^ v) * K; ++ln; };
+      auto md = [&](uint64_t v) { ch.D[dn & 3] = (ch.D[dn & 3] ^ v) * K; ++dn; };
+      auto mm = [&](uint64_t v) { ch.M[mn & 3] = (ch.M[mn & 3] ^ v) * K; ++mn; };
+      for (size_t i = c * kChunk, e = std::min(items.size(), (c + 1) * kChunk); i < e; ++i) {
+        if (!drawable[i]) { ml(0xdeadull); continue; }
+        const Material3D& m = items[i].material;
+        if (m.alpha == Material3D::Alpha::Blend) { ml(0xb1e4dull); ch.blend.push_back(i); continue; }
+        if (m.graph || (velocityOn && (items[i].mesh->poseSerial || items[i].sharp))) { ch.bad = true; return; }
+        const Mesh3D* mesh = items[i].mesh;
+        ml((uint64_t)(uintptr_t)mesh);
+        ml((uint64_t)pipeOf(m).id | ((uint64_t)m.baseMap.id << 32));
+        ml((uint64_t)m.metalRoughMap.id | ((uint64_t)m.normalMap.id << 32));
+        ml((uint64_t)m.occlusionMap.id | ((uint64_t)m.emissiveMap.id << 32));
+        ml((uint64_t)m.heightMap.id | ((uint64_t)(mesh->boundsMin != mesh->boundsMax) << 32) | ((uint64_t)mesh->lods.size() << 40));
+        const uint64_t* wd = (const uint64_t*)&items[i].model;
+        for (int k = 0; k < 8; ++k) md(wd[k]);
+        // what the object constants are made of besides the placement
+        mm(pf(m.baseColor.r, m.baseColor.g)); mm(pf(m.baseColor.b, m.baseColor.a)); mm(pf(m.metallic, m.roughness));
+        mm(pf(m.emissive.r, m.emissive.g)); mm(pf(m.emissive.b, m.normalScale)); mm(pf(m.occlusionStrength, m.alphaCutoff));
+        mm(pf(m.anisotropyAngle, m.heightScale)); mm(pf(m.clearCoat, m.clearCoatRoughness)); mm(pf(m.subsurface, m.sheen));
+        mm(pf(m.sheenColor.r, m.sheenColor.g)); mm(pf(m.sheenColor.b, m.sheenRoughness)); mm(pf(m.subsurfaceColor.r, m.subsurfaceColor.g));
+        mm(pf(m.subsurfaceColor.b, m.anisotropy));
+        mm((uint64_t)m.unlit | ((uint64_t)m.alpha << 1) | ((uint64_t)items[i].sharp << 4) | ((uint64_t)items[i].lod << 8) | ((uint64_t)(usesLightmap.empty() ? 0 : usesLightmap[i]) << 16));
+      }
+    };
+#ifdef __EMSCRIPTEN__
+    std::for_each(chunkIds.begin(), chunkIds.end(), hashChunk);
+#else
+    std::for_each(std::execution::par, chunkIds.begin(), chunkIds.end(), hashChunk);
+#endif
+    uint64_t lh = S0, dh = S0, mh = S0;
+    for (const Chunk& ch : chunks) {
+      if (ch.bad) gpuMode = false;
+      for (int k = 0; k < 4; ++k) { lh = (lh ^ ch.L[k]) * K; dh = (dh ^ ch.D[k]) * K; mh = (mh ^ ch.M[k]) * K; }
+      blendList.insert(blendList.end(), ch.blend.begin(), ch.blend.end());
     }
-    const uint64_t lh = ((L[0] * K ^ L[1]) * K ^ L[2]) * K ^ L[3], dh = ((Dm[0] * K ^ Dm[1]) * K ^ Dm[2]) * K ^ Dm[3];
-    uint64_t objKey = (((Mh[0] * K ^ Mh[1]) * K ^ Mh[2]) * K ^ Mh[3]) * K ^ (lh * K ^ dh);
+    uint64_t objKey = (mh * K ^ (lh * K ^ dh)) * K;
     for (int pi = 0; pi < bakedProbes_; ++pi) { // the baked probe an object takes its sky from
       objKey = (objKey ^ pf(probes_[pi].boxMin.x, probes_[pi].boxMin.y)) * K;
       objKey = (objKey ^ pf(probes_[pi].boxMax.x, probes_[pi].boxMax.y)) * K;
