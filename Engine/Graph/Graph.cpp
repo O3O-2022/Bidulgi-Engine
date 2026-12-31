@@ -938,10 +938,16 @@ std::shared_ptr<Graph> Graph::Expanded() const {
       c.id = pre + n.id;
       c.fn.clear();
       c.traceAs = n.id;
+      c.calls = call.calls.empty() ? (call.traceAs.empty() ? call.id : call.traceAs) : call.calls + " › " + (call.traceAs.empty() ? call.id : call.traceAs);
       if (!c.after.empty()) c.after = pre + c.after;
       for (auto& [pin, id] : c.next) id = pre + id;
       for (GraphNodeIn& in : c.in) {
-        const std::string t = n.op == "Set" && in.pin == "var" && names.count(in.text) ? names.at(in.text) : RenameIdentifiers(in.text, names);
+        std::string read = in.text; // "entry.amount" (a wire from the entry's pin) is the parameter itself
+        for (const GraphVarDecl& v : f->in) {
+          const std::string wired = entry->id + "." + v.name;
+          for (size_t p = read.find(wired); p != std::string::npos; p = read.find(wired)) read.replace(p, wired.size(), v.name);
+        }
+        const std::string t = n.op == "Set" && in.pin == "var" && names.count(read) ? names.at(read) : RenameIdentifiers(read, names);
         if (t != in.text) in = value(in.pin, t);
       }
       if (c.op == "Fn.Entry") c.op = "Fn.Pass";
@@ -981,6 +987,12 @@ std::shared_ptr<Graph> Graph::Expanded() const {
   out->nodes = std::move(todo);
   out->functions.clear();
   return out;
+}
+
+const GraphNode* Graph::ReturnOf(const std::string& fn) const {
+  for (const GraphNode& n : nodes)
+    if (n.fn == fn && n.op == "Fn.Return") return &n;
+  return nullptr;
 }
 
 GraphNode* Graph::Find(const std::string& id) {
@@ -1171,19 +1183,21 @@ std::string Graph::HeaderLine() const {
       o += std::format("{}{}:{{\"type\":{},\"default\":{}}}", i ? "," : "", Quote(vars[i].name), Quote(vars[i].type), vars[i].defaultJson);
     o += "}";
   }
-  if (!functions.empty()) {
-    auto params = [](const std::vector<GraphVarDecl>& list) {
-      std::string p = "{";
-      for (size_t i = 0; i < list.size(); ++i)
-        p += std::format("{}{}:{{\"type\":{},\"default\":{}}}", i ? "," : "", Quote(list[i].name), Quote(list[i].type), list[i].defaultJson);
-      return p + "}";
-    };
-    o += ",\"functions\":{";
-    for (size_t i = 0; i < functions.size(); ++i)
-      o += std::format("{}{}:{{\"in\":{},\"out\":{}{}}}", i ? "," : "", Quote(functions[i].name), params(functions[i].in), params(functions[i].out),
-                       functions[i].locals.empty() ? std::string() : ",\"locals\":" + params(functions[i].locals));
-    o += "}";
-  }
+  if (!functions.empty()) o += ",\"functions\":" + FunctionsJson();
+  return o + "}";
+}
+
+std::string Graph::FunctionsJson() const {
+  auto params = [](const std::vector<GraphVarDecl>& list) {
+    std::string p = "{";
+    for (size_t i = 0; i < list.size(); ++i)
+      p += std::format("{}{}:{{\"type\":{},\"default\":{}}}", i ? "," : "", Quote(list[i].name), Quote(list[i].type), list[i].defaultJson);
+    return p + "}";
+  };
+  std::string o = "{";
+  for (size_t i = 0; i < functions.size(); ++i)
+    o += std::format("{}{}:{{\"in\":{},\"out\":{}{}}}", i ? "," : "", Quote(functions[i].name), params(functions[i].in), params(functions[i].out),
+                     functions[i].locals.empty() ? std::string() : ",\"locals\":" + params(functions[i].locals));
   return o + "}";
 }
 
@@ -1272,12 +1286,57 @@ void Graph::Validate() {
       for (const std::string& name : names)
         if (other(n, name)) why = "reads a node of another function: " + name;
       std::set<std::string> done;
-      if (!n.fn.empty() && n.op.rfind("Call.", 0) == 0 && reaches(n.op.substr(5), n.fn, done)) why = "a function cannot call itself (" + n.fn + ")";
+      if (!n.fn.empty() && n.op.rfind("Call.", 0) == 0 && reaches(n.op.substr(5), n.fn, done))
+        why = "함수 " + n.fn + "은(는) 자기 자신을 부를 수 없습니다 (다른 함수를 거쳐도). 이 호출은 실행되지 않습니다";
       if (!why.empty() && n.error.empty()) {
         n.error = why;
         problems.push_back(std::format("node {}: {}", n.id, why));
       }
     }
+  }
+  // warnings: the graph runs, but probably not as meant
+  warnings.clear();
+  for (GraphNode& n : nodes) n.warning.clear(), n.deadPin.clear();
+  auto warn = [&](GraphNode& n, const std::string& why, const std::string& pin) {
+    if (!n.warning.empty() || !n.error.empty()) return;
+    n.warning = why;
+    n.deadPin = pin;
+    warnings.push_back(std::format("node {}: {}", n.id, why));
+  };
+  if (!functions.empty()) {
+    // a caller goes on only past Fn.Return: an exec line of a function that ends elsewhere stops the caller too
+    // (the end of a loop body is how a loop goes round: not one)
+    for (const GraphFunctionDecl& f : functions) {
+      std::vector<std::pair<const GraphNode*, bool>> todo; // node, inside a loop body
+      std::set<std::pair<const GraphNode*, bool>> walked;
+      for (const GraphNode& n : nodes)
+        if (n.fn == f.name && n.op == "Fn.Entry") todo.push_back({&n, false});
+      for (size_t k = 0; k < todo.size() && k < 100000; ++k) {
+        const auto [n, loop] = todo[k];
+        if (n->op == "Fn.Return" || !n->error.empty()) continue;
+        for (const std::string& pin : GraphExecPins(n->op)) {
+          const bool body = n->op == "For" && pin == "body";
+          const auto next = Next(*n, pin);
+          if (next.empty() && !loop && !body)
+            warn(*Find(n->id), "여기서 실행이 끝납니다. 반환에 닿지 않으면 함수를 부른 쪽이 이어지지 않습니다", pin);
+          for (const GraphNode* to : next)
+            if (walked.insert({to, loop || body}).second) todo.push_back({to, loop || body});
+        }
+      }
+    }
+    // how many calls deep each function goes (recursive ones are errors above and not followed)
+    std::map<std::string, int> depth;
+    std::function<int(const std::string&, int)> below = [&](const std::string& fn, int guard) {
+      if (const auto it = depth.find(fn); it != depth.end()) return it->second;
+      int d = 0;
+      if (guard < 64)
+        for (const GraphNode& n : nodes)
+          if (n.fn == fn && n.error.empty() && n.op.rfind("Call.", 0) == 0) d = std::max(d, 1 + below(n.op.substr(5), guard + 1));
+      return depth[fn] = d;
+    };
+    for (GraphNode& n : nodes)
+      if (n.fn.empty() && n.op.rfind("Call.", 0) == 0 && n.error.empty() && 1 + below(n.op.substr(5), 0) > 32)
+        warn(n, "함수 호출이 32단계보다 깊습니다. 그 아래 호출은 실행되지 않습니다", {});
   }
   // circles (5-1b): an "after" chain that leads back to itself never starts (nothing in it is an event); value nodes that read
   // each other have no value. Both are marked on the nodes that are in the circle; a loop through Branch / For is fine (a run is cut).

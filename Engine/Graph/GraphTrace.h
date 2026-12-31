@@ -55,6 +55,7 @@ public:
   const GraphTraceFrame* Last() const { return frames_.empty() ? nullptr : &frames_.back(); }
   bool Hit() { const bool h = hit_; hit_ = false; return h; } // a breakpoint was reached since the last call
   const std::string& StoppedAt() const { return stoppedAt_; }
+  std::string stoppedCall; // when it stopped inside a function: the calls it went through ("a › inner")
   // Why the line came to this node in the last frame: the exec lines back to its event, with each Branch's condition
   // ("이벤트 Update → br: cond = 0 → false → hit"). Empty if the node did not run or was not reached.
   std::string Why(const std::string& node) const;

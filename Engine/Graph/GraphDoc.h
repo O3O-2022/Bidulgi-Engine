@@ -46,6 +46,7 @@ public:
   // GX-2: replaces the graph's variables ({"speed":{"type":"float","default":0}}); the inverse is the old set.
   static Command EditVars(const std::string& doc, const std::string& varsJson);
   static std::string VarsJson(const Graph& g);
+  static Command EditFunctions(const std::string& doc, const std::string& functionsJson); // the header's "functions", all at once
 
 private:
   std::map<std::string, GraphDoc> docs_;

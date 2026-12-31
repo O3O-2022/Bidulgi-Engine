@@ -199,7 +199,11 @@ bool RunFix(const Problem& p, CommandBus& bus, std::string& note, std::string* e
 
 bool FindGraphProblem(const ProblemInputs::GraphFile& gf, Problem& p) {
   auto g = Graph::Parse(gf.text);
-  if (g->problems.empty()) return false;
+  if (g->problems.empty() && g->warnings.empty()) return false;
+  if (g->problems.empty()) { // runs, but a function has a line that stops its caller (or calls run too deep)
+    p = {"graph", gf.key, std::format("{}에 주의할 곳 {}개가 있습니다", PathToU8(PathU8(gf.key).filename()), g->warnings.size()), g->warnings.front(), "", false, gf.file};
+    return true;
+  }
   auto copy = Graph::Parse(gf.text);
   const bool repairable = !copy->Repair().empty();
   int left = 0;

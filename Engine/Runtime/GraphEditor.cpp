@@ -52,6 +52,9 @@ bool GraphEditor::Open(EditorModel& model, const std::string& assetPath, bool cr
   if (!d) return false;
   doc_ = assetPath;
   selected_.clear();
+  fn_.clear();
+  views_.clear();
+  clicked_.clear();
   specs_.clear();
   seenRev_ = ~0ull;
   edit_ = {};
@@ -127,6 +130,7 @@ bool GraphEditor::FocusNode(EditorModel& model, const std::string& graph, const 
   GraphDoc* d = Doc();
   const GraphNode* n = d ? d->graph->Find(nodeId) : nullptr;
   if (!n) return false;
+  EnterFunction(n->fn);
   selected_ = {nodeId};
   zoom = 1;
   panX = std::max(viewW_, 400.f) * 0.5f - (n->x + kNodeW * 0.5f); // the node in the middle of the view
@@ -179,7 +183,23 @@ GraphEditor::Spec GraphEditor::MakeSpec(const GraphNode& n) const {
     s.title = t ? t->text : "메모";
     return s;
   }
-  if (IsGraphEventOp(op)) {
+  if (op == "Fn.Entry" || op == "Fn.Return" || op.rfind("Call.", 0) == 0) { // the parts of a function and its calls
+    const GraphDoc* d = Doc();
+    const GraphFunctionDecl* f = d ? d->graph->FindFunction(op.rfind("Call.", 0) == 0 ? op.substr(5) : n.fn) : nullptr;
+    const bool entry = op == "Fn.Entry", ret = op == "Fn.Return";
+    s.kind = entry ? 0 : ret ? 1 : 2;
+    s.title = entry ? "시작" : ret ? "반환" : op.substr(5);
+    s.execIn = !entry;
+    if (!ret) s.execOut = {"then"};
+    if (f) {
+      if (entry)
+        for (const GraphVarDecl& v : f->in) s.out.push_back(v.name);
+      else
+        for (const GraphVarDecl& v : ret ? f->out : f->in) s.in.push_back(v.name);
+      if (!entry && !ret)
+        for (const GraphVarDecl& v : f->out) s.out.push_back(v.name);
+    }
+  } else if (IsGraphEventOp(op)) {
     s.kind = 0;
     s.title = op.substr(6);
     s.execOut = {"then"};
@@ -302,7 +322,9 @@ void GraphEditor::Refresh() {
   if (d->rev != seenRev_) {
     seenRev_ = d->rev;
     specs_.clear();
+    catalog_.clear();
     routesDirty_ = true;
+    if (!fn_.empty() && !d->graph->FindFunction(fn_)) EnterFunction({}); // undone away
     for (auto it = selected_.begin(); it != selected_.end();)
       it = d->graph->Find(*it) ? std::next(it) : selected_.erase(it);
   }
@@ -313,7 +335,7 @@ float GraphEditor::NodeHeight(const Spec& s, const GraphNode& n) const {
   const bool rightHeader = s.execOut.size() == 1 && s.execOut[0] == "then";
   const int rightRows = (int)((rightHeader ? 0 : s.execOut.size()) + (s.kind == 3 && s.plus ? 0 : s.out.size()));
   const int rows = std::max((int)s.in.size() + (s.plus ? 1 : 0), rightRows);
-  return kHead + kPad + (float)rows * kRow + (n.error.empty() ? 0.f : 16.f);
+  return kHead + kPad + (float)rows * kRow + (n.error.empty() && n.warning.empty() ? 0.f : 16.f);
 }
 
 // a pin's place in graph units (a node being dragged is already where it is dragged to)
@@ -382,6 +404,7 @@ void GraphEditor::Layout(const Widget& view) {
   if (!fitted_ && viewW_ > 10) Fit(view);
   if (routesDirty_ || drag_ == Drag::Nodes) RebuildRoutes();
   for (const GraphNode& n : d->graph->nodes) {
+    if (n.fn != fn_) continue;
     const bool moving = Moving(n.id);
     const float gx = n.x + (moving ? dragDx_ : 0), gy = n.y + (moving ? dragDy_ : 0);
     const float sx = viewX_ + panX + gx * zoom, sy = viewY_ + panY + gy * zoom;
@@ -476,7 +499,7 @@ void GraphEditor::RebuildRoutes() {
     ends.push_back(e);
   };
   for (const GraphNode& n : g.nodes) {
-    if (!n.raw.empty()) continue;
+    if (!n.raw.empty() || n.fn != fn_) continue;
     if (!n.after.empty()) {
       const size_t dot = n.after.find('.');
       if (const GraphNode* src = g.Find(n.after.substr(0, dot)))
@@ -527,9 +550,13 @@ std::string GraphEditor::HoverWire() const { return hoverWire_; }
 int GraphEditor::HotWires() const { return (int)hotRoutes_.size(); }
 
 // ---------------- editing (every change is a command) ----------------
-void GraphEditor::ApplyEdits(EditorModel& model, const std::string& label, const std::vector<std::pair<std::string, std::string>>& edits, int index, const std::string& varsJson) {
-  if (doc_.empty() || (edits.empty() && varsJson.empty())) return;
+void GraphEditor::ApplyEdits(EditorModel& model, const std::string& label, const std::vector<std::pair<std::string, std::string>>& edits, int index, const std::string& varsJson, const std::string& functionsJson) {
+  if (doc_.empty() || (edits.empty() && varsJson.empty() && functionsJson.empty())) return;
   model.bus.BeginGroup("Graph: " + label, "ui");
+  if (!functionsJson.empty()) {
+    std::string err;
+    if (!model.bus.Execute(GraphDocs::EditFunctions(doc_, functionsJson), &err)) LogWarn("graph: {}", err);
+  }
   if (!varsJson.empty()) {
     std::string err;
     if (!model.bus.Execute(GraphDocs::EditVars(doc_, varsJson), &err)) LogWarn("graph: {}", err);
@@ -556,6 +583,7 @@ std::string GraphEditor::NewId(const std::string& base) const {
 GraphNode GraphEditor::FreshNode(const std::string& op) const {
   GraphNode n;
   n.op = op;
+  n.fn = fn_;
   std::string base = op.rfind("Event.", 0) == 0 ? op.substr(6) : IsMaterialOp(op) ? op.substr(4) : op;
   if (const size_t dot = base.find_last_of('.'); dot != std::string::npos) base = base.substr(dot + 1);
   if (const GraphOpInfo* oi = FindGraphOp(op)) base = oi->name;
@@ -567,7 +595,12 @@ GraphNode GraphEditor::FreshNode(const std::string& op) const {
     i.text = text;
     n.in.push_back(std::move(i));
   };
-  if (IsMaterialOp(op)) {
+  if (op.rfind("Call.", 0) == 0) {
+    const GraphDoc* d = Doc();
+    if (const GraphFunctionDecl* f = d ? d->graph->FindFunction(op.substr(5)) : nullptr)
+      for (const GraphVarDecl& v : f->in) in(v.name.c_str(), v.type == "string" ? "''" : v.type == "bool" ? "false" : v.type == "vec3" ? "vec3(0, 0, 0)" : "0");
+  } else if (op == "Fn.Entry" || op == "Fn.Return") {
+  } else if (IsMaterialOp(op)) {
     if (const MatNodeSpec* ms = FindMaterialNode(op.substr(4)))
       for (const MatNodeSpec::In& i : ms->in)
         if (i.type != MatType::Texture && !i.def.empty() && i.def != "uv" && i.def != "time") in(i.pin.c_str(), i.def.c_str());
@@ -707,7 +740,7 @@ void GraphEditor::Arrange(EditorModel& model) {
   std::map<int, float> colY;
   std::vector<std::pair<std::string, std::string>> edits;
   for (const GraphNode& n : g.nodes) {
-    if (!n.raw.empty() || n.op == "Note") continue; // a note stays where it was put
+    if (!n.raw.empty() || n.op == "Note" || n.fn != fn_) continue; // a note stays where it was put
     GraphNode c = n;
     const int col = depth[n.id];
     c.x = (float)col * (kNodeW + 70);
@@ -728,6 +761,7 @@ void GraphEditor::Fit(const Widget& view) {
   if (!d || d->graph->nodes.empty()) { zoom = 1; panX = 24; panY = 24; return; }
   float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
   for (const GraphNode& n : d->graph->nodes) {
+    if (n.fn != fn_) continue;
     float w = kNodeW, h = kHead + kPad + 5 * kRow;
     if (n.op == "Note") NoteSize(n, w, h);
     x0 = std::min(x0, n.x);
@@ -891,12 +925,27 @@ void GraphEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& vi
         downX_ = e.x;
         downY_ = e.y;
         const float bx = e.x, by = e.y;
+        if (e.button == 1 && by >= view.y + barH_ && Doc()) { // a second click on a call, at once: into its function
+          const Hit h = HitTest(bx, by);
+          const GraphNode* n = h.kind == PartKind::Header || h.kind == PartKind::Body ? Doc()->graph->Find(h.node) : nullptr;
+          const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+          if (n && n->op.rfind("Call.", 0) == 0 && clicked_ == n->id && now - clickedAt_ < 0.45) {
+            if (edit_.active) Commit(model);
+            const std::string callee = n->op.substr(5);
+            clicked_.clear();
+            EnterFunction(callee);
+            break;
+          }
+          clicked_ = n ? n->id : std::string();
+          clickedAt_ = now;
+        }
         if (by < view.y + barH_) { // the toolbar
           if (edit_.active) Commit(model);
           for (const Control& c : controls_)
             if (In(bx, by, c.x, c.y, c.w, c.h)) {
               if (c.name == "file") OpenFileMenu(ui, model, c.x, c.y + c.h);
               else if (c.name == "save") Save(model);
+              else if (c.name == "back") EnterFunction({});
               else if (c.name == "find" && open) OpenFindMenu(ui, model, c.x, c.y + c.h);
               else if (c.name == "fit") Fit(view);
               else if (c.name == "menu") OpenMoreMenu(ui, model, c.x, c.y + c.h);
@@ -1169,7 +1218,8 @@ void GraphEditor::HandleEvents(std::vector<InputEvent>& events, const Widget& vi
         else if (e.key == Key::Space) { spaceHeld_ = true; used = true; }
         else if (e.key == Key::Delete && !selected_.empty()) { DeleteSelected(model); used = true; }
         else if (e.key == Key::A && e.ctrl) {
-          for (const GraphNode& n : Doc()->graph->nodes) selected_.insert(n.id);
+          for (const GraphNode& n : Doc()->graph->nodes)
+            if (n.fn == fn_) selected_.insert(n.id);
           used = true;
         } else if (e.key == Key::F && !e.ctrl) { Fit(view); used = true; }
         else if (e.key == Key::C && !e.ctrl && !e.alt) { // GX-1b: a note around the selection (or at the pointer)
@@ -1205,7 +1255,8 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
     std::string base = doc_;
     if (narrowBar) base = base.substr(base.find_last_of('/') == std::string::npos ? 0 : base.find_last_of('/') + 1);
     const std::string name = doc_.empty() ? std::string("그래프 선택 …") : "그래프 › " + base + (d && d->Dirty() ? " ●" : "") + " …"; // the path: what is open
-    btns.push_back({"file", name, true, false});
+    btns.push_back({"file", fn_.empty() ? name : name + "  › " + fn_, true, false});
+    if (!fn_.empty()) btns.push_back({"back", "← 이벤트 그래프", true, false});
     btns.push_back({"save", "저장", d != nullptr, d && d->Dirty()});
     btns.push_back({"find", "찾기", d != nullptr, false});
     btns.push_back({"fit", "맞추기", d != nullptr, false});
@@ -1485,6 +1536,16 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
       const float big = std::min(full, full * room / std::max(1.f, ui.Measure(full, s.symbol))), tw = ui.Measure(big, s.symbol), cxm = l.x + (72.f + (kOpW - 72.f - kInset * 2) * 0.5f) * zoom;
       ui.Text(cxm - tw * 0.5f, l.y + l.h * 0.5f - big * 0.5f - 1, big, bad ? t.C("axis-x") : t.C("fg"), s.symbol);
       symbols_.push_back({cxm - tw * 0.5f, l.y + l.h * 0.5f - big * 0.5f - 1, tw, big});
+    }
+    if (!n.warning.empty()) { // runs, but: an amber mark on the corner and why at the foot
+      const Color amber{0.95f, 0.72f, 0.25f, 1};
+      b.Rect(l.x, l.y, l.w, l.h, {0, 0, 0, 0}, std::max(2.f, nodestyle::kRadius * zoom), 1.5f, amber);
+      if (!lod) {
+        b.PushClip(l.x, l.y, l.w, l.h);
+        const float ws = std::max(6.f, nfs - 1);
+        ui.Text(l.x + 6 * zoom, l.y + l.h - 14 * zoom, ws, amber, nodestyle::Fit(ui, "⚠ " + n.warning, ws, l.w - 12 * zoom));
+        b.PopClip();
+      }
     }
     if (bad && !lod) {
       b.PushClip(l.x, l.y, l.w, l.h);

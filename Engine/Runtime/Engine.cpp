@@ -2443,6 +2443,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/graphbuild.inl"   // GX-2: building a graph faster (link list, ghost, node list)
 #include "Runtime/EditorTests/graphsentence.inl" // GX-3: sentences, overview, small map
 #include "Runtime/EditorTests/graphperf.inl"     // drawing a big graph, pin rows that do not overlap
+#include "Runtime/EditorTests/graphfn.inl"       // graph functions in the editor
 #include "Runtime/EditorTests/freeze.inl"        // the freeze watchdog
 #include "Runtime/EditorTests/enginever.inl"     // engine versions side by side (hub)
 #include "Runtime/EditorTests/vfxeditor.inl"   // 6-VFX P-2: the VFX editor

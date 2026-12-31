@@ -441,7 +441,7 @@ struct GraphExec : GraphSlotEnv {
   void Fail(const PNode& n) {
     if (std::find(in.reported.begin(), in.reported.end(), n.src->id) == in.reported.end()) {
       in.reported.push_back(n.src->id);
-      LogWarn("graph {} on {}: node {} ({}): {}", in.path, in.object, n.src->id, n.src->op, error);
+      LogWarn("graph {} on {}: node {} ({}){}: {}", in.path, in.object, Shown(n), n.src->op, n.src->calls.empty() ? std::string() : " [호출 " + n.src->calls + "]", error);
     }
     stop = true;
   }
@@ -462,6 +462,7 @@ struct GraphExec : GraphSlotEnv {
       if (index == skip) skip = -1;
       else if (step || tr->breakpoints.count(Shown(n))) {
         Hold(index);
+        tr->stoppedCall = n.src->calls;
         tr->Stop(Shown(n));
         return true;
       }

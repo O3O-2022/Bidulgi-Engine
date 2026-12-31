@@ -7,6 +7,8 @@
 #include "Graph/GraphDoc.h"
 #include "Graph/GraphRoute.h"
 #include "Graph/GraphRunner.h"
+#include "Graph/GraphText.h"
+#include "Runtime/Problems.h"
 #include "Graph/GraphTrace.h"
 #include "Scene/Components.h"
 #include "Scene/SampleComponents.h"
@@ -680,4 +682,73 @@ TEST_CASE("graph functions: calls nested too deep stop with a message instead of
   int tooDeep = 0;
   for (const GraphNode& n : x->nodes) tooDeep += n.error == "calls nested too deep" ? 1 : 0;
   CHECK(tooDeep == 1);
+}
+
+TEST_CASE("graph functions: a wire from the entry's pin reads the parameter") {
+  Fixture f;
+  f.files["p.graph"] =
+      R"({"v":1,"vars":{"got":{"type":"float","default":0}},"functions":{"Put":{"in":{"x":{"type":"float","default":2}},"out":{}}}})" "\n"
+      R"({"id":"go","op":"Event.Start"})" "\n"
+      R"({"id":"c","op":"Call.Put","after":"go","in":{"x":7}})" "\n"
+      R"({"id":"in","op":"Fn.Entry","fn":"Put"})" "\n"
+      R"({"id":"s","op":"Set","fn":"Put","after":"in","in":{"var":"got","value":"in.x*3"}})" "\n"
+      R"({"id":"ret","op":"Fn.Return","fn":"Put","after":"s"})" "\n";
+  f.Attach("p.graph");
+  f.runner.Begin(f.scene, f.bus, nullptr);
+  f.runner.Frame(f.scene, f.bus, 0.016);
+  CHECK(f.runner.VarsJson("hero") == R"({"got":21})");
+}
+
+TEST_CASE("graph functions: a line that never reaches the Return is warned about; a loop body's end is not") {
+  const auto g = Graph::Parse(
+      R"({"v":1,"functions":{"F":{"in":{},"out":{}}}})" "\n"
+      R"({"id":"in","op":"Fn.Entry","fn":"F"})" "\n"
+      R"({"id":"for","op":"For","fn":"F","after":"in","in":{"from":0,"to":2}})" "\n"
+      R"({"id":"inside","op":"Log","fn":"F","after":"for.body","in":{"text":"'x'"}})" "\n"
+      R"({"id":"br","op":"Branch","fn":"F","after":"for","in":{"cond":"true"}})" "\n"
+      R"({"id":"ret","op":"Fn.Return","fn":"F","after":"br.true"})" "\n");
+  CHECK(g->problems.empty());
+  CHECK(g->warnings.size() == 1);
+  CHECK(!g->Find("br")->warning.empty() && g->Find("br")->deadPin == "false");
+  CHECK(g->Find("inside")->warning.empty() && g->Find("for")->warning.empty());
+  CHECK(g->ReturnOf("F")->id == "ret");
+  g->Find("br")->next.emplace_back("false", "ret");
+  g->Validate();
+  CHECK(g->warnings.empty());
+}
+
+TEST_CASE("graph functions: the trace names the function's own nodes and says which call stopped there") {
+  Fixture f;
+  f.files["fn.graph"] = kFn;
+  f.Attach("fn.graph");
+  GraphTrace trace;
+  trace.object = "hero";
+  trace.breakpoints.insert("add");
+  f.runner.trace = &trace;
+  f.runner.Begin(f.scene, f.bus, nullptr);
+  f.runner.Frame(f.scene, f.bus, 0.016);
+  CHECK(trace.StoppedAt() == "add" && trace.stoppedCall == "a"); // the first of the two calls
+  f.runner.Continue(f.scene, f.bus);
+  CHECK(f.runner.Held() == 1 && trace.StoppedAt() == "add" && trace.stoppedCall == "b");
+  CHECK(trace.Last() && trace.Last()->nodes.size() > 0);
+  for (const std::string& id : trace.Last()->nodes) CHECK(id.find("__") == std::string::npos);
+  for (const GraphTraceEdge& e : trace.Last()->edges) CHECK(e.from.find("__") == std::string::npos && e.to.find("__") == std::string::npos);
+}
+
+TEST_CASE("graph functions: the sentences say the function, its call and what it gives back") {
+  const auto g = Graph::Parse(kFn);
+  std::string all;
+  for (const SentenceLine& l : GraphSentences(*g)) all += SentenceText(l) + "\n";
+  CHECK(all.find("함수 Add(amount) → sum") != std::string::npos);
+  CHECK(all.find("함수 Add 실행") != std::string::npos);
+  CHECK(all.find("돌려주기") != std::string::npos);
+  CHECK(all.find("이어지지 않은 노드") == std::string::npos);
+}
+
+TEST_CASE("graph functions: a saved file with a line that never returns is in the problem list") {
+  Problem p;
+  CHECK(!FindGraphProblem({"Graphs/a.graph", "a.graph", kFn}, p));
+  const std::string dead = R"({"v":1,"functions":{"F":{"in":{},"out":{}}}})" "\n" R"({"id":"in","op":"Fn.Entry","fn":"F"})" "\n";
+  CHECK(FindGraphProblem({"Graphs/b.graph", "b.graph", dead}, p));
+  CHECK(p.kind == "graph" && p.fix.empty() && p.what.find("주의") != std::string::npos);
 }

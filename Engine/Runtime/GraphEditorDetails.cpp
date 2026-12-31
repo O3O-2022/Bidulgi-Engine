@@ -198,6 +198,8 @@ void GraphEditor::OpenMoreMenu(UIContext& ui, EditorModel& model, float x, float
   std::vector<Item> items;
   const bool open = Doc() != nullptr;
   items.push_back({"노드 정렬", [this, &model] { Arrange(model); }, open});
+  items.push_back({"함수 만들기", [this, &model] { CreateFunction(model); }, open});
+  items.push_back({"고른 노드를 함수로 묶기", [this, &model] { Collapse(model); }, open && !selected_.empty()});
   items.push_back({"주석 상자 (C)", [this, &model] {
                      if (selected_.empty()) AddNote(model, "메모", (viewW_ * 0.3f - panX) / zoom, (viewH_ * 0.3f - panY) / zoom);
                      else AddNote(model);
@@ -222,7 +224,7 @@ void GraphEditor::Tick(EditorModel& model, UIContext& ui, DockState& dock, bool 
   if (Widget* f = ui.Focused(); f && f->id.rfind("graph.d.", 0) == 0) return; // typing: rebuild after the edit
   ui_ = &ui;
   detailsW_ = details_->w > 40 ? details_->w : 220;
-  const std::string key = std::format("{}|{}|{}|{}|{}|{}|{}", doc_, d ? d->rev : 0, picked, selected_.size(), selectedVar_, trace ? (int)trace->breakpoints.size() : 0, (int)detailsW_);
+  const std::string key = std::format("{}|{}|{}|{}|{}|{}|{}|{}", fn_, doc_, d ? d->rev : 0, picked, selected_.size(), selectedVar_, trace ? (int)trace->breakpoints.size() : 0, (int)detailsW_);
   if (key == detailsKey_) return;
   detailsKey_ = key;
   BuildDetails(model);
@@ -260,6 +262,13 @@ void GraphEditor::BuildDetails(EditorModel& model) {
         break;
       }
     if (!n->error.empty()) note("오류: " + n->error);
+    if (!n->warning.empty()) {
+      note("주의: " + n->warning);
+      if (!n->deadPin.empty() && d->graph->ReturnOf(n->fn)) {
+        const std::string id = n->id, pin = n->deadPin;
+        button("반환에 잇기", [this, m, id, pin] { ConnectToReturn(*m, id, pin); });
+      }
+    }
     for (const std::string& pin : s.in) {
       const GraphNodeIn* in = n->Input(pin);
       const std::string text = in ? in->text : std::string();
@@ -270,6 +279,10 @@ void GraphEditor::BuildDetails(EditorModel& model) {
       auto& f = details_->Add(MakeField("graph.d.in." + n->id + "." + pin, pin, text));
       const std::string id = n->id;
       f.onCommit = [this, m, id, pin](Widget& w) { SetInput(*m, id, pin, w.text2); };
+    }
+    if (n->op.rfind("Call.", 0) == 0) {
+      const std::string callee = n->op.substr(5);
+      button("함수 열기 (두 번 클릭)", [this, callee] { EnterFunction(callee); });
     }
     if (trace && !IsGraphValueOp(n->op)) {
       const std::string id = n->id;
@@ -297,6 +310,29 @@ void GraphEditor::BuildDetails(EditorModel& model) {
         else note(std::format("노드 {}개가 쓰고 있어 지울 수 없습니다", users));
         return;
       }
+  if (const GraphFunctionDecl* f = fn_.empty() ? nullptr : d->graph->FindFunction(fn_)) {
+    title("함수 " + f->name);
+    const std::string fn = f->name;
+    auto& r = details_->Add(MakeField("graph.d.fn.name", "이름", fn));
+    r.onCommit = [this, m, fn](Widget& w) { RenameFunction(*m, fn, w.text2); };
+    const char* const sides[] = {"입력", "출력", "지역 변수"};
+    for (int side = 0; side < 3; ++side) {
+      details_->Add(MakeLabel(sides[side])).fontSize = 13;
+      for (const GraphVarDecl& p : side == 0 ? f->in : side == 1 ? f->out : f->locals) {
+        const std::string name = p.name, id = std::format("graph.d.fn.{}.{}", side, name);
+        auto& nf = details_->Add(MakeField(id, "이름", name));
+        nf.onCommit = [this, m, fn, side, name](Widget& w) { SetParam(*m, fn, side, name, w.text2, {}); };
+        auto& tc = details_->Add(MakeCombo(id + ".type", "형식", std::vector<std::string>(std::begin(kVarTypes), std::end(kVarTypes)), p.type));
+        tc.onChange = [this, m, fn, side, name](Widget& w) { SetParam(*m, fn, side, name, {}, w.text2); };
+        button(name + " 지우기", [this, m, fn, side, name] { RemoveParam(*m, fn, side, name); });
+      }
+      button(std::string("+ ") + sides[side], [this, m, fn, side] { AddParam(*m, fn, side); });
+    }
+    const size_t calls = CallsOf(fn);
+    if (calls) note(std::format("{}곳에서 부릅니다", calls));
+    else button("함수 지우기", [this, m, fn] { DeleteFunction(*m, fn); });
+    return;
+  }
   title(doc_.substr(doc_.find_last_of('/') + 1));
   note(std::format("노드 {}개{}", d->graph->nodes.size(), ErrorNodes() ? std::format("  ·  오류 {}", ErrorNodes()) : ""));
   if (selected_.size() > 1) note(std::format("{}개를 골랐습니다", selected_.size()));

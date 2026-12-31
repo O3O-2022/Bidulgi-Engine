@@ -67,6 +67,21 @@ bool ApplyGraphCommand(Scene&, Command& cmd, Command& inv, std::string* error) {
     inv.args = std::format(R"({{"doc":{},"vars":{}}})", Q(str("doc")), Q(old));
     return true;
   }
+  if (yyjson_val* fv = yyjson_obj_get(a, "functions")) {
+    if (d->safeMode) return fail("this graph is open in safe mode (its last open crashed): read-only");
+    const char* text = yyjson_get_str(fv);
+    const std::string json = text && *text ? text : "{}";
+    const auto parsed = Graph::Parse("{\"v\":1,\"functions\":" + json + "}\n");
+    if (!parsed || !parsed->problems.empty()) return fail("bad functions: " + json);
+    const std::string old = d->graph->FunctionsJson();
+    d->graph->functions = parsed->functions;
+    d->graph->Validate();
+    ++d->rev;
+    inv.name = "graph";
+    inv.target = cmd.target;
+    inv.args = std::format(R"({{"doc":{},"functions":{}}})", Q(str("doc")), Q(old));
+    return true;
+  }
   const std::string id = str("id"), line = str("line");
   yyjson_val* iv = yyjson_obj_get(a, "index");
   int index = iv ? (int)yyjson_get_int(iv) : -1;
@@ -231,6 +246,14 @@ bool GraphDocs::Save(const std::string& key, std::string* error) {
   }
   d->savedRev = d->rev;
   return true;
+}
+
+Command GraphDocs::EditFunctions(const std::string& doc, const std::string& functionsJson) {
+  Command c;
+  c.name = "graph";
+  c.args = std::format(R"({{"doc":{},"functions":{}}})", Q(doc), Q(functionsJson));
+  c.source = "ui";
+  return c;
 }
 
 Command GraphDocs::EditVars(const std::string& doc, const std::string& varsJson) {
