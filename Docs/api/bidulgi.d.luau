@@ -621,7 +621,6 @@ export type UILook = {
   knobOutlineColor: any,
   knobDiamond: boolean,
   font: string,
-  textWeight: number,
   textGradient: boolean,
   textGradientColor: any,
   textGradientAngle: number,

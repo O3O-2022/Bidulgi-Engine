@@ -40,6 +40,10 @@ public:
   std::vector<std::string> Keys() const;
   std::vector<std::string> Choices(const std::string& key) const; // an enum key's values (empty: not an enum)
   bool Changed() const { return dirty_; }                         // set since the last Save
+  // Can this PC show what the setting turns on? (A settings menu greys out what cannot.) False for an unknown key and
+  // for the ray traced effects without a ray tracing GPU; true for everything else.
+  bool Supported(const std::string& key) const;
+  std::function<bool()> rayTracing; // the host's renderer (none: no ray tracing)
 
   // Makes the values count. `hooks` (the player program) apply what only it can: window, vsync, frame limit, quality.
   void Apply();

@@ -313,6 +313,7 @@ public:
   // that fails here keeps its last good shader). Needs Init.
   bool CompileSurface(const std::string& surfaceFn, std::string* log = nullptr);
 
+  bool RayTracingAvailable() { return GpuRays(); } // can the ray traced effects show here (made at the first ask)
   bool Init(RHI& rhi);
   void Shutdown();
   Mesh3D CreateMesh(const MeshData& data, bool autoLods = true); // autoLods false: the caller has its own levels (terrain chunks)

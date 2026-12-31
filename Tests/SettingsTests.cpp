@@ -50,6 +50,10 @@ TEST_CASE("settings: defaults, validation, save and load round trip (1.0 game ba
   CHECK(!s.SetJson("graphics.quality", "\"Max\"", &err) && err.find("Ultra") != std::string::npos); // an enum takes its choices
   CHECK(s.Str("graphics.rayShadows") == "Default" && s.SetJson("graphics.rayShadows", "\"On\"") && s.Str("graphics.rayShadows") == "On");
   CHECK(!s.SetJson("graphics.rayIndirect", "true", &err) && s.Str("graphics.rayIndirect") == "Default");
+  CHECK(s.Supported("graphics.vsync") && !s.Supported("graphics.rayShadows") && !s.Supported("graphics.nothing"));
+  s.rayTracing = [] { return true; };
+  CHECK(s.Supported("graphics.rayShadows") && s.Supported("graphics.rayIndirect"));
+  s.rayTracing = {};
   CHECK(!s.SetJson("graphics.vsync", "1", &err) && !s.SetJson("nothing.here", "1", &err) && err.find("unknown") != std::string::npos);
   CHECK(s.SetJson("graphics.resolution", "\"1920x1080\"") && s.SetJson("language", "\"en\""));
   CHECK(s.Changed() && s.Save(&err));

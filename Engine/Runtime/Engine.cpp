@@ -1,4 +1,5 @@
 // C API hub implementation: every bdg_api.h function forwards into the C++ engine here.
+#include "Scripting/GameSettings.h"
 #include "bdg/bdg_api.h"
 #include "Core/Crash.h"
 #include "Spline/SplineCurve.h"
@@ -2448,6 +2449,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
+#include "Runtime/EditorTests/settingsapi.inl" // player settings from C#
 #include "Runtime/EditorTests/gameui.inl"     // lane E: game UI looks, motion, styles, widgets
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
 
@@ -2615,6 +2617,7 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
     e->r3d = std::make_unique<bdg::Renderer3D>();
     e->sceneView = std::make_unique<bdg::SceneView>();
     if (e->r3d->Init(e->rhi) && e->sceneView->Init(e->rhi, *e->r3d)) {
+      bdg::GameSettings::Instance().rayTracing = [r = e->r3d.get()] { return r->RayTracingAvailable(); }; // Settings.IsSupported in Play
       e->sceneView->onQuick = [e](const std::string& name) { QuickAction(e, name); }; // UX-1
       // models appear when they have been read; automated runs read them at once, so their frames are the same every run
       e->sceneView->asyncModels = !AutomatedRun(e) || std::getenv("BDG_LOD_ASYNC");
