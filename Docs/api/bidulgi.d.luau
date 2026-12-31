@@ -648,6 +648,13 @@ export type UIMotion = {
   [string]: any,
 }
 
+export type UIPress = {
+  repeatRate: number,
+  repeatDelay: number,
+  holdTime: number,
+  [string]: any,
+}
+
 export type UIRange = {
   min: number,
   max: number,
