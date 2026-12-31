@@ -23,6 +23,8 @@ BENUM()
 enum class UITextAlign { Left, Center, Right };
 BENUM()
 enum class UILayout { None, Horizontal, Vertical, Grid };
+BENUM()
+enum class UIFillShape { Right, Left, Up, Down, Radial };
 
 BCLASS(Component)
 struct UICanvas {
@@ -71,6 +73,43 @@ public:
   BPROPERTY(Transient, ReadOnly, Tooltip = "The pointer is over the control now (Lua: UI.Button(n).hovered)") bool hovered = false;
   BPROPERTY(Transient, ReadOnly, Tooltip = "The control is held down now (Lua: UI.Button(n).down)") bool pressed = false;
   bool focused = false, open = false;    // not saved: input field has the keyboard, dropdown list is open
+};
+
+// Looks (GUI-1), on the same object as a UIElement: outline, shadow, two-colour gradient, a radius per corner, the text's
+// own font / outline / shadow / gradient, and how a progress bar fills (direction, ring, image). Every default draws
+// the element as it is without this component.
+BCLASS(Component)
+struct UILook {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Header = "Box", Tooltip = "Background: blend from the colour to the gradient colour") bool gradient = false;
+  BPROPERTY(Edit, ShowIf = "gradient") Color gradientColor{0, 0, 0, 1};
+  BPROPERTY(Edit, ShowIf = "gradient", Range = "0,360", Tooltip = "Direction: 0 = left to right, 90 = top to bottom") float gradientAngle = 90.f;
+  BPROPERTY(Edit, Range = "0,100", Tooltip = "Line inside the edges (reference pixels)") float outlineWidth = 0.f;
+  BPROPERTY(Edit) Color outlineColor{0, 0, 0, 1};
+  BPROPERTY(Edit, Tooltip = "Drop shadow; alpha 0 = none") Color shadowColor{0, 0, 0, 0};
+  BPROPERTY(Edit) Vec2 shadowOffset{0, 6};
+  BPROPERTY(Edit, Range = "0,200", Tooltip = "How soft the shadow's edge is") float shadowBlur = 12.f;
+  BPROPERTY(Edit, Tooltip = "Radius of the top left, top right, bottom right, bottom left corner; -1 = the element's cornerRadius") Vec4 corners{-1, -1, -1, -1};
+  BPROPERTY(Edit, Header = "Text", Tooltip = "Font file (Assets-relative): .ttf or .otf; empty = the engine's") std::string font;
+  BPROPERTY(Edit) bool textGradient = false;
+  BPROPERTY(Edit, ShowIf = "textGradient") Color textGradientColor{1, 0.6f, 0.1f, 1};
+  BPROPERTY(Edit, ShowIf = "textGradient", Range = "0,360") float textGradientAngle = 90.f;
+  BPROPERTY(Edit, Range = "0,40", Tooltip = "Line around the letters (reference pixels, up to about a sixth of the text size)") float textOutlineWidth = 0.f;
+  BPROPERTY(Edit) Color textOutlineColor{0, 0, 0, 1};
+  BPROPERTY(Edit, Tooltip = "Text shadow; alpha 0 = none") Color textShadowColor{0, 0, 0, 0};
+  BPROPERTY(Edit) Vec2 textShadowOffset{0, 3};
+  BPROPERTY(Edit, Range = "0,40") float textShadowBlur = 0.f;
+  BPROPERTY(Edit, Header = "Fill", Tooltip = "Progress bar: which way it fills; Radial = a round gauge") UIFillShape fillShape = UIFillShape::Right;
+  BPROPERTY(Edit, Tooltip = "Image drawn for the filled part (cut, not stretched); the element's image is the empty bar") std::string fillImage;
+  BPROPERTY(Edit) bool fillGradient = false;
+  BPROPERTY(Edit, ShowIf = "fillGradient") Color fillGradientColor{1, 0.85f, 0.2f, 1};
+  BPROPERTY(Edit, ShowIf = "fillGradient", Range = "0,360") float fillGradientAngle = 0.f;
+  BPROPERTY(Edit, Range = "-1,100", Tooltip = "Gap between the bar's edge and its fill; -1 = the usual small one") float fillPadding = -1.f;
+  BPROPERTY(Edit, ShowIf = "fillShape == Radial", Range = "0,360", Tooltip = "Where the gauge starts: degrees clockwise from the top") float arcStart = 0.f;
+  BPROPERTY(Edit, ShowIf = "fillShape == Radial", Range = "-360,360", Tooltip = "How far round it goes when full; negative = the other way") float arcSweep = 360.f;
+  BPROPERTY(Edit, ShowIf = "fillShape == Radial", Range = "0,400", Tooltip = "Ring thickness (reference pixels); 0 = a full pie") float thickness = 18.f;
+  BPROPERTY(Edit, ShowIf = "fillShape == Radial") bool roundCaps = false;
 };
 
 // A UI screen that opens when play starts: the .ui asset (a UI prefab) named by `screen`. UI.Open / UI.Close do it by name

@@ -13,6 +13,7 @@
 #include "Core/Math.h"
 #include "RHI/RHI.h"
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -21,9 +22,12 @@ class Scene;
 class Batch2D;
 class Font;
 struct UIElement;
+struct UILook;
 
 class GameUI {
 public:
+  GameUI();
+  ~GameUI();
   struct Rect { float x = 0, y = 0, w = 0, h = 0; };
   // One frame of input for the UI: the mouse, and what the keyboard / wheel gave since the last frame.
   struct Pointer {
@@ -40,7 +44,7 @@ public:
   void Input(Scene& scene, const Rect& view, const Pointer& p);
   void Input(Scene& scene, const Rect& view, float mouseX, float mouseY, bool mouseDown) { Input(scene, view, Pointer{mouseX, mouseY, mouseDown}); }
   void Draw(Scene& scene, Batch2D& batch, Font* font, RHI& rhi, const Rect& view, const std::string& assetsDir);
-  void Shutdown(RHI& rhi); // the images it loaded
+  void Shutdown(RHI& rhi); // the images and fonts it loaded
   void ResetInput() { pressedOn_.clear(); sliding_.clear(); focused_.clear(); openList_.clear(); wasDown_ = false; } // no focus, press or open list
   bool ElementRect(const std::string& objectId, Rect& out) const; // after Layout (tests, tools)
   // Where each element was placed by the last Layout, in drawing order (the UI designer turns dragged rects back
@@ -68,6 +72,7 @@ private:
   struct Item {
     std::string object;
     UIElement* e = nullptr;
+    const UILook* look = nullptr; // never null (a plain one when the object has no UILook)
     Rect r;
     float scale = 1;
     int order = 0;
@@ -83,6 +88,9 @@ private:
   std::vector<Item> layout_; // drawing order
   struct Image { TextureHandle t; int w = 0, h = 0; };
   std::map<std::string, Image> images_;
+  const Image& ImageFor(RHI& rhi, const std::string& assetsDir, const std::string& path);
+  std::map<std::string, std::unique_ptr<Font>> fonts_; // UILook.font (null: could not be loaded)
+  Font* FontFor(RHI& rhi, const std::string& assetsDir, const std::string& path, Font* main);
   std::string pressedOn_;    // object id of the control the press started on
   std::string sliding_;      // slider being dragged
   std::string focused_;      // input field with the keyboard

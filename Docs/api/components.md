@@ -4,6 +4,20 @@
 `bdg set <id> 컴포넌트.필드=값`, `bdg addcomp <id> <컴포넌트>`로 바꿉니다. 이 파일은 `tools/gen_llms.py`가 만듭니다.
 이름은 엔진 용어라 영어 그대로 쓰고, 한국어 이름은 에디터 툴팁과 같은 `design-system/project/editor.ko.json`에서 옵니다.
 
+## AIPerception
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `targets` |  | string | `Player` |
+| `sightRange` |  | float | `15` |
+| `sightAngle` |  | float | `100` |
+| `nearRange` |  | float | `2` |
+| `eyeHeight` |  | float | `0.7` |
+| `targetHeight` |  | float | `0.3` |
+| `hearingRange` |  | float | `12` |
+| `forgetTime` |  | float | `4` |
+| `interval` |  | float | `0.1` |
+
 ## Animator (애니메이터)
 
 | 필드 | 한국어 | 타입 | 기본값 |
@@ -152,6 +166,20 @@
 | `saturation` | 채도 | float | `1` |
 | `temperature` | 색온도 | float | `0` |
 | `tint` | 색조 | float | `0` |
+
+## Decal
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `material` |  | string | — |
+| `size` |  | vec3 | `1,1,0.5` |
+| `color` |  | color | `1,1,1,1` |
+| `opacity` |  | float | `1` |
+| `order` |  | int | `0` |
+| `fadeAngle` |  | float | `75` |
+| `normalScale` |  | float | `1` |
+| `lifetime` |  | float | `0` |
+| `fadeTime` |  | float | `1` |
 
 ## GameMode (게임 모드)
 
@@ -579,6 +607,39 @@
 | `onClick` |  | string | — |
 | `onChanged` |  | string | — |
 | `navigable` |  | bool | `true` |
+
+## UILook
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `gradient` |  | bool | `false` |
+| `gradientColor` |  | color | `0,0,0,1` |
+| `gradientAngle` |  | float | `90` |
+| `outlineWidth` |  | float | `0` |
+| `outlineColor` |  | color | `0,0,0,1` |
+| `shadowColor` |  | color | `0,0,0,0` |
+| `shadowOffset` |  | vec2 | `0,6` |
+| `shadowBlur` |  | float | `12` |
+| `corners` |  | vec4 | `-1,-1,-1,-1` |
+| `font` |  | string | — |
+| `textGradient` |  | bool | `false` |
+| `textGradientColor` |  | color | `1,0.6,0.1,1` |
+| `textGradientAngle` |  | float | `90` |
+| `textOutlineWidth` |  | float | `0` |
+| `textOutlineColor` |  | color | `0,0,0,1` |
+| `textShadowColor` |  | color | `0,0,0,0` |
+| `textShadowOffset` |  | vec2 | `0,3` |
+| `textShadowBlur` |  | float | `0` |
+| `fillShape` |  | UIFillShape | `Right` |
+| `fillImage` |  | string | — |
+| `fillGradient` |  | bool | `false` |
+| `fillGradientColor` |  | color | `1,0.85,0.2,1` |
+| `fillGradientAngle` |  | float | `0` |
+| `fillPadding` |  | float | `-1` |
+| `arcStart` |  | float | `0` |
+| `arcSweep` |  | float | `360` |
+| `thickness` |  | float | `18` |
+| `roundCaps` |  | bool | `false` |
 
 ## UIScreen
 
