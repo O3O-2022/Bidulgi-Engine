@@ -79,6 +79,7 @@ struct Camera3D {
   glm::vec3 up{0, 1, 0};
   float fovY = 45.f;                     // degrees, vertical
   float nearZ = 0.1f, farZ = 500.f;
+  float orthoSize = 0.f;                 // > 0: orthographic (2D, queue 2D-2), half the view height in world units; fovY is then unused
   glm::mat4 View() const;
   glm::mat4 Projection(float aspect) const;
 };
@@ -283,7 +284,7 @@ public:
 
   bool Init(RHI& rhi);
   void Shutdown();
-  Mesh3D CreateMesh(const MeshData& data);
+  Mesh3D CreateMesh(const MeshData& data, bool autoLods = true); // autoLods false: the caller has its own levels (terrain chunks)
   void DestroyMesh(Mesh3D& mesh);
   Model3D UploadModel(const ImportedModel& model);
   void DestroyModel(Model3D& model);

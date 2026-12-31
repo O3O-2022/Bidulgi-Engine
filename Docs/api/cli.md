@@ -5,7 +5,7 @@
 
 ```
 bdg — 비둘기 엔진 명령줄 (에디터와 같은 명령 버스)
-  new <dir> [--template basic3d|empty|fps|platformer2d|thirdperson|arena] [--name 게임 이름] [--multiplayer]   (fps, platformer2d, thirdperson, arena = 바로 할 수 있는 게임 템플릿; arena = 멀티플레이; --multiplayer = 기본 장면에 멀티플레이 기본)
+  new <dir> [--template basic3d|empty|fps|platformer2d|thirdperson|arena|webrunner] [--name 게임 이름] [--multiplayer]   (fps, platformer2d, thirdperson, arena, webrunner = 바로 할 수 있는 게임 템플릿; webrunner는 Lua라서 웹으로도 나감; arena = 멀티플레이; --multiplayer = 기본 장면에 멀티플레이 기본)
   view [scene] | outline [scene] | query <pattern> [-f pos,Health.hp] | schema [Type]
   set <target> path=value ... [--dry-run] | add <id> [--name N] [--parent P] [--pos x,y,z] [--comp Type]
   del <id>... | addcomp <id> <Type> | rmcomp <id> <Type>

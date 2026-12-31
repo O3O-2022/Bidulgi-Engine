@@ -28,6 +28,59 @@ public:
   BPROPERTY(Edit, Tooltip = "Off: never motion blurred (a first-person weapon)") bool motionBlur = true;
 };
 
+// 2D sprite (queue 2D-1, Docs/features/2d-3d.md): a picture on a quad in the object's XY plane (facing +Z, both sides
+// drawn), unlit, alpha blended after the opaque 3D objects and tested against their depth. Size = image pixels /
+// pixelsPerUnit times the Transform's scale. Smooth or pixel art is the image's import setting (.meta preset "pixel").
+// Drawn sorted by layer, then order, then distance (far first). Read and change it from C#, Lua and Graph like any component.
+BCLASS(Component)
+struct Sprite {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "Image file (Assets-relative): PNG, JPG. Pixel art: set the image's import preset to \"pixel\" (no smoothing)") std::string image;
+  BPROPERTY(Edit, Tooltip = "Tint (white = the image as it is); alpha fades it") Color color{1, 1, 1, 1};
+  BPROPERTY(Edit) bool flipX = false;
+  BPROPERTY(Edit) bool flipY = false;
+  BPROPERTY(Edit, Range = "1,10000", Tooltip = "Image pixels per world unit (100: a 100 px image is 1 unit wide)") float pixelsPerUnit = 100.f;
+  BPROPERTY(Edit, Tooltip = "The point of the image that sits on the object: 0,0 bottom left, 0.5,0.5 centre, 1,1 top right") Vec2 pivot{0.5f, 0.5f};
+  BPROPERTY(Edit, Range = "-100,100", Tooltip = "Sorting layer: a higher layer is drawn over a lower one") int32_t layer = 0;
+  BPROPERTY(Edit, Range = "-32768,32767", Tooltip = "Order inside the layer: a higher number is drawn over a lower one") int32_t order = 0;
+  // Sprite sheet (queue 2D-3): the image is cut into columns x rows equal cells, numbered row by row from the top left; the
+  // sprite shows cell `frame` (a SpriteAnimator changes it). One cell is the sprite's size: cell pixels / pixelsPerUnit.
+  BPROPERTY(Edit, Range = "1,256", Header = "Sheet", Tooltip = "Cells across (1 = the whole image)") int32_t columns = 1;
+  BPROPERTY(Edit, Range = "1,256", Tooltip = "Cells down") int32_t rows = 1;
+  BPROPERTY(Edit, Range = "0,65535", Tooltip = "The cell shown, counted row by row from the top left") int32_t frame = 0;
+};
+
+// One animation of a sprite sheet: the cells first..last (inclusive) played at fps.
+BSTRUCT()
+struct SpriteClip {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "Name used by Play(\"name\")") std::string name;
+  BPROPERTY(Edit, Range = "0,65535", Tooltip = "First cell") int32_t first = 0;
+  BPROPERTY(Edit, Range = "0,65535", Tooltip = "Last cell (inclusive)") int32_t last = 0;
+  BPROPERTY(Edit, Range = "0.1,240", Tooltip = "Cells per second") float fps = 10.f;
+  BPROPERTY(Edit, Tooltip = "Start over after the last cell (off: stop on it)") bool loop = true;
+};
+
+// Plays clips on the object's Sprite while the game runs (queue 2D-3). Play("Walk") from C#, Lua or a Graph; the clip named
+// in `clip` starts with the game when playOnStart is on. Not playing: the Sprite shows its own `frame`.
+BCLASS(Component)
+struct SpriteAnimator {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "The animations of the sheet") std::vector<SpriteClip> clips;
+  BPROPERTY(Edit, Tooltip = "Clip played when the game starts") std::string clip;
+  BPROPERTY(Edit, Tooltip = "Start `clip` with the game") bool playOnStart = true;
+  BPROPERTY(Edit, Range = "0,10", Tooltip = "Playback speed (1 = as set in the clips)") float speed = 1.f;
+  BFUNCTION(Callable) void Play(std::string name) { if (name != clip || !playing) time = 0; clip = std::move(name); playing = true; }
+  BFUNCTION(Callable) void Stop() { playing = false; }
+  BFUNCTION(Callable) bool IsPlaying() const { return playing; }
+  float time = 0;     // not saved: seconds into the clip
+  bool playing = false; // not saved
+  bool started = false; // not saved: playOnStart was applied
+};
+
 BENUM()
 enum class LightType { Directional, Point, Spot, Rect, Tube };
 
@@ -234,6 +287,10 @@ public:
   BPROPERTY(Edit, Range = "1,179", Tooltip = "Vertical field of view in degrees") float fov = 60.f;
   BPROPERTY(Edit) float nearClip = 0.1f;
   BPROPERTY(Edit) float farClip = 1000.f;
+  // 2D (queue 2D-2): an orthographic camera has no perspective, the picture is the same size at every distance. Old scenes
+  // have neither field and stay perspective.
+  BPROPERTY(Edit, Tooltip = "Orthographic view (2D games): no perspective, objects keep their size with distance") bool orthographic = false;
+  BPROPERTY(Edit, Range = "0.01,10000", ShowIf = "orthographic", Tooltip = "Half the view height in world units (5 = ten units from top to bottom)") float orthographicSize = 5.f;
   // Camera shake (E-9, Unreal's StartCameraShake): "bdg:Heavy" or a .camshake asset, times scale. Played by the
   // game (play mode); a Graph node and a script call like any Callable.
   BFUNCTION(Callable) void Shake(std::string shake, float scale) { pendingShakes.emplace_back(std::move(shake), scale); }

@@ -7,6 +7,7 @@
 //   masks      packed data, R AO / G rough / B metal (linear) -> BC7                   _ORM, _MRA, _Mask(s)
 //   grayscale  one channel (linear)           -> BC4             _R, _Rough, _AO, _Height, _Gray, _Mask1
 //   ui         sRGB, no mips, no compression  -> RGBA8           _UI, files under UI/
+//   pixel      sRGB, no mips, no compression, nearest when a Sprite draws it   _px, _pixel (pixel art)
 // Cooking: decode, shrink to maxSize, mip chain (sRGB averaged in linear light, normals renormalised), block
 // compression (bc7enc / rgbcx, MIT), written as a standard DDS (DX10 header) to
 // <project>/.cache/cooked/<guid>-<content hash>-<settings hash>.dds. Later loads read the DDS only.
@@ -21,7 +22,7 @@ namespace bdg {
 struct AssetRecord;
 struct DdsImage;
 
-enum class TexturePreset { Default, Normal, Masks, Grayscale, UI };
+enum class TexturePreset { Default, Normal, Masks, Grayscale, UI, Pixel };
 enum class CookedFormat { RGBA8, RGBA8_SRGB, BC7, BC7_SRGB, BC5, BC4 };
 
 struct TextureSettings {
@@ -38,6 +39,9 @@ std::string TextureMetaFields(const TextureSettings& s);       // ,"preset":"nor
 // Settings from the .meta text; fields that are missing keep the defaults for the file name.
 TextureSettings ParseTextureSettings(std::string_view metaJson, const std::string& assetPath);
 CookedFormat FormatFor(const TextureSettings& s);
+// The .meta text with the preset set to `want` (Default or Pixel; its own defaults for srgb / mips / wrap) and every other key kept
+// (guid, importer, source, ...). Empty when the file already has that preset. Used by the Details drop-down "스프라이트 보간".
+std::string RewriteTexturePreset(const std::string& metaJson, const std::string& assetPath, TexturePreset want);
 
 struct CookedTexture {
   int32_t w = 0, h = 0;
