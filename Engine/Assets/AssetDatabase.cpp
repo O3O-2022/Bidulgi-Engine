@@ -157,7 +157,7 @@ std::string AssetDatabase::ImporterFor(const std::string& path) {
   if (any({".prefab", ".ui"})) return "prefab"; // a .ui screen is a UI prefab (7-3)
   if (any({".material", ".matinst"})) return "material";
   if (any({".cs", ".lua", ".py", ".cpp", ".h"})) return "script";
-  if (any({".graph", ".animgraph", ".anim", ".widget"})) return "graph";
+  if (any({".graph", ".animgraph", ".anim", ".widget", ".btree"})) return "graph";
   return "file";
 }
 

@@ -161,6 +161,7 @@ public:
   bool Editing() const { return edit_.active; }
   int VisibleNodes() const { return (int)vis_.size(); }
   int WireCount() const { return wires_; }
+  const std::vector<std::string>& RunningNodes() const { return running_; } // AI-2: marked in the last Draw
   int ErrorNodes() const;
   // Wires: routed once per change (Graph/GraphRoute: no two share a vertical run). dstPin "" = the exec wire into dst.
   int RouteCount() const { return (int)routes_.size(); }
@@ -278,6 +279,7 @@ private:
   Hit wireDetach_;               // the left-hand pin it was picked up from (removed when dropped)
   Edit edit_;
   float viewX_ = 0, viewY_ = 0, viewW_ = 0, viewH_ = 0, barH_ = 30; // barH_: the toolbar's height (a narrow view wraps it to more rows)
+  std::vector<std::string> running_; // AI-2: ids of the running behavior tree branch
   int wires_ = 0;
   std::string tipText_;
   bool fitted_ = false;

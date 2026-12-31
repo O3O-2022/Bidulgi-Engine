@@ -1,5 +1,6 @@
 #include "Tasks/GameTasks.h"
 #include "Scripting/ScriptApi.h"
+#include "AI/BtWorld.h"
 #include "AI/NavComponents.h"
 #include "AI/NavWorld.h"
 #include "Spline/SplineCurve.h"
@@ -260,6 +261,38 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     for (const std::string& id : world->OverlapSphere(center, (float)number("radius", 1), yyjson_get_bool(yyjson_obj_get(r, "triggers"))))
       if (scene.Find(id)) ids.push_back(id);
     return Ok(IdList(ids));
+  }
+  if (op.rfind("bt.", 0) == 0) { // AI-2: the blackboard of an object's behavior tree, and the end of a script task
+    BtWorld* trees = BtWorld::Current();
+    if (!trees) return Fail("behavior trees are not running (they start with Play)");
+    if (op == "bt.finish") {
+      yyjson_val* s = yyjson_obj_get(r, "success");
+      if (!trees->Finish(target, !s || (yyjson_is_bool(s) ? yyjson_get_bool(s) : yyjson_get_num(s) != 0)))
+        return Fail("bt.finish: the object runs no behavior tree");
+      return Ok();
+    }
+    const std::string key = Str(r, "key");
+    if (op == "bt.set") {
+      yyjson_val* v = yyjson_obj_get(r, "value");
+      bt::Value value = bt::Value::Of(std::string());
+      glm::vec3 at;
+      if (yyjson_is_bool(v)) value = bt::Value::Of(yyjson_get_bool(v));
+      else if (yyjson_is_num(v)) value = bt::Value::Of(yyjson_get_num(v));
+      else if (yyjson_is_str(v)) value = bt::Value::Of(std::string(yyjson_get_str(v)));
+      else if (vec3("value", at)) value = bt::Value::Of(at);
+      return trees->Set(target, key, value) ? Ok() : Fail("bt.set: the object runs no behavior tree");
+    }
+    if (op == "bt.get") {
+      bt::Value value;
+      if (!trees->Get(target, key, value)) return Fail("bt.get: the object runs no behavior tree");
+      using T = bt::Value::Type;
+      const std::string text = value.type == T::Bool ? (value.number != 0 ? "true" : "false")
+                               : value.type == T::Number ? std::format("{}", value.number)
+                               : value.type == T::Text ? Q(value.text)
+                               : value.type == T::Vec3 ? std::format("[{},{},{}]", value.vec.x, value.vec.y, value.vec.z) : std::string("null");
+      return Ok(std::format(R"({{"value":{}}})", text));
+    }
+    return Fail(std::format("unknown op \"{}\"", op));
   }
   if (op.rfind("nav.", 0) == 0) { // AI-1: orders for a NavAgent, and questions to the baked mesh
     SceneObject* o = scene.Find(target);

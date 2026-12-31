@@ -213,6 +213,40 @@
 | `bakeLightmap` | 라이트맵 굽기 | bool | `false` |
 | `motionBlur` |  | bool | `true` |
 
+## NavAgent
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `speed` |  | float | `3.5` |
+| `acceleration` |  | float | `12` |
+| `stoppingDistance` |  | float | `0.2` |
+| `radius` |  | float | `0.4` |
+| `avoidance` |  | bool | `true` |
+| `faceMovement` |  | bool | `true` |
+| `turnSpeed` |  | float | `540` |
+
+## NavObstacle
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `shape` |  | NavObstacleShape | `Box` |
+| `center` |  | vec3 | `0,0,0` |
+| `size` |  | vec3 | `1,1,1` |
+| `radius` |  | float | `0.5` |
+| `height` |  | float | `2` |
+
+## NavSurface
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `cellSize` |  | float | `0.25` |
+| `agentRadius` |  | float | `0.4` |
+| `agentHeight` |  | float | `1.8` |
+| `maxSlope` |  | float | `45` |
+| `stepHeight` |  | float | `0.4` |
+| `showMesh` |  | bool | `true` |
+| `showPaths` |  | bool | `true` |
+
 ## NetworkObject (네트워크 오브젝트)
 
 | 필드 | 한국어 | 타입 | 기본값 |

@@ -12,6 +12,7 @@
 #include "Runtime/EditorModel.h"
 #include "VFX/VfxGraph.h"
 #include "Runtime/GraphEditor.h"
+#include "AI/BtGraphDoc.h"
 #include "UI/Theme.h"
 #include "UI/UI.h"
 #include <algorithm>
@@ -97,6 +98,14 @@ struct ApiKo {
 };
 const ApiKo kApiKo[] = {
     {"Game.Find", "오브젝트 찾기", "이름 검색 find"},
+    {"Nav.MoveTo", "그 자리로 가기", "길찾기 이동 걷기 move"},
+    {"Nav.Follow", "따라가기", "길찾기 추격 쫓기 follow chase"},
+    {"Nav.Stop", "걷기 멈추기", "길찾기 정지 stop"},
+    {"Nav.Status", "걷기 상태", "길찾기 도착 실패 status"},
+    {"Nav.Remaining", "남은 거리", "길찾기 거리 remaining"},
+    {"BT.Get", "블랙보드 읽기", "행동 트리 blackboard get"},
+    {"BT.Set", "블랙보드 쓰기", "행동 트리 blackboard set"},
+    {"BT.Finish", "작업 끝내기", "행동 트리 성공 실패 finish"},
     {"Game.Spawn", "프리팹 만들어 내기", "생성 소환 스폰 spawn instantiate"},
     {"Game.Destroy", "오브젝트 없애기", "삭제 파괴 destroy"},
     {"Audio.Play", "소리 재생", "사운드 음악 효과음 play sound"},
@@ -147,7 +156,7 @@ std::string Cat(const std::string& op) {
   if (FindGraphApi(op)) return "쉬운 API";
   return "컴포넌트";
 }
-const char* const kCategories[] = {"이벤트", "흐름", "연산", "쉬운 API", "컴포넌트", "값", "UV", "텍스처", "수학"}; // (the last four: material graph nodes)
+const char* const kCategories[] = {"이벤트", "흐름", "작업", "연산", "쉬운 API", "컴포넌트", "값", "UV", "텍스처", "수학"}; // (the last four: material graph nodes)
 constexpr const char* kReserved[] = {"dt", "time", "frame", "self", "pi", "true", "false"};
 } // namespace
 
@@ -155,6 +164,19 @@ constexpr const char* kReserved[] = {"dt", "time", "frame", "self", "pi", "true"
 const std::vector<GraphEditor::Entry>& GraphEditor::Catalog() {
   if (!catalog_.empty()) return catalog_;
   if (lib_.empty()) lib_ = BuildGraphNodeLibrary();
+  if (const GraphDoc* bd = Doc(); bd && bd->behavior) { // a behavior tree: its own nodes (AI/BtGraphDoc)
+    for (const BtNodeInfo& info : BtNodes()) {
+      Entry e;
+      e.op = info.op;
+      e.label = std::string(info.ko);
+      e.desc = info.desc;
+      e.words = std::string(info.ko) + " " + info.op + " " + info.desc;
+      e.category = IsBtComposite(info.op) ? "흐름" : "작업";
+      e.spec = MakeSpec(FreshNode(e.op));
+      catalog_.push_back(std::move(e));
+    }
+    return catalog_;
+  }
   if (const GraphDoc* md = Doc(); md && md->material) { // a material graph: its own nodes (Render3D/MaterialGraph)
     for (const MatNodeSpec& ms : MaterialNodeLibrary()) {
       if (md->vfx && !vfx::CustomNodes().count(ms.name)) continue; // only the nodes the CPU can run too
@@ -180,7 +202,7 @@ const std::vector<GraphEditor::Entry>& GraphEditor::Catalog() {
     catalog_.push_back(std::move(e));
   };
   for (const char* op : {"Event.Start", "Event.Update", "Event.FixedUpdate", "Event.OnCollisionEnter", "Event.OnCollisionExit", "Event.OnTriggerEnter", "Event.OnTriggerExit",
-                         "Branch", "For", "Set", "Log", "Expr"}) {
+                         "Event.OnNavArrived", "Event.OnNavFailed", "Branch", "For", "Set", "Log", "Expr"}) {
     const Info* i = FindInfo(op);
     const std::string en = std::string(op).rfind("Event.", 0) == 0 ? std::string(op).substr(6) : op;
     add(op, std::string(i->ko) + "  " + en, i->desc, std::string(i->words) + " " + i->ko + " " + en);

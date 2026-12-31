@@ -324,6 +324,7 @@ add_library(BidulgiEngine STATIC
   Engine/Physics/Physics.h Engine/Physics/PhysicsJolt.cpp Engine/Physics/PhysicsBox2D.cpp Engine/Physics/PhysicsWorld.h Engine/Physics/PhysicsWorld.cpp
   Engine/Runtime/HubScreen.h Engine/Runtime/HubScreen.cpp Engine/Runtime/Tutorial.h Engine/Runtime/Tutorial.cpp Engine/Runtime/Problems.h Engine/Runtime/Problems.cpp Engine/Runtime/AiPanel.h Engine/Runtime/AiPanel.cpp Engine/Runtime/ProblemsPanel.h Engine/Runtime/ProblemsPanel.cpp Engine/Runtime/PyTools.h Engine/Runtime/PyTools.cpp Engine/Runtime/GuidePanel.h Engine/Runtime/GuidePanel.cpp Engine/Runtime/GraphHistoryPanel.h Engine/Runtime/GraphHistoryPanel.cpp
   Engine/AI/NavMesh.h Engine/AI/NavMesh.cpp Engine/AI/NavCrowd.h Engine/AI/NavCrowd.cpp Engine/AI/NavComponents.h Engine/AI/NavWorld.h Engine/AI/NavWorld.cpp Engine/AI/NavView.h Engine/AI/NavView.cpp
+  Engine/AI/BehaviorTree.h Engine/AI/BehaviorTree.cpp Engine/AI/BtComponents.h Engine/AI/BtWorld.h Engine/AI/BtWorld.cpp Engine/AI/BtGraphDoc.h Engine/AI/BtGraphDoc.cpp
   Engine/Runtime/Engine.cpp)
 if(EMSCRIPTEN)
   # Web player: what is Windows-only or editor-only stays out; the stand-ins are in Platform/WebStubs.cpp (docs: Docs/architecture/web-export.md)
@@ -342,7 +343,7 @@ target_include_directories(BidulgiEngine PUBLIC Engine/include PRIVATE Engine ${
 if(NOT EMSCRIPTEN) # ray tracing (GFX-9): Vulkan's headers only, from SDL's sources; vulkan-1.dll is loaded at run time
   target_include_directories(BidulgiEngine SYSTEM PRIVATE ${sdl3_SOURCE_DIR}/src/video/khronos)
 endif()
-bdg_reflect(BidulgiEngine Engine/Scene/Components.h Engine/Scene/SampleComponents.h Engine/Project/ProjectSettings.h Engine/Audio/AudioComponents.h Engine/GameUI/GameUIComponents.h Engine/VFX/VfxComponents.h Engine/Terrain/TerrainComponents.h Engine/Net/NetComponents.h Engine/Graph/GraphComponents.h Engine/Sequencer/SequenceComponents.h Engine/Scripting/LuaComponents.h Engine/Spline/SplineComponents.h Engine/AI/NavComponents.h)
+bdg_reflect(BidulgiEngine Engine/Scene/Components.h Engine/Scene/SampleComponents.h Engine/Project/ProjectSettings.h Engine/Audio/AudioComponents.h Engine/GameUI/GameUIComponents.h Engine/VFX/VfxComponents.h Engine/Terrain/TerrainComponents.h Engine/Net/NetComponents.h Engine/Graph/GraphComponents.h Engine/Sequencer/SequenceComponents.h Engine/Scripting/LuaComponents.h Engine/Spline/SplineComponents.h Engine/AI/NavComponents.h Engine/AI/BtComponents.h)
 target_link_libraries(BidulgiEngine PRIVATE libzstd_static miniaudio SDL3::SDL3-static glad stb cgltf meshoptimizer bc7enc xatlas ufbx Jolt box2d enet glm::glm freetype yyjson Luau.VM Luau.Compiler $<$<NOT:$<BOOL:${EMSCRIPTEN}>>:OpenGL::GL> $<$<PLATFORM_ID:Windows>:psapi> $<$<PLATFORM_ID:Windows>:dbghelp> $<$<PLATFORM_ID:Windows>:uiautomationcore> $<$<PLATFORM_ID:Windows>:comctl32> $<$<PLATFORM_ID:Windows>:mfplat> $<$<PLATFORM_ID:Windows>:mfreadwrite> $<$<PLATFORM_ID:Windows>:mfuuid>)
 target_compile_definitions(BidulgiEngine PRIVATE $<$<CONFIG:Debug>:BDG_DEBUG=1> $<$<C_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS>)
 
@@ -463,6 +464,7 @@ add_executable(BidulgiTests # one file per line: branches that add tests then me
   Tests/ProjectHubTests.cpp
   Tests/SplineTests.cpp
   Tests/NavTests.cpp
+  Tests/BehaviorTreeTests.cpp
   Tests/TaskTests.cpp
   Tests/PackageTests.cpp
   Tests/ReflectionTests.cpp

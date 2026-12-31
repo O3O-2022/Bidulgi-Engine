@@ -198,6 +198,37 @@ export type MeshRenderer = {
   [string]: any,
 }
 
+export type NavAgent = {
+  speed: number,
+  acceleration: number,
+  stoppingDistance: number,
+  radius: number,
+  avoidance: boolean,
+  faceMovement: boolean,
+  turnSpeed: number,
+  [string]: any,
+}
+
+export type NavObstacle = {
+  shape: any,
+  center: Vector3,
+  size: Vector3,
+  radius: number,
+  height: number,
+  [string]: any,
+}
+
+export type NavSurface = {
+  cellSize: number,
+  agentRadius: number,
+  agentHeight: number,
+  maxSlope: number,
+  stepHeight: number,
+  showMesh: boolean,
+  showPaths: boolean,
+  [string]: any,
+}
+
 export type NetworkObject = {
   relevancy: number,
   destroyWithOwner: boolean,

@@ -730,6 +730,9 @@ const std::vector<GraphApiInfo>& GraphApiNodes() {
       {"Api.Nav.Stop", "Nav.Stop", "nav.stop", {{"target", "self"}}, false, ""},
       {"Api.Nav.Status", "Nav.Status", "nav.status", {{"target", "self"}}, true, "status"},
       {"Api.Nav.Remaining", "Nav.Remaining", "nav.remaining", {{"target", "self"}}, true, "remaining"},
+      {"Api.BT.Get", "BT.Get", "bt.get", {{"target", "self"}, {"key", "'target'"}}, true, "value"},
+      {"Api.BT.Set", "BT.Set", "bt.set", {{"target", "self"}, {"key", "'target'"}, {"value", "0"}}, false, ""},
+      {"Api.BT.Finish", "BT.Finish", "bt.finish", {{"target", "self"}, {"success", "true"}}, false, ""},
       {"Api.Physics.Raycast", "Physics.Raycast", "raycast", {{"origin", "vec3(0, 0, 0)"}, {"dir", "vec3(0, -1, 0)"}, {"max", "100"}}, true, "distance"},
       {"Api.Physics.OverlapSphere", "Physics.OverlapSphere", "overlap", {{"center", "vec3(0, 0, 0)"}, {"radius", "1"}}, true, "count"},
       {"Api.Debug.DrawLine", "Debug.DrawLine", "debug.line", {{"from", "vec3(0, 0, 0)"}, {"to", "vec3(0, 2, 0)"}, {"duration", "0"}}, false, ""},
@@ -975,9 +978,10 @@ void Graph::Validate() {
     };
     if (!seen.insert(n.id).second) fail("the id is used twice");
     const bool material = n.op.rfind("Mat.", 0) == 0; // a material graph node (Render3D/MaterialGraphDoc): its inputs are texts of the material language
-    const GraphNodeDesc* desc = IsBuiltinGraphOp(n.op) || material ? nullptr : FindGraphNode(lib, n.op);
-    if (!IsBuiltinGraphOp(n.op) && !desc && !material) fail("unknown op \"" + n.op + "\"");
-    if (material) continue;
+    const bool tree = n.op.rfind("Bt.", 0) == 0; // a behavior tree node (AI/BtGraphDoc checks those)
+    const GraphNodeDesc* desc = IsBuiltinGraphOp(n.op) || material || tree ? nullptr : FindGraphNode(lib, n.op);
+    if (!IsBuiltinGraphOp(n.op) && !desc && !material && !tree) fail("unknown op \"" + n.op + "\"");
+    if (material || tree) continue;
     if (n.op == "Note") { // GX-1b: a box with a title that groups nodes; its inputs are text and size, not expressions
       if (!n.after.empty() || !n.next.empty()) fail("a note is not run: it has no exec pins");
       continue;
