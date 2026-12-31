@@ -656,6 +656,36 @@ Controls (round 7). Each OnChanged calls `action` with the new value whenever it
 
 - `public float scroll` — How far the content is scrolled down (reference pixels).
 
+### `public sealed class UINumber : UIWidget`
+
+The ready-made widgets (GUI-6). SpinBox / Number: the number itself; the others hold the index of the choice.
+
+- `public float value`
+- `public Timer OnChanged(Action<float> action)`
+
+### `public sealed class UIChoice : UIWidget`
+
+- `public int index`
+- `public string[] options`
+- `public string selected`
+- `public Timer OnChanged(Action<int> action)`
+
+### `public sealed class UIDialog : UIWidget`
+
+A dialog: show it with visible = true; it hides itself when answered (index: the button, -1: Back).
+
+- `public void Show()`
+- `public Timer OnAnswered(Action<int> action)`
+
+### `public sealed class UIListView : UIWidget`
+
+List / tile / tree view (UIList): the lines and the chosen one.
+
+- `public string[] items`
+- `public int index`
+- `public string selected` — The chosen line without its tree indent ("" when there is none).
+- `public Timer OnChanged(Action<int> action)`
+
 ### `public static class UI`
 
 - `public static GameObject Open(string screen)` — <summary>Opens a UI screen (a .ui asset made in the UI Designer) by name; returns its canvas object.</summary>
@@ -671,6 +701,13 @@ Controls (round 7). Each OnChanged calls `action` with the new value whenever it
 - `public static UIInput Input(string name)`
 - `public static UIDropdown Dropdown(string name)`
 - `public static UIScrollView ScrollView(string name)`
+- `public static UINumber SpinBox(string name)`
+- `public static UIChoice Selector(string name)`
+- `public static UIChoice Radio(string name)`
+- `public static UIChoice Tabs(string name)`
+- `public static UIChoice Menu(string name)`
+- `public static UIDialog Dialog(string name)`
+- `public static UIListView List(string name)`
 
 ## Vfx.cs
 
