@@ -117,6 +117,8 @@ if ($Game -eq 'decal') { # GFX-14: two decals on a floor and a GPU particle effe
       '{"stage":"particle-spawn","module":"Color","value":[1,0.9,0,1]}',
       '{"stage":"render","module":"Sprite","blend":"additive","intensity":4}')
     [System.IO.File]::WriteAllLines((Join-Path $dir 'Assets/Effects/GpuCheck.vfx'), $vfx, (New-Object System.Text.UTF8Encoding $false))
+    $vfxCpu = $vfx.Clone(); $vfxCpu[0] = '{"vfx":"CpuCheck"}'; $vfxCpu[1] = '{"emitter":"Sparks","max":300,"loop":true}'; $vfxCpu[5] = '{"stage":"particle-spawn","module":"Color","value":[0,1,1,1]}'
+    [System.IO.File]::WriteAllLines((Join-Path $dir 'Assets/Effects/CpuCheck.vfx'), $vfxCpu, (New-Object System.Text.UTF8Encoding $false))
     $scene = @(
       '{"v":1,"defaults":"1.0","scene":"Decal","mode":"3d"}',
       '{"id":"cam","name":"Main Camera","pos":[0,5,0],"rot":[-90,0,0],"Camera":{}}',
@@ -125,7 +127,8 @@ if ($Game -eq 'decal') { # GFX-14: two decals on a floor and a GPU particle effe
       '{"id":"ground","name":"Ground","pos":[0,-0.5,0],"scale":[20,1,20],"MeshRenderer":{"mesh":"Plane","material":"bdg:Grid"}}',
       '{"id":"d1","name":"Decal","pos":[0.5,-0.5,0],"rot":[90,0,0],"Decal":{"material":"red","size":[3,3,1]}}',
       '{"id":"d2","name":"Decal 2","pos":[2.5,-0.5,1.5],"rot":[90,0,0],"Decal":{"material":"green","size":[2,2,1],"order":1}}',
-      '{"id":"fx","name":"Particles","pos":[-3,0,0],"ParticleSystem":{"effect":"GpuCheck"}}')
+      '{"id":"fx","name":"Particles (GPU)","pos":[-3,0,-2],"ParticleSystem":{"effect":"Effects/GpuCheck.vfx"}}',
+      '{"id":"fx2","name":"Particles (CPU)","pos":[-3,0,2],"ParticleSystem":{"effect":"Effects/CpuCheck.vfx"}}')
     [System.IO.File]::WriteAllLines((Join-Path $dir 'Scenes/Main.scene'), $scene, (New-Object System.Text.UTF8Encoding $false))
     New-Item -ItemType Directory (Join-Path $dir 'ProjectSettings') -Force | Out-Null
     [System.IO.File]::WriteAllText((Join-Path $dir 'ProjectSettings/Project.json'), '{"description":{"name":"Decal","version":"0.1.0"},"maps":{"gameStartScene":"Scenes/Main.scene"},"display":{"width":1280,"height":720,"startQuality":"High"}}', (New-Object System.Text.UTF8Encoding $false))

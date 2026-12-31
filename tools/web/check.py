@@ -359,14 +359,15 @@ def decal(cdp, url, shot):
     res["started"] = wait_for(cdp, lambda: log_has(cdp, "player: scene"), 60)
     cdp.pump(6.0)
     count = cdp.js("""(function(){var c=document.getElementById('canvas');var t=document.createElement('canvas');t.width=c.width;t.height=c.height;var x=t.getContext('2d');x.drawImage(c,0,0);
-      var d=x.getImageData(0,0,t.width,t.height).data;var red=0,green=0,yellow=0;
+      var d=x.getImageData(0,0,t.width,t.height).data;var red=0,green=0,yellow=0,cyan=0,w=t.width;
       for(var i=0;i<d.length;i+=4){var r=d[i],g=d[i+1],b=d[i+2];
-        if(r>g+50&&r>b+30)red++; else if(g>r+40&&g>b+40)green++; else if(r>200&&g>170&&b<140)yellow++;}
-      return JSON.stringify({red:red,green:green,yellow:yellow,w:t.width,h:t.height});})()""")
+        if(r>g+50&&r>b+30)red++; else if(g>r+40&&g>b+40)green++; else if(g>235&&(r>235||b>235)){ if(i/4<w*t.height/2)yellow++; else cyan++; }}
+      return JSON.stringify({red:red,green:green,yellow:yellow,cyan:cyan,w:t.width,h:t.height});})()""")
     n = json.loads(count)
     res["decal_red"] = n["red"] > 2000
     res["decal_green"] = n["green"] > 1000
-    res["gpu_particles_seen"] = n["yellow"] > 30
+    res["cpu_particles_seen"] = n["cyan"] > 30  # bright sprites in the lower half: the effect that runs on the CPU
+    res["gpu_particles_seen"] = n["yellow"] > 30  # in the upper half: the one that asks for the GPU
     if shot:
         data = cdp.js("document.getElementById('canvas').toDataURL('image/png')")
         with open(shot, "wb") as f:
@@ -377,8 +378,11 @@ def decal(cdp, url, shot):
     if bad:
         print("WEBCHECK DECAL console: " + " | ".join(bad[:4]))
     gpuerr = [l for l in cdp.logs if "particles (gpu" in l]
+    vfxlog = [l[:120] for l in cdp.logs if "vfx" in l.lower()]
+    if vfxlog:
+        print("WEBCHECK DECAL vfx log: " + " | ".join(vfxlog[:3]))
     # the particles do not fail the check (they are the particle code's); the line says whether they show
-    failed = [k for k, v in res.items() if not v and k != "gpu_particles_seen"]
+    failed = [k for k, v in res.items() if not v and k != "gpu_particles_seen"]  # (the GPU effect is reported, not judged)
     print("WEBCHECK DECAL " + ("PASS" if not failed else "FAIL " + ",".join(failed)) + " " + json.dumps(res) + " pixels=" + json.dumps(n) + " gpu_particle_log_lines=" + str(len(gpuerr)))
     return 0 if not failed else 1
 
