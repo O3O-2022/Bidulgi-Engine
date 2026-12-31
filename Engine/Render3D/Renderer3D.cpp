@@ -4178,20 +4178,21 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     return std::make_tuple((uint32_t)0, (uintptr_t)items[i].mesh, masked ? m.baseMap.id : 0u, (uint32_t)0, (uint32_t)0, (uint32_t)0,
                            (uint32_t)0, (uint32_t)lodOf[i]); // same shape as runKey
   };
-  std::vector<glm::vec3> worldLo(items.size()), worldHi(items.size());
-  std::vector<bool> drawable(items.size(), false);
-  for (size_t i = 0; i < items.size(); ++i) {
-    const Mesh3D* m = items[i].mesh;
-    if (!m || !m->indexCount) continue;
-    drawable[i] = true;
-    TransformBounds(items[i].model, m->boundsMin, m->boundsMax, worldLo[i], worldHi[i]);
-  }
-  uint64_t trianglesSaved = 0;
-  uint32_t lodCounts[4] = {};
   // GFX-15: the camera pass's opaque objects can be picked on the GPU (levels of detail, occlusion and motion vectors included); not with material graphs,
   // skinned or "sharp" objects while motion vectors are made, or a debug view
   const bool gpuWant = q.gpuCull && gpuCull_.Valid() && rhi_->SupportsCompute() && q.culling && q.instancing && view == DebugView::Lit && !(extras && extras->linearOutput) &&
                        !(extras && extras->wireframe);
+  std::vector<glm::vec3> worldLo(items.size()), worldHi(items.size());
+  std::vector<bool> drawable(items.size(), false);
+  auto computeBounds = [&]() {
+    for (size_t i = 0; i < items.size(); ++i)
+      if (drawable[i]) TransformBounds(items[i].model, items[i].mesh->boundsMin, items[i].mesh->boundsMax, worldLo[i], worldHi[i]);
+  };
+  for (size_t i = 0; i < items.size(); ++i) drawable[i] = items[i].mesh && items[i].mesh->indexCount;
+  if (!gpuWant) computeBounds(); // (the GPU path needs the world boxes only when something moved)
+  uint64_t trianglesSaved = 0;
+  uint32_t lodCounts[4] = {};
+  // (gpuWant: above, with the world boxes)
   auto computeLods = [&]() {
   if (q.lodPixelError > 0.f) { // levels of detail: the coarsest one whose error stays under the pixel budget, with hysteresis
     const float pxPerUnit = cam.orthoSize > 0.f ? (float)h / (2.f * cam.orthoSize) : (float)h / (2.f * std::tan(glm::radians(cam.fovY) * 0.5f));
@@ -4344,10 +4345,21 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     gg.objKey = objKey;
     if (!gpuMode) {
       blendList.clear();
-      computeLods(); // the CPU lists after all
+      computeBounds(); // the CPU lists after all
+      computeLods();
     } else {
       const bool regroup = lh != gg.layoutHash || items.size() != gg.items;
       gpuModelsSame = !regroup && dh == gg.dataHash;
+      const bool needBounds = regroup || dh != gg.dataHash || gg.objKey != objectsHash_ || !tileVP.empty() || (f.shadow[0] > 0.5f && !(gpuShadowCull_ && gpuShadowCull_->Ready()));
+      if (needBounds) {
+        computeBounds();
+        gg.minY = 1e30f;
+        for (size_t i = 0; i < items.size(); ++i)
+          if (drawable[i] && items[i].mesh->boundsMin != items[i].mesh->boundsMax) gg.minY = std::min(gg.minY, worldLo[i].y);
+      } else if (extras) {
+        for (size_t i : extras->outlined) // (the selection outline tests its few objects)
+          if (i < items.size() && drawable[i]) TransformBounds(items[i].model, items[i].mesh->boundsMin, items[i].mesh->boundsMax, worldLo[i], worldHi[i]);
+      }
       if (regroup) { // the sort the CPU path does every frame, once; every group gets a run for each level of detail its mesh has
         std::vector<size_t> list;
         for (size_t i = 0; i < items.size(); ++i)
@@ -4471,8 +4483,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     const glm::vec3 L = glm::normalize(light.toLight);
     if (L.y > 0.05f) {
       float minY = 1e30f;
-      for (size_t i = 0; i < items.size(); ++i)
-        if (drawable[i] && items[i].mesh->boundsMin != items[i].mesh->boundsMax) minY = std::min(minY, worldLo[i].y);
+      if (gpuShadow) minY = gg.minY;
+      else
+        for (size_t i = 0; i < items.size(); ++i)
+          if (drawable[i] && items[i].mesh->boundsMin != items[i].mesh->boundsMax) minY = std::min(minY, worldLo[i].y);
       if (!gpuShadow) {
         shadowReaches.assign(items.size(), 1);
         sweptLo.assign(items.size(), glm::vec3(0.f));

@@ -454,6 +454,7 @@ private:
     TextureHandle occTex; // the newest depth picture for the occlusion test
     int32_t occW = 0, occH = 0;
     uint64_t occFrame = 0;
+    float minY = 0.f;          // the lowest world box among the objects with one (shadow sweeps), kept with the boxes
     uint64_t objKey = 0;       // hash of everything this frame's object constants are made from (see objectsHash_)
     uint32_t reads[3] = {};    // buffer readbacks of the run counts, three in flight
     uint32_t readNext = 0;
