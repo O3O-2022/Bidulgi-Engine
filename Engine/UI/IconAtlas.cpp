@@ -121,7 +121,7 @@ const char* FileIconName(const std::string& name) {
       {"anim", "file-anim"}, {"montage", "file-montage"}, {"sequence", "file-sequence"}, {"camshake", "comp-camera-shake"},
       {"vfx", "file-vfx"}, {"terrain", "file-terrain"}, {"ui", "file-ui"}, {"widget", "file-ui"}, {"csv", "file-table"}, {"tsv", "file-table"},
       {"ttf", "file-font"}, {"otf", "file-font"}, {"txt", "file-text"}, {"md", "file-text"}, {"psd", "file-texture"}, {"ktx2", "file-texture"},
-      {"blend", "file-model"}, {"tilemap", "comp-tilemap"}, {"physmat", "comp-physics-material"},
+      {"blend", "file-model"}, {"tilemap", "comp-tilemap"}, {"btree", "comp-behavior-tree"}, {"physmat", "comp-physics-material"},
   };
   for (const Map& m : kMap)
     if (ext == m.ext) return m.icon;
@@ -145,6 +145,8 @@ const char* ComponentIconName(const std::string& n) {
       {"NetworkObject", "comp-network"}, {"NetworkTransform", "comp-network-transform"}, {"UICanvas", "comp-ui-canvas"},
       {"UIElement", "comp-ui-element"}, {"UIScreen", "comp-ui-screen"}, {"SubtitleText", "comp-subtitle"},
       {"GraphBehaviour", "comp-graph"}, {"LuaBehaviour", "comp-lua"},
+      {"Decal", "comp-decal"}, {"NavSurface", "comp-nav-mesh"}, {"NavAgent", "comp-nav-agent"}, {"NavObstacle", "comp-nav-obstacle"},
+      {"BehaviorTree", "comp-behavior-tree"}, {"AIPerception", "comp-ai-perception"}, {"AudioZone", "comp-audio-zone"},
   };
   std::string key;
   for (char c : n)
@@ -159,7 +161,7 @@ const char* ObjectIconName(const std::vector<std::string>& types, bool hasChildr
       "Camera", "Light", "Terrain", "Water", "Sky", "PostProcessVolume", "ColorGrading", "ReflectionProbe", "LightProbeVolume", "CameraBookmark",
       "PlayerStart", "PlayerMove", "GameMode", "QuestLogic", "UIScreen", "UICanvas", "SubtitleText", "UIElement", "ParticleSystem",
       "SequencePlayer", "Tilemap", "SpriteAnimator", "Sprite", "SplineMesh", "SplineScatter", "SplineFollower", "Spline", "Blockout",
-      "Animator", "MeshRenderer", "AudioSource", "AudioListener", "WorldSettings"};
+      "Decal", "NavSurface", "NavObstacle", "Animator", "MeshRenderer", "AudioZone", "AudioSource", "AudioListener", "WorldSettings"};
   for (const char* r : kRank)
     for (const std::string& t : types)
       if (t == r) return ComponentIconName(t);

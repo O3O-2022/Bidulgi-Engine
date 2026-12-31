@@ -510,6 +510,43 @@ def _(i):
             i.rect(1 + 5 * x, 1 + 5 * y, 4, 4, CAMERA if (x + y) % 2 == 0 else half(CAMERA, 0.45))
 
 
+@icon("comp-decal")
+def _(i):
+    i.poly([(1, 11), (8, 7), (15, 11), (8, 15)], half(FX)).poly([(4, 11), (8, 9), (12, 11), (8, 13)], FX).rect(7, 1, 2, 5, FX).poly([(5, 5), (11, 5), (8, 8)], FX)
+
+
+@icon("comp-nav-agent")
+def _(i):
+    i.lines([(2, 14), (7, 14), (7, 9), (11, 9)], half(GAME, 0.6), 2).ellipse(2.5, 14, 1.5, GAME)
+    i.poly([(8, 5), (15, 5), (11.5, 12)], GAME).ellipse(11.5, 4.5, 3.5, GAME).ellipse(11.5, 4.5, 1.5, INK)
+
+
+@icon("comp-nav-mesh")
+def _(i):
+    i.poly([(1, 13), (5, 3), (9, 8)], GAME).poly([(1, 13), (9, 8), (10, 14)], half(GAME)).poly([(5, 3), (15, 4), (9, 8)], half(GAME, 0.65)).poly([(15, 4), (10, 14), (9, 8)], half(GAME, 0.35))
+
+
+@icon("comp-nav-obstacle")
+def _(i):
+    i.ellipse(8, 13, 7, half(GAME), ry=2).poly([(7, 1), (9, 1), (13, 13), (3, 13)], GAME).rect(5, 8, 6, 2, INK)
+
+
+@icon("comp-behavior-tree")
+def _(i):
+    i.lines([(8, 5), (8, 8), (3, 8), (3, 11)], half(GAME, 0.6), 2).lines([(8, 8), (13, 8), (13, 11)], half(GAME, 0.6), 2)
+    i.rect(5, 1, 6, 4, GAME, r=1).rect(1, 11, 5, 4, GAME, r=1).rect(10, 11, 5, 4, GAME, r=1)
+
+
+@icon("comp-ai-perception")
+def _(i):
+    i.poly([(4, 8), (15, 1), (15, 15)], half(GAME)).ellipse(5, 8, 4, GAME).ellipse(6, 8, 1.5, INK)
+
+
+@icon("comp-audio-zone")
+def _(i):
+    i.rect(1, 1, 14, 14, half(AUDIO, 0.38), r=2).poly([(3, 6), (5, 6), (8, 3), (8, 13), (5, 10), (3, 10)], AUDIO).arc(8, 8, 4, -50, 50, AUDIO, 2)
+
+
 # ---------------------------------------------------------------- components: physics ---
 @icon("comp-rigidbody")
 def _(i):
