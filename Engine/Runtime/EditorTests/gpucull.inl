@@ -48,6 +48,7 @@ void Run(bdg::RHI& rhi) {
   s.q.shadowSmallCull = true;
   s.q.shadowSweepCull = true;
   s.q.occlusionCull = std::getenv("BDG_GPUCULL_OCC") != nullptr;
+  if (std::getenv("BDG_GPUCULL_TAA")) s.q.taa = true; // motion vectors: the velocity pass draws what the culling kept
   if (std::getenv("BDG_GPUCULL_NO_LOD")) s.q.lodPixelError = 0.f;
   s.cam.fovY = 60;
   s.cam.position = {0.5f, 4.f, 0.5f};
@@ -64,7 +65,7 @@ void Run(bdg::RHI& rhi) {
   out.sameDiff = MeanDiff(offPic, onPic, 0, 0, kW, kH);
   edtest_rtreflect::Save(offPic, "cull-off");
   edtest_rtreflect::Save(onPic, "cull-on");
-  out.same = out.sameDiff < 0.001 ? 1 : 0;
+  out.same = out.sameDiff < (std::getenv("BDG_GPUCULL_TAA") ? 0.01 : 0.001) ? 1 : 0;
   // moving camera: a few poses, picture by picture
   double worst = 0;
   const glm::vec3 poses[3][2] = {{{40, 4, -30}, {20, 2, 40}}, {{-20, 6, 10}, {-60, 1, 50}}, {{0, 30, 0}, {10, 0, 40}}};
@@ -78,7 +79,7 @@ void Run(bdg::RHI& rhi) {
     worst = std::max(worst, MeanDiff(a, b, 0, 0, kW, kH));
   }
   out.movingDiff = worst;
-  out.moving = worst < 0.001 ? 1 : 0;
+  out.moving = worst < (std::getenv("BDG_GPUCULL_TAA") ? 0.02 : 0.001) ? 1 : 0;
   out.fast = out.used && out.onMs * 2.0 <= out.offMs ? 1 : 0;
   out.ran = 1;
 }

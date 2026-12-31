@@ -4107,9 +4107,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   }
   uint64_t trianglesSaved = 0;
   uint32_t lodCounts[4] = {};
-  // GFX-15: the camera pass's opaque objects can be picked on the GPU (levels of detail and occlusion included); not with motion vectors, material graphs or a debug view
+  // GFX-15: the camera pass's opaque objects can be picked on the GPU (levels of detail, occlusion and motion vectors included); not with material graphs,
+  // skinned or "sharp" objects while motion vectors are made, or a debug view
   const bool gpuWant = q.gpuCull && gpuCull_.Valid() && rhi_->SupportsCompute() && q.culling && q.instancing && view == DebugView::Lit && !(extras && extras->linearOutput) &&
-                       !velocityOn && !(extras && extras->wireframe);
+                       !(extras && extras->wireframe);
   auto computeLods = [&]() {
   if (q.lodPixelError > 0.f) { // levels of detail: the coarsest one whose error stays under the pixel budget, with hysteresis
     const float pxPerUnit = cam.orthoSize > 0.f ? (float)h / (2.f * cam.orthoSize) : (float)h / (2.f * std::tan(glm::radians(cam.fovY) * 0.5f));
@@ -4218,7 +4219,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       for (int x = x0; x <= x1; ++x) farthest = std::max(farthest, occ->depth[((size_t)y * occ->depthW + x) * 4]);
     return nearZ > farthest * 1.03f + 0.5f;
   };
-  bool gpuMode = gpuWant;
+  bool gpuMode = gpuWant, gpuModelsSame = false; // gpuModelsSame: no object moved since last frame, nor was the list regrouped
   GpuGroup& gg = gpuCam_;
   const bool useOcc = gpuMode && occTest && occ && !occ->depth.empty();
   float pxPerUnitGpu = 0.f;
@@ -4230,7 +4231,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       if (!drawable[i]) { lh = mix(lh, 0xdeadull); continue; }
       const Material3D& m = items[i].material;
       if (m.alpha == Material3D::Alpha::Blend) { lh = mix(lh, 0xb1e4dull); blendList.push_back(i); continue; }
-      if (m.graph) { gpuMode = false; break; }
+      if (m.graph || (velocityOn && (items[i].mesh->poseSerial || items[i].sharp))) { gpuMode = false; break; }
       const Mesh3D* mesh = items[i].mesh;
       lh = mix(lh, (uint64_t)(uintptr_t)mesh);
       lh = mix(lh, (uint64_t)pipeOf(m).id | ((uint64_t)m.baseMap.id << 32));
@@ -4245,6 +4246,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       computeLods(); // the CPU lists after all
     } else {
       const bool regroup = lh != gg.layoutHash || items.size() != gg.items;
+      gpuModelsSame = !regroup && dh == gg.dataHash;
       if (regroup) { // the sort the CPU path does every frame, once; every group gets a run for each level of detail its mesh has
         std::vector<size_t> list;
         for (size_t i = 0; i < items.size(); ++i)
@@ -4542,7 +4544,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   // the list from frame to frame), for the motion vectors; this frame's placements are kept for the next one.
   std::vector<glm::mat4> prevModels;
   std::unordered_map<uint64_t, glm::mat4> nextModels;
+  bool prevSkip = false; // GFX-15: nothing moved for two frames: last frame's placements are this frame's, in the buffer and in the map already
   if (temporal && velocityOn) {
+    prevSkip = gpuMode && gpuModelsSame && gg.prevIsCurrent;
+    if (!prevSkip) {
     prevModels.resize(std::max<size_t>(items.size(), 1), glm::mat4(1.f));
     std::unordered_map<const Mesh3D*, uint32_t> seen;
     for (size_t i = 0; i < items.size(); ++i) {
@@ -4558,6 +4563,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       prevModelBuffer_ = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, prevModelCapacity_, true);
     }
     rhi_->UpdateBuffer(prevModelBuffer_, prevModels.data(), prevModels.size() * sizeof(glm::mat4));
+    if (gpuMode) gg.prevIsCurrent = gpuModelsSame;
+    }
     TemporalData td{};
     std::memcpy(td.curVP, glm::value_ptr(vp0), sizeof(td.curVP));
     std::memcpy(td.prevVP, glm::value_ptr(temporal->valid ? temporal->prevVP : vp0), sizeof(td.prevVP));
@@ -5066,6 +5073,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->BeginRenderTarget(temporal->velocity, {0, 0, 0, 0});
     rhi_->CopyDepth(hdrRT_, temporal->velocity);
     std::unordered_map<const Mesh3D*, uint64_t> poses;
+    if (gpuMode) { // GFX-15: every object the culling kept, when anything moved (nothing moved: nothing to draw, as in the CPU path)
+      if (!gpuModelsSame)
+        for (size_t r = 0; r < opaqueRuns; ++r) drawIndirect(velocity_, r);
+    } else
     for (size_t r = 0; r < opaqueRuns; ++r) {
       // a skinned mesh whose pose changed since this view last drew it moves by its joints too (GFX-5)
       const Mesh3D* m = items[runs[r].item].mesh;
@@ -5129,7 +5140,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rhi_->BindUniformBuffer(9, temporalUbo_);
       rhi_->Draw(motionViz_, fullscreen_, 3);
       rhi_->EndRenderTarget();
-      temporal->prevModels = std::move(nextModels);
+      if (!prevSkip) temporal->prevModels = std::move(nextModels);
     }
     ++draws_;
     hdr = rhi_->RenderTargetColor(debugRT_);
@@ -5211,7 +5222,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     draws_ += 2;
     hdr = rhi_->RenderTargetColor(t.out);
     t.cur = next;
-    t.prevModels = std::move(nextModels);
+    if (!prevSkip) t.prevModels = std::move(nextModels);
     ++t.jitterIndex;
     if (timing) Mark(timer, "taa");
   } else if (ssrOn) { // keep this frame's picture for the next frame's reflections
@@ -5249,7 +5260,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     pass(2, blurNeighbor_, rhi_->RenderTargetColor(blurRT_[1]), white_, white_);
     pass(3, blurGather_, hdr, rhi_->RenderTargetColor(blurRT_[0]), rhi_->RenderTargetColor(blurRT_[2]));
     hdr = rhi_->RenderTargetColor(blurRT_[3]);
-    if (!taaOn) temporal->prevModels = std::move(nextModels);
+    if (!taaOn && !prevSkip) temporal->prevModels = std::move(nextModels);
     if (timing) Mark(timer, "motionblur");
   }
   if (temporal) {

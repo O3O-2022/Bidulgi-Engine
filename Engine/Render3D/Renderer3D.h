@@ -431,6 +431,7 @@ private:
     TextureHandle occTex; // the newest depth picture for the occlusion test
     int32_t occW = 0, occH = 0;
     uint64_t occFrame = 0;
+    bool prevIsCurrent = false; // the buffer of last frame's placements holds this frame's too (nothing moved for two frames): it is not written again
   };
   GpuGroup gpuCam_, gpuShadow_;
   uint64_t objectsHash_ = 0; // the object constants in the GPU buffer were made from items with this hash (GFX-15: not made again while it stays)
