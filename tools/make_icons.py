@@ -704,6 +704,11 @@ def _(i):
     i.rect(1, 7, 14, 2, half(UI)).rect(3, 4, 3, 8, UI, r=1).rect(10, 4, 3, 8, UI, r=1)
 
 
+@icon("comp-ui-press")
+def _(i):
+    i.rect(2, 6, 12, 7, UI, r=2).rect(5, 2, 6, 3, half(UI))
+
+
 @icon("comp-ui-screen")
 def _(i):
     i.rect(1, 1, 14, 10, half(UI, 0.38), r=1).rect(3, 3, 10, 6, UI).rect(7, 11, 2, 2, UI).rect(4, 13, 8, 2, UI)

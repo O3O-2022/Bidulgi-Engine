@@ -40,7 +40,7 @@ public:
   // A background box with the look: shadow, gradient, corners, outline; `border` is the state's own line (hover, focus)
   // on top. `shade` tints the gradient colour the way the caller tinted the fill (button states).
   void Box(const UILook& look, float scale, const Rect& r, Color fill, float radius, float border = 0.f, Color borderColor = {0, 0, 0, 0},
-           float shade = 1.f);
+           float shade = 1.f, bool shadows = true);
   // An image in `r`, 9-sliced when `slice` (image pixels) > 0; false: no such image.
   bool Picture(const std::string& path, const Rect& r, float slice, float scale, Color tint);
   // Lines ('\n') centred vertically in r, with the look's font, outline, shadow and gradient. fontSize: reference pixels.

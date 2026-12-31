@@ -2238,7 +2238,7 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   if (live)
     GameViewUI().Input(e->model->scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1) && !held.pointer, held.pointer ? 0.f : keys.wheel,
                                             held.keyboard ? std::string() : keys.text, held.keyboard ? 0 : keys.backspaces, !held.keyboard && keys.enter,
-                                            held.pad ? 0 : keys.navX, held.pad ? 0 : keys.navY, !held.pad && !held.keyboard && keys.activate});
+                                            held.pad ? 0 : keys.navX, held.pad ? 0 : keys.navY, !held.pad && !held.keyboard && keys.activate, !held.pad && !held.keyboard && in.UIActivateHeld()});
   const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
   GameViewUI().animate = e->play.Playing();
   GameViewUI().gameSpeed = e->play.Paused() ? 0.f : e->play.TimeScale();

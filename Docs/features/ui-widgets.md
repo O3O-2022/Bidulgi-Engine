@@ -199,6 +199,21 @@ UI Designer 팔레트에서 끌어다 놓습니다. 모두 마우스·터치와 
 
 검사: `BDG_UIWIDGETS_TEST`.
 
+### 입력 위젯
+
+| 위젯 (`kind` / 팔레트) | 쓰는 법 |
+|---|---|
+| `SpinBox` | `value`가 숫자, `UIRange.min`·`max`·`step`. -/+를 누르고 있으면 반복, 좌우 키 |
+| `RangeSlider` | 위 끝 = `value`, 아래 끝 = `UIRange.low`. 가까운 손잡이를 끌고, A/Enter로 손잡이를 바꿔 좌우 키 |
+| `TextArea` | 여러 줄 입력(Enter = 줄 바꿈, 폭에 맞춰 넘김) |
+| `RadioGroup` | `options` 중 하나(`value`). `layout: "Horizontal"`이면 버튼 줄 |
+| `Selector` | `< 선택 >` (설정 메뉴용), 좌우 키 |
+| `RepeatButton` · `HoldButton` | Button + **UIPress**: `repeatRate`·`repeatDelay`(누르는 동안 반복), `holdTime`(길게 눌러 확인) |
+| `KeyBind` | `text` = 입력 액션 이름. 누르면 다음에 누른 키·마우스·패드 버튼으로 바꿈(Escape 취소, 저장은 게임 설정) |
+| `Joystick` | 화면 조이스틱: 패드 왼쪽 스틱처럼 동작(`options: "right"`면 오른쪽). 터치는 손가락 하나만 받음 |
+
+검사: `BDG_UIINPUT_TEST`.
+
 ## UI Designer 워크스페이스
 
 ```

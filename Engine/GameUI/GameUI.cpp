@@ -1,5 +1,7 @@
 #include "GameUI/GameUI.h"
 #include "GameUI/GameUIComponents.h"
+#include "Input/InputActions.h"
+#include "Scripting/GameSettings.h"
 #include "GameUI/UIPaint.h"
 #include "GameUI/UIRuntime.h"
 #include "GameUI/UIStyle.h"
@@ -23,7 +25,9 @@ namespace {
 bool Inside(const GameUI::Rect& r, float x, float y) { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; }
 bool IsControl(UIKind k) {
   return k == UIKind::Button || k == UIKind::Toggle || k == UIKind::Slider || k == UIKind::InputField || k == UIKind::Dropdown ||
-         k == UIKind::Tabs || k == UIKind::Expander || k == UIKind::Split || k == UIKind::ScrollBar;
+         k == UIKind::Tabs || k == UIKind::Expander || k == UIKind::Split || k == UIKind::ScrollBar || k == UIKind::SpinBox ||
+         k == UIKind::RangeSlider || k == UIKind::TextArea || k == UIKind::RadioGroup || k == UIKind::Selector || k == UIKind::KeyBind ||
+         k == UIKind::Joystick;
 }
 void PopUtf8(std::string& s) { // removes the last UTF-8 character
   if (s.empty()) return;
@@ -242,6 +246,8 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
       const UIFit* fit = fc ? static_cast<const UIFit*>(fc->data) : nullptr;
       const Component* rc = c->Find("UIRange");
       const UIRange* range = rc ? static_cast<const UIRange*>(rc->data) : nullptr;
+      const Component* pc = c->Find("UIPress");
+      const UIPress* press = pc ? static_cast<const UIPress*>(pc->data) : nullptr;
       if (fit) {
         if (fit->safeArea) {
           const float x0 = std::max(r.x, view.x + safeInset[0]), y0 = std::max(r.y, view.y + safeInset[1]);
@@ -288,9 +294,12 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
         k *= size;
       }
       out.push_back({c->id, e, v, look, r, s * k, 0, o.id, canvasId, parent, clipped, clip, 0, laidOut,
-                     hit, mine.alpha, mine.leaving, motion, anim, fit, range, fade.clipRadius, r});
+                     hit, mine.alpha, mine.leaving, motion, anim, fit, range, press, fade.clipRadius, r});
       const size_t self_ = out.size() - 1;
       mine.group = v;
+      // a cell or page of a container: a shadow that only the style gave is left out
+      out[self_].flat = holder == UIKind::Split || holder == UIKind::Tabs || holder == UIKind::Switcher || holder == UIKind::Expander;
+      if (out[self_].flat && lc && static_cast<const UILook*>(lc->data)->shadowColor.a > 0) out[self_].flat = false;
       float cs = s * k; // what the children are laid out with
       Rect area = r;    // and where
       if (v->kind == UIKind::Tabs || v->kind == UIKind::Expander) { // a header on top, the content below
@@ -392,7 +401,16 @@ bool GameUI::DropdownRow(const std::string& id, int index, Rect& out) const {
 
 void GameUI::Input(Scene& scene, const Rect& view, const Pointer& p) {
   Layout(scene, view);
+  const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  const float dtIn = fixedDt >= 0 ? fixedDt : lastInput_ > 0 ? (float)std::min(now - lastInput_, 0.1) : 0.f;
+  lastInput_ = now;
   const bool pressed = p.down && !wasDown_, released = !p.down && wasDown_;
+  if (!capture_.empty()) { // a KeyBind waits: nothing else happens until a key (or Escape) arrives
+    Capture(scene);
+    wasDown_ = p.down;
+    pressedOn_.clear();
+    return;
+  }
   for (const Item& i : layout_) {
     i.e->hovered = i.e->pressed = false;
     i.e->focused = i.object == focused_;
@@ -467,17 +485,10 @@ void GameUI::Input(Scene& scene, const Rect& view, const Pointer& p) {
   }
   if (released) {
     if (top && top->object == pressedOn_) { // released on the control it was pressed on: a click
-      WidgetClick(*top, p);
-      UIElement& e = *top->e;
-      switch (e.kind) {
-        case UIKind::Toggle: e.value = e.value >= 0.5f ? 0.f : 1.f; break;
-        case UIKind::InputField: focused_ = top->object; break;
-        case UIKind::Dropdown: openList_ = top->object; break;
-        default: break;
+      if (!top->press || (top->press->holdTime <= 0 && top->press->repeatRate <= 0)) { // held buttons click in Held()
+        WidgetClick(*top, p);
+        Click(scene, *top);
       }
-      ++e.clicks;
-      ++clicks_;
-      LogInfo("ui: {} clicked", scene.Find(top->object) ? scene.Find(top->object)->name : top->object);
     }
     pressedOn_.clear();
   }
@@ -487,8 +498,10 @@ void GameUI::Input(Scene& scene, const Rect& view, const Pointer& p) {
         for (int k = 0; k < p.backspaces; ++k) PopUtf8(i.e->text);
         for (char ch : p.text)
           if (ch != '\r' && ch != '\n') i.e->text += ch;
-        if (p.enter) focused_.clear();
+        if (p.enter && i.e->kind == UIKind::TextArea) i.e->text += '\n';
+        else if (p.enter) focused_.clear();
       }
+  Held(scene, p, dtIn);
   if (p.wheel != 0) { // the scroll view under the pointer
     const Item* sv = nullptr;
     for (const Item& i : layout_)
@@ -503,7 +516,85 @@ void GameUI::Input(Scene& scene, const Rect& view, const Pointer& p) {
     i.e->open = i.object == openList_;
   }
   if ((p.navX || p.navY || p.activate) && focused_.empty() && (navigateAlways || UIRuntime::AnyOpen(scene))) Navigate(scene, p);
+  if (!p.down && !joystick_.empty()) { // let go: back to the middle
+    for (const Item& i : layout_)
+      if (i.object == joystick_) InputSystem::Instance().SetVirtualStick(i.e->options == "right" ? 1 : 0, {0, 0});
+    joystick_.clear();
+    joyX_ = joyY_ = 0;
+  }
   wasDown_ = p.down;
+}
+
+void GameUI::Click(Scene& scene, const Item& i) {
+  UIElement& e = *i.e;
+  switch (e.kind) {
+    case UIKind::Toggle: e.value = e.value >= 0.5f ? 0.f : 1.f; break;
+    case UIKind::InputField:
+    case UIKind::TextArea: focused_ = i.object; break;
+    case UIKind::Dropdown: openList_ = i.object; break;
+    case UIKind::KeyBind:
+      capture_ = i.object;
+      InputSystem::Instance().BeginCapture();
+      break;
+    default: break;
+  }
+  ++e.clicks;
+  ++clicks_;
+  LogInfo("ui: {} clicked", scene.Find(i.object) ? scene.Find(i.object)->name : i.object);
+}
+
+void GameUI::Capture(Scene& scene) {
+  InputSystem& in = InputSystem::Instance();
+  if (in.Capturing()) return;
+  const std::string key = in.Captured(); // "" after Escape
+  for (const Item& i : layout_)
+    if (i.object == capture_ && !key.empty()) {
+      std::string why;
+      if (!GameSettings::Instance().SetBindings(i.e->text, {key}, &why)) LogWarn("ui: {}: {}", scene.Find(i.object) ? scene.Find(i.object)->name : i.object, why);
+      else ++i.e->clicks;
+    }
+  capture_.clear();
+}
+
+// Repeating and hold-to-confirm buttons, and the spin box's - / + while held.
+void GameUI::Held(Scene& scene, const Pointer& p, float dt) {
+  const Item* at = nullptr;
+  for (const Item& i : layout_) {
+    const bool pointer = p.down && i.object == pressedOn_ && i.e->hovered;
+    const bool keys = p.activateHeld && i.object == navFocus_ && i.press;
+    const bool holds = (i.press && (i.press->holdTime > 0 || i.press->repeatRate > 0)) || i.e->kind == UIKind::SpinBox;
+    if (holds && (pointer || keys) && i.e->interactable && !i.leaving) {
+      at = &i;
+      break;
+    }
+  }
+  if (!at) {
+    held_.clear();
+    heldFor_ = 0;
+    repeats_ = 0;
+    return;
+  }
+  const bool first = held_ != at->object;
+  if (first) {
+    held_ = at->object;
+    heldFor_ = 0;
+    repeats_ = 0;
+  } else {
+    heldFor_ += dt;
+  }
+  if (at->press && at->press->holdTime > 0) { // confirm: one click once held long enough
+    if (heldFor_ >= at->press->holdTime && repeats_ == 0) {
+      repeats_ = 1;
+      Click(scene, *at);
+    }
+    return;
+  }
+  const float rate = at->press ? at->press->repeatRate : 10.f, delay = at->press ? at->press->repeatDelay : 0.4f;
+  const int due = 1 + (heldFor_ >= delay && rate > 0 ? 1 + (int)((heldFor_ - delay) * rate) : 0);
+  for (; repeats_ < due; ++repeats_) {
+    if (at->e->kind == UIKind::SpinBox) SpinStep(*at, p);
+    else Click(scene, *at);
+  }
 }
 
 // Keyboard / gamepad navigation: the arrows move the focus to the nearest control in that direction, Enter / Space / A
@@ -525,16 +616,10 @@ void GameUI::Navigate(Scene& scene, const Pointer& p) {
   }
   UIElement& e = *cur->e;
   if (p.activate) {
-    switch (e.kind) {
-      case UIKind::Toggle: e.value = e.value >= 0.5f ? 0.f : 1.f; break;
-      case UIKind::InputField: focused_ = cur->object; break;
-      case UIKind::Dropdown: openList_ = cur->object; break;
-      case UIKind::Expander: e.value = e.value >= 0.5f ? 0.f : 1.f; break;
-      default: break;
-    }
-    ++e.clicks;
-    ++clicks_;
-    LogInfo("ui: {} pressed", scene.Find(cur->object) ? scene.Find(cur->object)->name : cur->object);
+    if (cur->press && cur->press->holdTime > 0) return; // held: Held() counts the time
+    if (e.kind == UIKind::Expander) e.value = e.value >= 0.5f ? 0.f : 1.f;
+    if (e.kind == UIKind::RangeSlider) upperKnob_ = !upperKnob_;
+    Click(scene, *cur);
     return;
   }
   if (WidgetNav(*cur, p)) return;
@@ -574,7 +659,7 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
   paint.Begin(b, font, rhi, assetsDir);
   auto radii = [](const Item& i, float radius, float out[4]) { UIPaint::Radii(*i.look, radius, i.scale, out); };
   auto box = [&](const Item& i, const Rect& r, Color fill, float radius, float border = 0.f, Color borderColor = {0, 0, 0, 0}, float shade = 1.f) {
-    paint.Box(*i.look, i.scale, {r.x, r.y, r.w, r.h}, fill, radius, border, borderColor, shade);
+    paint.Box(*i.look, i.scale, {r.x, r.y, r.w, r.h}, fill, radius, border, borderColor, shade, !i.flat);
   };
   auto picture = [&](const Item& i, const std::string& path, const Rect& r, Color tint) {
     return paint.Picture(path, {r.x, r.y, r.w, r.h}, i.e->slice, i.scale, tint);
@@ -599,16 +684,16 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
         b.Arc(cx + L.shadowOffset.x * s, cy + L.shadowOffset.y * s, radius, th, start, sweep, L.shadowColor, L.roundCaps);
       if (e.image.empty() || !picture(i, e.image, i.r, e.color.a > 0 ? e.color : white)) {
         if (L.outlineWidth > 0) {
-          const float ow = th > 0 ? std::min(L.outlineWidth * s, th * 0.15f) : L.outlineWidth * s; // thin rings keep their colour
+          const float ow = std::min(L.outlineWidth * s, th > 0 ? th * 0.15f : L.outlineWidth * s); // one thin rim, outside
           b.Arc(cx, cy, radius, th, start, sweep, L.outlineColor, L.roundCaps);
           radius -= ow;
-          if (th > 0) th = std::max(th - 2 * ow, 1.f);
+          if (th > 0) th = std::max(th - ow, 1.f);
         }
         if (L.gradient) b.Ramp(i.r.x, i.r.y, i.r.w, i.r.h, L.gradientColor, L.gradientAngle);
         b.Arc(cx, cy, radius, th, start, sweep, back, L.roundCaps);
         b.EndRamp();
       }
-      const float gap = th > 0 ? std::min(inset, th * 0.18f) : inset;
+      const float gap = th > 0 ? std::min(inset, th * 0.08f) : inset; // the value must read
       const float fr = radius - gap, ft = th > 0 ? std::max(th - 2 * gap, 1.f) : 0.f;
       if (i.anim && i.motion->ghost && i.anim->ghost > v) b.Arc(cx, cy, fr, ft, start, sweep * i.anim->ghost, i.motion->ghostColor, L.roundCaps);
       if (L.fillGradient) b.Ramp(i.r.x, i.r.y, i.r.w, i.r.h, L.fillGradientColor, L.fillGradientAngle);
@@ -722,6 +807,8 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
         c = Shade(c, shade);
         const float line = e.hovered ? 2 * s : 0;
         if (e.image.empty() || !picture(i, e.image, i.r, Shade(Color{1, 1, 1, 1}, shade))) box(i, i.r, c, rad, line, {1, 1, 1, 0.5f}, shade);
+        if (i.press && i.press->holdTime > 0 && i.object == held_ && repeats_ == 0) // hold to confirm: how far
+          b.Rect(i.r.x + 4 * s, i.r.y + i.r.h - 8 * s, (i.r.w - 8 * s) * std::clamp(heldFor_ / i.press->holdTime, 0.f, 1.f), 5 * s, e.fillColor, 2.5f * s);
         text(i, e.text, UITextAlign::Center);
         break;
       }

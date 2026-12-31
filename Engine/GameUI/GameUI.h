@@ -48,6 +48,7 @@ public:
     bool enter = false;    // ends editing an input field
     int navX = 0, navY = 0;     // arrows / d-pad: move the focus (a focused slider: left / right change it)
     bool activate = false;      // Enter / Space / pad A: press the focused control
+    bool activateHeld = false;  // ... is down now (hold to confirm, repeating buttons)
   };
   void Layout(Scene& scene, const Rect& view);           // element rects (also done by Draw / Input)
   void Input(Scene& scene, const Rect& view, const Pointer& p);
@@ -109,8 +110,10 @@ private:
     const Anim* anim = nullptr;
     const UIFit* fit = nullptr;
     const UIRange* range = nullptr;
+    const UIPress* press = nullptr;
     float clipRadius = 0;       // inside a mask: the clip is rounded
     Rect head;                  // tabs / expander: the header the pointer acts on
+    bool flat = false;          // a container's cell or page: no shadow from a style
   };
   const Item* Hit(float x, float y, bool controlsOnly) const;
   std::vector<std::string> Options(const UIElement& e) const;
@@ -136,9 +139,23 @@ private:
   std::string scrolling_;   // a scroll view being dragged by its content or bar
   float dragFrom_ = 0, scrollFrom_ = 0;
   bool scrollMoved_ = false, barDrag_ = false;
+  double lastInput_ = 0;
+  std::string held_;        // a UIPress button being held, how long, and how many times it repeated
+  float heldFor_ = 0;
+  int repeats_ = 0;
+  std::string capture_;     // the KeyBind waiting for a key
+  std::string joystick_;    // the joystick the pointer holds, and where its knob is (-1..1, y up)
+  float joyX_ = 0, joyY_ = 0;
+  bool upperKnob_ = true;   // range slider: which end the arrows / drag move
+  std::string rangeFor_;
+  void Click(Scene& scene, const Item& i);
+  void Capture(Scene& scene);                       // KeyBind: take the key once it arrives
+  void Held(Scene& scene, const Pointer& p, float dt); // repeating / hold-to-confirm buttons and spin boxes
+  void DrawInputWidget(const Item& i);
   // widgets (UIWidgets.cpp)
   void DrawWidget(const Item& i);
   void DrawRichText(const Item& i);
+  void SpinStep(const Item& i, const Pointer& p);
   bool WidgetPress(const Item& i, const Pointer& p);   // true: it takes the drag
   void WidgetDrag(const Item& i, const Pointer& p);
   void WidgetClick(const Item& i, const Pointer& p);

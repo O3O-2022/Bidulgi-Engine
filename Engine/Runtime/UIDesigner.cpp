@@ -59,7 +59,9 @@ const std::vector<UIDesigner::Preset>& UIDesigner::Presets() {
 const std::vector<std::string>& UIDesigner::PaletteKinds() {
   static const std::vector<std::string> k = {"Panel", "Text", "Image", "Button", "ProgressBar", "Toggle", "Slider", "InputField", "ScrollView", "Dropdown", "HBox", "VBox", "Grid",
                                              "WrapBox", "Overlay", "Separator", "Spacer", "Gauge", "Throbber", "Spinner", "RichText", "Switcher", "Tabs",
-                                             "Expander", "Split", "ScrollBar", "SizeBox", "ScaleBox", "SafeZone", "Mask"};
+                                             "Expander", "Split", "ScrollBar", "SizeBox", "ScaleBox", "SafeZone", "Mask",
+                                             "SpinBox", "RangeSlider", "TextArea", "RadioGroup", "Selector", "RepeatButton", "HoldButton", "KeyBind",
+                                             "Joystick"};
   return k;
 }
 
@@ -82,6 +84,15 @@ std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, 
       {"Grid", 440, 320, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Grid","spacing":12,"padding":12,"cellSize":[120,120])", "Panel"},
       {"WrapBox", 440, 220, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Wrap","spacing":12,"padding":12)", "Panel"},
       {"Overlay", 300, 300, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Overlay")", "Panel"},
+      {"SpinBox", 240, 60, R"(,"value":5)", nullptr, "UIRange", R"({"min":0,"max":10,"step":1})"},
+      {"RangeSlider", 400, 44, R"(,"value":75)", nullptr, "UIRange", R"({})"},
+      {"TextArea", 420, 180, R"(,"text":"","placeholder":"Enter text...","align":"Left","fontSize":28)"},
+      {"RadioGroup", 300, 150, R"(,"options":"Low|Mid|High","value":1,"fontSize":28)"},
+      {"Selector", 360, 60, R"(,"options":"Easy|Normal|Hard","value":1,"fontSize":30)"},
+      {"RepeatButton", 160, 72, R"(,"text":"+")", "Button", "UIPress", R"({"repeatRate":10})"},
+      {"HoldButton", 300, 80, R"(,"text":"Hold to confirm","fontSize":30)", "Button", "UIPress", R"({"holdTime":1})"},
+      {"KeyBind", 260, 60, R"(,"text":"Jump","fontSize":30)"},
+      {"Joystick", 220, 220, ""},
       {"Separator", 400, 16, ""},
       {"Spacer", 100, 100, ""},
       {"Gauge", 160, 160, R"(,"value":0.7)", "ProgressBar", "UILook", R"({"fillShape":"Radial","roundCaps":true})"},
@@ -171,6 +182,13 @@ std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, 
 void UIDesigner::DrawKindIcon(UIContext& ui, const std::string& kind, float x, float y, Color c) {
   Batch2D& b = ui.Batch();
   const Color clear{0, 0, 0, 0};
+  if (kind == "SpinBox" || kind == "Selector") { b.Rect(x, y + 2, 14, 10, clear, 2, 1.5f, c); b.Rect(x + 2, y + 6, 3, 2, c); b.Rect(x + 9, y + 6, 3, 2, c); return; }
+  if (kind == "RangeSlider") { b.Rect(x, y + 6, 14, 2, c, 1); b.Rect(x + 2, y + 3, 4, 8, c, 2); b.Rect(x + 9, y + 3, 4, 8, c, 2); return; }
+  if (kind == "TextArea") { b.Rect(x, y + 1, 14, 12, clear, 2, 1.5f, c); b.Rect(x + 3, y + 4, 8, 1.5f, c); b.Rect(x + 3, y + 7, 6, 1.5f, c); return; }
+  if (kind == "RadioGroup") { b.Rect(x, y + 1, 6, 6, clear, 3, 1.5f, c); b.Rect(x + 2, y + 3, 2, 2, c, 1); b.Rect(x, y + 8, 6, 6, clear, 3, 1.5f, c); b.Rect(x + 8, y + 3, 6, 2, c); b.Rect(x + 8, y + 10, 6, 2, c); return; }
+  if (kind == "RepeatButton" || kind == "HoldButton") { b.Rect(x, y + 2, 14, 7, c, 3); b.Rect(x + 1, y + 11, kind == "HoldButton" ? 8.f : 12.f, 2, c, 1); return; }
+  if (kind == "KeyBind") { b.Rect(x + 1, y + 1, 12, 12, clear, 3, 1.5f, c); b.Rect(x + 5, y + 5, 4, 4, c, 1); return; }
+  if (kind == "Joystick") { b.Rect(x, y, 14, 14, clear, 7, 1.5f, c); b.Rect(x + 4, y + 4, 6, 6, c, 3); return; }
   if (kind == "Separator") { b.Rect(x, y + 6, 14, 2, c, 1); return; }
   if (kind == "Spacer") { b.Rect(x, y + 2, 2, 10, c); b.Rect(x + 12, y + 2, 2, 10, c); b.Rect(x + 3, y + 6, 8, 2, c); return; }
   if (kind == "Gauge" || kind == "Spinner") { b.Arc(x + 7, y + 7, 7, 2.5f, 0, kind == "Gauge" ? 4.4f : 4.7f, c, kind == "Spinner"); return; }
