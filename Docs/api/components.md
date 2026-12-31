@@ -608,6 +608,39 @@
 | `onChanged` |  | string | — |
 | `navigable` |  | bool | `true` |
 
+## UILook
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `gradient` |  | bool | `false` |
+| `gradientColor` |  | color | `0,0,0,1` |
+| `gradientAngle` |  | float | `90` |
+| `outlineWidth` |  | float | `0` |
+| `outlineColor` |  | color | `0,0,0,1` |
+| `shadowColor` |  | color | `0,0,0,0` |
+| `shadowOffset` |  | vec2 | `0,6` |
+| `shadowBlur` |  | float | `12` |
+| `corners` |  | vec4 | `-1,-1,-1,-1` |
+| `font` |  | string | — |
+| `textGradient` |  | bool | `false` |
+| `textGradientColor` |  | color | `1,0.6,0.1,1` |
+| `textGradientAngle` |  | float | `90` |
+| `textOutlineWidth` |  | float | `0` |
+| `textOutlineColor` |  | color | `0,0,0,1` |
+| `textShadowColor` |  | color | `0,0,0,0` |
+| `textShadowOffset` |  | vec2 | `0,3` |
+| `textShadowBlur` |  | float | `0` |
+| `fillShape` |  | UIFillShape | `Right` |
+| `fillImage` |  | string | — |
+| `fillGradient` |  | bool | `false` |
+| `fillGradientColor` |  | color | `1,0.85,0.2,1` |
+| `fillGradientAngle` |  | float | `0` |
+| `fillPadding` |  | float | `-1` |
+| `arcStart` |  | float | `0` |
+| `arcSweep` |  | float | `360` |
+| `thickness` |  | float | `18` |
+| `roundCaps` |  | bool | `false` |
+
 ## UIScreen
 
 | 필드 | 한국어 | 타입 | 기본값 |

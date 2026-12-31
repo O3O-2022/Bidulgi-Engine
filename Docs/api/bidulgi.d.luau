@@ -559,6 +559,38 @@ export type UIElement = {
   [string]: any,
 }
 
+export type UILook = {
+  gradient: boolean,
+  gradientColor: any,
+  gradientAngle: number,
+  outlineWidth: number,
+  outlineColor: any,
+  shadowColor: any,
+  shadowOffset: Vector3,
+  shadowBlur: number,
+  corners: any,
+  font: string,
+  textGradient: boolean,
+  textGradientColor: any,
+  textGradientAngle: number,
+  textOutlineWidth: number,
+  textOutlineColor: any,
+  textShadowColor: any,
+  textShadowOffset: Vector3,
+  textShadowBlur: number,
+  fillShape: any,
+  fillImage: string,
+  fillGradient: boolean,
+  fillGradientColor: any,
+  fillGradientAngle: number,
+  fillPadding: number,
+  arcStart: number,
+  arcSweep: number,
+  thickness: number,
+  roundCaps: boolean,
+  [string]: any,
+}
+
 export type UIScreen = {
   screen: string,
   openOnStart: boolean,
