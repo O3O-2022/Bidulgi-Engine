@@ -96,7 +96,7 @@ private:
 
   glm::vec3 Center(int node) const;
   int NodeAt(const glm::vec3& p, float heightTolerance) const; // this column only
-  int NearestNode(const glm::vec3& p, float maxDistance) const;
+  int NearestNode(const glm::vec3& p, float maxDistance, int region = -1) const; // region: only cells connected to it
   bool Walk(int from, const glm::vec2& a, const glm::vec2& b, int* end) const; // straight walk in cell units
   int Diagonal(int node, int dx, int dz) const; // -1 unless both ways round connect to the same cell
   void Mark(Placed& p);

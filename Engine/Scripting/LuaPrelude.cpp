@@ -222,6 +222,14 @@ function BT.Set(go, key, value)
 end
 function BT.Get(go, key) return tovec(call("bt.get", { target = go.id, key = key }).value) end
 
+-- AI-3: noises enemies can hear, and what a perception knows
+AI = {}
+function AI.MakeNoise(position, loudness, source)
+  call("ai.noise", { position = position, loudness = loudness or 1, source = source and source.id or "" })
+end
+function AI.CanSee(go, other) return call("ai.cansee", { target = go.id, other = other.id }).value end
+function AI.Target(go) return obj(call("ai.target", { target = go.id }).value) end
+
 Physics = {}
 function Physics.Raycast(origin, direction, maxDistance, ...)
   local ignore = {}

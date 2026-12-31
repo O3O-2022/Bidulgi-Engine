@@ -37,6 +37,13 @@ New-Item -ItemType Directory -Force "$bt/Assets" | Out-Null
 $log = Invoke-Editor 'Release' @{ BDG_BTREE_TEST = '1'; BDG_ASSETS = "$bt/Assets" } 1500
 if ($log -notmatch 'btree test: view=1 patrol=1 interrupt=1 attack=1 marked=1 back=1 csharp=1 lua_errors=0') { $errors += 'behavior tree test failed' }
 if ($log -match '(btree test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# AI-3 perception: not seen behind a wall or turned away, seen and chased, forgotten out of range, a noise walked to
+$sn = Join-Path $env:RUNNER_TEMP 'bdg-sense'
+Remove-Item -Recurse -Force $sn -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$sn/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_SENSE_TEST = '1'; BDG_ASSETS = "$sn/Assets" } 1500
+if ($log -notmatch 'sense test: wall=1 angle=1 seen=1 chase=1 lost=1 heard=1 search=1 csharp=1 lua_errors=0') { $errors += 'perception test failed' }
+if ($log -match '(sense test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 # Packages: Package Manager panel adds a package folder, its prefab shows in Project (read-only), Embed makes it editable
 foreach ($pkScale in @('1', $narrowScale)) {
   $pk = Join-Path $env:RUNNER_TEMP 'bdg-pkg'

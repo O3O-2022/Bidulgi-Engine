@@ -254,3 +254,14 @@ TEST_CASE("nav: a closed way is reported as failed") {
   CHECK(a.status == Status::Failed);
   CHECK(glm::length(a.velocity) < 0.01f);
 }
+
+TEST_CASE("nav: a goal inside something standing on the floor ends next to it") {
+  Geometry g;
+  Floor(g, -10, -10, 10, 10);
+  g.AddBox({5, 1, 0}, {0.5f, 1, 0.5f}); // a character with a static collider
+  NavMesh m;
+  CHECK(m.Build(g, {}));
+  std::vector<glm::vec3> p;
+  CHECK(m.FindPath({-5, 0, 0}, {5, 1, 0}, p));
+  CHECK(!p.empty() && glm::distance(glm::vec2(p.back().x, p.back().z), glm::vec2(5, 0)) < 1.5f && p.back().y < 0.5f);
+}
