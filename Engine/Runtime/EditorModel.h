@@ -125,6 +125,7 @@ public:
   // References (queue 2-5b, Assets/AssetRefs): on disk plus the open scene (as "열린 장면").
   std::vector<AssetRef> FindReferences(const std::string& assetPath);
   std::vector<std::string> FindUnused();
+  std::vector<std::pair<std::string, std::string>> RefDocuments(); // the open scene and the other scenes on disk
   // Deletes the selected Project item (files and .meta to the recycle bin). In use somewhere and not `force`:
   // nothing happens, the panel shows the warning and the places, and a second press deletes.
   bool DeleteProjectItem(bool force = false);

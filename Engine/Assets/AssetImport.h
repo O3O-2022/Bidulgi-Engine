@@ -26,6 +26,8 @@ struct ImportResult {
 // destFolder: project-relative folder ("" = the Assets root). Does not refresh the database.
 ImportResult ImportExternal(const AssetDatabase& db, const std::vector<std::filesystem::path>& sources, const std::string& destFolder);
 // The relative URIs a .gltf file names (buffers and images; data: URIs and absolute paths skipped), '/' separators.
+// Every external uri of a .gltf or .glb (buffers and images), decoded, as written. False = not readable.
+bool GltfUris(const std::filesystem::path& gltf, std::vector<std::string>& out);
 std::vector<std::string> GltfDependencies(const std::filesystem::path& gltf);
 // "rock.png" in a folder that already has it -> "rock 1.png" (then 2, 3, ...).
 std::string UniqueFileName(const std::filesystem::path& dir, const std::string& fileName);
