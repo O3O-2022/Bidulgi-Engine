@@ -71,6 +71,13 @@
 | `rolloff` | 거리 감쇠 방식 | AudioRolloff | `Inverse` |
 | `rolloffFactor` | 거리 감쇠 배율 | float | `1` |
 
+## BehaviorTree
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `tree` |  | string | — |
+| `enabled` |  | bool | `true` |
+
 ## Blockout (블록아웃(회색 상자))
 
 | 필드 | 한국어 | 타입 | 기본값 |

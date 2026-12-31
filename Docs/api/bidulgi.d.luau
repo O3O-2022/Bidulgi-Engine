@@ -70,6 +70,12 @@ export type AudioSource = {
   [string]: any,
 }
 
+export type BehaviorTree = {
+  tree: string,
+  enabled: boolean,
+  [string]: any,
+}
+
 export type Blockout = {
   shape: any,
   size: Vector3,
