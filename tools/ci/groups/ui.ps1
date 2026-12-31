@@ -162,7 +162,7 @@ if ($log -notmatch 'viewmode test: .* all=1') { $errors += 'view mode test faile
 Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
 
 # 25) Stress (queue 3-9): 10,000 instanced cubes + 16 4K BC7 textures; the same picture without instancing
-$log = Invoke-Editor 'Release' @{ BDG_SCREEN = 'render-stress'; BDG_STRESS_TEST = '1' } 22
+$log = Invoke-Editor 'Release' @{ BDG_SCREEN = 'render-stress'; BDG_STRESS_TEST = '1'; BDG_QUALITY_SET = 'gpucull=0' } 22 # the CPU's culling and its counters; on the GPU: the gpucull test above
 if ($log -notmatch 'stress test: draws_instanced=\d{1,2} draws_single=100\d\d same_picture=1') { $errors += 'stress / instancing test failed' }
 if ($log -notmatch 'stress: objects=\d+ .*textures=16x4096 vram_mb=') { $errors += 'stress numbers missing' }
 # culling (queue 3-10): close-up camera, most cubes culled, the same picture as drawing everything
@@ -184,7 +184,7 @@ Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
 # 27) GI Tier 0 (reflection probes, IBL): Cornell box probe faces, mirror reflections of the walls, colour bleeding
 Remove-Item .cache/gi -Recurse -Force -ErrorAction SilentlyContinue
 $log = Invoke-Editor 'Release' @{ BDG_SCREEN = 'render-gi'; BDG_RENDER_TEST = '1' } 5
-if ($log -notmatch 'gi test: .*faces=ok mirror=ok .* bleed=ok volume=ok .* lightmaps=ok .* probes_baked=1 volume_probes=48 result=pass') { $errors += 'GI Tier 0 probe test failed' }
+if ($log -notmatch 'gi test: .*faces=ok mirror=ok .* bleed=ok stripes=ok .*volume=ok .* lightmaps=ok .* probes_baked=1 volume_probes=48 result=pass') { $errors += 'GI Tier 0 probe test failed' }
 if ($log -notmatch 'gi: saved .*render-gi-[0-9a-f]{16}\.bdggi') { $errors += 'GI bake was not saved to .cache/gi' }
 if ($log -match '(gi: lightmaps: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 # 27b) the indirect-light debug view of the same box (GI Tier 0-B) renders and still finds the volume
@@ -194,7 +194,7 @@ if ($log -notmatch 'gi test: .* volume=ok ') { $errors += 'GI indirect view fail
 $log = Invoke-Editor 'Release' @{ BDG_SCREEN = 'render-gi'; BDG_RENDER_TEST = '1'; BDG_GI_READONLY = '1'; BDG_GI_DIAGNOSE = '1' } 5
 if ($log -notmatch 'gi: loaded .*render-gi-') { $errors += 'GI cache was not loaded' }
 if ($log -match 'gi: lightmaps: ') { $errors += 'GI read-only run baked lightmaps' }
-if ($log -notmatch 'gi test: .*faces=ok mirror=ok .* bleed=ok volume=ok .* lightmaps=ok .* probes_baked=1 volume_probes=48 result=pass') { $errors += 'GI checks failed after loading the cache' }
+if ($log -notmatch 'gi test: .*faces=ok mirror=ok .* bleed=ok stripes=ok .*volume=ok .* lightmaps=ok .* probes_baked=1 volume_probes=48 result=pass') { $errors += 'GI checks failed after loading the cache' }
 if ($log -notmatch 'gi diagnose: volume 4x3x4 = 48 probes .* inside objects [1-9]') { $errors += 'GI diagnose: volume line missing' }
 if ($log -notmatch 'gi diagnose: leaks \d+ suspected') { $errors += 'GI diagnose: leak line missing' }
 if ($log -notmatch 'gi diagnose: bake .* cache loaded ') { $errors += 'GI diagnose: cache line missing' }
@@ -479,7 +479,7 @@ foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScal
   Remove-Item Env:BDG_GRAPH_DRAW_TEST, Env:BDG_UI_SCALE
   $dlog = Get-Content "$gd/Bidulgi.log" -Raw -Encoding utf8
   Write-Host "----- graph draw ($($ui.n), exit $($p.ExitCode))"; Write-Host $dlog
-  if ($p.ExitCode -ne 0 -or $dlog -notmatch 'graph draw test: bp=1 corner=1 note=1 carry=1 undo=1 rename=1 resize=1 watch=1 live=1 chips=1 colors=1 why=1 cont=1 fit=1') { $errors += "graph editor live drawing test (GX-1b) failed ($($ui.n))" }
+  if ($p.ExitCode -ne 0 -or $dlog -notmatch 'graph draw test: bp=1 corner=1 note=1 carry=1 undo=1 rename=1 resize=1 watch=1 live=1 chips=1 colors=1 why=1 cont=1 fit=1 clash=0') { $errors += "graph editor live drawing test (GX-1b) failed ($($ui.n))" }
 }
 # GX-2: a wire let go on the empty canvas lists only the nodes that can join that pin (a dashed ghost shows the hot one),
 # "값 직접 쓰기" / "새 변수로 만들기" are in it (the variable is one undo step), Korean words find nodes, the node list

@@ -270,13 +270,16 @@ struct bdg_engine {
   std::string stressTestValues[10];
   std::unique_ptr<bdg::SceneView> sceneView; // Scene panel in 3D (queue 3-2)
   bdg::GraphEditor graphEditor; // the "Graph" workspace shows it in the Scene panel (5-2)
+  std::shared_ptr<bdg::DockState> graphDock; // the layout that is not on screen: the graph's, or the level's while the graph's shows
   bdg::RuntimeStatePanel runtimeState; // "실행 중 상태": live values, behaviour variables, break condition (7-3b)
   bdg::PackagesPanel packages;          // "Package Manager" (packages, Docs/features/packages.md)
   bdg::NativeWatcher native;            // 4-6: <project>/Native/* C++ modules, rebuilt and swapped in on save
   bdg::UIDesigner uiDesigner;  // the "UI Designer" workspace shows it in the Scene panel (7-3)
   bdg::DropGuide dropGuide;    // UX-3: ring, distance and R / Shift while a prefab is placed in the Scene view
   bdg::AnimEditor animEditor;  // the "Animation" workspace shows it over the Scene panel (lane C)
-  std::shared_ptr<bdg::DockState> animDock; // lane C: the Animation workspace's dock layout while another is shown
+  std::shared_ptr<bdg::DockState> animDock; // lane C: the level layout while the Animation workspace's is shown
+  std::shared_ptr<bdg::DockState> animModeDocks[4]; // lane C: one dock layout per Animation mode (built on first use)
+  int animShownMode = -1;                           // the mode whose layout is in the dock now
   bdg::GraphTrace graphTrace;          // GX-1: what the watched object's graph did (editor only)
   bdg::GraphHistoryPanel graphHistory; // GX-1: the 실행 기록 tab
   bdg::GraphSentencePanel graphSentence; // GX-3: the 문장으로 보기 tab
@@ -1176,7 +1179,7 @@ void SetupShortcuts(bdg_engine* e) {
     static const std::map<std::string, std::string> pages = {
         {"problems", "problems"}, {"guide", "guide"}, {"sequencer", "sequencer"}, {"buildlog", "build-and-packaging"}, {"packages", "packages"},
         {"graphhistory", "graph-debug"}, {"anim.graph", "animation"}, {"anim.timeline", "animation"}, {"anim.skeleton", "animation"},
-        {"anim.details", "animation"}, {"project", "materials-and-textures"}};
+        {"anim.assets", "animation"}, {"anim.mygraph", "animation"}, {"anim.details", "animation"}, {"project", "materials-and-textures"}};
     const auto it = pages.find(panel);
     const std::string page = it != pages.end() ? it->second : "editor-ui";
     e->helpPage = page;
@@ -1946,7 +1949,7 @@ void SetupMenuBar(bdg_engine* e) {
     } else if (name == "window") {
       static const struct { const char* id; const char* label; } panels[] = {
           {"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
-          {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"}, {"settings", "Project Settings"}, {"ai", "AI"}, {"vfx", "VFX"}};
+          {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}, {"settings", "Project Settings"}, {"ai", "AI"}, {"vfx", "VFX"}};
       std::vector<Item> open;
       for (auto& p : panels) {
         open.push_back({p.label, panel(p.id)});
@@ -2061,7 +2064,7 @@ void OpenPalette(bdg_engine* e, bool assetsFirst) {
   for (auto [id, label] : {std::pair{"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
                            {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"},
                            {"settings", "Project Settings"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}, {"problems", "문제"}, {"graphhistory", "실행 기록"}, {"graphsentence", "문장으로 보기"}, {"ai", "AI"}})
-    if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock && dw->dock->FindLeaf(id) >= 0)
+    if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock && (dw->dock->FindLeaf(id) >= 0 || (!dw->dock->spill.empty() && dw->dock->titles.count(id))))
       commands.push_back({std::string("창 › ") + label + " 열기", panel(id)});
   commands.push_back({"창 › VFX 열기", [e] { OpenVfxTab(e); }});
   int wsIndex = 0;
@@ -2162,19 +2165,43 @@ bool AnimEditorActive(bdg_engine* e) { // lane C: the "Animation" workspace tab
   const bdg::Widget* ws = e->editor ? e->editor->Find("ws.tabs") : nullptr;
   return ws && ws->selectedIndex == 2;
 }
-// lane C: entering the Animation workspace swaps in its dock layout (Skeleton | viewport over Timeline | Details);
-// leaving it puts the level layout back (a narrow-window stacking of the level layout is undone first).
-void SwapAnimLayout(bdg_engine* e, bool enter) {
+// lane C: entering the Animation workspace swaps in the dock layout of the current mode (Skeleton | Animation | Montage |
+// Graph; each is built once and keeps its splits); leaving it puts the level layout back (a narrow-window stacking of the
+// current layout is undone first).
+void UnstackDock(bdg_engine* e) {
+  bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
+  if (!dw || !dw->dock || !e->dockStacked) return;
+  dw->dock->nodes = std::move(e->dockSaved);
+  dw->dock->root = e->dockSavedRoot;
+  dw->dock->layoutPath = e->dockSavedPath;
+  e->dockStacked = false;
+}
+void ShowAnimMode(bdg_engine* e, bool enter) { // the dock follows the mode; `enter`: coming from the level layout
   bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
   if (!dw || !dw->dock) return;
-  if (enter && e->dockStacked) {
-    dw->dock->nodes = std::move(e->dockSaved);
-    dw->dock->root = e->dockSavedRoot;
-    dw->dock->layoutPath = e->dockSavedPath;
-    e->dockStacked = false;
+  UnstackDock(e);
+  const bool showing = bdg::AnimEditor::IsLayout(*dw->dock);
+  const int mode = (int)e->animEditor.workMode;
+  if (enter && !showing) {
+    if (!e->animModeDocks[mode]) e->animModeDocks[mode] = bdg::AnimEditor::MakeLayout(*dw->dock, e->animEditor.workMode);
+    e->animDock = dw->dock; // the level layout waits
+    dw->dock = e->animModeDocks[mode];
+    e->animShownMode = mode;
+  } else if (showing && e->animShownMode != mode && e->animDock) {
+    e->animModeDocks[e->animShownMode] = dw->dock;
+    if (!e->animModeDocks[mode]) e->animModeDocks[mode] = bdg::AnimEditor::MakeLayout(*e->animDock, e->animEditor.workMode);
+    dw->dock = e->animModeDocks[mode];
+    e->animShownMode = mode;
+  } else if (!enter && showing && e->animDock) {
+    e->animModeDocks[e->animShownMode] = dw->dock;
+    dw->dock = e->animDock;
+    e->animDock = nullptr;
+    e->animShownMode = -1;
   }
-  if (enter && !e->animDock) e->animDock = bdg::AnimEditor::MakeLayout(*dw->dock);
-  if (enter == (e->animDock != nullptr && dw->dock->FindLeaf("anim.timeline") < 0)) std::swap(dw->dock, e->animDock);
+}
+void SwapAnimLayout(bdg_engine* e, bool enter) {
+  if (!e->editor) return;
+  ShowAnimMode(e, enter);
   if (e->model && enter) { // only the bone gizmo shows: the object's own gizmo and outline step aside
     e->animSavedSel = e->model->Selected();
     e->animSavedTool = e->model->tool;
@@ -2195,10 +2222,23 @@ void SwapAnimLayout(bdg_engine* e, bool enter) {
   }
   if (!enter) e->animEditor.Deactivate();
 }
+// The Graph workspace has its own layout (graph | Details over problems / run history / ...); the level's comes back on leaving.
+void SwapGraphLayout(bdg_engine* e, bool enter) {
+  bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
+  if (!dw || !dw->dock) return;
+  if (enter && e->dockStacked) {
+    dw->dock->nodes = std::move(e->dockSaved);
+    dw->dock->root = e->dockSavedRoot;
+    dw->dock->layoutPath = e->dockSavedPath;
+    e->dockStacked = false;
+  }
+  if (enter && !e->graphDock) e->graphDock = bdg::GraphEditor::MakeLayout(*dw->dock);
+  if (enter == (e->graphDock != nullptr && dw->dock->FindLeaf("graph.details") < 0)) std::swap(dw->dock, e->graphDock);
+}
 // 7-2: the Sequencer panel has a tab beside Project in the Level layout (also in a layout saved before it existed).
 void EnsureSequencerTab(bdg_engine* e) {
   bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
-  if (!dw || !dw->dock || dw->dock->FindLeaf("anim.timeline") >= 0) return; // the Animation layout has its own
+  if (!dw || !dw->dock || dw->dock->FindLeaf("anim.details") >= 0 || dw->dock->FindLeaf("graph.details") >= 0) return; // those have their own
   bdg::DockState& d = *dw->dock;
   d.titles["sequencer"] = "Sequencer";
   if (d.FindLeaf("sequencer") >= 0) return;
@@ -2208,7 +2248,7 @@ void EnsureSequencerTab(bdg_engine* e) {
 // 7-3b: the "실행 중 상태" panel is a tab beside Profiler (also in a layout saved before it existed).
 void EnsureRuntimeStateTab(bdg_engine* e) {
   bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
-  if (!dw || !dw->dock || dw->dock->FindLeaf("anim.timeline") >= 0) return;
+  if (!dw || !dw->dock || dw->dock->FindLeaf("anim.details") >= 0 || dw->dock->FindLeaf("graph.details") >= 0) return;
   bdg::DockState& d = *dw->dock;
   d.titles["runtimestate"] = "실행 중 상태";
   if (d.FindLeaf("runtimestate") >= 0) return;
@@ -2403,6 +2443,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/animation_edit.inl" // lane C: animation editing (key layers, montages, notifies)
 #include "Runtime/EditorTests/sequencer.inl" // 7-2: the Sequencer
 #include "Runtime/EditorTests/animgraph.inl" // 7-1: the Anim Graph editor
+#include "Runtime/EditorTests/animmodes.inl" // lane C: the Animation editor's four modes
 #include "Runtime/EditorTests/hub.inl"      // 1.0: the project hub, the first-run tutorial
 #include "Runtime/EditorTests/spline.inl"   // 6-5c: spline tools
 #include "Runtime/EditorTests/nav.inl"      // AI-1: navigation
@@ -2428,6 +2469,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/graphdraw.inl"    // GX-1b: the graph editor while playing, notes
 #include "Runtime/EditorTests/graphbuild.inl"   // GX-2: building a graph faster (link list, ghost, node list)
 #include "Runtime/EditorTests/graphsentence.inl" // GX-3: sentences, overview, small map
+#include "Runtime/EditorTests/graphperf.inl"     // drawing a big graph, pin rows that do not overlap
 #include "Runtime/EditorTests/freeze.inl"        // the freeze watchdog
 #include "Runtime/EditorTests/enginever.inl"     // engine versions side by side (hub)
 #include "Runtime/EditorTests/vfxeditor.inl"   // 6-VFX P-2: the VFX editor
@@ -2684,8 +2726,14 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
         e->animEditor.InstallPanels(*dw, [e] { return e->model.get(); });
         e->animGraph.InstallPanel(*dw, [e] { return e->model.get(); }, [e] { return e->animEditor.object; }); // 7-1
         e->animGraph.SetDetails(e->animEditor.DetailsPanel());
-        auto showGraph = [e] {
-          if (bdg::Widget* d = e->editor->Find("dock"); d && d->dock) d->dock->SelectPanel("anim.graph");
+        e->animGraph.host = &e->animEditor;
+        e->animGraph.InstallMyGraph(*dw);
+        e->animEditor.graphVars = [e] { return e->animGraph.PreviewVars(); };
+        e->animEditor.graphTriggers = [e] { return e->animGraph.TakeTriggers(); };
+        e->animEditor.currentGraph = [e] { return e->animGraph.path; };
+        auto showGraph = [e] { // the Graph mode shows the canvas (its layout is swapped in at once)
+          e->animEditor.SetMode(bdg::AnimEditor::Mode::Graph);
+          ShowAnimMode(e, false);
         };
         e->animEditor.openGraph = [e, showGraph](const std::string& p) { e->animGraph.Open(p); showGraph(); };
         e->animEditor.newGraph = [e, showGraph] {
@@ -2694,6 +2742,7 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
       }
       if (bdg::Widget* dw = e->editor->Find("dock")) { // 7-2: the Sequencer panel; 7-3b: the runtime state panel
         e->sequencer.InstallPanel(*dw, [e] { return e->model.get(); });
+        e->graphEditor.InstallPanel(*dw);
         e->problems.Install(*dw); // UX-2
         e->ai.Install(*dw);       // 6-6
         e->ai.openTab = [e] { if (bdg::Widget* d = e->editor->Find("dock"); d && d->dock) d->dock->SelectPanel("ai"); };
@@ -2750,6 +2799,9 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
             const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
             e->uiDesigner.Draw(w, ui, *e->model, e->hasFont ? &e->font : nullptr, e->rhi, assets);
           } else {
+            e->sceneView->hideChrome = AnimEditorActive(e); // lane C: the Animation editor's own bar is there instead
+            e->sceneView->statsChip = e->animEditor.showStats;
+            e->sceneView->chromeTop = e->animEditor.ChromeTop();
             e->sceneView->Draw(w, ui, e->model.get());
             if (e->model) { // UX-3: a prefab tile over the view, or Shift keeps placing
               const bdg::Widget* dragged = ui.DraggedWidget();
@@ -3422,6 +3474,9 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           e->animEditor.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1)); // lane C
           e->animGraph.Tick(*e->model, *e->editor, std::clamp(dt, 0.0, 0.1));
         }
+        if (e->model && e->editor && &ui == e->editor.get())
+          if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock)
+            e->graphEditor.Tick(*e->model, *e->editor, *dw->dock, Workspace(e) == 1);
         if (e->editor && &ui == e->editor.get()) EnsureSequencerTab(e);
         if (e->editor && &ui == e->editor.get()) EnsureRuntimeStateTab(e);
         if (e->model && e->editor && &ui == e->editor.get()) e->runtimeState.Tick(*e->editor, *e->model, e->play); // 7-3b
@@ -3466,7 +3521,10 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         bdg::Widget* focused = ui.Focused();
         if (&ui == e->editor.get()) { // entering the UI designer shows the Scene panel, where it draws (7-3)
           const int wsNow = Workspace(e);
+          if (wsNow != e->lastWorkspace && e->lastWorkspace == 1) SwapGraphLayout(e, false); // first back to the level's, whatever comes next
           if (wsNow != e->lastWorkspace && (wsNow == 2 || e->lastWorkspace == 2)) SwapAnimLayout(e, wsNow == 2); // lane C
+          else if (wsNow == 2 && e->animShownMode >= 0 && e->animShownMode != (int)e->animEditor.workMode) ShowAnimMode(e, false); // the mode changed
+          if (wsNow != e->lastWorkspace && wsNow == 1) SwapGraphLayout(e, true);
           if (wsNow != e->lastWorkspace)
             if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) {
               if (wsNow != 0) dw->dock->SelectPanel("scene");

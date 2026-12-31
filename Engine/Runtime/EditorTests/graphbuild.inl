@@ -179,7 +179,7 @@ void InjectGraphBuildTest(bdg_engine* e, int frame, float scale) {
     }
     break;
   case 5: // the node list: a favourite, a drag onto the canvas, a click (rows are found by their search words)
-    if (since == 1) g.SetListOpen(true);
+    if (since == 1) g.SetListOpen(true), g.listMode = 0; // the node list, not 내 그래프
     if (since == 2) g.SetListFilter("더하기");
     if (since == 4) {
       list = g.listOpen && g.ListRowPos("Op.+", x, y);

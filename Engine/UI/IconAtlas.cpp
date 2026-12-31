@@ -180,7 +180,7 @@ const char* PanelIconName(const std::string& id) {
       {"settings", "tab-settings"}, {"runtimestate", "tab-runtime"}, {"sequencer", "tab-sequencer"}, {"problems", "tab-problems"},
       {"graphhistory", "tab-history"}, {"graphsentence", "tab-text"}, {"ai", "tab-ai"}, {"vfx", "tab-vfx"}, {"guide", "tab-guide"},
       {"packages", "tab-packages"}, {"anim.skeleton", "tab-skeleton"}, {"anim.timeline", "tab-timeline"}, {"anim.details", "tab-inspector"},
-      {"anim.graph", "tab-graph"},
+      {"anim.graph", "tab-graph"}, {"graph.details", "tab-inspector"},
   };
   auto it = kMap.find(id);
   return it != kMap.end() ? it->second : nullptr;

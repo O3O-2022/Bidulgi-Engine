@@ -46,6 +46,7 @@ void RememberAnimGraph(const std::string& path, std::shared_ptr<AnimGraphDef> gr
 class AnimationSystem {
 public:
   void Begin(const AssetDatabase* assets);
+  void BeginPreview(const AssetDatabase* assets); // the Animation editor's own system on a private scene: not the Active() one
   void End();
   bool Running() const { return running_; }
   struct Event { std::string object, name, state; };

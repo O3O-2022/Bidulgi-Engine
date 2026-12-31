@@ -94,16 +94,33 @@ struct GraphNode {
   bool hasPos = false;
   std::string error; // load problem: shown red, not run
   std::string raw;   // a line that could not be read at all: written back unchanged
+  std::string fn;    // the function this node is part of ("" = the event graph)
+  std::string traceAs; // only in an expanded graph: the file's node this one is recorded as (breakpoints, run history)
+  bool hidden = false; // only in an expanded graph: passes values into or out of a function, not a node of the file
   const GraphNodeIn* Input(const std::string& pin) const;
 };
 struct GraphVarDecl {
   std::string name, type = "float", defaultJson = "0";
 };
 
+// A function of the graph: its nodes carry "fn":"Name", start at "Fn.Entry" (which gives the inputs by name), and end at
+// "Fn.Return" (which takes the outputs); "Call.Name" runs it. Declared in the header:
+//   {"v":1,"functions":{"Heal":{"in":{"amount":{"type":"float","default":1}},"out":{"left":{"type":"float"}}}}}
+struct GraphFunctionDecl {
+  std::string name;
+  std::vector<GraphVarDecl> in, out;
+  std::vector<GraphVarDecl> locals; // "locals": variables of one call, set to their defaults each time; they hide graph variables
+};
+
 struct Graph {
   int version = 1;
   std::string cls, parent;
   std::vector<GraphVarDecl> vars;
+  std::vector<GraphFunctionDecl> functions;
+  const GraphFunctionDecl* FindFunction(const std::string& name) const;
+  // For running: every call replaced by a copy of the function's nodes (a function cannot call itself, so this ends).
+  // Waits, breakpoints and single steps then work inside functions as anywhere else.
+  std::shared_ptr<Graph> Expanded() const;
   std::vector<GraphNode> nodes;
   std::string headerRaw, headerGen; // the header line as read, and what HeaderLine() made of it then: unchanged = written back as read
   std::string HeaderLine() const;
@@ -123,6 +140,9 @@ struct Graph {
   std::vector<const GraphNode*> Next(const GraphNode& from, const std::string& pin) const;
   bool IsEvent(const GraphNode& n) const { return n.op.rfind("Event.", 0) == 0; }
 };
+
+// `text` with every identifier that `map` names replaced: not inside '…' / "…", not a member ("a.x" keeps x).
+std::string RenameIdentifiers(const std::string& text, const std::map<std::string, std::string>& map);
 
 // Operator nodes (Unreal-style math nodes): "Op.>" with inputs a, b and output "out". Comparison and logic give 0 / 1.
 //   Op.< <= > >= == !=   Op.And Or Not   Op.+ - * / %   Op.Min Max Abs Clamp(a, lo, hi)
