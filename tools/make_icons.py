@@ -598,6 +598,11 @@ def _(i):
 
 
 # ---------------------------------------------------------------- components: animation, sound ---
+@icon("comp-morph")  # a face: blend shapes
+def _(i):
+    i.ellipse(8, 8, 7, ANIM).ellipse(5.5, 6, 1.25, INK).ellipse(10.5, 6, 1.25, INK).pie(8, 9, 4, 180, 360, INK)
+
+
 @icon("comp-animator")
 def _(i):
     i.ellipse(10.5, 2.5, 2.5, ANIM).lines([(9.5, 5), (7, 10.5)], ANIM, 4)

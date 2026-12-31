@@ -1489,7 +1489,7 @@ std::string EditorModel::ComponentGroup(const std::string& type) {
       {"렌더링", {"MeshRenderer", "Light", "Camera", "Sky", "PostProcessVolume", "ColorGrading", "ReflectionProbe", "LightProbeVolume", "Blockout",
                   "CameraBookmark", "CameraShakeSource"}},
       {"물리", {"Rigidbody", "Collider", "PhysicsMaterial", "Rigidbody2D", "Collider2D", "Ragdoll"}},
-      {"애니메이션", {"Animator", "AnimatorIK", "SpringBones"}},
+      {"애니메이션", {"Animator", "AnimatorIK", "SpringBones", "MorphTargets"}},
       {"오디오", {"AudioSource", "AudioListener"}},
       {"UI", {"UICanvas", "UIElement", "UILook", "UIMotion"}},
       {"효과", {"ParticleSystem"}},

@@ -80,6 +80,16 @@ export type AudioSource = {
   maxDistance: number,
   rolloff: any,
   rolloffFactor: number,
+  occlusion: boolean,
+  [string]: any,
+}
+
+export type AudioZone = {
+  size: Vector3,
+  roomSize: number,
+  wet: number,
+  damping: number,
+  priority: number,
   [string]: any,
 }
 
@@ -227,6 +237,12 @@ export type MeshRenderer = {
   material: string,
   bakeLightmap: boolean,
   motionBlur: boolean,
+  [string]: any,
+}
+
+export type MorphTargets = {
+  names: any,
+  values: any,
   [string]: any,
 }
 

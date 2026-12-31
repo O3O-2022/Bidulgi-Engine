@@ -139,7 +139,7 @@ const char* ComponentIconName(const std::string& n) {
       {"Sprite", "comp-sprite"}, {"SpriteAnimator", "comp-sprite-anim"}, {"Tilemap", "comp-tilemap"},
       {"Rigidbody", "comp-rigidbody"}, {"Rigidbody2D", "comp-rigidbody-2d"}, {"Collider", "comp-collider"}, {"Collider2D", "comp-collider-2d"},
       {"PhysicsMaterial", "comp-physics-material"}, {"Ragdoll", "comp-ragdoll"}, {"SpringBones", "comp-spring"},
-      {"Animator", "comp-animator"}, {"AnimatorIK", "comp-ik"}, {"SequencePlayer", "comp-sequence"}, {"Rotator", "comp-rotator"},
+      {"Animator", "comp-animator"}, {"AnimatorIK", "comp-ik"}, {"MorphTargets", "comp-morph"}, {"SequencePlayer", "comp-sequence"}, {"Rotator", "comp-rotator"},
       {"AudioSource", "comp-audio"}, {"AudioListener", "comp-audio-listener"}, {"GameMode", "comp-game-mode"}, {"Health", "comp-health"},
       {"PlayerMove", "comp-player-move"}, {"PlayerStart", "comp-player-start"}, {"QuestLogic", "comp-quest"},
       {"NetworkObject", "comp-network"}, {"NetworkTransform", "comp-network-transform"}, {"UICanvas", "comp-ui-canvas"},
