@@ -2401,6 +2401,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/senses.inl"   // AI-3: sight and hearing
 #include "Runtime/EditorTests/enemyai.inl"  // AI: the sample game, 50 enemies
 #include "Runtime/EditorTests/ongui.inl"    // GUI-5: OnGUI
+#include "Runtime/EditorTests/lodload.inl"  // how long opening a heavy scene stops the main thread
 #include "Runtime/EditorTests/tasks.inl"    // 4-6b / 4-6c: waiting (C++, Lua, graphs), jobs, thread check
 #include "Runtime/EditorTests/packages.inl" // packages: Package Manager panel, read-only package assets, embed
 #include "Runtime/EditorTests/physanim.inl" // 7-1b: foot placement on a slope, ragdoll from Lua, spring bones
@@ -2491,6 +2492,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
   if (!e) return BDG_ERR_PLATFORM;
   e->createdAt = std::chrono::steady_clock::now();
   e->maxFrames = desc->max_frames;
+  // automated runs draw the same pictures every time: they wait for the levels of detail (BDG_LOD_ASYNC=1: as interactive)
+  bdg::LodBuilder::Instance().SetWait(desc->max_frames > 0 && !std::getenv("BDG_LOD_ASYNC"));
   e->stress = std::getenv("BDG_BATCH_STRESS") != nullptr;
   e->selfTest = std::getenv("BDG_UI_SELFTEST") != nullptr;
   e->dockTest = std::getenv("BDG_DOCK_TEST") != nullptr;
@@ -2607,6 +2610,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
     e->sceneView = std::make_unique<bdg::SceneView>();
     if (e->r3d->Init(e->rhi) && e->sceneView->Init(e->rhi, *e->r3d)) {
       e->sceneView->onQuick = [e](const std::string& name) { QuickAction(e, name); }; // UX-1
+      // models appear when they have been read; automated runs read them at once, so their frames are the same every run
+      e->sceneView->asyncModels = !AutomatedRun(e) || std::getenv("BDG_LOD_ASYNC");
       e->materials.Init(e->rhi);
       e->sceneView->SetMaterials(&e->materials);
       e->previews.Init(e->rhi, *e->r3d, &e->materials);
@@ -3059,6 +3064,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     bdg::UIContext& active = Screen(e);
     int32_t waitMs = 0;
     caretDue = {};
+    // models being read and levels of detail being made arrive without any input: keep drawing until they are in
+    if (onDemand && pending == 0 && ((e->sceneView && e->sceneView->ModelsLoading() > 0) || bdg::LodBuilder::Instance().Pending() > 0)) pending = 1;
     if (onDemand && pending == 0 && !idleShown) { // about to sleep: say so once (one more frame)
       idleShown = true;
       pending = 1;

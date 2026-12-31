@@ -630,6 +630,8 @@
 
 | 필드 | 한국어 | 타입 | 기본값 |
 |---|---|---|---|
+| `style` |  | string | — |
+| `styleClass` |  | string | — |
 | `gradient` |  | bool | `false` |
 | `gradientColor` |  | color | `0,0,0,1` |
 | `gradientAngle` |  | float | `90` |

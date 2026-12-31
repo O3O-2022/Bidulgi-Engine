@@ -12,6 +12,7 @@
 #include "GameUI/GameUI.h"
 #include "Text/Font.h"
 #include "GameUI/OnGui.h"
+#include "Render3D/LodBuilder.h"
 #include "Input/GameInput.h"
 #include "Input/InputActions.h"
 #include "Debug/DebugDraw.h"
@@ -306,6 +307,8 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     else if (!std::strcmp(argv[i], "--net-timeout") && more) net.timeoutMs = (uint32_t)(std::atof(argv[++i]) * 1000); // seconds
   }
   if (!logFile.empty()) bdg::SetLogFile(bdg::PathToU8(fs::absolute(bdg::PathU8(logFile))));
+  // automated runs draw the same pictures every time: they wait for the levels of detail (Docs/features/lod.md)
+  bdg::LodBuilder::Instance().SetWait(maxFrames > 0 && !std::getenv("BDG_LOD_ASYNC"));
   const fs::path exeDir = ExeDir();
   std::error_code ec;
   fs::current_path(exeDir, ec); // Bidulgi.log goes next to the exe (opened by the first log line)
