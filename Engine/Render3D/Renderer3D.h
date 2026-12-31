@@ -3,6 +3,7 @@
 // drawn in linear light into an HDR target (RGBA16F, MSAA by tier); post-processing (bloom, ACES tone mapping,
 // FXAA, queue 3-5) writes the display-encoded result into the caller's RGBA8 target, which the UI shows as an
 // image. Editor overlays (grid, selection outline) go on top of the final picture with the scene's depth.
+#include "Render3D/LodBuilder.h"
 #include "Render3D/RtDenoise.h"
 #include "Anim/Skeleton.h"
 #include "Render3D/MeshGen.h"
@@ -32,8 +33,9 @@ struct Mesh3D {
   uint64_t poseSerial = 0;
   // Coarser levels of detail (GFX-7), made when the mesh is created: they share the vertex buffer and only thin out the indices
   // (level k + 1 = lods[k]). `error` is how far, in the mesh's own units, the level's surface can lie from the full one.
-  struct Lod { BufferHandle indices; uint32_t indexCount = 0; float error = 0; };
-  std::vector<Lod> lods;
+  // They arrive some frames later (Render3D/LodBuilder) and every copy of the mesh sees them.
+  using Lod = Mesh3DLod;
+  SharedList<Lod> lods;
 };
 
 struct Material3D {
@@ -316,6 +318,11 @@ public:
   Mesh3D CreateMesh(const MeshData& data, bool autoLods = true); // autoLods false: the caller has its own levels (terrain chunks)
   void DestroyMesh(Mesh3D& mesh);
   Model3D UploadModel(const ImportedModel& model);
+  // The same in steps, so that a big model can go up over several frames: the textures, then one primitive at a time
+  // (in order), then the instances.
+  Model3D BeginModel(const ImportedModel& model);
+  void AddModelPrimitive(Model3D& m, const ImportedModel& model, size_t index);
+  void FinishModel(Model3D& m, const ImportedModel& model);
   void DestroyModel(Model3D& model);
   // GPU skinning (7-1): a skinned primitive keeps its bind-pose vertices and skin weights on the GPU (SkinSource);
   // each instance owns a Mesh3D (CreateSkinTarget) whose vertices a compute pass rewrites from that instance's joint
