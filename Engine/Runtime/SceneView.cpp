@@ -29,6 +29,7 @@
 #include "VFX/VfxRender.h"
 #include "Render3D/Atmosphere.h"
 #include "Spline/SplineCurve.h"
+#include "Anim/Morph.h"
 #include "Spline/SplineTool.h"
 #include "Tilemap/TileTool.h"
 #include "Terrain/TerrainTool.h"
@@ -156,6 +157,8 @@ void SceneView::Shutdown() {
   for (auto& [name, e] : meshes_) DestroyEntry(e);
   for (auto& [id, s] : skinInsts_) DestroySkinInst(s);
   skinInsts_.clear();
+  for (auto& [id, m] : morphInsts_) DestroyMorphInst(m);
+  morphInsts_.clear();
   for (auto& [id, e] : splineMeshes_) r_->DestroyMesh(e.mesh);
   splineMeshes_.clear();
   builtins_.clear();
@@ -179,6 +182,12 @@ void SceneView::DestroySkinInst(SkinInst& s) {
   s = {};
 }
 
+void SceneView::DestroyMorphInst(MorphInst& m) {
+  for (Mesh3D& mesh : m.meshes) r_->DestroyMesh(mesh);
+  for (Renderer3D::SkinSource& src : m.sources) r_->DestroySkinSource(src);
+  m = {};
+}
+
 const SceneView::MeshEntry* SceneView::Resolve(const std::string& name, const AssetDatabase* assets) {
   if (name.empty()) return nullptr;
   std::string ext = Lower(bdg::PathToU8(fs::path(name).extension()));
@@ -196,6 +205,15 @@ const SceneView::MeshEntry* SceneView::Resolve(const std::string& name, const As
       e.hash = rec->hash;
       e.model = r_->UploadModel(im);
       e.gen = ++importGen_;
+      if (!im.morphNames.empty()) { // ANIM-8: blend shapes
+        e.morph = std::make_shared<MeshEntry::MorphInfo>();
+        e.morph->names = im.morphNames;
+        e.morph->rest = im.morphRest;
+        for (const ImportedPrimitive& p : im.primitives) {
+          e.morph->targets.push_back(p.morphs);
+          e.morph->skin.push_back(p.skin);
+        }
+      }
       if (im.skinned) { // 7-1: skin sources on the GPU, joint boxes for the pose bounds, the rest pose
         e.skinned = im.skinned;
         RememberSkinnedModel(name, rec->hash, im.skinned); // the animation system reuses this import
@@ -480,6 +498,9 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
           d.fadeAngle = dc.fadeAngle;
           d.normalScale = dc.normalScale * dm.normalScale;
           d.order = dc.order;
+          d.paintSurface = !dc.material.empty();
+          d.roughness = dm.roughness;
+          d.metallic = dm.metallic;
           d.baseMap = dm.baseMap;
           d.normalMap = dm.normalMap;
           light_.decals.push_back(d);
@@ -576,6 +597,58 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
     const MeshEntry* e = Resolve(mr->mesh, assets);
     if (!e) continue;
     bool sel = isSelected(id);
+    MorphInst* mi = nullptr; // ANIM-8: the blend shapes of this object (a component's weights, then what clips animate)
+    if (e->isModel && e->morph) {
+      const MeshEntry::MorphInfo& info = *e->morph;
+      SceneObject* so = model.scene.Find(id);
+      MorphTargets* mt = nullptr;
+      if (so)
+        if (Component* mc = so->Find("MorphTargets")) {
+          mt = static_cast<MorphTargets*>(mc->data);
+          SyncMorphNames(*mt, info.names, info.rest); // the sliders list the model's shapes
+        }
+      std::vector<float> w = MorphWeightsFor(mt, info.names, info.rest);
+      const AnimationSystem::Pose* mp = anim ? anim->PoseOf(id) : PreviewPoseOf(id);
+      if (mp && mp->mesh == mr->mesh && mp->morph.size() == w.size() && mp->morphSet.size() == w.size())
+        for (size_t k = 0; k < w.size(); ++k)
+          if (mp->morphSet[k]) w[k] = mp->morph[k];
+      mi = &morphInsts_[id];
+      if (mi->gen != e->gen) {
+        DestroyMorphInst(*mi);
+        mi->gen = e->gen;
+        mi->meshes.assign(e->cpuPrims.size(), Mesh3D{});
+        mi->sources.assign(e->cpuPrims.size(), Renderer3D::SkinSource{});
+        for (size_t p = 0; p < e->cpuPrims.size() && p < info.targets.size(); ++p) {
+          if (info.targets[p].empty()) continue;
+          // the vertex buffers are made again as dynamic ones: the renderer's own are immutable (written once at creation)
+          const std::vector<Vertex3D>& base = e->cpuPrims[p].vertices;
+          if (!info.skin[p].empty() && rhi_->SupportsCompute()) { // (without compute shaders, the web: the morphed bind pose is drawn instead)
+            mi->sources[p] = r_->CreateSkinSource(e->cpuPrims[p], info.skin[p]);
+            rhi_->DestroyBuffer(mi->sources[p].vertices);
+            mi->sources[p].vertices = rhi_->CreateBuffer(BufferUsage::Storage, base.data(), base.size() * sizeof(Vertex3D), true);
+          } else {
+            mi->meshes[p] = r_->CreateSkinTarget(e->cpuPrims[p]);
+            rhi_->DestroyBuffer(mi->meshes[p].vertices);
+            mi->meshes[p].vertices = rhi_->CreateBuffer(BufferUsage::Vertex, base.data(), base.size() * sizeof(Vertex3D), true);
+          }
+        }
+      }
+      mi->used = builds_;
+      if (w != mi->weights) { // only a change costs anything: the morphed vertices are made and uploaded again
+        mi->weights = w;
+        ++mi->version;
+        std::vector<Vertex3D> morphed;
+        for (size_t p = 0; p < e->cpuPrims.size() && p < info.targets.size(); ++p) {
+          if (info.targets[p].empty()) continue;
+          ApplyMorph(e->cpuPrims[p].vertices, info.targets[p], w, morphed);
+          const BufferHandle dst = mi->sources[p].vertices.Valid() ? mi->sources[p].vertices : mi->meshes[p].vertices;
+          if (dst.Valid()) {
+            rhi_->UpdateBuffer(dst, morphed.data(), morphed.size() * sizeof(Vertex3D));
+            ++morphUploads_;
+          }
+        }
+      }
+    }
     SkinInst* si = nullptr; // 7-1: pose this object's skinned primitives on the GPU
     const std::vector<glm::mat4>* skin = nullptr;
     if (e->isModel && e->skinned && !e->restSkin.empty()) {
@@ -593,16 +666,19 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
       }
       si->used = builds_;
       const uint64_t serial = pose ? pose->serial : 0;
-      if (serial != si->serial) {
+      const bool morphChanged = mi && si->morphVersion != mi->version;
+      if (serial != si->serial || morphChanged) {
         rhi_->UpdateBuffer(si->joints, skin->data(), skin->size() * sizeof(glm::mat4));
         for (size_t p = 0; p < si->targets.size(); ++p) {
-          if (!e->skinSrc[p].vertices.Valid() || !r_->Skin(e->skinSrc[p], si->joints, si->targets[p])) continue;
+          const Renderer3D::SkinSource& source = mi && p < mi->sources.size() && mi->sources[p].vertices.Valid() ? mi->sources[p] : e->skinSrc[p];
+          if (!source.vertices.Valid() || !r_->Skin(source, si->joints, si->targets[p])) continue;
           glm::vec3 lo, hi;
           if (PoseBounds(e->jointBoxes[p], *skin, lo, hi)) { si->targets[p].boundsMin = lo; si->targets[p].boundsMax = hi; }
           ++skinPasses_;
           skinnedThisBuild = true;
         }
         si->serial = serial;
+        if (mi) si->morphVersion = mi->version;
       }
       ++skinnedLast_;
     }
@@ -610,8 +686,10 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
       for (const Model3D::Instance& in : e->model.instances) {
         if (in.mesh < 0 || in.mesh >= (int)e->model.meshes.size() || !e->model.meshes[in.mesh].indexCount) continue;
         if (sel) extras_.outlined.push_back(items_.size());
-        const bool posed = si && in.mesh < (int)si->targets.size() && si->targets[in.mesh].indexCount;
-        items_.push_back({posed ? &si->targets[in.mesh] : &e->model.meshes[in.mesh], world * in.world, e->model.materials[in.mesh]});
+        const bool morphedBind = mi && in.mesh < (int)mi->meshes.size() && mi->meshes[in.mesh].indexCount && !mi->sources[in.mesh].vertices.Valid(); // skinned but no GPU skinning here
+        const bool posed = si && in.mesh < (int)si->targets.size() && si->targets[in.mesh].indexCount && !morphedBind;
+        const bool morphed = !posed && mi && in.mesh < (int)mi->meshes.size() && mi->meshes[in.mesh].indexCount;
+        items_.push_back({posed ? &si->targets[in.mesh] : morphed ? &mi->meshes[in.mesh] : &e->model.meshes[in.mesh], world * in.world, e->model.materials[in.mesh]});
         items_.back().lightmapped = mr->bakeLightmap && !posed;
         items_.back().sharp = !mr->motionBlur;
         items_.back().key = (std::hash<std::string>{}(id) ^ ((uint64_t)(&in - e->model.instances.data() + 1) * 0x9E3779B97F4A7C15ull)) * 4 + 3;
@@ -670,6 +748,10 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
   if (skinnedThisBuild) r_->SkinBarrier(); // the posed vertices are written before any pass reads them
   for (auto it = splineMeshes_.begin(); it != splineMeshes_.end();) { // spline meshes no longer drawn (6-5c)
     if (it->second.gen + 4 < builds_) { r_->DestroyMesh(it->second.mesh); it = splineMeshes_.erase(it); }
+    else ++it;
+  }
+  for (auto it = morphInsts_.begin(); it != morphInsts_.end();) { // ANIM-8: objects gone or no longer morphing
+    if (it->second.used + 4 < builds_) { DestroyMorphInst(it->second); it = morphInsts_.erase(it); }
     else ++it;
   }
   for (auto it = skinInsts_.begin(); it != skinInsts_.end();) { // objects gone or no longer skinned (kept a few builds: two views)

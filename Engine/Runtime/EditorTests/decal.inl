@@ -15,8 +15,8 @@ using edtest_rtreflect::kH;
 using edtest_rtreflect::Linear;
 using edtest_rtreflect::MeanDiff;
 struct Out {
-  int ran = 0, paint = 0, outside = 0, edge = 0, order = 0, normal = 0, off = 0, speed = 0;
-  double offDiff = -1, ms = -1, baseMs = -1, edgeDiff = -1, normalDiff = -1;
+  int ran = 0, paint = 0, outside = 0, edge = 0, order = 0, normal = 0, off = 0, speed = 0, rough = 0;
+  double offDiff = -1, ms = -1, baseMs = -1, edgeDiff = -1, normalDiff = -1, roughDiff = -1, gpuMs = -1;
 };
 Out out;
 
@@ -82,6 +82,21 @@ void Run(bdg::RHI& rhi) {
     out.normal = out.normalDiff > 0.01 ? 1 : 0;
     rhi.DestroyTexture(map);
   }
+  { // roughness: the same grey decal, its material rough or mirror smooth and metal: the floor under it shines differently
+    const glm::vec3 at{0, 0, -1.f};
+    bdg::Decal3D d = MakeDecal(at, {0, 1, 0}, {1.2f, 1.2f, 1.f}, {0.7f, 0.7f, 0.7f, 1}, 0);
+    d.paintSurface = true;
+    d.roughness = 0.9f;
+    s.light.decals = {d};
+    const std::vector<uint8_t> dull = s.Shot(3, bdg::DebugView::Lit);
+    s.light.decals[0].roughness = 0.05f;
+    s.light.decals[0].metallic = 1.f;
+    const std::vector<uint8_t> shiny = s.Shot(3, bdg::DebugView::Lit);
+    edtest_rtreflect::Save(shiny, "decal-shiny");
+    const glm::ivec2 c = px(at);
+    out.roughDiff = MeanDiff(dull, shiny, c.x - 20, c.y - 8, c.x + 20, c.y + 8);
+    out.rough = out.roughDiff > 0.02 ? 1 : 0;
+  }
   { // off: no decals, the picture of the start
     s.light.decals.clear();
     const std::vector<uint8_t> again = s.Shot(3, bdg::DebugView::Lit);
@@ -105,6 +120,27 @@ void Run(bdg::RHI& rhi) {
     edtest_rtreflect::Save(s.Shot(2, bdg::DebugView::Lit), "decal-1000");
     out.speed = out.ms < 2.0 ? 1 : 0;
   }
+  { // 1000 decals at 1920 x 1080 on the GPU (the pass's own timer; the decals pass is the time between its two marks)
+    Stage big(rhi, 1920, 1080);
+    const auto* floorBox = big.Mesh(bdg::MakeBox(1, 1, 1));
+    big.Add(floorBox, {0, -0.1f, 0}, {40, 0.2f, 40}, {0.7f, 0.7f, 0.7f, 1}, 0.9f, 0.f);
+    big.cam = s.cam;
+    big.cam.target = {0, 0.f, -2.5f};
+    for (int i = 0; i < 1000; ++i) {
+      const float x = -3.5f + 7.f * ((i * 37) % 100) / 100.f, z = -3.5f + 4.f * ((i * 53) % 50) / 50.f;
+      bdg::Decal3D d = MakeDecal({x, 0, z}, {0, 1, 0}, {0.3f, 0.3f, 0.5f}, {0.1f, 0.1f, 0.1f, 0.8f}, i % 7);
+      d.paintSurface = true;
+      big.light.decals.push_back(d);
+    }
+    double sum = 0;
+    int n = 0;
+    for (int i = 0; i < 40; ++i) {
+      big.Shot(1, bdg::DebugView::Lit);
+      for (const auto& p : big.r.Stats().passes)
+        if (std::string(p.name) == "decals") { if (i >= 10) { sum += p.ms; ++n; } }
+    }
+    out.gpuMs = n ? sum / n : -1;
+  }
   out.ran = 1;
 }
 } // namespace edtest_decal
@@ -114,7 +150,7 @@ void InjectDecalTest(bdg_engine* e, int frame, float) {
 }
 void ReportDecalTest(bdg_engine*) {
   const auto& o = edtest_decal::out;
-  bdg::LogInfo("decal test: ran={} paint={} outside={} edge={} order={} normal={} off={} speed={}", o.ran, o.paint, o.outside, o.edge, o.order, o.normal, o.off, o.speed);
-  bdg::LogInfo("decal test: wall strip diff {:.4f}, normal map diff {:.4f}, off diff {:.6f}; 1000 decals cost {:.2f} ms a frame (frame {:.2f} ms without; wall clock on a shared PC, an upper bound)", o.edgeDiff, o.normalDiff, o.offDiff, o.ms, o.baseMs);
+  bdg::LogInfo("decal test: ran={} paint={} outside={} edge={} order={} normal={} off={} speed={} rough={}", o.ran, o.paint, o.outside, o.edge, o.order, o.normal, o.off, o.speed, o.rough);
+  bdg::LogInfo("decal test: wall strip diff {:.4f}, normal map diff {:.4f}, off diff {:.6f}; roughness diff {:.4f}; 1000 decals cost {:.2f} ms a frame at 640x360 (frame {:.2f} ms without; wall clock on a shared PC, an upper bound), {:.3f} ms on the GPU at 1920x1080", o.edgeDiff, o.normalDiff, o.offDiff, o.roughDiff, o.ms, o.baseMs, o.gpuMs);
 }
 BDG_EDITOR_TEST("BDG_DECAL_TEST", InjectDecalTest, ReportDecalTest)

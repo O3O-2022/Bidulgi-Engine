@@ -58,6 +58,14 @@ New-Item -ItemType Directory -Force "$ap/Assets" | Out-Null
 $log = Invoke-Editor 'Release' @{ BDG_AIPERF_TEST = '1'; BDG_ASSETS = "$ap/Assets" } 1300
 if ($log -notmatch 'ai perf test: enemies=50 [^\r\n]* under2ms=1') { $errors += '50 enemy AI time test failed' }
 if ($log -match '(ai perf test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# GUI-5 OnGUI: Lua and C# controls over the game take real clicks and typing, the game does not get them, a debug
+# window goes in Shipping, 200 controls under 1 ms
+$og = Join-Path $env:RUNNER_TEMP 'bdg-ongui'
+Remove-Item -Recurse -Force $og -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$og/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_ONGUI_TEST = '1'; BDG_ASSETS = "$og/Assets" } 900
+if ($log -notmatch 'ongui test: draw=1 click=1 block=1 toggle=1 slider=1 text=1 toolbar=1 passthrough=1 debug=1 csharp=1 many=1 [^\r\n]*under1ms=1 lua_errors=0') { $errors += 'OnGUI test failed' }
+if ($log -match '(ongui test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 # Packages: Package Manager panel adds a package folder, its prefab shows in Project (read-only), Embed makes it editable
 foreach ($pkScale in @('1', $narrowScale)) {
   $pk = Join-Path $env:RUNNER_TEMP 'bdg-pkg'
@@ -609,3 +617,25 @@ if (Test-Path "$ph/built.png") { # grass (green) and dirt (brown) tiles in the l
   Write-Host "::notice::pixel hop built game: grass pixels $grass, dirt pixels $dirt (sampled)"
   if ($grass -lt 300 -or $dirt -lt 300) { $errors += "pixel hop built game: the tiles are not in the picture (grass $grass, dirt $dirt)" }
 } else { $errors += 'pixel hop built game: no screenshot' }
+# Morph targets (queue ANIM-8): two glTF quads with blend shapes (one skinned) with MorphTargets components; the Scene view draws the file's own
+# weights, the weight changes the picture for the static and the skinned quad alike, a weight command is one undo step, unchanged weights upload nothing
+foreach ($mtCfg in @(@('1', ''), @($narrowScale, ''), @('1', '853x480'))) {
+  $mtScale = $mtCfg[0]; $mtSize = $mtCfg[1]
+  $mt = Join-Path $env:RUNNER_TEMP 'bdg-morph'
+  Remove-Item -Recurse -Force $mt -ErrorAction SilentlyContinue
+  & build/Release/bdg.exe new $mt --name 'MT' | Out-Null
+  Copy-Item 'Tests/Morph/morph_static.gltf', 'Tests/Morph/morph_skin.gltf' "$mt/Assets/"
+  $mtScene = @(Get-Content "$mt/Scenes/Main.scene" -Encoding utf8)
+  $mtScene = @($mtScene | ForEach-Object { if ($_ -match '"id":"sky"') { '{"id":"sky","name":"Sky","Sky":{"zenith":[0.01,0.01,0.03,1],"horizon":[0.01,0.01,0.03,1],"ground":[0.01,0.01,0.03,1],"sunSize":0,"intensity":0.3}}' } else { $_ } }) # a dark background: the lit quads stand out
+  $mtScene += '{"id":"stat","name":"stat","pos":[0,0,0],"MeshRenderer":{"mesh":"morph_static.gltf"},"MorphTargets":{}}'
+  $mtScene += '{"id":"skin","name":"skin","pos":[1.5,0,0],"MeshRenderer":{"mesh":"morph_skin.gltf"},"MorphTargets":{}}'
+  $mtScene += '{"id":"talk","name":"talk","pos":[4.5,0,0],"MeshRenderer":{"mesh":"morph_skin.gltf"},"MorphTargets":{},"Animator":{"clip":"Talk"}}'
+  $mtScene += '{"id":"plain","name":"plain","pos":[3,0.5,0],"MeshRenderer":{"mesh":"Cube"}}'
+  [System.IO.File]::WriteAllLines("$mt/Scenes/Main.scene", $mtScene, (New-Object System.Text.UTF8Encoding $false))
+  $env:BDG_MORPH_TEST = '1'; $env:BDG_UI_SCALE = $mtScale
+  $mtArgs = @('--frames', 60); if ($mtSize) { $mtArgs += @('--size', $mtSize); $env:BDG_DISPLAY_SCALE = '1' }
+  $p = Start-Process 'build/Release/BidulgiEditor.exe' -ArgumentList $mtArgs -WorkingDirectory $mt -PassThru -Wait
+  Remove-Item Env:BDG_MORPH_TEST, Env:BDG_UI_SCALE, Env:BDG_DISPLAY_SCALE -ErrorAction SilentlyContinue
+  $mtlog = Get-Content "$mt/Bidulgi.log" -Raw -Encoding utf8
+  if ($p.ExitCode -ne 0 -or $mtlog -notmatch 'morph test: rest=1 weights=1 names=1 undo=1 cost=1 clip=1') { $errors += "morph test failed at UI scale ${mtScale} ${mtSize}: $($mtlog -split '\r?\n' | Where-Object { $_ -match 'morph test' })" }
+}

@@ -77,6 +77,7 @@ public:
   const BtWorld& Trees() const { return trees_; } // AI-2: behavior trees
   const SenseWorld& Senses() const { return senses_; } // AI-3
   float AiMs() const { return aiMs_; } // navigation, trees and senses of the last frame, their script events included
+  float GuiMs() const { return guiMs_; } // the scripts' OnGUI of the last frame, handing the lists over included
   struct PhysicsCounts { uint64_t collisionEnter = 0, collisionExit = 0, triggerEnter = 0, triggerExit = 0; };
   const PhysicsCounts& PhysicsEvents() const { return physicsCounts_; } // since Start
 
@@ -108,7 +109,7 @@ private:
   NavWorld nav_;            // AI-1
   BtWorld trees_;           // AI-2
   SenseWorld senses_;       // AI-3
-  float aiMs_ = 0;
+  float aiMs_ = 0, guiMs_ = 0;
   AudioRunner audio_;       // AudioSource / AudioListener (6-3)
   AnimationSystem anim_;    // 7-1
   NotifyRunner notify_;     // lane C: notify sounds, effects, script calls

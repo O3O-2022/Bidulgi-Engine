@@ -1,5 +1,6 @@
 #pragma once
 #include "AI/NavView.h"
+#include "Assets/GltfImport.h"
 #include "Render2D/SpriteRenderer.h"
 #include "Tilemap/TileTool.h"
 // Scene view (queue 3-2): the open scene drawn in 3D inside the Scene panel. The view renders into its own
@@ -67,6 +68,8 @@ public:
   void SetMaterials(MaterialLibrary* lib) { materials_ = lib; } // the project's .material / .matinst assets
   void Shutdown();
   const SpriteRenderer& Sprites() const { return sprites_; }
+  size_t MorphInstances() const { return morphInsts_.size(); } // ANIM-8 test hooks: objects with blend shapes, and how many times
+  size_t MorphUploads() const { return morphUploads_; }      // morphed vertices were uploaded (only a changed weight does)
   void ReloadSprites() { sprites_.ReloadImages(); }
 
   // Takes the events that belong to the view out of `events` (UI units). dt: seconds since the last frame.
@@ -267,10 +270,29 @@ private:
     std::vector<std::vector<JointBox>> jointBoxes;
     std::vector<glm::mat4> restSkin; // rest pose (outside play mode)
     uint64_t gen = 0;                // import number (skinned instances made for an older import are rebuilt)
+    // ANIM-8 blend shapes: per primitive its targets (and skin), the names and the weights the file starts with (null = none)
+    struct MorphInfo {
+      std::vector<std::string> names;
+      std::vector<float> rest;
+      std::vector<std::vector<MorphTarget>> targets;
+      std::vector<std::vector<SkinVertex>> skin;
+    };
+    std::shared_ptr<MorphInfo> morph;
   };
+  // ANIM-8: an object with blend shapes owns the morphed copies of its primitives (a vertex mesh for a static one, a skin source
+  // for a skinned one: the morph comes before the skinning), rewritten when its weights change.
+  struct MorphInst {
+    uint64_t gen = 0, used = 0, version = 0;
+    std::vector<float> weights;
+    std::vector<Mesh3D> meshes;
+    std::vector<Renderer3D::SkinSource> sources;
+  };
+  std::unordered_map<std::string, MorphInst> morphInsts_;
+  size_t morphUploads_ = 0;
+  void DestroyMorphInst(MorphInst& m);
   // 7-1: an object drawing a skinned model owns its posed meshes (one per skinned primitive) and joint buffer.
   struct SkinInst {
-    uint64_t gen = 0, serial = ~0ull, used = 0;
+    uint64_t gen = 0, serial = ~0ull, used = 0, morphVersion = 0;
     std::vector<Mesh3D> targets; // per primitive (empty mesh for rigid ones)
     BufferHandle joints;
     size_t jointCount = 0;

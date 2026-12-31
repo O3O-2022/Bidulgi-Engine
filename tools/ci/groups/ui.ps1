@@ -123,6 +123,9 @@ if ($log -notmatch 'rtgi test: ran=1 pipeline=1 teeth=1 blotch=1 ghost=1') { $er
 # GFX-14 decals: paint, nothing outside, no stretch at a wall, order, normal map, off = the picture of the start
 $log = Invoke-Editor 'Release' @{ BDG_DECAL_TEST = '1' } 12
 if ($log -notmatch 'decal test: ran=1 paint=1 outside=1 edge=1 order=1 normal=1 off=1 speed=1') { $errors += 'decal test failed' }
+# GFX-15 GPU culling and indirect draws: 50 000 objects, the picture of the CPU path, at least twice as fast on the CPU
+$log = Invoke-Editor 'Release' @{ BDG_GPUCULL_TEST = '1' } 12
+if ($log -notmatch 'gpucull test: ran=1 used=1 same=1 moving=1 fast=1') { $errors += 'GPU culling test failed' }
 # The cached shadow map (GFX-7): moving, turning the sun and scaling a caster must each refresh the shadow in the same frame
 $log = Invoke-Editor 'Release' @{ BDG_SHADOWCACHE_TEST = '1' } 74
 if ($log -notmatch 'shadowcache test: ran=1 cube=1 sun=1 scale=1 changed=1') { $errors += 'shadow cache test failed' }
@@ -232,6 +235,9 @@ if ($log -notmatch 'uilook test: plain=1 gradient=1 angle=1 outline=1 shadow=1 s
 # menus moving while the game is stopped, state colours and sizes, smooth values and the ghost bar
 $log = Invoke-Editor 'Release' @{ BDG_UIMOTION_TEST = '1' } 6
 if ($log -notmatch 'uimotion test: fade=1 framerate=1 slide=1 pop=1 disappear=1 paused=1 hover=1 pressed=1 selected=1 disabled=1 value=1 ghost=1') { $errors += 'UI motion test failed' }
+# GUI-3 .uistyle: one file for many elements (inherited from the parent), kind / class sections, own values win, hot reload
+$log = Invoke-Editor 'Release' @{ BDG_UISTYLE_TEST = '1' } 6
+if ($log -notmatch 'uistyle test: kind=1 class=1 own=1 builtin=1 reload=1 three=1') { $errors += 'UI style test failed' }
 # C# UI controls: UI.Toggle / Slider / Input / Dropdown / ScrollView read, set, OnChanged once per change, missing = stand-in
 $log = Invoke-Editor 'Release' @{ BDG_UICSHARP_TEST = '1'; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 24
 if ($log -notmatch 'uicsharp test: ui probe: read=1 set=1 changed=1 missing=1') { $errors += 'C# UI controls test failed' }

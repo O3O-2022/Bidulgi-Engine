@@ -343,6 +343,7 @@ void InputSystem::Update(double dt, const GamepadState* padIn) {
     if (edges & bit(PadButton::DPadLeft)) uiKeys_.navX = -1;
     if (edges & bit(PadButton::DPadRight)) uiKeys_.navX = 1;
     if (edges & bit(PadButton::South)) uiKeys_.activate = true;
+    if (edges & bit(PadButton::Back)) uiKeys_.back = true;
     if (capturing_ && edges)
       for (uint32_t b = 0; b < (uint32_t)PadButton::Count; ++b)
         if (edges & (1u << b)) {
@@ -357,6 +358,7 @@ void InputSystem::Update(double dt, const GamepadState* padIn) {
     stickPrevX_ = sx;
     stickPrevY_ = sy;
   }
+  const Held kept = guard ? guard(lastMouse_, mouse_[1] || mouse_[2] || mouse_[3]) : Held{};
   std::vector<const InputContext*> order;
   for (const InputContext& c : contexts_)
     if (c.enabled) order.push_back(&c);
@@ -369,6 +371,7 @@ void InputSystem::Update(double dt, const GamepadState* padIn) {
       const InputBinding& b = c->bindings[i];
       if (consumed.count(b.key)) continue;
       mine.insert(b.key);
+      if (b.key.rfind("Mouse.", 0) == 0 ? kept.pointer : b.key.rfind("Gamepad.", 0) == 0 ? kept.pad : kept.keyboard) continue; // the UI's
       auto def = std::find_if(actions_.begin(), actions_.end(), [&](const InputActionDef& a) { return a.name == b.action; });
       if (def == actions_.end()) continue;
       const bool vectorAction = def->type == ActionType::Vec2 || def->type == ActionType::Vec3;

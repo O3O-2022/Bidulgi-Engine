@@ -41,6 +41,51 @@ function Invoke-Bdg($dir, [string[]]$arguments) {
   return $out
 }
 
+if ($Game -eq 'morph') {
+  try {
+    $dir = Join-Path $work 'Morph'
+    & $Bdg new $dir --template basic3d --name 'Morph' | Out-Null
+    Copy-Item (Join-Path $root 'Tests/Morph/morph_static.gltf'), (Join-Path $root 'Tests/Morph/morph_skin.gltf') (Join-Path $dir 'Assets')
+    $scene = @(
+      '{"v":1,"defaults":"1.0","scene":"Morph","mode":"3d"}',
+      '{"id":"sky","name":"Sky","Sky":{"zenith":[0.2,0.52,0.95,1],"horizon":[0.2,0.52,0.95,1],"ground":[0.2,0.52,0.95,1],"sunSize":0}}',
+      '{"id":"sun","name":"Sun","rot":[-40,-25,0],"Light":{"type":"Directional","intensity":3}}',
+      '{"id":"cam","name":"Main Camera","pos":[2,0.8,10],"Camera":{"orthographic":true,"orthographicSize":2}}',
+      '{"id":"stat","name":"stat","pos":[0,0,0],"MeshRenderer":{"mesh":"morph_static.gltf"},"MorphTargets":{"names":["Smile","Wide"],"values":[1,0]}}',
+      '{"id":"skin","name":"skin","pos":[3,0,0],"MeshRenderer":{"mesh":"morph_skin.gltf"},"MorphTargets":{"names":["Smile","Wide"],"values":[0,1]}}')
+    [System.IO.File]::WriteAllLines((Join-Path $dir 'Scenes/Main.scene'), $scene, (New-Object System.Text.UTF8Encoding $false))
+    Invoke-Bdg $dir @('build', '--platform', 'web') | Out-Null
+    $webPng = if ($Shot) { $Shot } else { Join-Path $work 'morph-web.png' }
+    $srv = Start-Process $Bdg -ArgumentList @('serve', (Join-Path $dir 'Builds/Web-Development'), '--port', $Port) -PassThru -WindowStyle Hidden
+    $started += $srv
+    $ch = Start-Process $Chrome -ArgumentList ($gpu + @('--remote-debugging-port=9333', "--user-data-dir=$(Join-Path $work 'chrome')", 'about:blank')) -PassThru
+    $started += $ch
+    Start-Sleep 3
+    $ErrorActionPreference = 'Continue'
+    $out = (& $python -I "$PSScriptRoot/check.py" --port 9333 --url "http://localhost:$Port/index.html" --game morph --shot $webPng 2>&1 | Out-String).Trim()
+    $ErrorActionPreference = 'Stop'
+    Write-Host $out
+    $code = if ($out -match '^WEBCHECK MORPH PASS') { 0 } else { 1 }
+    Invoke-Bdg $dir @('build') | Out-Null
+    $deskPng = Join-Path $work 'morph-desktop.png'
+    $env:BDG_SCREENSHOT = $deskPng; $env:BDG_PLAYER_QUIET = '1'
+    $exe = Get-ChildItem (Join-Path $dir 'Builds/Windows-Development') -Filter '*.exe' | Select-Object -First 1
+    $pp = Start-Process $exe.FullName -ArgumentList @('--frames', 120) -PassThru -Wait
+    Remove-Item Env:BDG_SCREENSHOT, Env:BDG_PLAYER_QUIET -ErrorAction SilentlyContinue
+    if ((Test-Path $deskPng) -and (Test-Path $webPng)) {
+      $cmp = (& $python "$PSScriptRoot/compare.py" $deskPng $webPng --max 2 2>&1 | Out-String).Trim()
+      Write-Host "WEBCHECK MORPH PICTURE: $cmp"
+      if ($cmp -match 'FAIL') { $code = 1 }
+      $bx = (& $python "$PSScriptRoot/boxes.py" $deskPng $webPng 2>&1 | Out-String).Trim() # the quads are small on a flat sky: the mean hardly moves, so the boxes are compared too
+      Write-Host "WEBCHECK MORPH SHAPES: $bx"
+      if ($bx -match 'FAIL') { $code = 1 }
+    } else { Write-Host 'WEBCHECK MORPH PICTURE FAIL: a picture is missing'; $code = 1 }
+  } finally {
+    foreach ($p in $started) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch {} }
+  }
+  exit $code
+}
+
 if ($Game -eq 'pixelhop') {
   try {
     $dir = Join-Path $work 'PixelHop'

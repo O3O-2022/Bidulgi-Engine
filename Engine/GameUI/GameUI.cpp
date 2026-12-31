@@ -1,9 +1,9 @@
 #include "GameUI/GameUI.h"
 #include "GameUI/GameUIComponents.h"
+#include "GameUI/UIPaint.h"
 #include "GameUI/UIRuntime.h"
-#include "Core/Image.h"
+#include "GameUI/UIStyle.h"
 #include "Core/Log.h"
-#include "Core/Utf8Path.h"
 #include "Render2D/Batch2D.h"
 #include "Scene/Scene.h"
 #include "Text/Font.h"
@@ -14,14 +14,12 @@
 #include <string_view>
 
 namespace bdg {
+using uistyle::Shade;
+using uistyle::kAccent;
+using uistyle::kBarFill;
+using uistyle::kButtonFill;
+using uistyle::kFieldFill;
 namespace {
-Color Shade(Color c, float k) { // k > 1 lighter, < 1 darker
-  return {std::clamp(c.r * k, 0.f, 1.f), std::clamp(c.g * k, 0.f, 1.f), std::clamp(c.b * k, 0.f, 1.f), c.a};
-}
-const Color kButtonFill{0.16f, 0.19f, 0.26f, 0.88f};
-const Color kBarFill{0.08f, 0.09f, 0.12f, 0.75f};
-const Color kFieldFill{0.05f, 0.06f, 0.08f, 0.85f};
-const Color kAccent{0.35f, 0.62f, 1.f, 1.f};
 bool Inside(const GameUI::Rect& r, float x, float y) { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; }
 bool IsControl(UIKind k) {
   return k == UIKind::Button || k == UIKind::Toggle || k == UIKind::Slider || k == UIKind::InputField || k == UIKind::Dropdown;
@@ -31,10 +29,6 @@ void PopUtf8(std::string& s) { // removes the last UTF-8 character
   size_t n = s.size() - 1;
   while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) --n;
   s.erase(n);
-}
-const UILook& PlainLook() {
-  static const UILook plain;
-  return plain;
 }
 float Ease(UIEase e, float x) {
   x = std::clamp(x, 0.f, 1.f);
@@ -136,21 +130,24 @@ GameUI::Anim* GameUI::Move(const std::string& id, const UIElement& e, const UIMo
   return &a;
 }
 
-GameUI::GameUI() = default;
+GameUI::GameUI() : styles_(std::make_unique<UIStyles>()), paint_(std::make_unique<UIPaint>()) {}
 GameUI::~GameUI() = default;
+int GameUI::StyleLoads() const { return styles_->Loads(); }
 
 void GameUI::Layout(Scene& scene, const Rect& view) {
   layout_.clear();
+  styled_.clear();
+  styledLooks_.clear();
+  styledMotions_.clear();
   struct Canvas { std::vector<Item> items; int order; size_t index; };
   std::vector<Canvas> canvases;
   std::string canvasId;
   // children of a canvas (or of an element), placed inside `parent`; inside scroll views they are shifted by its
   // scroll and clipped to it
-  struct Fade { float alpha = 1; bool leaving = false; };
+  struct Fade { float alpha = 1; bool leaving = false; const std::string* style = nullptr; const UIElement* group = nullptr; }; // style: the nearest UILook.style above
   auto place = [&](auto&& self, const SceneObject& o, const Rect& parent, float s, bool clipped, const Rect& clip, Fade fade, std::vector<Item>& out) -> float {
     float bottom = 0; // the lowest child edge below the parent's top (reference pixels): a scroll view's content height
-    const Component* oc = const_cast<SceneObject&>(o).Find("UIElement"); // (Find is not const)
-    const UIElement* group = oc ? static_cast<const UIElement*>(oc->data) : nullptr;
+    const UIElement* group = fade.group; // the element whose children these are, as styled
     const UILayout layout = group ? group->layout : UILayout::None;
     float cursor = 0; // layout: where the next child goes (reference pixels from the padded edge)
     int slot = 0;     // grid: the next cell
@@ -158,10 +155,30 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
       SceneObject* c = scene.Find(id);
       if (!c) continue;
       Component* comp = c->Find("UIElement");
-      if (!comp) { bottom = std::max(bottom, self(self, *c, parent, s, clipped, clip, fade, out)); continue; } // a plain grouping object
+      if (!comp) { // a plain grouping object: no layout of its own
+        Fade plain = fade;
+        plain.group = nullptr;
+        bottom = std::max(bottom, self(self, *c, parent, s, clipped, clip, plain, out));
+        continue;
+      }
       auto* e = static_cast<UIElement*>(comp->data);
-      const Component* mc = animate ? c->Find("UIMotion") : nullptr;
+      const Component* lc = c->Find("UILook");
+      const UILook* look = lc ? static_cast<const UILook*>(lc->data) : &PlainLook();
+      const Component* mc = c->Find("UIMotion");
       const UIMotion* motion = mc ? static_cast<const UIMotion*>(mc->data) : nullptr;
+      UIElement* v = e;
+      Fade below = fade;
+      if (!look->style.empty()) below.style = &look->style;
+      if (below.style) { // a style: copies that take its values where the element says nothing
+        UIElement copy = *e;
+        UILook l = *look;
+        UIMotion m = motion ? *motion : UIMotion{};
+        const int took = styles_->Apply(*below.style, look->styleClass, assets, copy, l, m);
+        if (took & 1) v = &styled_.emplace_back(std::move(copy));
+        if (took & 2) look = &styledLooks_.emplace_back(std::move(l));
+        if (took & 4) motion = &styledMotions_.emplace_back(std::move(m));
+      }
+      if (!animate) motion = nullptr;
       const Anim* anim = motion ? Move(c->id, *e, *motion) : nullptr;
       if (!e->visible && !anim) continue; // hidden with its children
       Rect r;
@@ -169,11 +186,11 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
       if (laidOut) { // the parent's layout group places it
         const float pad = group->padding, gap = group->spacing;
         if (layout == UILayout::Horizontal) {
-          r = {parent.x + (pad + cursor) * s, parent.y + pad * s, e->size.x * s, e->size.y * s};
-          cursor += e->size.x + gap;
+          r = {parent.x + (pad + cursor) * s, parent.y + pad * s, v->size.x * s, v->size.y * s};
+          cursor += v->size.x + gap;
         } else if (layout == UILayout::Vertical) {
-          r = {parent.x + pad * s, parent.y + (pad + cursor) * s, e->size.x * s, e->size.y * s};
-          cursor += e->size.y + gap;
+          r = {parent.x + pad * s, parent.y + (pad + cursor) * s, v->size.x * s, v->size.y * s};
+          cursor += v->size.y + gap;
         } else { // grid: as many cells across as fit
           const Vec2 cell{std::max(group->cellSize.x, 1.f), std::max(group->cellSize.y, 1.f)};
           const int cols = std::max(1, (int)std::floor((parent.w / std::max(s, 1e-6f) - 2 * pad + gap) / (cell.x + gap)));
@@ -181,20 +198,19 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
           r = {parent.x + (pad + col * (cell.x + gap)) * s, parent.y + (pad + row * (cell.y + gap)) * s, cell.x * s, cell.y * s};
           ++slot;
         }
-      } else if (e->anchor == UIAnchor::Stretch) {
-        r = {parent.x + e->position.x * s, parent.y + e->position.y * s, parent.w - (e->position.x + e->size.x) * s,
-             parent.h - (e->position.y + e->size.y) * s};
+      } else if (v->anchor == UIAnchor::Stretch) {
+        r = {parent.x + v->position.x * s, parent.y + v->position.y * s, parent.w - (v->position.x + v->size.x) * s,
+             parent.h - (v->position.y + v->size.y) * s};
       } else {
-        const int a = (int)e->anchor;
+        const int a = (int)v->anchor;
         const float ax = (a % 3) * 0.5f, ay = (a / 3) * 0.5f;
-        r.w = e->size.x * s;
-        r.h = e->size.y * s;
-        r.x = parent.x + ax * parent.w + e->position.x * s - ax * r.w;
-        r.y = parent.y + ay * parent.h + e->position.y * s - ay * r.h;
+        r.w = v->size.x * s;
+        r.h = v->size.y * s;
+        r.x = parent.x + ax * parent.w + v->position.x * s - ax * r.w;
+        r.y = parent.y + ay * parent.h + v->position.y * s - ay * r.h;
       }
       bottom = std::max(bottom, (r.y + r.h - parent.y) / std::max(s, 1e-6f));
-      const Component* lc = c->Find("UILook");
-      Fade mine = fade;
+      Fade mine = below;
       Rect hit = r;
       float k = 1;
       if (anim) {
@@ -221,11 +237,12 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
         r = Scaled(r, size);
         k *= size;
       }
-      out.push_back({c->id, e, lc ? static_cast<const UILook*>(lc->data) : &PlainLook(), r, s * k, 0, o.id, canvasId, parent, clipped, clip, 0, laidOut,
+      out.push_back({c->id, e, v, look, r, s * k, 0, o.id, canvasId, parent, clipped, clip, 0, laidOut,
                      hit, mine.alpha, mine.leaving, motion, anim});
       const size_t self_ = out.size() - 1;
+      mine.group = v;
       const float cs = s * k; // what the children are laid out with
-      if (e->kind == UIKind::ScrollView) { // the content moves up by the scroll and is cut at the view's edges
+      if (v->kind == UIKind::ScrollView) { // the content moves up by the scroll and is cut at the view's edges
         Rect inner = r;
         inner.x -= e->scroll.x * cs;
         inner.y -= e->scroll.y * cs;
@@ -254,7 +271,9 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
       const float m = std::clamp(cv->matchHeight, 0.f, 1.f), s = sx + (sy - sx) * m;
       Canvas c{{}, cv->order, canvases.size()};
       canvasId = o->id;
-      place(place, *o, view, s, false, Rect{}, Fade{}, c.items);
+      Fade top;
+      if (const Component* lc = o->Find("UILook"); lc && !static_cast<const UILook*>(lc->data)->style.empty()) top.style = &static_cast<const UILook*>(lc->data)->style;
+      place(place, *o, view, s, false, Rect{}, top, c.items);
       canvases.push_back(std::move(c));
       continue; // a canvas inside a canvas is not supported: its children belong to it
     }
@@ -432,154 +451,30 @@ void GameUI::Navigate(Scene& scene, const Pointer& p) {
   if (best) navFocus_ = best->object;
 }
 
-const GameUI::Image& GameUI::ImageFor(RHI& rhi, const std::string& assetsDir, const std::string& path) {
-  auto it = images_.find(path);
-  if (it == images_.end()) {
-    Image t{};
-    int32_t w = 0, h = 0;
-    std::vector<uint8_t> rgba;
-    if (!path.empty() && LoadImageRGBA(PathU8(assetsDir) / PathU8(path), w, h, rgba)) {
-      TextureDesc d;
-      d.w = w;
-      d.h = h;
-      d.mipmaps = true;
-      t = {rhi.CreateTexture(d, rgba.data()), w, h};
-    } else if (!path.empty()) {
-      LogWarn("ui: image {} not found under {}", path, assetsDir);
-    }
-    it = images_.emplace(path, t).first;
-  }
-  return it->second;
-}
-
-Font* GameUI::FontFor(RHI& rhi, const std::string& assetsDir, const std::string& path, Font* main) {
-  if (path.empty()) return main;
-  auto it = fonts_.find(path);
-  if (it == fonts_.end()) {
-    auto f = std::make_unique<Font>();
-    const std::string full = PathToU8(PathU8(assetsDir) / PathU8(path));
-    std::error_code ec;
-    if (std::filesystem::exists(PathU8(full), ec) && f->Load(rhi, full.c_str())) {
-      if (main) f->AddFallback(main->Path().c_str());
-    } else {
-      LogWarn("ui: font {} not found under {}", path, assetsDir);
-      f->Shutdown();
-      f.reset();
-    }
-    it = fonts_.emplace(path, std::move(f)).first;
-  }
-  Font* f = it->second.get();
-  if (f && main) f->SetDeviceScale(main->DeviceScale());
-  return f ? f : main;
-}
-
 void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& view, const std::string& assetsDir) {
   ++frame_;
   const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
   dt_ = fixedDt >= 0 ? fixedDt : lastClock_ > 0 ? (float)std::min(now - lastClock_, 0.1) : 0.f;
   lastClock_ = now;
   if (!animate) anims_.clear();
+  assets = assetsDir;
+  UIStyles::SetAssetsDir(assetsDir);
   stepping_ = true;
   Layout(scene, view);
   stepping_ = false;
   if (layout_.empty()) return;
   b.PushClip(view.x, view.y, view.w, view.h);
-  const TextureHandle mainAtlas = b.TextAtlas();
-
-  auto radii = [](const Item& i, float radius, float out[4]) {
-    const Vec4& c = i.look->corners;
-    const float v[4] = {c.x, c.y, c.z, c.w};
-    for (int k = 0; k < 4; ++k) out[k] = v[k] < 0 ? radius : v[k] * i.scale;
-  };
-  // A background box with the element's look: shadow, gradient, corners, outline; `border` is the state's own line
-  // (hover, focus) on top. `shade` tints the gradient colour the way the caller tinted the fill (button states).
+  UIPaint& paint = *paint_;
+  paint.Begin(b, font, rhi, assetsDir);
+  auto radii = [](const Item& i, float radius, float out[4]) { UIPaint::Radii(*i.look, radius, i.scale, out); };
   auto box = [&](const Item& i, const Rect& r, Color fill, float radius, float border = 0.f, Color borderColor = {0, 0, 0, 0}, float shade = 1.f) {
-    const UILook& L = *i.look;
-    if (&L == &PlainLook()) {
-      if (fill.a > 0 || border > 0) b.Rect(r.x, r.y, r.w, r.h, fill, radius, border, borderColor);
-      return;
-    }
-    float rr[4];
-    radii(i, radius, rr);
-    const float s = i.scale;
-    if (L.shadowColor.a > 0)
-      b.DropShadow(r.x, r.y, r.w, r.h, rr, L.shadowOffset.x * s, L.shadowOffset.y * s, L.shadowBlur * s, L.shadowColor);
-    if (fill.a > 0 || L.gradient) {
-      if (L.gradient) b.Ramp(r.x, r.y, r.w, r.h, Shade(L.gradientColor, shade), L.gradientAngle);
-      b.RoundRect(r.x, r.y, r.w, r.h, rr, fill);
-      b.EndRamp();
-    }
-    if (L.outlineWidth > 0) {
-      const Color inner{L.outlineColor.r, L.outlineColor.g, L.outlineColor.b, 0};
-      b.RoundRect(r.x, r.y, r.w, r.h, rr, inner, L.outlineWidth * s, L.outlineColor);
-    }
-    if (border > 0) b.RoundRect(r.x, r.y, r.w, r.h, rr, {borderColor.r, borderColor.g, borderColor.b, 0}, border, borderColor);
+    paint.Box(*i.look, i.scale, {r.x, r.y, r.w, r.h}, fill, radius, border, borderColor, shade);
   };
-  // The element's image in `r`, 9-sliced when it has a border; false: no such image.
   auto picture = [&](const Item& i, const std::string& path, const Rect& r, Color tint) {
-    const Image& t = ImageFor(rhi, assetsDir, path);
-    if (!t.t.Valid()) return false;
-    const float slice = i.e->slice;
-    if (slice > 0) { // 9-slice: corners keep their size
-      Rect parts[9];
-      float uv[9][4];
-      NineSlice(r, slice * i.scale, slice, t.w, t.h, parts, uv);
-      for (int k = 0; k < 9; ++k)
-        if (parts[k].w > 0 && parts[k].h > 0) b.Image(parts[k].x, parts[k].y, parts[k].w, parts[k].h, t.t, uv[k][0], uv[k][1], uv[k][2], uv[k][3], tint);
-    } else {
-      b.Image(r.x, r.y, r.w, r.h, t.t, 0, 0, 1, 1, tint);
-    }
-    return true;
+    return paint.Picture(path, {r.x, r.y, r.w, r.h}, i.e->slice, i.scale, tint);
   };
   auto textIn = [&](const Item& i, const Rect& r, const std::string& str, UITextAlign align, Color col) {
-    const UILook& L = *i.look;
-    Font* f = FontFor(rhi, assetsDir, L.font, font);
-    if (!f || str.empty()) return;
-    const float s = i.scale, size = i.e->fontSize * s, lh = f->LineHeight(size);
-    std::vector<std::string_view> lines;
-    for (size_t a = 0; a <= str.size();) {
-      size_t n = str.find('\n', a);
-      if (n == std::string::npos) n = str.size();
-      lines.emplace_back(str.data() + a, n - a);
-      a = n + 1;
-    }
-    const float top = r.y + (r.h - lh * (float)lines.size()) * 0.5f;
-    const float pad = align == UITextAlign::Center ? 0 : std::min(12 * s, r.w * 0.1f);
-    std::vector<float> xs;
-    float left = r.x + r.w, right = r.x;
-    for (std::string_view l : lines) {
-      const float w = f->Measure(size, l);
-      const float x = align == UITextAlign::Left ? r.x + pad : align == UITextAlign::Right ? r.x + r.w - pad - w : r.x + (r.w - w) * 0.5f;
-      xs.push_back(x);
-      left = std::min(left, x);
-      right = std::max(right, x + w);
-    }
-    if (f != font) b.SetTextAtlas(f->Atlas());
-    auto each = [&](float dx, float dy, auto&& draw) {
-      float y = top + dy;
-      for (size_t k = 0; k < lines.size(); ++k, y += lh) draw(xs[k] + dx, y, lines[k]);
-    };
-    const float outline = L.textOutlineWidth * s;
-    if (L.textShadowColor.a > 0) {
-      const float blur = L.textShadowBlur * s;
-      each(L.textShadowOffset.x * s, L.textShadowOffset.y * s, [&](float x, float y, std::string_view l) {
-        if (outline > 0 || blur > 0) f->DrawStyled(b, x, y, size, L.textShadowColor, l, outline, blur);
-        else f->DrawText(b, x, y, size, L.textShadowColor, l);
-      });
-    }
-    if (outline > 0)
-      each(0, 0, [&](float x, float y, std::string_view l) { f->DrawStyled(b, x, y, size, L.textOutlineColor, l, outline, 0); });
-    if (L.textGradient) {
-      Color to = L.textGradientColor;
-      to.a *= col.a; // dimmed text (placeholders) stays dimmed
-      b.Ramp(left, top, right - left, lh * (float)lines.size(), to, L.textGradientAngle);
-    }
-    each(0, 0, [&](float x, float y, std::string_view l) {
-      if (outline > 0) f->DrawStyled(b, x, y, size, col, l, 0, 0); // the same glyph shapes as its outline
-      else f->DrawText(b, x, y, size, col, l);
-    });
-    b.EndRamp();
-    if (f != font) b.SetTextAtlas(mainAtlas);
+    paint.Text(*i.look, i.scale, i.e->fontSize, {r.x, r.y, r.w, r.h}, str, align, col);
   };
   auto text = [&](const Item& i, const std::string& s, UITextAlign align) { textIn(i, i.r, s, align, i.e->textColor); };
 
@@ -610,7 +505,7 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
       const float fr = radius - inset, ft = th > 0 ? std::max(th - 2 * inset, 1.f) : 0.f;
       if (i.anim && i.motion->ghost && i.anim->ghost > v) b.Arc(cx, cy, fr, ft, start, sweep * i.anim->ghost, i.motion->ghostColor, L.roundCaps);
       if (L.fillGradient) b.Ramp(i.r.x, i.r.y, i.r.w, i.r.h, L.fillGradientColor, L.fillGradientAngle);
-      const Image& img = ImageFor(rhi, assetsDir, L.fillImage);
+      const UIPaint::Image& img = paint.ImageFor(L.fillImage);
       if (img.t.Valid()) b.ArcImage(cx, cy, fr, ft, start, sweep * v, img.t, white);
       else b.Arc(cx, cy, fr, ft, start, sweep * v, e.fillColor, L.roundCaps);
       b.EndRamp();
@@ -636,7 +531,7 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
     if (v <= 0) return;
     const Rect part = portion(v);
     if (L.fillGradient) b.Ramp(in.x, in.y, in.w, in.h, L.fillGradientColor, L.fillGradientAngle); // revealed, not squeezed
-    if (!L.fillImage.empty() && ImageFor(rhi, assetsDir, L.fillImage).t.Valid()) {
+    if (!L.fillImage.empty() && paint.ImageFor(L.fillImage).t.Valid()) {
       b.PushClip(part.x, part.y, part.w, part.h);
       picture(i, L.fillImage, in, white);
       b.PopClip();
@@ -651,13 +546,16 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
     b.EndRamp();
   };
 
-  const Item* openDropdown = nullptr;
-  UIElement posed; // an element as its motion shows it this frame
+  Item openDropdown;
+  bool anyOpen = false;
+  UIElement posed, openElement; // an element as its motion shows it this frame
   for (const Item& placed : layout_) {
     Item i = placed;
+    i.e = i.v;
     if (const Anim* a = i.anim) {
       const UIMotion& m = *i.motion;
-      posed = *i.e;
+      posed = *i.v;
+      posed.hovered = placed.e->hovered, posed.pressed = placed.e->pressed;
       if (posed.kind == UIKind::ProgressBar) posed.value = a->shown;
       const Color base = posed.color.a > 0 ? posed.color : posed.kind == UIKind::Button || posed.kind == UIKind::Dropdown ? kButtonFill : Color{1, 1, 1, posed.kind == UIKind::Image ? 1.f : 0.f};
       Color c = base;
@@ -691,7 +589,7 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
       case UIKind::Image: {
         const Color tint = e.color.a > 0 ? e.color : Color{1, 1, 1, 1};
         const UILook& L = *i.look;
-        const bool loaded = ImageFor(rhi, assetsDir, e.image).t.Valid();
+        const bool loaded = paint.ImageFor(e.image).t.Valid();
         if (!loaded) {
           box(i, i.r, e.color, rad);
           break;
@@ -727,7 +625,11 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
         box(i, i.r, e.color, rad);
         const float side = std::min(i.r.h - 8 * s, 40 * s), bx = i.r.x + 4 * s, by = i.r.y + (i.r.h - side) * 0.5f;
         const bool on = e.value >= 0.5f;
-        b.Rect(bx, by, side, side, on ? e.fillColor : kFieldFill, 4 * s, (e.hovered ? 2.5f : 1.5f) * s, Color{1, 1, 1, e.hovered ? 0.8f : 0.5f});
+        const UILook& L = *i.look;
+        const Color off = L.knobColor.a > 0 ? L.knobColor : kFieldFill;
+        const float corner = L.knobCorner < 0 ? 4 * s : L.knobCorner * s;
+        if (L.knobOutlineWidth < 0) b.Rect(bx, by, side, side, on ? e.fillColor : off, corner, (e.hovered ? 2.5f : 1.5f) * s, Color{1, 1, 1, e.hovered ? 0.8f : 0.5f});
+        else b.Rect(bx, by, side, side, on ? e.fillColor : off, corner, (L.knobOutlineWidth + (e.hovered ? 1.f : 0.f)) * s, L.knobOutlineColor);
         if (on) {
           b.Line(bx + side * 0.22f, by + side * 0.52f, bx + side * 0.42f, by + side * 0.72f, 3 * s, Color{1, 1, 1, 1});
           b.Line(bx + side * 0.42f, by + side * 0.72f, bx + side * 0.78f, by + side * 0.3f, 3 * s, Color{1, 1, 1, 1});
@@ -739,12 +641,16 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
         const UILook& L = *i.look;
         const float v = std::clamp(e.value, 0.f, 1.f), th = std::max(6 * s, i.r.h * 0.2f), ty = i.r.y + (i.r.h - th) * 0.5f;
         const float knob = std::min(i.r.h, 34 * s), kx = i.r.x + knob * 0.5f + (i.r.w - knob) * v;
-        box(i, {i.r.x, ty, i.r.w, th}, e.color.a > 0 ? e.color : kBarFill, th * 0.5f);
+        const float track = L.knobCorner < 0 ? th * 0.5f : std::min(L.knobCorner * s, th * 0.5f);
+        box(i, {i.r.x, ty, i.r.w, th}, e.color.a > 0 ? e.color : kBarFill, track);
         if (L.fillGradient) b.Ramp(i.r.x, ty, i.r.w, th, L.fillGradientColor, L.fillGradientAngle);
-        b.Rect(i.r.x, ty, kx - i.r.x, th, e.fillColor, th * 0.5f);
+        b.Rect(i.r.x, ty, kx - i.r.x, th, e.fillColor, track);
         b.EndRamp();
-        b.Rect(kx - knob * 0.5f, i.r.y + (i.r.h - knob) * 0.5f, knob, knob, e.pressed ? Shade(Color{1, 1, 1, 1}, 0.8f) : Color{1, 1, 1, 1}, knob * 0.5f,
-               e.hovered ? 2 * s : 0, kAccent);
+        const Color face = L.knobColor.a > 0 ? L.knobColor : Color{1, 1, 1, 1};
+        const bool usual = L.knobOutlineWidth < 0;
+        b.Rect(kx - knob * 0.5f, i.r.y + (i.r.h - knob) * 0.5f, knob, knob, e.pressed ? Shade(face, 0.8f) : face,
+               L.knobCorner < 0 ? knob * 0.5f : std::min(L.knobCorner * s, knob * 0.5f),
+               usual ? (e.hovered ? 2 * s : 0) : (L.knobOutlineWidth + (e.hovered ? 1.f : 0.f)) * s, usual ? kAccent : L.knobOutlineColor);
         break;
       }
       case UIKind::InputField: { // a field, its text (or the placeholder) and a caret while focused
@@ -754,7 +660,7 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
         dim.a *= 0.45f;
         b.PushClip(i.r.x + 4 * s, i.r.y, i.r.w - 8 * s, i.r.h);
         textIn(i, i.r, empty ? e.placeholder : e.text, e.align, empty ? dim : e.textColor);
-        if (Font* f = FontFor(rhi, assetsDir, i.look->font, font); e.focused && f) {
+        if (Font* f = paint.FontFor(i.look->font); e.focused && f) {
           const float size = e.fontSize * s, pad = std::min(12 * s, i.r.w * 0.1f);
           const float tw = empty ? 0.f : f->Measure(size, e.text);
           const float cx = e.align == UITextAlign::Left ? i.r.x + pad + tw : e.align == UITextAlign::Right ? i.r.x + i.r.w - pad : i.r.x + (i.r.w + tw) * 0.5f;
@@ -783,15 +689,15 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
         const float cx = i.r.x + i.r.w - 18 * s, cy = i.r.y + i.r.h * 0.5f;
         const float tri[4][2] = {{cx - 6 * s, cy - 3 * s}, {cx + 6 * s, cy - 3 * s}, {cx, cy + 4 * s}, {cx, cy + 4 * s}};
         b.Quad(tri, e.textColor);
-        if (e.open && i.object == openList_) openDropdown = &i;
+        if (e.open && i.object == openList_) openDropdown = i, openElement = e, openDropdown.e = &openElement, anyOpen = true;
         break;
       }
     }
     if (i.clipped) b.PopClip();
     b.Opacity(1);
   }
-  if (openDropdown) { // the open list over everything
-    const Item& i = *openDropdown;
+  if (anyOpen) { // the open list over everything
+    const Item& i = openDropdown;
     const std::vector<std::string> opts = Options(*i.e);
     const int at = (int)std::lround(i.e->value);
     for (int k = 0; k < (int)opts.size(); ++k) {
@@ -803,18 +709,12 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
   }
   if (!navFocus_.empty()) // where keyboard / gamepad navigation is
     for (const Item& i : layout_)
-      if (i.object == navFocus_ && i.r.w > 0 && i.e->visible && !i.leaving && i.alpha > 0.5f) b.Rect(i.r.x - 4 * i.scale, i.r.y - 4 * i.scale, i.r.w + 8 * i.scale, i.r.h + 8 * i.scale, {0, 0, 0, 0}, (i.e->cornerRadius + 4) * i.scale, 2 * i.scale, Color{1.f, 0.8f, 0.25f, 1.f});
+      if (i.object == navFocus_ && i.r.w > 0 && i.e->visible && !i.leaving && i.alpha > 0.5f) b.Rect(i.r.x - 4 * i.scale, i.r.y - 4 * i.scale, i.r.w + 8 * i.scale, i.r.h + 8 * i.scale, {0, 0, 0, 0}, (i.v->cornerRadius + 4) * i.scale, 2 * i.scale, Color{1.f, 0.8f, 0.25f, 1.f});
   b.PopClip();
 }
 
-void GameUI::Shutdown(RHI& rhi) {
-  for (auto& [path, t] : images_)
-    if (t.t.Valid()) rhi.DestroyTexture(t.t);
-  images_.clear();
-  for (auto& [path, f] : fonts_)
-    if (f) f->Shutdown();
-  fonts_.clear();
-}
+void GameUI::Shutdown(RHI& rhi) { paint_->Shutdown(rhi); }
+uint64_t GameUI::ImageBytes() const { return paint_->ImageBytes(); }
 
 void GameUI::NineSlice(const Rect& r, float border, float slicePx, int texW, int texH, Rect out[9], float uv[9][4]) {
   const float bx = std::clamp(border, 0.f, r.w * 0.5f), by = std::clamp(border, 0.f, r.h * 0.5f);

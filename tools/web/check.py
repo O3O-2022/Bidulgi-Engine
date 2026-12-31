@@ -309,9 +309,43 @@ def hop(cdp, url, shot):
     return 1 if failed else 0
 
 
+def morph(cdp, url, shot):
+    """The morph check game (two glTF quads with blend shapes, Smile at 1): the page starts, draws, and the picture is saved (--shot) to compare
+    with the packaged desktop game's."""
+    cdp.call("Runtime.enable")
+    cdp.call("Page.enable")
+    cdp.call("Page.addScriptToEvaluateOnNewDocument", source=TAP + KEEP)
+    cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=720, deviceScaleFactor=1, mobile=False)
+    cdp.call("Page.navigate", url=url + "?fps")
+    res = {}
+    if not wait_for(cdp, lambda: cdp.js("getComputedStyle(document.getElementById('go')).display") == "block", 60):
+        print("WEBCHECK MORPH FAIL: no start button; console: " + " | ".join(cdp.logs[-5:]))
+        return 1
+    click_start(cdp)
+    res["started"] = wait_for(cdp, lambda: log_has(cdp, "player: scene"), 60)
+    cdp.pump(3.0)
+    # (the GPU particle pipelines cannot be translated to WebGL2: known, they are not drawn there)
+    bad = [l for l in cdp.logs if (("[error]" in l) or ("RuntimeError" in l) or ("failed" in l.lower() and "gltf" in l.lower())) and "particles (gpu" not in l]
+    res["no_errors"] = not bad
+    if bad:
+        print("WEBCHECK MORPH console: " + " | ".join(bad[:4]))
+    if shot:
+        data = cdp.js("document.getElementById('canvas').toDataURL('image/png')")
+        with open(shot, "wb") as f:
+            f.write(base64.b64decode(data.split(",", 1)[1]))
+    cdp.pump(3.0)
+    fps = [int(m.group(1)) for l in cdp.logs for m in [re.match(r"FPS (\d+)", l)] if m]
+    tail = sorted(fps[-3:])
+    res["fps"] = tail[len(tail) // 2] if tail else None
+    res["fps_ok"] = (res["fps"] or 0) >= 45
+    failed = [k for k, v in res.items() if k != "fps" and not v]
+    print("WEBCHECK MORPH " + ("PASS" if not failed else "FAIL " + ",".join(failed)) + " " + json.dumps(res))
+    return 1 if failed else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--game", default="check", choices=["check", "runner", "hop"])
+    ap.add_argument("--game", default="check", choices=["check", "runner", "hop", "morph"])
     ap.add_argument("--shot", default="")
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--url", required=True)
@@ -323,6 +357,8 @@ def main():
         return runner(cdp, a.url, a.shot)
     if a.game == "hop":
         return hop(cdp, a.url, a.shot)
+    if a.game == "morph":
+        return morph(cdp, a.url, a.shot)
     res = {}
 
     cdp.call("Runtime.enable")

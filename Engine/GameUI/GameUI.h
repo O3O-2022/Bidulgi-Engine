@@ -11,7 +11,9 @@
 //
 // rect is the game view in the caller's units (editor: UI units; player: pixels); mouse positions are in the same.
 #include "Core/Math.h"
+#include "GameUI/GameUIComponents.h"
 #include "RHI/RHI.h"
+#include <deque>
 #include <map>
 #include <memory>
 #include <string>
@@ -21,9 +23,8 @@ namespace bdg {
 class Scene;
 class Batch2D;
 class Font;
-struct UIElement;
-struct UILook;
-struct UIMotion;
+class UIStyles;
+class UIPaint;
 
 class GameUI {
 public:
@@ -33,6 +34,8 @@ public:
   bool animate = true;
   float gameSpeed = 1.f;  // the game's time next to real time: 0 while paused (elements with unscaledTime off stop)
   float fixedDt = -1.f;   // seconds per Draw; < 0 = measured with a clock (tests and fixed-frame runs give it)
+  std::string assets;     // where .uistyle files are looked for (Draw sets it)
+  int StyleLoads() const; // style files parsed so far (tests)
   struct Rect { float x = 0, y = 0, w = 0, h = 0; };
   // One frame of input for the UI: the mouse, and what the keyboard / wheel gave since the last frame.
   struct Pointer {
@@ -58,7 +61,7 @@ public:
   struct Placed { std::string object, parent, canvas; Rect r, parentRect; float scale = 1; bool clipped = false; Rect clip; bool laidOut = false; };
   std::vector<Placed> Placement() const;
   size_t Elements() const { return layout_.size(); }
-  uint64_t ImageBytes() const { uint64_t b = 0; for (const auto& [k, im] : images_) b += (uint64_t)im.w * (uint64_t)im.h * 4; return b; } // the UI images on the GPU (Profiler)
+  uint64_t ImageBytes() const; // the UI images on the GPU (Profiler)
   int Clicks() const { return clicks_; } // clicks seen since the view started (tests)
   const std::string& Focused() const { return focused_; } // the input field that has the keyboard ("" = none)
   // Keyboard / pad navigation only works while a menu is up (a screen opened with UIScreen / UI.Open), so a game that uses the
@@ -87,6 +90,7 @@ private:
   struct Item {
     std::string object;
     UIElement* e = nullptr;
+    UIElement* v = nullptr; // as it looks: e, or a copy with the style's values
     const UILook* look = nullptr; // never null (a plain one when the object has no UILook)
     Rect r;
     float scale = 1;
@@ -106,11 +110,7 @@ private:
   const Item* Hit(float x, float y, bool controlsOnly) const;
   std::vector<std::string> Options(const UIElement& e) const;
   std::vector<Item> layout_; // drawing order
-  struct Image { TextureHandle t; int w = 0, h = 0; };
-  std::map<std::string, Image> images_;
-  const Image& ImageFor(RHI& rhi, const std::string& assetsDir, const std::string& path);
-  std::map<std::string, std::unique_ptr<Font>> fonts_; // UILook.font (null: could not be loaded)
-  Font* FontFor(RHI& rhi, const std::string& assetsDir, const std::string& path, Font* main);
+  std::unique_ptr<UIPaint> paint_; // drawing helpers and the image / font caches
   std::string pressedOn_;    // object id of the control the press started on
   std::string sliding_;      // slider being dragged
   std::string focused_;      // input field with the keyboard
@@ -120,6 +120,10 @@ private:
   bool wasDown_ = false;
   int clicks_ = 0;
   std::map<std::string, Anim> anims_;
+  std::unique_ptr<UIStyles> styles_;
+  std::deque<UIElement> styled_;  // this Layout's styled copies (Item pointers stay valid: deques do not move them)
+  std::deque<UILook> styledLooks_;
+  std::deque<UIMotion> styledMotions_;
   uint64_t frame_ = 1;      // Draw count
   bool stepping_ = false;   // the Layout inside Draw moves the motion on
   float dt_ = 0;

@@ -123,6 +123,7 @@ UIElement가 있는 오브젝트에 **UILook** 컴포넌트를 더하면(Details
 | | `textOutlineWidth` · `textOutlineColor` | 글자 외곽선(글자 크기의 약 1/6까지) |
 | | `textShadowColor` · `textShadowOffset` · `textShadowBlur` | 글자 그림자 |
 | | `textGradient` · `textGradientColor` · `textGradientAngle` | 글자 두 색 |
+| 손잡이·체크 상자 | `knobColor` · `knobCorner`(-1 = 둥근 손잡이, 0 = 네모) · `knobOutlineWidth` · `knobOutlineColor` | 슬라이더 손잡이·트랙과 토글 상자. 기본값은 원래 모습 |
 | 채움 (진행 막대) | `fillShape` | `Right`(기본)·`Left`·`Up`·`Down`·`Radial`(원형 게이지) |
 | | `fillImage` | 채워진 부분에 그릴 그림(늘리지 않고 잘라서). 요소의 `image`는 빈 바 |
 | | `fillGradient` · `fillGradientColor` · `fillGradientAngle` | 채움 두 색 (찬 만큼 드러남) |
@@ -155,6 +156,28 @@ UIElement 오브젝트에 **UIMotion**을 더하면 코드 없이 움직입니�
 | 시간 | `unscaledTime`(기본 켬) | 게임이 멈추거나 느려져도 메뉴는 그대로 움직임. 끄면 게임 시간을 따름 |
 
 검사: `BDG_UIMOTION_TEST`(시간을 정해 그린 픽셀, 30 fps와 240 fps가 같은 그림), 닫히는 화면은 단위 테스트.
+
+## 스타일: `.uistyle` (GUI-3)
+
+한 화면의 모양을 파일 하나로 맞춥니다. **Canvas나 바깥 패널에 UILook을 붙이고 `style`만 고르면** 그 안의 모든 요소가 씁니다(안쪽 요소가 다른 `style`을 고르면 그쪽). `style` 값은 `clean`(깔끔함)·`action`(액션)·`pixel`(픽셀) 또는 Assets 기준 `.uistyle` 파일 경로입니다.
+
+```jsonc
+// Assets/UIStyles/game.uistyle  — 주석과 끝 쉼표 허용. 저장하면 바로 반영
+{
+  "*":      { "UILook":    { "textShadowColor": [0,0,0,0.5] } },          // 모든 요소
+  "Button": { "UIElement": { "color": [0.2,0.44,0.94,1], "cornerRadius": 12 },
+              "UIMotion":  { "hoverScale": 1.05 } },                      // 종류별
+  "title":  { "UIElement": { "fontSize": 72 } }                           // UILook.styleClass = "title"
+}
+```
+
+- 구역: `"*"` → 종류(`Panel`·`Text`·`Button`·`ProgressBar`…) → 클래스 이름 순으로 덮어씁니다. 값은 `UIElement`·`UILook`·`UIMotion` 아래에 필드 이름 그대로.
+- **요소에서 고친 값(기본값이 아닌 값)이 우선**입니다. 기본값으로 되돌리면 다시 스타일을 따릅니다.
+- `kind`·`text`·`value`·`bind`·`onClick`·`visible`처럼 요소 자체를 정하는 값은 스타일에 넣을 수 없습니다(경고).
+- 내장 3종에는 `title`·`danger`(액션은 `combo`도) 클래스가 있습니다. 내장을 고치려면 `Engine/GameUI/UIStyle.cpp`의 글을 복사해 파일로 두고 그 경로를 고르거나, 프로젝트 Assets에 같은 이름(`action.uistyle`)으로 둡니다.
+- 스타일로 준 `disappear`도 `UI.Close`가 다 움직일 때까지 기다립니다.
+
+검사: `BDG_UISTYLE_TEST`(상속, 종류·클래스, 요소 값 우선, 핫 리로드, 내장 3종).
 
 ## UI Designer 워크스페이스
 

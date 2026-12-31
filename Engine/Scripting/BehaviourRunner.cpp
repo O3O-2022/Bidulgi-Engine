@@ -76,6 +76,13 @@ void BehaviourRunner::Frame(Scene& scene, CommandBus& bus, double dt) {
   Pull(scene, bus);
 }
 
+void BehaviourRunner::Gui(Scene& scene, CommandBus& bus) {
+  if (!active_) return;
+  DotNetHost& host = DotNetHost::Instance();
+  host.Attach(&scene, &bus);
+  host.TickBehaviours(DotNetHost::Phase::Gui, 0, time_, frame_);
+}
+
 std::string BehaviourRunner::FieldsOf(const std::string& object) const {
   std::string out = "{";
   for (const Inst& i : insts_) {
