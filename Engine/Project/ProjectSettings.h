@@ -89,6 +89,9 @@ public:
   BPROPERTY(Edit, Range = "0,100", Tooltip = "Share of the window the 3D scene is drawn at, rebuilt to full size (GFX-8): 40-100 %, 0 = the quality tier's")
   int32_t renderScale = 0;
   BPROPERTY(Edit, Range = "0,240", Tooltip = "Lower the render scale by itself to hold this frame rate (0 = off)") int32_t targetFps = 0;
+  BPROPERTY(Edit, Tooltip = "Sun shadows traced by ray, on PCs that can (others keep shadow maps)") bool rayShadows = false;
+  BPROPERTY(Edit, Tooltip = "Reflections of what is off screen traced by ray, on PCs that can") bool rayReflections = false;
+  BPROPERTY(Edit, Tooltip = "Fine indirect light traced by ray, on PCs that can (others keep probes and SSAO)") bool rayIndirect = false;
 };
 
 BSTRUCT()

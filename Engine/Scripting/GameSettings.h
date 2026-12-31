@@ -7,6 +7,7 @@
 //   graphics.quality     "Auto" | "Potato" | "Low" | "Medium" | "High" | "Ultra"
 //   graphics.resolution  "1920x1080" ("" = the window as it is)      graphics.windowMode "Windowed" | "Borderless" | "Fullscreen"
 //   graphics.vsync       bool                                        graphics.frameLimit  0 (off) .. 500
+//   graphics.rayShadows / rayReflections / rayIndirect   "Default" (the project's) | "On" | "Off"; only a ray tracing GPU shows them
 //   audio.master / music / effects / voice   0..1 (the audio mixer's groups)
 //   controls.sensitivity 0.1..5   controls.invertY bool   controls.bindings {"Jump":["Space","Gamepad.South"], ...}
 //   language             "en" | "ko" ...  (the game's own list)

@@ -3574,6 +3574,9 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         e->sceneView->gameShake = e->play.Shake(); // camera shake while playing (E-9)
         e->sceneView->gameFrame = bdg::FitGameFrame(game->x, game->y, game->w, game->h, e->gameDevice, e->gameLandscape);
         e->sceneView->renderScalePercent = e->project.display.renderScale; // GFX-8
+        e->sceneView->rayShadows = e->project.display.rayShadows;
+        e->sceneView->rayReflections = e->project.display.rayReflections;
+        e->sceneView->rayIndirect = e->project.display.rayIndirect;
         e->sceneView->targetFps = e->project.display.targetFps;
         e->sceneView->RenderGame(*e->model, e->assetsOpen ? &e->assets : nullptr, *game, scale);
         GameViewPictures().Render(GameViewUI(), e->rhi, *e->r3d, e->sceneView->Materials(), *e->model, e->assetsOpen ? &e->assets : nullptr, *e->sceneView);

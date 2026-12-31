@@ -120,6 +120,8 @@ public:
   EditorCamera camera;
   QualitySettings quality = QualityPreset(QualityTier::Medium); // tier shown in the editor (queue 3-5)
   int renderScalePercent = 0, targetFps = 0; // the project's own upscaling settings for the game view (GFX-8), 0 = the tier's
+  // ray traced effects the game asks for (project settings, the player's choice); without a ray tracing GPU they change nothing
+  bool rayShadows = false, rayReflections = false, rayIndirect = false;
   // Automatic tier (3-5c): measures this device once (cached per GPU in `cachePath`, empty = no cache), picks the tier
   // and clamps it to the project's range; from then on a sustained frame drop steps down one tier (never below min).
   QualityTier DetectQuality(const ProjectQuality& range, const std::string& cachePath);
