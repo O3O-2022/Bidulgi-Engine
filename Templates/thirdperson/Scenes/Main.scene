@@ -20,8 +20,9 @@
 {"id":"player","name":"Player","pos":[0,0.9,6],"Rigidbody":{"type":"Character","mass":70,"freezeRotation":true,"linearDamping":0},"Collider":{"shape":"Capsule","radius":0.3,"height":1.8},"ThirdPersonController":{}}
 {"id":"hero","name":"Hero","parent":"player","pos":[0,-0.9,0],"rot":[0,180,0],"MeshRenderer":{"mesh":"Models/Hero.gltf"},"Animator":{"graph":"Anim/Hero.animgraph"},"AnimatorIK":{"alignFeet":true},"Ragdoll":{"blendTime":0.15}}
 {"id":"camera","name":"Camera","pos":[0,2.6,10.2],"rot":[-15,0,0],"Camera":{"fov":60},"AudioListener":{},"FollowCamera":{}}
-{"id":"hud","name":"HUD","UICanvas":{}}
-{"id":"ui_speed","name":"speed","parent":"hud","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,28],"size":[420,64],"text":"속도 0.0 m/s","fontSize":40,"align":"Left","color":[0,0,0,0.35],"cornerRadius":12}}
-{"id":"ui_state","name":"state","parent":"hud","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,100],"size":[420,52],"text":"상태 -","fontSize":32,"align":"Left","color":[0,0,0,0.35],"cornerRadius":12}}
-{"id":"ui_help","name":"help","parent":"hud","UIElement":{"kind":"Text","anchor":"BottomLeft","position":[40,-28],"size":[1000,48],"text":"WASD 이동 · Shift 달리기 · Space 점프 · 마우스 시점 · E 손 흔들기","fontSize":26,"align":"Left","textColor":[1,1,1,0.9]}}
+{"id":"hud","name":"HUD","UICanvas":{"matchHeight":0.5},"UILook":{"style":"action"}}
+{"id":"ui_safe","name":"safeArea","parent":"hud","UIElement":{"kind":"Spacer","anchor":"Stretch","position":[0,0],"size":[0,0]},"UIFit":{"safeArea":true}}
+{"id":"ui_speed","name":"speed","parent":"ui_safe","UIElement":{"kind":"Panel","anchor":"TopLeft","position":[40,28],"size":[420,76],"text":"속도 0.0 m/s","fontSize":42,"align":"Left"},"UIMotion":{"appear":"FromLeft","duration":0.35}}
+{"id":"ui_state","name":"state","parent":"ui_safe","UIElement":{"kind":"Panel","anchor":"TopLeft","position":[40,120],"size":[300,60],"text":"상태 -","fontSize":30,"align":"Left"},"UIMotion":{"appear":"FromLeft","duration":0.35,"delay":0.08,"bump":0.12}}
+{"id":"ui_help","name":"help","parent":"ui_safe","UIElement":{"kind":"Panel","anchor":"BottomLeft","position":[40,-32],"size":[760,96],"text":"WASD 이동 · Shift 달리기 · Space 점프\n마우스 시점 · E 손 흔들기 · P 일시정지","fontSize":28,"align":"Left"},"UIMotion":{"appear":"FromBottom","duration":0.4,"delay":0.15}}
 {"id":"menus","name":"Menus","LuaBehaviour":{"script":"Menus.lua"}}

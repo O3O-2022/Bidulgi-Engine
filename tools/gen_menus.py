@@ -11,7 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ACTION_KO = {'Jump': '점프', 'Sprint': '달리기', 'Fire': '쏘기', 'Reload': '재장전', 'Wave': '손 흔들기', 'Pause': '일시정지 메뉴'}
 TEMPLATES = {
     'fps': {'actions': ['Jump', 'Sprint', 'Fire', 'Reload', 'Pause'], 'main_menu': True},
-    'thirdperson': {'actions': ['Jump', 'Sprint', 'Wave', 'Pause'], 'main_menu': False},
+    'thirdperson': {'actions': ['Jump', 'Sprint', 'Wave', 'Pause'], 'main_menu': False, 'style': 'action'},
 }
 PANEL = [0.12, 0.14, 0.2, 0.96]
 BTN = [0.3, 0.3, 0.38, 1]
@@ -19,14 +19,42 @@ GOOD = [0.25, 0.55, 0.35, 1]
 GOLD = [1, 0.85, 0.5, 1]
 
 
+STYLE = None  # the .uistyle of the template being written (None: the menus' own flat colours)
+
+
 class Screen:
-    def __init__(self, name, order):
-        self.lines = [{"v": 1, "defaults": "1.0", "prefab": name}, {"id": "root", "name": name, "UICanvas": {"order": order}}]
+    def __init__(self, name, order, match=0.5):
+        root = {"id": "root", "name": name, "UICanvas": {"order": order}}
+        if STYLE:
+            root["UICanvas"]["matchHeight"] = match  # fits a portrait screen too
+            root["UILook"] = {"style": STYLE}
+        self.lines = [{"v": 1, "defaults": "1.0", "prefab": name}, root]
 
     def add(self, id, name, parent, kind, **f):
         el = {"kind": kind}
         el.update(f)
-        self.lines.append({"id": id, "parent": "@" + parent, "name": name, "UIElement": el})
+        line = {"id": id, "parent": "@" + parent, "name": name, "UIElement": el}
+        if STYLE:
+            if id == 'shade':
+                el['kind'] = 'Image'  # a plain dim: no panel look
+            elif kind == 'Panel' and el.get('color') == [0, 0, 0, 0]:
+                el['kind'] = 'Spacer'  # a page that only holds its children
+                del el['color']
+            elif kind == 'Panel' and el.get('color') == PANEL:
+                del el['color'], el['cornerRadius']
+                line["UIMotion"] = {"appear": "Pop", "duration": 0.22}
+            elif kind == 'Button':
+                if el.get('color') not in (GOOD, BTN):
+                    line["UILook"] = {"styleClass": "danger"}
+                el.pop('color', None)
+                el.pop('cornerRadius', None)
+                if id in ('quit',):
+                    line["UILook"] = {"styleClass": "danger"}
+                line["UIMotion"] = {"hoverScale": 1.05, "selectedScale": 1.05, "pressedScale": 0.96}
+            elif kind == 'Text' and el.get('textColor') == GOLD:
+                del el['textColor']
+                line["UILook"] = {"styleClass": "title"}
+        self.lines.append(line)
 
     def text(self, id, parent, x, y, w, h, text, size=32, align='Left', color=None):
         self.add(id, id, parent, 'Text', anchor='TopLeft', position=[x, y], size=[w, h], text=text, fontSize=size, align=align, textColor=color or [1, 1, 1, 1])
@@ -59,7 +87,7 @@ def pause_menu(main_menu):
 
 
 def settings_menu(actions):
-    s = Screen('SettingsMenu', 12)
+    s = Screen('SettingsMenu', 12, 0.25)
     s.add('shade', 'shade', 'root', 'Panel', anchor='Stretch', position=[0, 0], size=[0, 0], color=[0, 0, 0, 0.6])
     s.add('box', 'set_box', 'root', 'Panel', anchor='Center', size=[1160, 860], color=PANEL, cornerRadius=18)
     s.text('t', 'box', 40, 24, 600, 70, '설정', 52, color=GOLD)
@@ -123,7 +151,7 @@ def settings_menu(actions):
 
 
 def save_menu():
-    s = Screen('SaveMenu', 12)
+    s = Screen('SaveMenu', 12, 0.25)  # a wide window: follow the width more
     s.add('shade', 'shade', 'root', 'Panel', anchor='Stretch', position=[0, 0], size=[0, 0], color=[0, 0, 0, 0.6])
     s.add('box', 'save_box', 'root', 'Panel', anchor='Center', size=[1200, 760], color=PANEL, cornerRadius=18)
     s.text('t', 'box', 40, 24, 700, 70, '저장 / 불러오기', 52, color=GOLD)
@@ -341,7 +369,9 @@ return M
 
 
 def main():
+    global STYLE
     for tname, t in TEMPLATES.items():
+        STYLE = t.get('style')
         d = os.path.join(ROOT, 'Templates', tname, 'Assets')
         pause_menu(t['main_menu']).dump(os.path.join(d, 'UI', 'PauseMenu.ui'))
         settings_menu(t['actions']).dump(os.path.join(d, 'UI', 'SettingsMenu.ui'))
