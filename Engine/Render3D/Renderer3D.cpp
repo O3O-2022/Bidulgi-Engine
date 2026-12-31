@@ -5014,6 +5014,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   stats_.clusterRefs = clusterRefs;
   stats_.clusterMax = clusterMax;
   stats_.clustersUsed = clustersUsed;
+  gPhases.Mark("local shadows");
   bool outline = extras && !extras->outlined.empty();
   if (outline) { // selection mask first (its own target, no depth: the outline shows through other objects)
     if (!maskRT_.Valid() || maskW_ != w || maskH_ != h) {
@@ -5093,6 +5094,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       }
     }
   }
+  gPhases.Mark("geo prepass");
   if (bg.draw && f.cloud[3] > 0.5f && view != DebugView::Wireframe) { // the clouds, at half size
     const int cw = std::max(w / 2, 1), ch = std::max(h / 2, 1);
     if (!cloudRT_.Valid() || cloudW_ != cw || cloudH_ != ch) {
@@ -5107,6 +5109,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     ++draws_;
     if (timing) Mark(timer, "clouds");
   }
+  gPhases.Mark("clouds");
   if (ssaoOn) {
     SsaoData sd{{q.ssaoRadius, q.ssaoIntensity, 0, 0}, {0, 0, 0, 0}};
     rhi_->UpdateBuffer(ssaoUbo_, &sd, sizeof(sd));
@@ -5128,6 +5131,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     if (timing) Mark(timer, "ssao");
   }
   gPhases.Mark("local shadows, fog, geo, ssao");
+  gPhases.Mark("ssao");
   // GFX-10 (reflections) and GFX-11 (fine indirect light): rays from the CPU source into a half-size image, accumulated over frames with the surface's own motion,
   // blurred where depth and normal agree; the scene shader reads them at texture unit 21 (reflections) and 22 (indirect light; 20 is the height map)
 #ifndef __EMSCRIPTEN__
