@@ -619,7 +619,7 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
           if (info.targets[p].empty()) continue;
           // the vertex buffers are made again as dynamic ones: the renderer's own are immutable (written once at creation)
           const std::vector<Vertex3D>& base = e->cpuPrims[p].vertices;
-          if (!info.skin[p].empty()) {
+          if (!info.skin[p].empty() && rhi_->SupportsCompute()) { // (without compute shaders, the web: the morphed bind pose is drawn instead)
             mi->sources[p] = r_->CreateSkinSource(e->cpuPrims[p], info.skin[p]);
             rhi_->DestroyBuffer(mi->sources[p].vertices);
             mi->sources[p].vertices = rhi_->CreateBuffer(BufferUsage::Storage, base.data(), base.size() * sizeof(Vertex3D), true);
@@ -683,7 +683,8 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
       for (const Model3D::Instance& in : e->model.instances) {
         if (in.mesh < 0 || in.mesh >= (int)e->model.meshes.size() || !e->model.meshes[in.mesh].indexCount) continue;
         if (sel) extras_.outlined.push_back(items_.size());
-        const bool posed = si && in.mesh < (int)si->targets.size() && si->targets[in.mesh].indexCount;
+        const bool morphedBind = mi && in.mesh < (int)mi->meshes.size() && mi->meshes[in.mesh].indexCount && !mi->sources[in.mesh].vertices.Valid(); // skinned but no GPU skinning here
+        const bool posed = si && in.mesh < (int)si->targets.size() && si->targets[in.mesh].indexCount && !morphedBind;
         const bool morphed = !posed && mi && in.mesh < (int)mi->meshes.size() && mi->meshes[in.mesh].indexCount;
         items_.push_back({posed ? &si->targets[in.mesh] : morphed ? &mi->meshes[in.mesh] : &e->model.meshes[in.mesh], world * in.world, e->model.materials[in.mesh]});
         items_.back().lightmapped = mr->bakeLightmap && !posed;

@@ -306,6 +306,33 @@ TEST_CASE("audio system: occlusion and reverb change the mixed sound; sends and 
   std::printf("  mixed click, RT60: small room %.2f s, large room %.2f s\n", small, large);
   CHECK(large > 2.0 * small);
 
+  // the reverb follows the mixer group: Effects at 0 leaves no tail, at 0.5 half of it (the dry sound is measured separately)
+  {
+    auto tailEnergy = [&](float groupVolume) {
+      a.SetGroupVolume("Effects", 1.f);
+      a.SetReverb(0.9f, 0.6f, 0.5f);
+      a.Render(1.0, clear);
+      AudioPlay c;
+      c.clip = "Click.wav";
+      c.spatial = true;
+      c.position = {0, 0, -1};
+      c.volume = 1.f;
+      const uint32_t cid = a.Play(c);
+      std::vector<float> x;
+      a.SetGroupVolume("Effects", groupVolume);
+      a.Render(5.0, x);
+      a.StopAll();
+      double e = 0;
+      for (size_t i = (size_t)48000 / 5 * 2; i < x.size(); ++i) e += (double)x[i] * x[i]; // after the dry click: the tail
+      (void)cid;
+      return e;
+    };
+    const double full = tailEnergy(1.f), half = tailEnergy(0.5f), none = tailEnergy(0.f);
+    std::printf("  reverb tail energy by Effects volume: 1 -> %.4g, 0.5 -> %.4g, 0 -> %.4g\n", full, half, none);
+    CHECK(none < full * 1e-6);                                // the player turned Effects off: no reverb left
+    CHECK(half > full * 0.15 && half < full * 0.35);          // half the volume: half the send, and half the dry path before it = a quarter of the energy
+    a.SetGroupVolume("Effects", 1.f);
+  }
   // a 2D sound (music, UI) has no filter and no send: the reverb leaves it untouched
   AudioPlay flat;
   flat.clip = "Noise.wav";
