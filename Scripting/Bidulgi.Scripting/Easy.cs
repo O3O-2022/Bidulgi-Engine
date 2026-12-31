@@ -109,6 +109,16 @@ public static class Game {
     if (rotation is Vector3 q) r["rotation"] = Engine.ToNode(q);
     return new GameObject(Engine.Request(r)!.GetValue<string>());
   }
+  // A decal (bullet hole, dirt, paint) laid on a surface: Game.SpawnDecal(hit.Point, hit.Normal, 0.4f, "M_BulletHole", 20). With a lifetime it fades
+  // and is removed after that many seconds; 0 stays.
+  public static GameObject SpawnDecal(Vector3 position, Vector3 normal, float size = 0.5f, string material = "", float lifetime = 0f) {
+    var r = new JsonObject { ["op"] = "decal.spawn", ["material"] = material, ["size"] = size, ["lifetime"] = lifetime };
+    r["position"] = Engine.ToNode(position);
+    r["normal"] = Engine.ToNode(normal);
+    var go = new GameObject(Engine.Request(r)!.GetValue<string>());
+    if (lifetime > 0) Destroy(go, lifetime + 1f);
+    return go;
+  }
   // Removes the object and its children (after: seconds of game time later). Their behaviours get OnDisable and
   // OnDestroy right away, and their timers, tweens and waits are cancelled.
   public static void Destroy(GameObject go, float after = 0) {
@@ -292,6 +302,7 @@ public abstract partial class Behaviour {
   protected static GameObject Spawn(string name, Vector3? position = null, Vector3? rotation = null, GameObject? parent = null) =>
     Game.Spawn(name, position, rotation, parent);
   protected static void Destroy(GameObject go, float after = 0) => Game.Destroy(go, after);
+  protected static GameObject SpawnDecal(Vector3 position, Vector3 normal, float size = 0.5f, string material = "", float lifetime = 0f) => Game.SpawnDecal(position, normal, size, material, lifetime);
   protected Timer After(float seconds, Action action) => Game.After(seconds, action);
   protected Timer Every(float seconds, Action action, float? first = null) => Game.Every(seconds, action, first);
   protected Waiting Wait(float seconds) => Game.Wait(seconds);

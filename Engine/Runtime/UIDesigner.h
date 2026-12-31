@@ -14,6 +14,7 @@
 //   - Every edit is "set UIElement.*" commands, one command group per drag or click: one undo step each.
 #include "GameUI/GameUI.h"
 #include "Platform/Window.h"
+#include <set>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,7 @@ class Font;
 class UIContext;
 class Batch2D;
 struct UIElement;
+struct UIPart;
 struct Widget;
 
 class UIDesigner {
@@ -56,7 +58,8 @@ public:
   void SetAnchor(EditorModel& model, int anchor);         // what the anchor picker does (0..8, 9 = stretch)
   // What dropping a palette item does: adds a `kind` element (UIKind name) centred on the UI point; returns its id.
   std::string AddElement(EditorModel& model, const std::string& kind, float x, float y);
-  static const std::vector<std::string>& PaletteKinds();
+  static const std::vector<std::pair<std::string, std::vector<std::string>>>& PaletteGroups(); // title, kinds
+  static const std::vector<std::string>& PaletteKinds();                                        // all of them
 
 private:
   struct Control { std::string name; float x, y, w, h; };
@@ -82,6 +85,7 @@ private:
   std::vector<Kept> kept_;      // the values the preview may change, put back when it ends
   bool previewWas_ = false;
   float paletteW_ = 112, paletteScroll_ = 0, paletteMax_ = 0;
+  std::set<std::string> closedGroups_; // palette groups folded away
   std::vector<std::string> folded_; // toolbar controls that did not fit
   std::string tipName_;             // the control under the pointer and since when (tooltips)
   double tipSince_ = 0;
@@ -99,6 +103,7 @@ private:
   void OpenAnchorMenu(EditorModel& model, float x, float y);
   void OpenMoreMenu(EditorModel& model, float x, float y);
   void OpenElementMenu(EditorModel& model, const std::string& id, float x, float y);
+  std::string AddPart(EditorModel& model, const struct UIPart& part, float x, float y);
   static void DrawKindIcon(UIContext& ui, const std::string& kind, float x, float y, Color c);
   static void DrawAlignIcon(Batch2D& b, int op, float x, float y, Color c);
 };

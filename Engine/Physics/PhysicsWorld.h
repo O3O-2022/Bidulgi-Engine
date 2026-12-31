@@ -13,6 +13,7 @@
 
 namespace bdg {
 class Scene;
+struct SceneObject;
 class AssetDatabase;
 
 class PhysicsWorld {
@@ -48,6 +49,11 @@ public:
   // "Add Physics" (physics.md): a Rigidbody (Static for greybox blocks and planes, else Dynamic) and an Auto Collider,
   // whichever the object does not have yet; 2D objects (with a Rigidbody2D or Collider2D) get the 2D pair.
   static std::vector<Command> AddPhysicsCommands(const Scene& scene, const std::string& id);
+
+  // The collision shapes of the static level (no moving bodies, no triggers), in world space: what the navigation
+  // mesh is baked from (AI-1). Objects for which `skip` returns true are left out. Works without a running world.
+  struct StaticShape { phys::ShapeDesc shape; glm::vec3 position{0}; glm::quat rotation{1, 0, 0, 0}; std::string object; };
+  static std::vector<StaticShape> StaticShapes(Scene& scene, const AssetDatabase* assets, bool (*skip)(SceneObject&) = nullptr);
 
   // Scene queries by object id (7-1b foot IK and cameras, 6-5b scripts' Raycast / OverlapSphere). Raycast: the first
   // surface along the ray, skipping the bodies of the objects in `ignore` (an object's own capsule, its ragdoll) and
@@ -92,8 +98,10 @@ private:
   bool MakeBody(Scene& scene, const std::string& id, bool is2D);
   bool MakeTerrainBody(Scene& scene, const std::string& id); // Terrain/TerrainPhysics.cpp: a static height field (round 6)
   bool MakeSplineBody(Scene& scene, const std::string& id);  // a SplineMesh's static mesh collider (6-5c)
+  int MakeTilemapBody(Scene& scene, const std::string& id); // 2D-4: a Tilemap's solid tiles, merged into static Box2D boxes (returns how many)
   std::string ObjectOfUser(uint64_t user) const; // a body's object id from its BodyDesc::user ("" = none)
   void WriteBack(Scene& scene, Body& b);
+  std::vector<StaticShape>* collect_ = nullptr; // StaticShapes: shapes are listed instead of becoming bodies
   std::unique_ptr<phys::Backend> jolt_, box2d_;
   std::vector<Body> bodies_;
   struct Ragdoll { std::string object; std::vector<phys::BodyId> bodies; std::vector<phys::JointId> joints; bool alive = true; };

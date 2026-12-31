@@ -81,6 +81,45 @@ public:
   bool started = false; // not saved: playOnStart was applied
 };
 
+// Tilemap (queue 2D-4, Docs/features/2d-3d.md): square tiles painted with a brush in the Scene view. Tiles are letters in
+// 16 x 16 chunks (empty cells are "."), the palette says what each letter is. A tile is drawn like a Sprite (same layer and
+// order rules, unlit) and `solid` ones become static Box2D colliders, merged into as few rectangles as possible.
+BSTRUCT()
+struct TilePaletteEntry {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "One character that stands for this tile in the chunks (not \".\", that is empty)") std::string symbol;
+  BPROPERTY(Edit, Tooltip = "Image file (Assets-relative); a sheet with columns / rows shows one cell") std::string image;
+  BPROPERTY(Edit, Range = "1,256") int32_t columns = 1;
+  BPROPERTY(Edit, Range = "1,256") int32_t rows = 1;
+  BPROPERTY(Edit, Range = "0,65535", Tooltip = "The cell of the sheet this tile shows") int32_t frame = 0;
+  BPROPERTY(Edit, Tooltip = "Blocks bodies: part of the merged colliders") bool solid = true;
+};
+
+// 16 x 16 tiles: `rows` are written top row first, 16 characters each; chunk (x, y) covers tiles x * 16 .. x * 16 + 15 and
+// y * 16 .. y * 16 + 15 (y grows up, like the world).
+BSTRUCT()
+struct TileChunk {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit) int32_t x = 0;
+  BPROPERTY(Edit) int32_t y = 0;
+  BPROPERTY(Edit) std::vector<std::string> rows;
+};
+
+BCLASS(Component)
+struct Tilemap {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "What each letter is (paint with the Tilemap tool in the Scene view)") std::vector<TilePaletteEntry> palette;
+  BPROPERTY(Edit, Tooltip = "The painted tiles, 16 x 16 per chunk") std::vector<TileChunk> chunks;
+  BPROPERTY(Edit, Range = "0.01,1000", Tooltip = "World size of one tile (the object's scale multiplies it)") float tileSize = 1.f;
+  BPROPERTY(Edit, Tooltip = "Tint of every tile") Color color{1, 1, 1, 1};
+  BPROPERTY(Edit, Range = "-100,100", Tooltip = "Sorting layer, like a Sprite's") int32_t layer = 0;
+  BPROPERTY(Edit, Range = "-32768,32767", Tooltip = "Order inside the layer") int32_t order = 0;
+  BPROPERTY(Edit, Tooltip = "Solid tiles block 2D bodies while playing (static Box2D colliders, merged)") bool collider = true;
+};
+
 BENUM()
 enum class LightType { Directional, Point, Spot, Rect, Tube };
 
@@ -144,6 +183,24 @@ public:
   BPROPERTY(Edit, Range = "1,16", Tooltip = "Probes along Y (up)") int32_t countY = 2;
   BPROPERTY(Edit, Range = "1,16", Tooltip = "Probes along Z") int32_t countZ = 4;
   BPROPERTY(Edit, Range = "0,10") float intensity = 1.f;
+};
+
+// Decal (graphics GFX-14): a box that paints its material's colour and normal map onto the surfaces inside it, along its local +Z axis
+// (bullet holes, dirt, paint, blood). The material gives the base colour, base map (alpha = shape) and normal map. Surfaces turned
+// further than `fadeAngle` from the decal's face are left alone, so nothing stretches at edges. Drawn in `order` (higher on top).
+BCLASS(Component)
+struct Decal {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "Material asset: its base colour, base map (alpha = shape) and normal map are painted onto the surfaces inside the box") std::string material;
+  BPROPERTY(Edit, Tooltip = "Size of the box in metres; it paints along its local +Z axis (depth)") Vec3 size{1, 1, 0.5f};
+  BPROPERTY(Edit, Tooltip = "Multiplies the material's colour") Color color{1, 1, 1, 1};
+  BPROPERTY(Edit, Range = "0,1", Tooltip = "Opacity; scripts and the sequencer can animate it to fade a decal out") float opacity = 1.f;
+  BPROPERTY(Edit, Range = "-100,100", Tooltip = "Drawing order: a higher number is painted over a lower one") int32_t order = 0;
+  BPROPERTY(Edit, Range = "1,89", Tooltip = "Surfaces turned more than this many degrees away from the decal's face are not painted (no stretching at edges)") float fadeAngle = 75.f;
+  BPROPERTY(Edit, Range = "0,4", Tooltip = "Strength of the material's normal map") float normalScale = 1.f;
+  BPROPERTY(Edit, Range = "0,3600", Tooltip = "Seconds the decal stays before it fades out (0 = for ever)") float lifetime = 0.f;
+  BPROPERTY(Edit, Range = "0,60", ShowIf = "lifetime > 0", Tooltip = "Seconds the fade at the end takes") float fadeTime = 1.f;
 };
 
 // Sky and ambient light (queue 3-4): the background of the scene view and the light it gives to every surface.
@@ -413,6 +470,33 @@ struct AnimatorOp { // a script call waiting for the next animation update (not 
   std::string name;
   float value = -1.f; // Play: fade seconds (< 0 = crossFade); SetFloat: the value; PlayMontage: rate; StopMontage: blend out
   std::string arg;    // PlayMontage: start section; SetNextSection: the section after `name`
+};
+
+// Blend shapes of a glTF model (queue ANIM-8): one weight per morph target, listed by name (the Scene view fills the names from
+// the object's model). 0 = the shape as modelled, 1 = the target fully applied; Animator clips that animate weights write here,
+// scripts call SetWeight("Smile", 0.7), the Sequencer keys `values` as an array track. Works with skinned and static meshes.
+BCLASS(Component)
+struct MorphTargets {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "The model's blend shapes (filled from its mesh)") std::vector<std::string> names;
+  BPROPERTY(Edit, Tooltip = "The weight of each blend shape, in the order of the names (0..1)") std::vector<float> values;
+  BFUNCTION(Callable) void SetWeight(std::string name, float weight) {
+    for (size_t i = 0; i < names.size(); ++i)
+      if (names[i] == name) {
+        if (values.size() <= i) values.resize(i + 1, 0.f);
+        values[i] = weight;
+        return;
+      }
+    names.push_back(std::move(name)); // not listed yet: the model may not have been seen so far
+    values.resize(names.size(), 0.f);
+    values.back() = weight;
+  }
+  BFUNCTION(Callable) float GetWeight(std::string name) const {
+    for (size_t i = 0; i < names.size() && i < values.size(); ++i)
+      if (names[i] == name) return values[i];
+    return 0.f;
+  }
 };
 
 BCLASS(Component)

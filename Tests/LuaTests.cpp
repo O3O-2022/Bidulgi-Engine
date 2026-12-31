@@ -73,7 +73,7 @@ TEST_CASE("lua limits: an endless loop stops without killing the editor (5-3)") 
 TEST_CASE("lua limits: memory is capped (5-3)") {
   std::string out, err;
   LuaRunner small;
-  small.memoryBytes = 6u * 1024 * 1024;
+  small.memoryBytes = 6u * 1024 * 1024; small.callMs = 20000; // the memory limit is what stops it, also in a slow AddressSanitizer build
   CHECK(!small.Run("mem.lua", "local t = {} for i = 1, 1e8 do t[i] = {i} end", &out, &err));
   CHECK(err.find("memory") != std::string::npos);
   CHECK(RunOk(small, "return 1") == "1"); // the state is usable again: its garbage was collected
@@ -172,6 +172,26 @@ TEST_CASE("lua easy API: Game, Vector3, component fields, GameObject members (5-
   CHECK(RunOk(f.lua, "local h = Game.Find('Hero') h.name = 'Renamed' return h.name") == "Renamed");
   CHECK(RunOk(f.lua, "return tostring(pcall(function() return Game.Find('Renamed'):Get('Health'):NoSuchFunction() end))") == "false");
   CHECK(RunOk(f.lua, "return type(Audio.Play) .. type(Physics.Raycast) .. type(Input.Pressed) .. type(UI.Text) .. type(Game.After)") == "functionfunctionfunctionfunctionfunction");
+  f.lua.End();
+}
+
+TEST_CASE("lua self:Get and self:GetInChildren find this object's and its children's components") {
+  LuaFixture f;
+  f.scene.Create("rig", "Rig", "");
+  f.scene.AddComponent("rig", Transform::StaticType());
+  f.scene.Create("part", "Part", "rig");
+  f.scene.AddComponent("part", Transform::StaticType());
+  f.scene.AddComponent("part", Health::StaticType());
+  f.files["get.lua"] = R"(return Behaviour { Start = function(self)
+    local none = self:Get("Health") == nil and self:GetInChildren("Light") == nil
+    self:Get("Transform").position = Vector3(self:GetInChildren("Health").maxHealth, none and 1 or 0, 7)
+  end })";
+  f.Attach("get.lua", "rig");
+  f.lua.Begin(f.scene, f.bus, nullptr);
+  f.lua.Frame(f.scene, f.bus, 1 / 60.0);
+  CHECK(f.Pos("rig").x == 100);
+  CHECK(f.Pos("rig").y == 1);
+  CHECK(f.Pos("rig").z == 7);
   f.lua.End();
 }
 

@@ -6,7 +6,7 @@
 namespace bdg {
 namespace {
 const char* kVS = R"(#version 450 core
-layout(std140, binding = 0) uniform Frame { vec2 uViewport; };
+layout(std140, binding = 0) uniform Frame { vec4 uViewport; vec4 uMask; vec4 uMaskRadius; };
 layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec2 aLocal;
 layout(location = 2) in vec2 aHalf;
@@ -20,7 +20,7 @@ out vec2 vPos; flat out vec4 vClip;
 void main() {
   vLocal = aLocal; vHalf = aHalf; vShape = aShape; vFill = aFill; vBorder = aBorder; vUVMode = aUVMode;
   vPos = aPos; vClip = aClip;
-  vec2 ndc = aPos / uViewport * 2.0 - 1.0;
+  vec2 ndc = aPos / uViewport.xy * 2.0 - 1.0;
   gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
 }
 )";
@@ -31,6 +31,7 @@ layout(binding = 2) uniform sampler2D uIcons; // editor icon atlas (mode 4)
 in vec2 vLocal; in vec2 vHalf; in vec2 vShape; in vec4 vFill; in vec4 vBorder; in vec4 vUVMode;
 in vec2 vPos; flat in vec4 vClip;
 out vec4 oColor;
+layout(std140, binding = 0) uniform Frame { vec4 uViewport; vec4 uMask; vec4 uMaskRadius; };
 float sdRoundBox(vec2 p, vec2 b, float r) {
   vec2 q = abs(p) - b + r;
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
@@ -49,7 +50,7 @@ float sdTriangleRight(vec2 p, vec2 h) {
                    vec2(dot(pq2, pq2), s * (v2.x * e2.y - v2.y * e2.x)));
   return -sqrt(d.x) * sign(d.y);
 }
-void main() {
+void shade() {
   // Sample and take derivatives outside any branch (derivatives need uniform control flow).
   float sd = texture(uAtlas, vUVMode.xy).r - 0.5;
   float aa = max(fwidth(sd), 1e-4);
@@ -74,6 +75,52 @@ void main() {
     oColor = vec4(vFill.rgb, vFill.a * mix(plain, cov, small));
     return;
   }
+  if (vUVMode.z > 9.5) {                                  // blurred picture: a spiral of taps around each pixel
+    vec3 sum = vec3(0.0);
+    for (int k = 0; k < 40; ++k) {
+      float t = (float(k) + 0.5) / 40.0, a = float(k) * 2.39996323;
+      sum += textureLod(uImage, vUVMode.xy + vec2(cos(a), sin(a)) * sqrt(t) * vShape, 0.0).rgb;
+    }
+    float corner = min(vBorder.x, min(vHalf.x, vHalf.y));
+    oColor = vec4(sum / 40.0, vFill.a * clamp(0.5 - sdRoundBox(vLocal, vHalf, corner), 0.0, 1.0));
+    return;
+  }
+  if (vUVMode.z > 8.5) {                                  // drop shadow, the box itself (moved back by vBorder.xy) cut out
+    float sr = min(vShape.x, min(vHalf.x, vHalf.y));
+    float sd9 = sdRoundBox(vLocal, vHalf, sr);
+    float soft = vUVMode.w > 0.0 ? 1.0 - smoothstep(-0.5 * vUVMode.w, 0.5 * vUVMode.w, sd9) : clamp(0.5 - sd9, 0.0, 1.0);
+    float cut = clamp(sdRoundBox(vLocal + vBorder.xy, vHalf, sr) + 0.5, 0.0, 1.0);
+    oColor = vec4(vFill.rgb, vFill.a * soft * cut);
+    return;
+  }
+  if (vUVMode.z > 7.5) {                                  // grown / softened SDF glyph (outline, shadow)
+    float cov = clamp((sd + vShape.x) / max(vShape.y, aa) + 0.5, 0.0, 1.0);
+    oColor = vec4(vFill.rgb, vFill.a * cov);
+    return;
+  }
+  if (vUVMode.z > 5.5) {                                  // ring / pie sector (6), or an image cut to one (7)
+    float R = vHalf.x, th = vShape.x, sweep = vShape.y, start = vUVMode.w;
+    float len = length(vLocal);
+    float inner = th > 0.0 ? R - th : -1.0;
+    float d = max(len - R, inner - len);
+    float sw = abs(sweep);
+    if (sw < 6.2831) {
+      float a = atan(vLocal.x, -vLocal.y) - start;        // clockwise from 12 o'clock
+      if (sweep < 0.0) a = -a;
+      a = mod(a, 6.28318531);
+      float da = a <= sw ? -min(a, sw - a) * len : min(a - sw, 6.28318531 - a) * len;
+      d = max(d, da);
+      if (vShape.y != 0.0 && vBorder.x > 0.5 && th > 0.0) { // round ends
+        float rm = R - th * 0.5;
+        float end = start + sweep;
+        vec2 p0 = rm * vec2(sin(start), -cos(start)), p1 = rm * vec2(sin(end), -cos(end));
+        d = min(d, min(length(vLocal - p0), length(vLocal - p1)) - th * 0.5);
+      }
+    }
+    vec4 c = vUVMode.z > 6.5 ? img * vFill : vFill;
+    oColor = vec4(c.rgb, c.a * clamp(0.5 - d, 0.0, 1.0));
+    return;
+  }
   if (vUVMode.z > 4.5) { oColor = vec4(vFill.rgb, vFill.a * texture(uAtlas, vUVMode.xy).r); return; } // hinted bitmap glyph
   if (vUVMode.z > 3.5) { oColor = ico * vFill; return; }  // icon
   if (vUVMode.z > 2.5) { oColor = img * vFill; return; }  // image
@@ -94,6 +141,10 @@ void main() {
     color = mix(vBorder, vFill, clamp(0.5 - di, 0.0, 1.0));
   }
   oColor = vec4(color.rgb, color.a * coverage);
+}
+void main() {
+  shade();
+  if (uMaskRadius.x > 0.0) oColor.a *= clamp(0.5 - sdRoundBox(vPos - uMask.xy - uMask.zw * 0.5, uMask.zw * 0.5, uMaskRadius.x), 0.0, 1.0);
 }
 )";
 }
@@ -125,7 +176,7 @@ bool Batch2D::Init(RHI& rhi) {
   }
   indexBuffer_ = rhi.CreateBuffer(BufferUsage::Index, indices.data(), indices.size() * sizeof(uint32_t));
   vertexBuffer_ = rhi.CreateBuffer(BufferUsage::Vertex, nullptr, kMaxQuads * 4 * sizeof(Vertex), true);
-  uniformBuffer_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, 16, true);
+  uniformBuffer_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(frame_), true);
   const uint8_t zero = 0;
   dummyTexture_ = rhi.CreateTexture2D(1, 1, TextureFormat::R8, &zero);
   vertices_.reserve(kMaxQuads * 4);
@@ -142,17 +193,162 @@ void Batch2D::Shutdown() {
   rhi_ = nullptr;
 }
 
-void Batch2D::SetTextAtlas(TextureHandle atlas) { atlas_ = atlas; }
+void Batch2D::SetTextAtlas(TextureHandle atlas) {
+  if (atlas_.Valid() && atlas_.id != atlas.id && !vertices_.empty()) Flush(); // queued glyphs belong to the old one
+  atlas_ = atlas;
+}
+
+void Batch2D::Ramp(float x, float y, float w, float h, Color to, float degrees) {
+  const float a = degrees * 0.01745329252f;
+  rampDirX_ = std::cos(a);
+  rampDirY_ = std::sin(a);
+  rampX_ = x + w * 0.5f;
+  rampY_ = y + h * 0.5f;
+  const float half = (std::abs(rampDirX_) * w + std::abs(rampDirY_) * h) * 0.5f; // CSS gradient line
+  rampMin_ = -half;
+  rampLen_ = std::max(2 * half, 1e-3f);
+  rampTo_ = to;
+  ramp_ = true;
+}
+
+void Batch2D::ApplyPaint() {
+  for (size_t i = vertices_.size() - 4; i < vertices_.size(); ++i) {
+    Vertex& v = vertices_[i];
+    if (!ramp_) {
+      v.a *= opacity_;
+      if (v.mode < 0.5f) v.ba *= opacity_; // only rects use the border colour (arcs keep a flag there)
+      continue;
+    }
+    // not clamped: the colour is linear over the quad (a pixel of anti-aliasing runs past the box by next to nothing)
+    const float t = ((v.x - rampX_) * rampDirX_ + (v.y - rampY_) * rampDirY_ - rampMin_) / rampLen_;
+    v.r += (rampTo_.r - v.r) * t;
+    v.g += (rampTo_.g - v.g) * t;
+    v.b += (rampTo_.b - v.b) * t;
+    v.a += (rampTo_.a - v.a) * t;
+    v.a *= opacity_;
+    if (v.mode < 0.5f) v.ba *= opacity_;
+  }
+}
+
+void Batch2D::RoundRect(float x, float y, float w, float h, const float radii[4], Color fill, float border,
+                        Color borderColor, float blur) {
+  PushBox(x, y, w, h, radii, fill, border, borderColor, 0.f, blur);
+}
+
+void Batch2D::DropShadow(float x, float y, float w, float h, const float radii[4], float dx, float dy, float blur, Color color) {
+  PushBox(x + dx, y + dy, w, h, radii, color, 0.f, {dx, dy, 0, 0}, 9.f, blur);
+}
+
+void Batch2D::PushBox(float x, float y, float w, float h, const float radii[4], Color fill, float border, Color borderColor,
+                      float mode, float blur) {
+  const float pad = 1.f + blur, hw = w * 0.5f, hh = h * 0.5f;
+  const bool same = radii[0] == radii[1] && radii[1] == radii[2] && radii[2] == radii[3];
+  auto part = [&](float lx0, float ly0, float lx1, float ly1, float radius) { // local coordinates, from the centre
+    const float l[4][2] = {{lx0, ly0}, {lx1, ly0}, {lx1, ly1}, {lx0, ly1}};
+    float c[4][2];
+    for (int i = 0; i < 4; ++i) c[i][0] = x + hw + l[i][0], c[i][1] = y + hh + l[i][1];
+    PushQuad(c, l, hw, hh, radius, border, fill, borderColor, mode, blur);
+  };
+  if (same) {
+    part(-hw - pad, -hh - pad, hw + pad, hh + pad, radii[0]);
+    return;
+  }
+  part(-hw - pad, -hh - pad, 0, 0, radii[0]); // one quad per corner, each with its own radius
+  part(0, -hh - pad, hw + pad, 0, radii[1]);
+  part(0, 0, hw + pad, hh + pad, radii[2]);
+  part(-hw - pad, 0, 0, hh + pad, radii[3]);
+}
+
+void Batch2D::PushArc(float cx, float cy, float radius, float thickness, float start, float sweep, Color color, float mode) {
+  if (vertices_.size() >= kMaxQuads * 4) Flush();
+  const float e = radius + 1.f;
+  const float l[4][2] = {{-e, -e}, {e, -e}, {e, e}, {-e, e}};
+  for (int i = 0; i < 4; ++i)
+    vertices_.push_back({cx + l[i][0], cy + l[i][1], l[i][0], l[i][1], radius, radius, thickness, sweep,
+                         color.r, color.g, color.b, color.a, 0, 0, 0, 0,
+                         0.5f + l[i][0] / (2 * radius), 0.5f + l[i][1] / (2 * radius), mode, start,
+                         clip_.x0, clip_.y0, clip_.x1, clip_.y1});
+  if (Painted()) ApplyPaint();
+  ++quadsFrame_;
+}
+
+void Batch2D::Arc(float cx, float cy, float radius, float thickness, float start, float sweep, Color color, bool roundCaps) {
+  if (radius <= 0 || sweep == 0) return;
+  PushArc(cx, cy, radius, thickness, start, sweep, color, 6.f);
+  if (roundCaps)
+    for (size_t i = vertices_.size() - 4; i < vertices_.size(); ++i) vertices_[i].br = 1.f;
+}
+
+void Batch2D::ArcImage(float cx, float cy, float radius, float thickness, float start, float sweep, TextureHandle t, Color tint) {
+  if (!t.Valid() || radius <= 0 || sweep == 0) return;
+  if (image_.Valid() && image_.id != t.id) Flush();
+  image_ = t;
+  PushArc(cx, cy, radius, thickness, start, sweep, tint, 7.f);
+}
+
+void Batch2D::Blurred(float x, float y, float w, float h, TextureHandle t, float u0, float v0, float u1, float v1, float ru, float rv,
+                      float radius) {
+  if (!t.Valid()) return;
+  if (image_.Valid() && image_.id != t.id) Flush();
+  image_ = t;
+  if (vertices_.size() >= kMaxQuads * 4) Flush();
+  const float hw = w * 0.5f, hh = h * 0.5f;
+  const float px[4][2] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
+  const float l[4][2] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+  const float uv[4][2] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
+  for (int i = 0; i < 4; ++i)
+    vertices_.push_back({px[i][0], px[i][1], l[i][0], l[i][1], hw, hh, ru, rv, 1, 1, 1, opacity_, radius, 0, 0, 0,
+                         uv[i][0], uv[i][1], 10, 0, clip_.x0, clip_.y0, clip_.x1, clip_.y1});
+  ++quadsFrame_;
+}
+
+void Batch2D::PushTextured(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color c, float mode,
+                           float radius, float border, float blur) {
+  if (vertices_.size() >= kMaxQuads * 4) Flush();
+  const float px[4][2] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
+  const float uv[4][2] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
+  for (int i = 0; i < 4; ++i)
+    vertices_.push_back({px[i][0], px[i][1], 0, 0, 0, 0, radius, border, c.r, c.g, c.b, c.a, 0, 0, 0, 0,
+                         uv[i][0], uv[i][1], mode, blur, clip_.x0, clip_.y0, clip_.x1, clip_.y1});
+  if (Painted()) ApplyPaint();
+  ++quadsFrame_;
+}
+
+void Batch2D::GlyphStyled(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color c, float grow, float soft) {
+  PushTextured(x, y, w, h, u0, v0, u1, v1, c, 8.f, grow, soft);
+}
 
 void Batch2D::Begin(int32_t w, int32_t h) {
-  float vp[4] = {(float)w, (float)h, 0, 0};
-  rhi_->UpdateBuffer(uniformBuffer_, vp, sizeof(vp));
-  rhi_->BindUniformBuffer(0, uniformBuffer_);
+  std::fill(std::begin(frame_), std::end(frame_), 0.f);
+  frame_[0] = (float)w;
+  frame_[1] = (float)h;
+  UploadFrame();
   vertices_.clear();
   image_ = {};
   quadsFrame_ = flushesFrame_ = 0;
   clips_.clear();
   clip_ = {-1e9f, -1e9f, 1e9f, 1e9f};
+  ramp_ = false;
+  opacity_ = 1.f;
+}
+
+void Batch2D::UploadFrame() {
+  rhi_->UpdateBuffer(uniformBuffer_, frame_, sizeof(frame_));
+  rhi_->BindUniformBuffer(0, uniformBuffer_);
+}
+
+void Batch2D::Mask(float x, float y, float w, float h, float radius) {
+  Flush();
+  const float m[5] = {x, y, w, h, radius};
+  std::copy(m, m + 4, frame_ + 4);
+  frame_[8] = m[4];
+  UploadFrame();
+}
+
+void Batch2D::EndMask() {
+  Flush();
+  frame_[8] = 0;
+  UploadFrame();
 }
 
 void Batch2D::PushClip(float x, float y, float w, float h) {
@@ -172,6 +368,7 @@ void Batch2D::PushQuad(const float c[4][2], const float l[4][2], float hw, float
   for (int i = 0; i < 4; ++i)
     vertices_.push_back({c[i][0], c[i][1], l[i][0], l[i][1], hw, hh, radius, border,
                          f.r, f.g, f.b, f.a, b.r, b.g, b.b, b.a, 0, 0, mode, blur, clip_.x0, clip_.y0, clip_.x1, clip_.y1});
+  if (Painted()) ApplyPaint();
   ++quadsFrame_;
 }
 
@@ -219,48 +416,53 @@ void Batch2D::Line(float x0, float y0, float x1, float y1, float thickness, Colo
   PushQuad(c, l, hl, ht, 0.f, 0.f, color, color);
 }
 
+void Batch2D::Strip(const float (*p)[2], int n, float thickness, Color color) {
+  if (n < 2) return;
+  const float ht = thickness * 0.5f, side = ht + 1.f; // one more pixel on each side for the soft edge
+  auto normal = [&](int i, float& nx, float& ny) {    // of segment i
+    const float dx = p[i + 1][0] - p[i][0], dy = p[i + 1][1] - p[i][1], len = std::max(1e-4f, std::sqrt(dx * dx + dy * dy));
+    nx = -dy / len, ny = dx / len;
+  };
+  const bool closed = std::abs(p[0][0] - p[n - 1][0]) < 0.01f && std::abs(p[0][1] - p[n - 1][1]) < 0.01f;
+  auto corner = [&](int i, float& ox, float& oy) { // offset of the side at point i: the mean of its two segments, mitred
+    const int before = i > 0 ? i - 1 : closed ? n - 2 : 0, after = i < n - 1 ? i : closed ? 0 : n - 2;
+    float ax, ay, bx, by;
+    normal(before, ax, ay);
+    normal(after, bx, by);
+    const float mx = ax + bx, my = ay + by, mm = mx * mx + my * my;
+    const float k = mm > 0.4f ? 2.f / mm : 0.f; // a very sharp turn keeps the segment's own side
+    ox = (k > 0 ? mx * k : ax) * side, oy = (k > 0 ? my * k : ay) * side;
+  };
+  float x0, y0;
+  corner(0, x0, y0);
+  for (int i = 0; i + 1 < n; ++i) {
+    float x1, y1;
+    corner(i + 1, x1, y1);
+    const float c[4][2] = {{p[i][0] - x0, p[i][1] - y0}, {p[i + 1][0] - x1, p[i + 1][1] - y1}, {p[i + 1][0] + x1, p[i + 1][1] + y1}, {p[i][0] + x0, p[i][1] + y0}};
+    const float l[4][2] = {{0, -side}, {0, -side}, {0, side}, {0, side}};
+    PushQuad(c, l, 1e6f, ht, 0.f, 0.f, color, color);
+    x0 = x1, y0 = y1;
+  }
+}
+
 void Batch2D::Glyph(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color c) {
-  if (vertices_.size() >= kMaxQuads * 4) Flush();
-  const float px[4][2] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
-  const float uv[4][2] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
-  for (int i = 0; i < 4; ++i)
-    vertices_.push_back({px[i][0], px[i][1], 0, 0, 0, 0, 0, 0, c.r, c.g, c.b, c.a, 0, 0, 0, 0,
-                         uv[i][0], uv[i][1], 1, 0, clip_.x0, clip_.y0, clip_.x1, clip_.y1});
-  ++quadsFrame_;
+  PushTextured(x, y, w, h, u0, v0, u1, v1, c, 1.f);
 }
 
 void Batch2D::GlyphBitmap(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color c) {
-  if (vertices_.size() >= kMaxQuads * 4) Flush();
-  const float px[4][2] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
-  const float uv[4][2] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
-  for (int i = 0; i < 4; ++i)
-    vertices_.push_back({px[i][0], px[i][1], 0, 0, 0, 0, 0, 0, c.r, c.g, c.b, c.a, 0, 0, 0, 0,
-                         uv[i][0], uv[i][1], 5, 0, clip_.x0, clip_.y0, clip_.x1, clip_.y1});
-  ++quadsFrame_;
+  PushTextured(x, y, w, h, u0, v0, u1, v1, c, 5.f);
 }
 
 void Batch2D::Icon(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color c) {
   if (!icons_.Valid()) return;
-  if (vertices_.size() >= kMaxQuads * 4) Flush();
-  const float px[4][2] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
-  const float uv[4][2] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
-  for (int i = 0; i < 4; ++i)
-    vertices_.push_back({px[i][0], px[i][1], 0, 0, 0, 0, 0, 0, c.r, c.g, c.b, c.a, 0, 0, 0, 0,
-                         uv[i][0], uv[i][1], 4, 0, clip_.x0, clip_.y0, clip_.x1, clip_.y1});
-  ++quadsFrame_;
+  PushTextured(x, y, w, h, u0, v0, u1, v1, c, 4.f);
 }
 
 void Batch2D::Image(float x, float y, float w, float h, TextureHandle t, float u0, float v0, float u1, float v1, Color c) {
   if (!t.Valid()) return;
   if (image_.Valid() && image_.id != t.id) Flush(); // one image texture per draw call
   image_ = t;
-  if (vertices_.size() >= kMaxQuads * 4) Flush();
-  const float px[4][2] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
-  const float uv[4][2] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
-  for (int i = 0; i < 4; ++i)
-    vertices_.push_back({px[i][0], px[i][1], 0, 0, 0, 0, 0, 0, c.r, c.g, c.b, c.a, 0, 0, 0, 0,
-                         uv[i][0], uv[i][1], 3, 0, clip_.x0, clip_.y0, clip_.x1, clip_.y1});
-  ++quadsFrame_;
+  PushTextured(x, y, w, h, u0, v0, u1, v1, c, 3.f);
 }
 
 void Batch2D::Flush() {

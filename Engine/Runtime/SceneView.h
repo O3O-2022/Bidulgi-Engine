@@ -1,5 +1,9 @@
 #pragma once
+#include "AI/NavView.h"
+#include "Runtime/ModelLoader.h"
+#include "Assets/GltfImport.h"
 #include "Render2D/SpriteRenderer.h"
+#include "Tilemap/TileTool.h"
 // Scene view (queue 3-2): the open scene drawn in 3D inside the Scene panel. The view renders into its own
 // target (Renderer3D) and the panel shows it as an image with overlays (camera chips, stats, light/camera icons,
 // axis widget). Editor camera: Alt + left drag orbits, middle drag pans, wheel zooms, right drag looks around
@@ -62,9 +66,12 @@ struct EditorCamera {
 class SceneView {
 public:
   bool Init(RHI& rhi, Renderer3D& renderer);
+  MaterialLibrary* Materials() const { return materials_; }
   void SetMaterials(MaterialLibrary* lib) { materials_ = lib; } // the project's .material / .matinst assets
   void Shutdown();
   const SpriteRenderer& Sprites() const { return sprites_; }
+  size_t MorphInstances() const { return morphInsts_.size(); } // ANIM-8 test hooks: objects with blend shapes, and how many times
+  size_t MorphUploads() const { return morphUploads_; }      // morphed vertices were uploaded (only a changed weight does)
   void ReloadSprites() { sprites_.ReloadImages(); }
 
   // Takes the events that belong to the view out of `events` (UI units). dt: seconds since the last frame.
@@ -76,6 +83,10 @@ public:
   }
   void Render(EditorModel& model, const AssetDatabase* assets, const Widget& view, float scale);
   void Draw(Widget& w, UIContext& ui, const EditorModel* model);
+  // Model files are read on their own threads and appear when ready (the interactive editor; off: read at once).
+  bool asyncModels = false;
+  size_t ModelsLoading() const { return loader_.Loading() + (uploading_ ? 1 : 0); }
+  size_t NavQuads() const { return navView_.Quads(); } // navigation mesh rectangles drawn (AI-1 tests)
 
   void Frame(const EditorModel& model);                        // camera onto the selection (whole scene if none), at once
   void FrameSmooth(const EditorModel& model);                  // the same, eased over a quarter second (F key, menu)
@@ -109,6 +120,8 @@ public:
   EditorCamera camera;
   QualitySettings quality = QualityPreset(QualityTier::Medium); // tier shown in the editor (queue 3-5)
   int renderScalePercent = 0, targetFps = 0; // the project's own upscaling settings for the game view (GFX-8), 0 = the tier's
+  // ray traced effects the game asks for (project settings, the player's choice); without a ray tracing GPU they change nothing
+  bool rayShadows = false, rayReflections = false, rayIndirect = false;
   // Automatic tier (3-5c): measures this device once (cached per GPU in `cachePath`, empty = no cache), picks the tier
   // and clamps it to the project's range; from then on a sustained frame drop steps down one tier (never below min).
   QualityTier DetectQuality(const ProjectQuality& range, const std::string& cachePath);
@@ -138,6 +151,7 @@ public:
   // Scene icons (E-3): size 0 off, 1 small, 2 medium, 3 large (the "Icons" chip steps through them).
   int iconSize = 2;
   bool showGrid = true; // the editor ground grid (drawn over the finished picture)
+  std::string viewCamera; // RenderGame: the Camera of the object with this name, not the first one (UI View3D)
   ShakeOffset gameShake;  // camera shake added to the Game view camera this frame (E-9, from play mode)
   // Test hook (E-7): whether the Scene view's last render drew light shafts
   bool RenderStatsSun(const Renderer3D*) const { return lastShafts_; }
@@ -246,6 +260,7 @@ public:
   TerrainView& Terrains() const { return *terrain_; }
   TerrainTool& TerrainBrushTool() const { return *terrainTool_; }
   SplineTool& SplineEditTool() const { return *splineTool_; } // 6-5c
+  TileTool& TilemapTool() const { return *tileTool_; }          // 2D-4
   std::function<bool(float, float, const std::string&, glm::vec3&)> SplineSurface(const EditorModel& model, const Widget& v) const;
 
 private:
@@ -260,13 +275,36 @@ private:
     // 7-1 skinned models: per primitive the skin weights (empty = rigid), GPU source and per-joint boxes
     std::shared_ptr<const SkinnedModelData> skinned;
     std::vector<Renderer3D::SkinSource> skinSrc;
+    std::vector<std::vector<SkinVertex>> cpuSkin; // without compute shaders (the web): the skin weights per primitive, skinned on the CPU
     std::vector<std::vector<JointBox>> jointBoxes;
     std::vector<glm::mat4> restSkin; // rest pose (outside play mode)
     uint64_t gen = 0;                // import number (skinned instances made for an older import are rebuilt)
+    // ANIM-8 blend shapes: per primitive its targets (and skin), the names and the weights the file starts with (null = none)
+    struct MorphInfo {
+      std::vector<std::string> names;
+      std::vector<float> rest;
+      std::vector<std::vector<MorphTarget>> targets;
+      std::vector<std::vector<SkinVertex>> skin;
+    };
+    std::shared_ptr<MorphInfo> morph;
   };
+  // ANIM-8: an object with blend shapes owns the morphed copies of its primitives (a vertex mesh for a static one, a skin source
+  // for a skinned one: the morph comes before the skinning), rewritten when its weights change.
+  struct MorphInst {
+    uint64_t gen = 0, used = 0, version = 0;
+    std::vector<float> weights;
+    std::vector<Mesh3D> meshes;
+    std::vector<Renderer3D::SkinSource> sources;
+    std::vector<std::vector<Vertex3D>> cpuBind; // CPU skinning: the morphed bind pose of a skinned primitive
+  };
+  std::unordered_map<std::string, MorphInst> morphInsts_;
+  size_t morphUploads_ = 0;
+  bool GpuSkinning() const;
+  std::vector<Vertex3D> cpuSkinned_; // scratch of the CPU skinning
+  void DestroyMorphInst(MorphInst& m);
   // 7-1: an object drawing a skinned model owns its posed meshes (one per skinned primitive) and joint buffer.
   struct SkinInst {
-    uint64_t gen = 0, serial = ~0ull, used = 0;
+    uint64_t gen = 0, serial = ~0ull, used = 0, morphVersion = 0;
     std::vector<Mesh3D> targets; // per primitive (empty mesh for rigid ones)
     BufferHandle joints;
     size_t jointCount = 0;
@@ -276,7 +314,7 @@ private:
   size_t skinnedLast_ = 0;
   void DestroyEntry(MeshEntry& e);
   void DestroySkinInst(SkinInst& s);
-  const MeshEntry* Resolve(const std::string& name, const AssetDatabase* assets);
+  const MeshEntry* Resolve(const std::string& name, const AssetDatabase* assets, bool now = false); // null: none, or still being read
   Material3D MaterialFor(const std::string& name); // project material asset first, then the name rules
   void BuildItems(EditorModel& model, const AssetDatabase* assets);
 
@@ -284,7 +322,15 @@ private:
   Renderer3D* r_ = nullptr;
   std::shared_ptr<TerrainView> terrain_; // round 6
   std::shared_ptr<TerrainTool> terrainTool_;
+  NavView navView_; // AI-1
+  std::string lodRoot_; // whose .cache/lods the LodBuilder writes to
+  ModelLoader loader_;
+  // A model that has been read goes up to the GPU over several frames (asyncModels).
+  struct Uploading { std::string name; std::unique_ptr<LoadedModel> loaded; Model3D model; size_t next = 0; };
+  std::unique_ptr<Uploading> uploading_;
+  bool uploadedThisFrame_ = false;
   std::shared_ptr<SplineTool> splineTool_; // 6-5c
+  std::shared_ptr<TileTool> tileTool_;     // 2D-4
   MaterialLibrary* materials_ = nullptr;
   RenderTargetHandle rt_;
   int32_t pw_ = 0, ph_ = 0;

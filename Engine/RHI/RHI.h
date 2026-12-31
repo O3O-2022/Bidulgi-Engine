@@ -149,6 +149,10 @@ public:
   void DrawIndexedInstanced(PipelineHandle pipeline, BufferHandle vertices, BufferHandle indices, uint32_t indexCount,
                             uint32_t instances, uint32_t firstInstance, BufferHandle instanceData);
 
+  // Indirect (GFX-15, desktop GL 4.3): the counts come from element `index` of `commands` (5 uints: indexCount, instanceCount, firstIndex,
+  // baseVertex, baseInstance), written by a compute shader; the binding-1 stream is `instanceData` as above. Nothing without compute.
+  void DrawIndexedIndirect(PipelineHandle pipeline, BufferHandle vertices, BufferHandle indices, BufferHandle instanceData, BufferHandle commands, uint32_t index);
+
   // Video memory this RHI has allocated (exact byte counts of its own objects; drivers add their overhead).
   struct MemoryStats { uint64_t textures = 0, buffers = 0, targets = 0; uint64_t Total() const { return textures + buffers + targets; } };
   const MemoryStats& Memory() const { return mem_; }
@@ -167,6 +171,12 @@ public:
   void     DestroyReadback(uint32_t slot);
   bool     StartReadback(uint32_t slot, RenderTargetHandle rt); // false: the slot is still busy
   bool     FetchReadback(uint32_t slot, std::vector<float>& rgba, int32_t& w, int32_t& h);
+  // The same for a buffer's first `bytes` (GFX-15: the counts the GPU culling wrote): desktop only, false elsewhere.
+  bool     ReadBufferBlocking(BufferHandle buffer, size_t bytes, std::vector<uint32_t>& words); // test hook: waits for the GPU (desktop only)
+  uint32_t CreateBufferReadback();
+  void     DestroyBufferReadback(uint32_t slot);
+  bool     StartBufferReadback(uint32_t slot, BufferHandle buffer, size_t bytes); // false: the slot is still busy
+  bool     FetchBufferReadback(uint32_t slot, std::vector<uint32_t>& words);
   Color ReadPixel(int32_t x, int32_t y); // test hook (slow): reads the back buffer
   void  ReadPixels(int32_t w, int32_t h, std::vector<uint8_t>& rgba); // whole back buffer, bottom-up rows
   // Frames go to an offscreen framebuffer instead of the window's (a hidden window: automated test runs that
@@ -185,10 +195,12 @@ public:
   SemaphoreHandle ImportSemaphore(void* win32Handle);
   void            DestroySemaphore(SemaphoreHandle s);
   // Hands the textures to the other API (signal) or takes them back (wait); they stay in the "general" layout.
-  void SignalSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count);
+  void SignalSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count, const BufferHandle* buffers = nullptr, uint32_t bufferCount = 0);
+  BufferHandle ImportBuffer(void* win32Handle, uint64_t size); // memory of the other API as a buffer; DestroyBuffer frees it
   void WaitSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count);
-  bool ReadTexture(TextureHandle t, int32_t w, int32_t h, std::vector<float>& rgba); // level 0 of a 2D texture
-  bool TextureSize(TextureHandle t, int32_t& w, int32_t& h) const;                  // of level 0
+  void Flush(); // hands the commands so far to the GPU now (another API waits on them)
+  bool ReadTexture(TextureHandle t, int32_t w, int32_t h, std::vector<float>& rgba, int32_t level = 0); // one level of a 2D texture
+  bool TextureSize(TextureHandle t, int32_t& w, int32_t& h, int32_t level = 0) const; // false for a level it does not have                  // of level 0
 
 private:
   struct PipelineGL { uint32_t program = 0, vao = 0, stride = 0; bool alphaBlend = false, additive = false, wireframe = false, depthTest = false, depthWrite = true; CullMode cull = CullMode::None; float biasC = 0, biasS = 0; uint32_t instanceStride = 0;
@@ -204,6 +216,8 @@ private:
   uint32_t texFbo_ = 0;
   struct ReadbackGL { uint32_t pbo = 0; void* fence = nullptr; int32_t w = 0, h = 0; bool busy = false, used = false; };
   std::vector<ReadbackGL> readbacks_;
+  struct BufReadGL { uint32_t buf = 0; void* fence = nullptr; size_t bytes = 0, capacity = 0; bool busy = false, used = false; };
+  std::vector<BufReadGL> bufReads_;
   bool nvxMemory_ = false;
   bool offscreenFrame_ = false;
   uint32_t mainFbo_ = 0, mainColor_ = 0, mainDepth_ = 0; // offscreen frame (0 = the window)
@@ -214,6 +228,8 @@ private:
   std::unordered_map<uint32_t, float> texAniso_;
   std::unordered_map<uint32_t, uint32_t> imported_; // texture -> the GL memory object behind it
   void ReleaseImported(uint32_t texture);
+  std::unordered_map<uint32_t, uint32_t> importedBuffers_;
+  void ReleaseImportedBuffer(uint32_t buffer);
   std::vector<TargetGL> targets_ = std::vector<TargetGL>(1);
   uint32_t currentTarget_ = 0;
   int32_t frameW_ = 0, frameH_ = 0;

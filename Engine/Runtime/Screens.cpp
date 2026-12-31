@@ -91,8 +91,9 @@ void DrawToolIcon(Widget& w, UIContext& ui) {
   }
 }
 
-// Brand mark in the menu bar: amber rounded square with a "B" (the logo's beak colour).
+// Brand mark in the menu bar: the engine's logo (Assets/Icons/brand.png); without the icons an amber rounded square with a "B".
 void DrawBrandMark(Widget& w, UIContext& ui) {
+  if (ui.Icon("brand", w.x, w.y + (w.h - w.w) * 0.5f, w.w)) return;
   const Theme& t = ui.Tokens();
   ui.Batch().Rect(w.x, w.y + 4, 20, 20, t.C("accent"), 5);
   ui.Text(w.x + 5.5f, w.y + 6, 14, t.C("on-accent"), "B");
@@ -171,14 +172,14 @@ std::unique_ptr<Widget> BuildEditorScreen() {
 
   // One top row (design A, 40 px): brand, menus, workspaces | Play controls | quality, platform, Build, scene title.
   // FitNarrow (Engine.cpp) folds the menus into one button and moves the right side into "»" as the window narrows.
-  auto& top = root->Add(MakeBox(Axis::Row, 4));
+  auto& top = root->Add(MakeBox(Axis::Row, 2)); // 2: everything fits at 1280 units (1920 px at 150 %)
   top.id = "topbar";
   top.variant = 10; // the `win` surface
   top.height = Length::Px(40);
   top.padL = 10; top.padR = 10;
   top.crossAlign = Align::Center;
   auto& mark = top.Add(MakeCustom("brand", DrawBrandMark));
-  mark.width = Length::Px(20); mark.height = Length::Px(28);
+  mark.width = Length::Px(24); mark.height = Length::Px(28);
   for (const char* m : {"File", "Edit", "Assets", "GameObject", "Component", "Build", "Window", "Help"}) { // lists: Engine.cpp SetupMenuBar
     std::string id = std::string("menu.") + m;
     for (char& c : id) c = (char)std::tolower((unsigned char)c);

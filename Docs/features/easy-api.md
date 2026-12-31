@@ -16,8 +16,8 @@
 
 | 하고 싶은 일 | C# | C++ | Lua | Graph 노드 |
 |---|---|---|---|---|
-| 내 컴포넌트 가져오기 | `Get<Rigidbody>()` | `Get<BRigidbody>()` | `self:Get(Rigidbody)` | Get Component |
-| 자식에서 찾기 | `GetInChildren<Light>()` | `GetInChildren<BLight>()` | `self:GetInChildren(Light)` | Get In Children |
+| 내 컴포넌트 가져오기 | `Get<Rigidbody>()` | `Get<BRigidbody>()` | `self:Get("Rigidbody")` | Get Component |
+| 자식에서 찾기 | `GetInChildren<Light>()` | `GetInChildren<BLight>()` | `self:GetInChildren("Light")` | Get In Children |
 | 이름·태그로 찾기 | `Find("Player")`, `FindAll(Tags.Enemy)` | `Find("Player")` | `Find("Player")` | Find |
 | 가장 가까운 대상 | `FindNearest(Tags.Enemy, radius: 10)` | `FindNearest(...)` | `FindNearest(Tags.Enemy, {radius=10})` | Find Nearest |
 | 생성 | `Spawn(prefab, pos, rot)` | `Spawn(Prefab, Pos)` | `Spawn(prefab, pos)` | Spawn |

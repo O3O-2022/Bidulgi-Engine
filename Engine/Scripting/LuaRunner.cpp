@@ -526,6 +526,25 @@ void LuaRunner::LateFrame(Scene&, CommandBus&, double dt) {
     if (insts_[i].enabled && insts_[i].started) CallMethod(insts_[i], "LateUpdate", "", dt, true);
 }
 
+void LuaRunner::Gui(Scene& scene, CommandBus& bus) {
+  if (!active_ || !L_) return;
+  scene_ = &scene;
+  bus_ = &bus;
+  for (size_t i = 0; i < insts_.size(); ++i) {
+    Inst& in = insts_[i];
+    if (!in.enabled || !in.started || !in.selfRef) continue;
+    lua_getref(L_, in.selfRef);
+    lua_getfield(L_, -1, "OnGUI");
+    const bool has = lua_isfunction(L_, -1);
+    lua_pop(L_, 2);
+    if (!has) continue;
+    lua_getglobal(L_, "__ongui");
+    lua_getref(L_, in.selfRef);
+    lua_pushstring(L_, in.object.c_str());
+    Call(&in, "OnGUI", 2, 0);
+  }
+}
+
 void LuaRunner::FixedStep(Scene&, CommandBus&, double step) {
   if (!active_ || !L_) return;
   for (size_t i = 0; i < insts_.size(); ++i)

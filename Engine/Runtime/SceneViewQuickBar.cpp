@@ -126,7 +126,7 @@ int SceneView::DropToGround(EditorModel& model, bool alignSlope, std::string* no
 void SceneView::DrawQuickBar(Batch2D& b, const Theme& t, UIContext& ui, const Widget& w, const EditorModel& model, float topLimit) {
   quickShown_ = false;
   if (model.Selection() != quickFor_) { quickFor_ = model.Selection(); quickOffset_ = glm::vec2(0); } // a new pick: back over it
-  if (!quickBar || model.Selection().empty() || model.tool == "terrain" || model.tool == "spline") return;
+  if (!quickBar || model.Selection().empty() || model.tool == "terrain" || model.tool == "spline" || model.tool == "tilemap") return;
   const bool moving = drag_ == Drag::Orbit || drag_ == Drag::Pan || drag_ == Drag::Fly || drag_ == Drag::Gizmo || drag_ == Drag::Face ||
                       drag_ == Drag::Measure || frameT_ < 1.f || !held_.empty();
   if (moving && !quickDrag_) return;

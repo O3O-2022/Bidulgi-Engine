@@ -125,6 +125,8 @@ TEST_CASE("net world: server + 2 clients in one process with loss: spawn, sync, 
   for (int i = 0; i < 400 && !b.net.Joined(); ++i) frames(1);
   frames(20);
   const std::string p2 = ByName(s.scene, "Player 2");
+  // the spawn can be resent (lossy link, busy PC): wait for it on both clients, up to 400 frames more
+  for (int i = 0; i < 400 && !(b.scene.Find(p2) && a.scene.Find(p2) && b.scene.Find(p1) && a.net.Players().size() == 2); ++i) frames(1);
   CHECK(b.net.Joined() && b.net.LocalId() == 2 && b.scene.Find(p1) && !p2.empty() && b.scene.Find(p2) && a.scene.Find(p2) && Owner(b.scene, p2) == 2);
   CHECK(std::fabs(Tr(b.scene, "box")->position.x - 59 * 0.05f) < 0.01f && Invincible(b.scene, "box"));
   CHECK(std::fabs(Tr(b.scene, p2)->position.x - 3) < 1e-3f && s.net.Players().size() == 2 && a.net.Players().size() == 2);

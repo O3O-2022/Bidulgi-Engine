@@ -92,7 +92,7 @@ if ($log -notmatch 'gitier test: start=1 chip=1 baked=1 traced=1 label=1 none=1 
 # The indoor GI scene (round 8): a room with a hole in the roof, three tiers (none / baked / traced) on one picture, a cube moved
 # from the shade into the patch, a wall taken away and baked again; GPU and frame times are logged
 $log = Invoke-Editor 'Release' @{ BDG_GIROOM_TEST = '1' } 186
-if ($log -notmatch 'giroom test: ran=1 tiers=1 baked=1 lightmap=1 traced=1 blotch=1 moving=1 rebake=1') { $errors += 'indoor GI test failed' }
+if ($log -notmatch 'giroom test: ran=1 tiers=1 baked=1 lightmap=1 traced=1 blotch=1 moving=1 rebake=1 fine=1') { $errors += 'indoor GI test failed' }
 # Upscaling (GFX-8): the scene drawn at 67 % and 50 % and enlarged stays close to native, thin lines do not shimmer, scale 1 is native
 $log = Invoke-Editor 'Release' @{ BDG_UPSCALE_TEST = '1' } 134
 if ($log -notmatch 'upscale test: ran=1 size=1 quality=1 steady=1 off=1') { $errors += 'upscale test failed' }
@@ -111,7 +111,21 @@ $log = Invoke-Editor 'Release' @{ BDG_GIMOVE_TEST = '1' } 150
 if ($log -notmatch 'gimove test: ran=1 smooth=1') { $errors += 'GI rebuild stalls the frame (moving cube in a big scene)' }
 # GFX-10 reflections of what is off screen: mirror floor and wall show boxes SSR cannot see, as the path trace has them; a rough panel and the setting off stay as they were
 $log = Invoke-Editor 'Release' @{ BDG_RTREFLECT_TEST = '1' } 12
-if ($log -notmatch 'rtreflect test: ran=1 floor=1 wall=1 rough=1 off=1 edge=1') { $errors += 'RT reflections differ from the path trace' }
+if ($log -notmatch 'rtreflect test: ran=1 floor=1 wall=1 rough=1 off=1 edge=1 gpu=(1|unsupported)') { $errors += 'RT reflections differ from the path trace' }
+# GFX-12, on a ray tracing GPU only: rough surfaces against the lobe traced, a skinned mesh in a mirror, no trails behind what moves
+if ($log -match 'gpu=1' -and ($log -notmatch 'skinned mesh: skinned=1;' -or $log -notmatch 'rough surfaces: rough=1 ghost=1 camera=1;')) { $errors += 'rough, skinned or moving RT reflections failed' }
+# GFX-13 sun shadows by ray against 128 rays a pixel; without ray tracing the setting leaves the picture alone
+$log = Invoke-Editor 'Release' @{ BDG_RTSHADOW_TEST = '1' } 12
+if ($log -notmatch 'rtshadow test: (ran=1 sharp=1 soft=1 skinned=1 leaf=1 ghost=1|unsupported same=1 ran=1)') { $errors += 'ray traced sun shadows test failed' }
+# GFX-11 fine indirect light (rays, off by default): the picture agrees with the mean ray sample, differs without rays, settles after the sun dims, leaves no ghost where a box was
+$log = Invoke-Editor 'Release' @{ BDG_RTGI_TEST = '1' } 12
+if ($log -notmatch 'rtgi test: ran=1 pipeline=1 teeth=1 blotch=1 ghost=1 gpu=(1|unsupported)') { $errors += 'fine indirect light test failed' }
+# GFX-14 decals: paint, nothing outside, no stretch at a wall, order, normal map, off = the picture of the start
+$log = Invoke-Editor 'Release' @{ BDG_DECAL_TEST = '1' } 12
+if ($log -notmatch 'decal test: ran=1 paint=1 outside=1 edge=1 order=1 normal=1 off=1 speed=1 rough=1') { $errors += 'decal test failed' }
+# GFX-15 GPU culling and indirect draws: 50 000 objects, the picture of the CPU path, at least twice as fast on the CPU
+$log = Invoke-Editor 'Release' @{ BDG_GPUCULL_TEST = '1' } 12
+if ($log -notmatch 'gpucull test: ran=1 used=1 same=1 moving=1 fast=1 counts=1 recolor=1 sets=1 auto=1') { $errors += 'GPU culling test failed' }
 # The cached shadow map (GFX-7): moving, turning the sun and scaling a caster must each refresh the shadow in the same frame
 $log = Invoke-Editor 'Release' @{ BDG_SHADOWCACHE_TEST = '1' } 74
 if ($log -notmatch 'shadowcache test: ran=1 cube=1 sun=1 scale=1 changed=1') { $errors += 'shadow cache test failed' }
@@ -211,11 +225,44 @@ if ($log -notmatch 'toolbar test: modes=1 grid=1 ctrl=1 rotate=1 wheel=1 popup=1
 # UI designer (7-3): the UI Designer tab shows the canvas on a device screen; real drags move, resize, snap (guide);
 # the anchor picker keeps the on-screen rect, Ctrl+Z undoes it in one step, phone portrait keeps anchored layout
 # ... and the palette (a dragged Slider, a clicked Toggle; one undo step) and Preview (a click flips the toggle, put back after)
-$log = Invoke-Editor 'Release' @{ BDG_UIDESIGNER_TEST = '1' } 43
-if ($log -notmatch 'uidesigner test: tab=1 select=1 move=1 resize=1 snap=1 anchor=1 undo=1 resolution=1 palette=1 preview=1') { $errors += 'UI designer test failed' }
+$log = Invoke-Editor 'Release' @{ BDG_UIDESIGNER_TEST = '1' } 48
+if ($log -notmatch 'uidesigner test: tab=1 select=1 move=1 resize=1 snap=1 anchor=1 undo=1 resolution=1 palette=1 preview=1 groups=1') { $errors += 'UI designer test failed' }
+# GUI-1 game UI looks (UILook): each property drawn off and on into a render target and compared pixel by pixel; a UILook
+# of defaults is the same picture as none
+$log = Invoke-Editor 'Release' @{ BDG_UILOOK_TEST = '1' } 6
+if ($log -notmatch 'uilook test: plain=1 gradient=1 angle=1 outline=1 shadow=1 shadowCut=1 corners=1 font=1 textOutline=1 textShadow=1 textGradient=1 fill=1 fillLeft=1 fillUp=1 fillGradient=1 fillImage=1 radial=1 radialBack=1 pie=1 arcStart=1 radialImage=1') { $errors += 'UI look test failed' }
+# GUI-2 game UI motion (UIMotion), fixed time steps: fade / slide / pop / going away, the same picture at 30 and 240 fps,
+# menus moving while the game is stopped, state colours and sizes, smooth values and the ghost bar
+$log = Invoke-Editor 'Release' @{ BDG_UIMOTION_TEST = '1' } 6
+if ($log -notmatch 'uimotion test: fade=1 framerate=1 slide=1 pop=1 disappear=1 paused=1 hover=1 pressed=1 selected=1 disabled=1 value=1 ghost=1') { $errors += 'UI motion test failed' }
+# GUI-3 .uistyle: one file for many elements (inherited from the parent), kind / class sections, own values win, hot reload
+$log = Invoke-Editor 'Release' @{ BDG_UISTYLE_TEST = '1' } 6
+if ($log -notmatch 'uistyle test: kind=1 class=1 own=1 builtin=1 reload=1 three=1') { $errors += 'UI style test failed' }
+# GUI-6 widgets (layout and display), worked by the pointer and the arrows
+$log = Invoke-Editor 'Release' @{ BDG_UIWIDGETS_TEST = '1' } 6
+if ($log -notmatch 'uiwidgets test: separator=1 wrap=1 overlay=1 loading=1 switcher=1 tabs=1 expander=1 split=1 scrollbar=1 dragscroll=1 sizebox=1 scalebox=1 safezone=1 mask=1 richtext=1') { $errors += 'UI widgets test failed' }
+# GUI-6 input widgets, by the pointer and by keys / pad
+$log = Invoke-Editor 'Release' @{ BDG_UIINPUT_TEST = '1' } 6
+if ($log -notmatch 'uiinput test: spinbox=1 range=1 textarea=1 radio=1 selector=1 repeat=1 hold=1 keybind=1 joystick=1') { $errors += 'UI input widgets test failed' }
+# GUI-6 lists (10,000 lines, only the visible ones), menu, dialog, tooltip, hint bar, Back on a menu screen, blurred backdrop
+$log = Invoke-Editor 'Release' @{ BDG_UILISTS_TEST = '1' } 6
+if ($log -notmatch 'uilists test: list=1 listdrag=1 fast=1 tiles=1 tree=1 menu=1 dialog=1 tooltip=1 hints=1 back=1 blur=1 ongui=1') { $errors += 'UI lists test failed' }
+# GUI-6 View3D: the scene from a named camera inside the UI
+$log = Invoke-Editor 'Release' @{ BDG_UIVIEW3D_TEST = '1' } 6
+if ($log -notmatch 'uiview3d test: views=1 picture=1') { $errors += 'UI View3D test failed' }
+# GUI-4 finished parts dropped from the palette and worked to the end by the pointer and the pad; nothing cut at three sizes
+$log = Invoke-Editor 'Release' @{ BDG_UIPARTS_TEST = '1' } 6
+if ($log -notmatch 'uiparts test: hud=1 title=1 pause=1 settings=1 inventory=1 dialogue=1 result=1 uncut=1') { $errors += 'UI finished parts test failed' }
+# GUI-4 a pausing canvas stops physics, C# and Lua; hidden again they go on
+$up = Join-Path $env:RUNNER_TEMP 'bdg-uipause'; New-Item -ItemType Directory -Force "$up/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_UIPAUSE_TEST = '1'; BDG_ASSETS = "$up/Assets"; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 92
+if ($log -notmatch 'uipause test: still=1 physics=1 csharp=1 lua=1') { $errors += 'UI pause test failed' }
 # C# UI controls: UI.Toggle / Slider / Input / Dropdown / ScrollView read, set, OnChanged once per change, missing = stand-in
 $log = Invoke-Editor 'Release' @{ BDG_UICSHARP_TEST = '1'; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 24
 if ($log -notmatch 'uicsharp test: ui probe: read=1 set=1 changed=1 missing=1') { $errors += 'C# UI controls test failed' }
+# Settings.Set / Apply / IsSupported from C#: the ray tracing answer is the renderer's own
+$log = Invoke-Editor 'Release' @{ BDG_SETTINGSAPI_TEST = '1'; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 24
+if ($log -notmatch 'settingsapi test: settings probe: set=1 rays=(\d) other=1 unknown=0 renderer=\1') { $errors += 'C# player settings test failed' }
 # UI review B2: the menu bar with real clicks - eight menus open, Save shows its shortcut, GameObject > 3D > Cube
 # (one undo step) and Edit > Undo, Window > Open panel > Console, Component > Add (searched) > AudioSource
 $log = Invoke-Editor 'Release' @{ BDG_MENUBAR_TEST = '1' } 57

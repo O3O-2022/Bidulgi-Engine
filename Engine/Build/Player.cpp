@@ -10,7 +10,11 @@
 #include "Assets/AssetDatabase.h"
 #include "Audio/Audio.h"
 #include "GameUI/GameUI.h"
+#include "GameUI/HostInput.h"
+#include "Runtime/UIViews.h"
 #include "Text/Font.h"
+#include "GameUI/OnGui.h"
+#include "Render3D/LodBuilder.h"
 #include "Input/GameInput.h"
 #include "Input/InputActions.h"
 #include "Debug/DebugDraw.h"
@@ -35,6 +39,7 @@
 #include "Scripting/DotNetHost.h"
 #include "UI/UI.h"
 #include <algorithm>
+#include <fstream>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -304,6 +309,8 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     else if (!std::strcmp(argv[i], "--net-timeout") && more) net.timeoutMs = (uint32_t)(std::atof(argv[++i]) * 1000); // seconds
   }
   if (!logFile.empty()) bdg::SetLogFile(bdg::PathToU8(fs::absolute(bdg::PathU8(logFile))));
+  // automated runs draw the same pictures every time: they wait for the levels of detail (Docs/features/lod.md)
+  bdg::LodBuilder::Instance().SetWait(maxFrames > 0 && !std::getenv("BDG_LOD_ASYNC"));
   const fs::path exeDir = ExeDir();
   std::error_code ec;
   fs::current_path(exeDir, ec); // Bidulgi.log goes next to the exe (opened by the first log line)
@@ -332,6 +339,12 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     for (const auto& f : fs::directory_iterator(exeDir / "Scripts", ec))
       if (f.path().extension() == ".dll") dlls.push_back(f.path());
     g_nativeDir = exeDir / "Native";
+  }
+  { // the build's configuration (bdg build writes it): a Shipping game leaves OnGUI's debug windows out
+    std::ifstream config(content / "build.config", std::ios::binary);
+    std::string name;
+    if (config >> name) bdg::OnGui::Instance().debugEnabled = name != "Shipping";
+    if (!bdg::OnGui::Instance().debugEnabled) bdg::LogInfo("player: a Shipping build: OnGUI debug windows are off");
   }
   const bdg::ProjectDisplay& d = settings.display;
   bdg::LogInfo("player: {} {} by {} — content {}", settings.description.name, settings.description.version, settings.description.company, U(content));
@@ -366,6 +379,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     if (!haveFont) bdg::LogWarn("player: no font for the game UI (Fonts/Pretendard-Regular.otf)");
   }
   bdg::GameUI gameUi;
+  bdg::UIViews uiViews; // View3D
   auto renderer = std::make_unique<bdg::Renderer3D>();
   auto view = std::make_unique<bdg::SceneView>();
   bdg::MaterialLibrary materials;
@@ -375,6 +389,9 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
   view->quality = bdg::QualityPreset(TierOf(d.startQuality));
   view->renderScalePercent = d.renderScale;
   view->targetFps = d.targetFps;
+  view->rayShadows = d.rayShadows;
+  view->rayReflections = d.rayReflections;
+  view->rayIndirect = d.rayIndirect;
 
   // the project is the working folder from here on (scenes, data tables and caches are found relative to it)
   fs::current_path(content, ec);
@@ -420,6 +437,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
   { // the player's settings (1.0 game basics): loaded from the user's folder and applied at start; the menu changes them live
     bdg::GameSettings& gs = bdg::GameSettings::Instance();
     gs.Load();
+    gs.rayTracing = [&] { return renderer->RayTracingAvailable(); };
     gs.hooks = [&](const bdg::GameSettings& s) {
       if (!hidden) {
         const std::string mode = s.Str("graphics.windowMode");
@@ -435,6 +453,13 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
       bdg::QualityTier parsed;
       if (q != "Auto" && bdg::TierFromString(q, parsed)) tier = parsed;
       view->quality = bdg::QualityPreset(tier);
+      auto wants = [&](const char* key, bool project) {
+        const std::string v = s.Str(key);
+        return v == "On" || (v != "Off" && project);
+      };
+      view->rayShadows = wants("graphics.rayShadows", d.rayShadows);
+      view->rayReflections = wants("graphics.rayReflections", d.rayReflections);
+      view->rayIndirect = wants("graphics.rayIndirect", d.rayIndirect);
     };
     gs.Apply();
   }
@@ -475,6 +500,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     view->gameShake = play.Shake();
     view->waterTime = play.Time();
     view->RenderGame(model, haveAssets ? &assets : nullptr, area, 1.f);
+    uiViews.Render(gameUi, rhi, *renderer, &materials, model, haveAssets ? &assets : nullptr, *view);
     PROF(2);
     rhi.BeginFrame(w, h, {0, 0, 0, 1});
     batch.Begin(w, h);
@@ -484,9 +510,20 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
       const bdg::GameUI::Rect r{0, 0, (float)w, (float)h};
       bdg::InputSystem& in = bdg::InputSystem::Instance();
       const bdg::InputSystem::UIKeys keys = in.TakeUIKeys(); // typed text, Backspace, Enter, wheel
-      if (in.gameFocused)
-        gameUi.Input(model.scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate});
+      bdg::OnGui& gui = bdg::OnGui::Instance(); // OnGUI (GUI-5) is over the game's UI and takes what is on its windows
+      bdg::OnGui::Capture held;
+      if (in.gameFocused) {
+        gui.Update({in.MousePosition(), in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate, keys.back},
+                   {r.x, r.y, r.w, r.h});
+        held = gui.Guard(in.MousePosition(), in.MouseButton(1));
+        gameUi.Input(model.scene, r, bdg::GamePointer(in, keys, held));
+      }
+      gameUi.gameSpeed = play.Paused() ? 0.f : play.TimeScale();
+      if (maxFrames > 0) gameUi.fixedDt = (float)dt; // automated runs: the same motion on every machine
+      bdg::SafeInsets(gameUi.safeInset);
+      gameUi.backdrop = {view->GameColor(), r, true}; // UILook.backgroundBlur
       gameUi.Draw(model.scene, batch, haveFont ? &font : nullptr, rhi, r, U(content / "Assets"));
+      gui.Draw(batch, haveFont ? &font : nullptr, &rhi, U(content / "Assets"));
     }
     if (bdg::DebugDraw::Instance().enabled) { // Debug.Draw* lines, only when asked for (--debug-draw, BDG_DEBUG_DRAW=1)
       bdg::Camera3D cam;
@@ -527,6 +564,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
   play.Stop(model); // OnDisable / OnDestroy of the behaviours
   bdg::NativeModules::Instance().UnloadAll(); // before the scene they talk to goes
   bdg::NativeModules::Instance().Attach(nullptr, nullptr);
+  uiViews.Shutdown();
   gameUi.Shutdown(rhi);
   if (haveFont) font.Shutdown();
   materials.Shutdown();

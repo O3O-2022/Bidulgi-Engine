@@ -720,11 +720,23 @@ const std::vector<GraphApiInfo>& GraphApiNodes() {
       {"Api.Game.Find", "Game.Find", "find", {{"name", "''"}}, true, ""},
       {"Api.Game.Spawn", "Game.Spawn", "spawn", {{"name", "'Object'"}, {"position", "vec3(0, 0, 0)"}}, false, ""},
       {"Api.Game.Destroy", "Game.Destroy", "destroy", {{"target", "self"}}, false, ""},
+      {"Api.Game.SpawnDecal", "Game.SpawnDecal", "decal.spawn", {{"position", "vec3(0, 0, 0)"}, {"normal", "vec3(0, 1, 0)"}, {"size", "0.5"}, {"material", "''"}, {"lifetime", "0"}}, false, ""},
       {"Api.Audio.Play", "Audio.Play", "audio.play", {{"clip", "''"}, {"volume", "1"}, {"pitch", "1"}, {"group", "'Effects'"}, {"loop", "false"}}, false, ""},
       {"Api.Vfx.Play", "Vfx.Play", "vfx.play", {{"effect", "'Spark'"}, {"at", "vec3(0, 0, 0)"}}, false, ""},
       {"Api.Vfx.Set", "Vfx.Set", "vfx.set", {{"effect", "self"}, {"name", "'rate'"}, {"value", "1"}}, false, ""},
       {"Api.Audio.StopAll", "Audio.StopAll", "audio.stopall", {}, false, ""},
       {"Api.Audio.SetGroupVolume", "Audio.SetGroupVolume", "audio.volume", {{"group", "'Music'"}, {"volume", "1"}}, false, ""},
+      {"Api.Nav.MoveTo", "Nav.MoveTo", "nav.moveto", {{"target", "self"}, {"position", "vec3(0, 0, 0)"}}, false, ""},
+      {"Api.Nav.Follow", "Nav.Follow", "nav.follow", {{"target", "self"}, {"other", "'Player'"}}, false, ""},
+      {"Api.Nav.Stop", "Nav.Stop", "nav.stop", {{"target", "self"}}, false, ""},
+      {"Api.Nav.Status", "Nav.Status", "nav.status", {{"target", "self"}}, true, "status"},
+      {"Api.Nav.Remaining", "Nav.Remaining", "nav.remaining", {{"target", "self"}}, true, "remaining"},
+      {"Api.BT.Get", "BT.Get", "bt.get", {{"target", "self"}, {"key", "'target'"}}, true, "value"},
+      {"Api.BT.Set", "BT.Set", "bt.set", {{"target", "self"}, {"key", "'target'"}, {"value", "0"}}, false, ""},
+      {"Api.BT.Finish", "BT.Finish", "bt.finish", {{"target", "self"}, {"success", "true"}}, false, ""},
+      {"Api.AI.MakeNoise", "AI.MakeNoise", "ai.noise", {{"position", "vec3(0, 0, 0)"}, {"loudness", "1"}, {"source", "self"}}, false, ""},
+      {"Api.AI.CanSee", "AI.CanSee", "ai.cansee", {{"target", "self"}, {"other", "'Player'"}}, true, "value"},
+      {"Api.AI.Target", "AI.Target", "ai.target", {{"target", "self"}}, true, "value"},
       {"Api.Physics.Raycast", "Physics.Raycast", "raycast", {{"origin", "vec3(0, 0, 0)"}, {"dir", "vec3(0, -1, 0)"}, {"max", "100"}}, true, "distance"},
       {"Api.Physics.OverlapSphere", "Physics.OverlapSphere", "overlap", {{"center", "vec3(0, 0, 0)"}, {"radius", "1"}}, true, "count"},
       {"Api.Debug.DrawLine", "Debug.DrawLine", "debug.line", {{"from", "vec3(0, 0, 0)"}, {"to", "vec3(0, 2, 0)"}, {"duration", "0"}}, false, ""},
@@ -738,6 +750,7 @@ const std::vector<GraphApiInfo>& GraphApiNodes() {
       {"Api.Settings.Set", "Settings.Set", "settings.set", {{"key", "'audio.master'"}, {"value", "1"}}, false, ""},
       {"Api.Settings.Apply", "Settings.Apply", "settings.apply", {}, false, ""},
       {"Api.Settings.Save", "Settings.Save", "settings.save", {}, false, ""},
+      {"Api.Settings.IsSupported", "Settings.IsSupported", "settings.supported", {{"key", "'graphics.rayShadows'"}}, true, ""},
       {"Api.Subtitle.Show", "Subtitle.Show", "subtitle.show", {{"text", "'Hello'"}, {"seconds", "3"}}, false, ""},
       {"Api.Subtitle.Hide", "Subtitle.Hide", "subtitle.hide", {}, false, ""},
       {"Api.Game.Quit", "Game.Quit", "game.quit", {}, false, ""},
@@ -970,9 +983,10 @@ void Graph::Validate() {
     };
     if (!seen.insert(n.id).second) fail("the id is used twice");
     const bool material = n.op.rfind("Mat.", 0) == 0; // a material graph node (Render3D/MaterialGraphDoc): its inputs are texts of the material language
-    const GraphNodeDesc* desc = IsBuiltinGraphOp(n.op) || material ? nullptr : FindGraphNode(lib, n.op);
-    if (!IsBuiltinGraphOp(n.op) && !desc && !material) fail("unknown op \"" + n.op + "\"");
-    if (material) continue;
+    const bool tree = n.op.rfind("Bt.", 0) == 0; // a behavior tree node (AI/BtGraphDoc checks those)
+    const GraphNodeDesc* desc = IsBuiltinGraphOp(n.op) || material || tree ? nullptr : FindGraphNode(lib, n.op);
+    if (!IsBuiltinGraphOp(n.op) && !desc && !material && !tree) fail("unknown op \"" + n.op + "\"");
+    if (material || tree) continue;
     if (n.op == "Note") { // GX-1b: a box with a title that groups nodes; its inputs are text and size, not expressions
       if (!n.after.empty() || !n.next.empty()) fail("a note is not run: it has no exec pins");
       continue;

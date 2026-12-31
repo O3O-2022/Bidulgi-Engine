@@ -1,6 +1,7 @@
 #include "Audio/AudioRunner.h"
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
+#include "Physics/PhysicsWorld.h"
 #include "Project/ProjectSettings.h"
 #include "Scene/Components.h"
 #include "Scene/Scene.h"
@@ -94,6 +95,7 @@ void AudioRunner::Sync(Scene& scene) {
     if (Component* l = o.Find("AudioListener")) { ear = o.id; earComp = static_cast<const AudioListener*>(l->data); }
     else if (ear.empty() && o.Find("Camera")) ear = o.id;
   });
+  ear_ = ear;
   if (!ear.empty()) {
     const glm::mat4 m = scene.WorldMatrix(ear);
     const glm::vec3 fwd = -glm::normalize(glm::vec3(m[2])), up = glm::normalize(glm::vec3(m[1]));
@@ -129,9 +131,98 @@ void AudioRunner::Sync(Scene& scene) {
   std::erase_if(srcs_, [](const Src& s) { return !s.seen; });
 }
 
+float AudioRunner::OcclusionOf(const std::string& objectId) const {
+  for (const Src& s : srcs_)
+    if (s.object == objectId) return s.occlusion;
+  return 0.f;
+}
+
+// Occlusion: five physics rays from the listener to each spatial source (its centre and four points 0.4 m around it); the share
+// that is blocked drives the low-pass filter and the volume (AudioSystem::SetOcclusion). The room: sixteen rays out from the
+// listener; their mean length sets how long the reverb rings, how many hit something how much of it is mixed in. A zone the
+// listener stands in sets the room by hand. Rays run a few times a second (sources take turns), the filters smooth the rest.
+void AudioRunner::Acoustics(Scene& scene, double dt) {
+  AudioSystem& audio = AudioSystem::Instance();
+  const PhysicsWorld* physics = PhysicsWorld::Current();
+  if (ear_.empty() || !scene.Find(ear_)) return;
+  const glm::vec3 ear(scene.WorldMatrix(ear_)[3]);
+  occTimer_ += dt;
+  roomTimer_ += dt;
+  if (physics && occTimer_ >= 0.05) { // up to eight sources per round
+    occTimer_ = 0;
+    size_t done = 0;
+    for (size_t k = 0; k < srcs_.size() && done < 8; ++k) {
+      Src& s = srcs_[(occCursor_ + k) % srcs_.size()];
+      Component* c = scene.Find(s.object) ? scene.Find(s.object)->Find("AudioSource") : nullptr;
+      if (!c || !s.sound) continue;
+      const AudioSource& a = *static_cast<const AudioSource*>(c->data);
+      float occ = 0;
+      if (a.spatial && a.occlusion) {
+        const glm::vec3 at(scene.WorldMatrix(s.object)[3]);
+        const glm::vec3 to = at - ear;
+        const float dist = glm::length(to);
+        if (dist > 0.3f) {
+          const glm::vec3 dir = to / dist, side = glm::normalize(glm::cross(dir, std::fabs(dir.y) > 0.95f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0))), up = glm::cross(side, dir);
+          const glm::vec3 points[5] = {at, at + side * 0.4f, at - side * 0.4f, at + up * 0.4f, at - up * 0.4f};
+          int blocked = 0;
+          PhysicsWorld::RayResult hit;
+          for (const glm::vec3& p : points) {
+            const glm::vec3 d = p - ear;
+            const float len = glm::length(d);
+            if (len > 0.05f && physics->Raycast(ear, d / len, len - 0.1f, hit, {ear_, s.object})) ++blocked;
+          }
+          occ = (float)blocked / 5.f;
+        }
+      }
+      s.occlusion = occ;
+      audio.SetOcclusion(s.sound, occ);
+      ++done;
+    }
+    occCursor_ = srcs_.empty() ? 0 : (occCursor_ + done) % srcs_.size();
+  }
+  if (roomTimer_ >= 0.2) {
+    roomTimer_ = 0;
+    Room r;
+    // zones first
+    const AudioZone* best = nullptr;
+    float bestVolume = 0;
+    Walk(scene, [&](SceneObject& o) {
+      Component* z = o.Find("AudioZone");
+      if (!z) return;
+      const AudioZone& zone = *static_cast<const AudioZone*>(z->data);
+      const glm::vec3 local = glm::vec3(glm::inverse(scene.WorldMatrix(o.id)) * glm::vec4(ear, 1));
+      if (std::fabs(local.x) > zone.size.x * 0.5f || std::fabs(local.y) > zone.size.y * 0.5f || std::fabs(local.z) > zone.size.z * 0.5f) return;
+      const float volume = zone.size.x * zone.size.y * zone.size.z;
+      if (!best || zone.priority > best->priority || (zone.priority == best->priority && volume < bestVolume)) { best = &zone; bestVolume = volume; }
+    });
+    if (best) {
+      r = {best->roomSize, best->wet, best->damping, true, 0, 0};
+    } else if (physics) {
+      static const glm::vec3 dirs[16] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0.7071f, 0, 0.7071f}, {-0.7071f, 0, 0.7071f},
+                                         {0.7071f, 0, -0.7071f}, {-0.7071f, 0, -0.7071f}, {0.7071f, 0.7071f, 0}, {-0.7071f, 0.7071f, 0}, {0, 0.7071f, 0.7071f},
+                                         {0, 0.7071f, -0.7071f}, {0.5f, 0.7071f, 0.5f}, {-0.5f, 0.7071f, -0.5f}};
+      constexpr float kMax = 40.f;
+      float sum = 0;
+      PhysicsWorld::RayResult hit;
+      for (const glm::vec3& d : dirs) {
+        ++r.rays;
+        if (physics->Raycast(ear, d, kMax, hit, {ear_})) { ++r.hits; sum += hit.distance; }
+        else sum += kMax;
+      }
+      const float mean = sum / (float)r.rays, enclosure = (float)r.hits / (float)r.rays;
+      r.roomSize = std::clamp(std::log2(std::max(mean, 2.f) / 2.f) / std::log2(20.f), 0.f, 1.f); // 2 m = a closet .. 40 m = a cathedral
+      r.wet = enclosure * enclosure * 0.35f;                                                       // open air: almost none; closed: full
+      r.damping = 0.5f;
+    }
+    room_ = r;
+    audio.SetReverb(r.roomSize, r.wet, r.damping);
+  }
+}
+
 void AudioRunner::Frame(Scene& scene, double dt) {
   if (!active_) return;
   Sync(scene);
+  Acoustics(scene, dt);
   AudioSystem& audio = AudioSystem::Instance();
   audio.Update();
   audio.Pump(dt); // no device: this frame's audio is mixed (and measured)
@@ -146,6 +237,8 @@ void AudioRunner::End() {
   AudioSystem::Instance().StopAll();
   AudioSystem::Instance().SetPaused(false);
   srcs_.clear();
+  room_ = {};
+  AudioSystem::Instance().SetReverb(0.f, 0.f, 0.5f);
   active_ = false;
 }
 

@@ -3,6 +3,8 @@
 // drawn in linear light into an HDR target (RGBA16F, MSAA by tier); post-processing (bloom, ACES tone mapping,
 // FXAA, queue 3-5) writes the display-encoded result into the caller's RGBA8 target, which the UI shows as an
 // image. Editor overlays (grid, selection outline) go on top of the final picture with the scene's depth.
+#include "Render3D/LodBuilder.h"
+#include "Render3D/RtDenoise.h"
 #include "Anim/Skeleton.h"
 #include "Render3D/MeshGen.h"
 #include "Render3D/ColorGrading.h"
@@ -24,14 +26,16 @@ struct Mesh3D {
   uint32_t indexCount = 0;
   glm::vec3 boundsMin{0}, boundsMax{0}; // local box (culling); equal = unknown, never culled
   std::shared_ptr<const MeshData> source; // CPU copy (lightmap unwrap and ray casts); null for meshes made elsewhere
+  std::shared_ptr<const MeshData> bind;   // skinned targets: the bind pose (the ray tracer takes indices and UVs from it)
   uint64_t contentHash = 0;               // of the vertex and index data (baked GI cache keys)
   // Skinned targets (GFX-5): the pose before the last Skin call, for motion vectors, and which call posed it.
   BufferHandle prevVertices;
   uint64_t poseSerial = 0;
   // Coarser levels of detail (GFX-7), made when the mesh is created: they share the vertex buffer and only thin out the indices
   // (level k + 1 = lods[k]). `error` is how far, in the mesh's own units, the level's surface can lie from the full one.
-  struct Lod { BufferHandle indices; uint32_t indexCount = 0; float error = 0; };
-  std::vector<Lod> lods;
+  // They arrive some frames later (Render3D/LodBuilder) and every copy of the mesh sees them.
+  using Lod = Mesh3DLod;
+  SharedList<Lod> lods;
 };
 
 struct Material3D {
@@ -117,6 +121,18 @@ struct SkyBackground3D {
   float cloudBase = 1100.f, cloudThickness = 1500.f;
 };
 
+// Decals (GFX-14): a box that paints the surfaces inside it (colour, normal) along its local +Z axis.
+struct Decal3D {
+  glm::mat4 model{1.f};           // the box: unit cube scaled by the decal's size, placed
+  Color color{1, 1, 1, 1};        // multiplies the base map; alpha = opacity (fades included)
+  float fadeAngle = 75.f;         // degrees: surfaces turned further away than this from the decal's face fade out (no stretching at edges)
+  float normalScale = 1.f;
+  int32_t order = 0;              // higher is drawn over lower
+  bool paintSurface = false;      // the material's roughness and metallic are mixed into the surface below too
+  float roughness = 0.5f, metallic = 0.f;
+  TextureHandle baseMap, normalMap;
+};
+
 struct Light3D {
   glm::vec3 toLight{0.3f, 1.f, 0.5f};    // direction toward the light (normalised in the shader)
   Color color{1, 1, 1, 1};
@@ -138,6 +154,7 @@ struct Light3D {
   // Light shafts / god rays (E-7, Unreal's): sky seen around the sun streaks toward the camera, blocked by
   // geometry. 0 = off; the sun's colour and intensity tint them.
   float shafts = 0;
+  std::vector<Decal3D> decals;            // GFX-14
 };
 constexpr int kMaxLocalLights = 16;        // per-vertex lighting (low tier), uniform buffer
 constexpr int kMaxClusteredLights = 1024;  // per-pixel lighting, storage buffer (Forward+, 3-5b)
@@ -261,7 +278,18 @@ struct RenderStats {
   int localShadowSkipped = 0; // shadow-casting lights over the tier's limit (or off screen): lit without shadows
   bool taa = false;         // temporal anti-aliasing ran (round 6)
   bool taaHistory = false;  // ... and blended with an earlier frame (false right after a camera cut)
+  uint32_t decals = 0;
+  bool gpuCull = false;     // GFX-15: the opaque objects were picked on the GPU and drawn indirectly
+  uint32_t gpuCullLag = 0;  // frames the counts (objects, triangles) of the GPU culling are late: they are read back without stalling      // GFX-14: decals painted
+  bool rtGi = false;        // GFX-11: fine indirect light from rays replaced the probe light (and SSAO)
+  bool rtGiGpu = false;     // ... and the rays ran on the ray tracing GPU
   bool rtReflect = false;   // GFX-10: reflections from rays were blended in
+  bool rtReflectGpu = false; // ... and the rays ran on the ray tracing GPU
+  double rtReflectMs = -1;   // GPU time of a recent ray dispatch
+  double rtReflectCpuMs = 0; // CPU time of the reflection step (scene, rays, accumulation)
+  uint32_t rtPending = 0;    // meshes not in the traced scene yet (built a few per frame)
+  bool rtShadow = false;     // GFX-13: the sun's shadows came from rays
+  double rtShadowCpuMs = 0;  // CPU time of that step
   bool ssr = false;         // screen-space reflections were traced (round 6; not on the first frame after a cut)
   bool volumetricFog = false; // the froxel fog ran (round 6)
   bool dynamicGI = false;     // GI Tier 1 updated the probe volume this frame (round 6)
@@ -270,6 +298,10 @@ struct RenderStats {
 
 class DynamicGI;
 class RtReflect;
+class GpuShadowCull;
+namespace rt {
+class VulkanRT;
+}
 struct DdsImage;
 class Renderer3D {
 public:
@@ -281,11 +313,17 @@ public:
   // that fails here keeps its last good shader). Needs Init.
   bool CompileSurface(const std::string& surfaceFn, std::string* log = nullptr);
 
+  bool RayTracingAvailable() { return GpuRays(); } // can the ray traced effects show here (made at the first ask)
   bool Init(RHI& rhi);
   void Shutdown();
   Mesh3D CreateMesh(const MeshData& data, bool autoLods = true); // autoLods false: the caller has its own levels (terrain chunks)
   void DestroyMesh(Mesh3D& mesh);
   Model3D UploadModel(const ImportedModel& model);
+  // The same in steps, so that a big model can go up over several frames: the textures, then one primitive at a time
+  // (in order), then the instances.
+  Model3D BeginModel(const ImportedModel& model);
+  void AddModelPrimitive(Model3D& m, const ImportedModel& model, size_t index);
+  void FinishModel(Model3D& m, const ImportedModel& model);
   void DestroyModel(Model3D& model);
   // GPU skinning (7-1): a skinned primitive keeps its bind-pose vertices and skin weights on the GPU (SkinSource);
   // each instance owns a Mesh3D (CreateSkinTarget) whose vertices a compute pass rewrites from that instance's joint
@@ -312,6 +350,11 @@ public:
   uint32_t DrawsLastFrame() const { return draws_; }
   uint64_t TrianglesLastFrame() const { return triangles_; }
   const RenderStats& Stats() const { return stats_; }
+  // Tests (GFX-15): the objects the camera pass drew as (item index, level of detail). The CPU path keeps its list when `debugCullCapture` is set; the GPU path
+  // reads its lists back (waiting for the GPU), so the two can be compared as sets.
+  bool debugCullCapture = false;
+  std::vector<std::pair<uint32_t, uint8_t>> debugCpuOpaque;
+  bool GpuCullSurvivors(std::vector<std::pair<uint32_t, uint8_t>>& out);
   // Reflection probes (GI Tier 0). SetProbes replaces the list (unbaked probes are not used); BakeProbes captures
   // every probe from the current scene: each call adds one bounce of light. Returns how many were baked.
   void SetProbes(const std::vector<ReflectionProbe3D>& probes);
@@ -403,11 +446,52 @@ private:
     glm::vec3 prevPos{0.f}, prevFwd{0.f, 0.f, -1.f};
     bool valid = false;
     uint32_t frame = 0, sceneAge = 0;
+    RtDenoise::View denoise; // the reflections (GFX-12)
+    TextureHandle shared; // the same image written by the ray tracing GPU (an rt::SharedImage)
+    uint32_t sharedId = 0;
+    uint32_t buildFrames = 0; // while the traced scene is still being built a few meshes per frame
+    double buildWorst = 0;    // the longest such step (CPU ms)
   };
-  std::unordered_map<uint32_t, RtState> rtRefl_;
+  bool GpuRays(); // ray tracing beside OpenGL (GFX-9), made at the first use; false when this machine cannot
+  std::shared_ptr<rt::VulkanRT> vk_;
+  bool vkTried_ = false;
+  // GFX-15: the camera pass's opaque objects picked by a compute shader and drawn by indirect draws. The grouping (which objects share a
+  // draw: mesh, pipeline, maps) and the world boxes are kept from frame to frame while their hashes stay the same.
+  struct GpuGroup {
+    uint64_t layoutHash = 0, dataHash = 0;
+    size_t items = 0, slots = 0;
+    struct GRun { uint32_t item, first, count, lod; }; // a stretch of the instance stream for the objects of one group drawn at one level of detail
+    std::vector<GRun> runs;
+    std::vector<int32_t> runOf; // per item: the first run of its group, -1 = not in the camera's opaque list
+    BufferHandle bounds, commands, ids, table, state; // table: per group the number of levels and their errors; state: the level each object had last frame
+    size_t boundsCap = 0, commandsCap = 0, idsCap = 0, tableCap = 0, stateCap = 0;
+    TextureHandle occTex; // the newest depth picture for the occlusion test
+    int32_t occW = 0, occH = 0;
+    uint64_t occFrame = 0;
+    float minY = 0.f;          // the lowest world box among the objects with one (shadow sweeps), kept with the boxes
+    uint64_t objKey = 0;       // hash of everything this frame's object constants are made from (see objectsHash_)
+    uint32_t reads[3] = {};    // buffer readbacks of the run counts, three in flight
+    uint32_t readNext = 0;
+    uint64_t shownObjects = 0, shownTriangles = 0; // the newest counts that have arrived (a frame or two late)
+    bool prevIsCurrent = false; // the buffer of last frame's placements holds this frame's too (nothing moved for two frames): it is not written again
+  };
+  GpuGroup gpuCam_, gpuShadow_;
+  int gpuAutoSkip_ = 0;     // frames the automatic GPU culling stays off after finding the scene a poor fit (many runs, few objects each)
+  bool softwareGl_ = false; // the GL renderer is a software rasteriser (llvmpipe, WARP): the automatic GPU culling stays off
+  uint64_t objectsHash_ = 0; // the object constants in the GPU buffer were made from items with this hash (GFX-15: not made again while it stays)
+  PipelineHandle gpuCull_;
+  BufferHandle gpuCullUbo_;
+  PipelineHandle decalA_, decalN_;     // GFX-14: albedo and normal passes of the decal boxes (vertex pulling, no depth test: the prepass depth is read)
+  RenderTargetHandle decalAlbedo_, decalNormal_;
+  int32_t decalW_ = 0, decalH_ = 0;
+  BufferHandle decalFrame_, decalData_;
+  std::unordered_map<uint32_t, RtState> rtRefl_, rtGi_; // the same stages for the reflections (GFX-10) and the fine indirect light (GFX-11)
   PipelineHandle rtAccum_, rtBlur_;
+  RtDenoise rtDenoise_;
+  std::unordered_map<uint32_t, RtState> rtShadows_; // GFX-13: the sun by ray, full size
   BufferHandle rtUbo_;
   std::shared_ptr<RtReflect> rtReflect_;
+  std::shared_ptr<GpuShadowCull> gpuShadowCull_; // GFX-15: the shadow casters of each cascade picked on the GPU
   int32_t shadowSize_ = 0, shadowTiles_ = 0;
   glm::mat4 shadowTileVP_[4];     // the matrix each cascade tile was last drawn with (the far tiles are redrawn every 2nd and 3rd frame)
   int shadowTileAge_[4] = {};

@@ -71,6 +71,10 @@ bdg serve Builds/Web-Development [--port 8080]                                # 
   - 마지막 줄 예: `WEBCHECK PASS {...} 2d_diff=0.55% (limit 5%)`, 프레임은 60 fps.
 - CI에는 넣지 않았다(Emscripten이 필요).
 
+### 그림으로 된 2D 템플릿: `pixelhop`
+- `bdg new <폴더> --template pixelhop --name "게임 이름"` → 타일맵 레벨(`Ground`), 스프라이트 시트 비둘기(`SpriteAnimator` 클립: 대기·달리기·점프·낙하), 도는 동전, 구름, 터치 버튼(`UI.Button(...).down` / `.clicked`)이 있는 Lua 게임 한 파일(`Assets/Game/Hero.lua`). 그림은 `tools/gen_pixelhop.py`가 코드로 그린다(다운로드·복사 없음, 같은 파일이 매번 나옴).
+- 시험: 에디터에서 `BDG_PIXELHOP_TEST`(키 D·Space·A를 넣어 플레이: 동전·점프·시트 칸·동전 회전·뒤집기를 본다, 시간이나 그래픽 카드에 걸리지 않음), 빌드한 PC 게임의 마지막 그림에 잔디·흙 타일이 있고 스프라이트 이미지가 빠지지 않았는지(`tools/ci/groups/game.ps1`), 웹은 `tools/web/check.ps1 -Game pixelhop [-Shot 그림.png]`(브라우저 그림을 빌드한 PC 게임의 그림과 2 % 안에서 비교, 키보드와 터치, 프레임 수).
+
 ### 웹으로 나가는 게임 템플릿: `webrunner`
 - `bdg new <폴더> --template webrunner --name "게임 이름"` → Lua 한 파일(`Assets/Game/Runner.lua`)로 된 작은 게임(달리기·점프·동전·저장되는 최고 점수·떨어지면 다시 시작, 키보드 + 터치 버튼). 도형과 템플릿 재질 3개, 만든 소리(Jump/Coin)뿐. `bdg build`(Windows)와 `bdg build --platform web`이 아무것도 안 고치고 둘 다 된다.
 - 시험해 보기: `tools/web/check.ps1 -Game webrunner [-Shot 그림.png]` — 템플릿을 만들고, 웹으로 빌드해 `bdg serve`로 열고, 실제 GPU Chrome에서 키(D 달리기→동전 2개→점수·최고 저장), Space 점프, 터치 점프 버튼, 떨어져서 다시 시작, 새로고침 뒤 저장된 최고 점수를 확인한다(`WEBCHECK RUNNER PASS …`, 60 fps).

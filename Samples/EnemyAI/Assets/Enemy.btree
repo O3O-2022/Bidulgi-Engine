@@ -1,0 +1,15 @@
+{"v":1,"keys":{"target":{"type":"object"},"seen":{"type":"bool"},"lastKnown":{"type":"vec3"}}}
+{"id":"root","type":"Selector"}
+{"id":"fight","type":"Sequence","parent":"root","if":[{"type":"Blackboard","key":"seen","op":"set","abort":"both"}]}
+{"id":"chase","type":"MoveTo","parent":"fight","key":"target","acceptance":1.6}
+{"id":"face","type":"FaceTarget","parent":"fight","key":"target"}
+{"id":"attack","type":"Script","parent":"fight","name":"Attack"}
+{"id":"rest","type":"Wait","parent":"fight","seconds":0.6}
+{"id":"search","type":"Sequence","parent":"root","if":[{"type":"Blackboard","key":"lastKnown","op":"set","abort":"both"}]}
+{"id":"go","type":"MoveTo","parent":"search","key":"lastKnown","acceptance":0.6}
+{"id":"look","type":"Wait","parent":"search","seconds":1.5}
+{"id":"patrol","type":"Sequence","parent":"root"}
+{"id":"south","type":"MoveTo","parent":"patrol","position":[-8,0,6],"acceptance":0.4}
+{"id":"wait1","type":"Wait","parent":"patrol","seconds":1}
+{"id":"north","type":"MoveTo","parent":"patrol","position":[-8,0,-6],"acceptance":0.4}
+{"id":"wait2","type":"Wait","parent":"patrol","seconds":1}

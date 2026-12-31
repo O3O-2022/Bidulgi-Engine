@@ -1,4 +1,5 @@
 #include "Graph/GraphDoc.h"
+#include "AI/BtGraphDoc.h"
 #include "Render3D/MaterialGraphDoc.h"
 #include "VFX/VfxGraphDoc.h"
 #include "Core/Utf8Path.h"
@@ -57,7 +58,8 @@ bool ApplyGraphCommand(Scene&, Command& cmd, Command& inv, std::string* error) {
     const std::string old = GraphDocs::VarsJson(*d->graph);
     d->graph->vars = parsed->vars;
     d->graph->Validate();
-    if (d->vfx) CheckVfxGraph(*d->graph, d->key);
+    if (d->behavior) CheckBtGraph(*d->graph);
+    else if (d->vfx) CheckVfxGraph(*d->graph, d->key);
     else if (d->material) { RefreshMaterialPreamble(*d); CheckMaterialGraph(*d->graph, d->preamble); }
     ++d->rev;
     inv.name = "graph";
@@ -85,7 +87,8 @@ bool ApplyGraphCommand(Scene&, Command& cmd, Command& inv, std::string* error) {
     else g.nodes.insert(g.nodes.begin() + (index < 0 || index > (int)g.nodes.size() ? (int)g.nodes.size() : index), std::move(n));
   }
   g.Validate();
-  if (d->vfx) CheckVfxGraph(g, d->key);
+  if (d->behavior) CheckBtGraph(g);
+  else if (d->vfx) CheckVfxGraph(g, d->key);
   else if (d->material) { RefreshMaterialPreamble(*d); CheckMaterialGraph(g, d->preamble); }
   ++d->rev;
   inv.name = "graph";
@@ -126,12 +129,14 @@ GraphDoc* GraphDocs::Open(const std::string& key, const std::string& file, bool 
     return &docs_[key];
   }
   std::string text;
+  const bool behavior = key.size() > 6 && key.compare(key.size() - 6, 6, ".btree") == 0; // AI-2
   if (!ReadTextU8(file, text) || text.empty()) {
     if (!create) {
       if (error) *error = "cannot read " + file;
       return nullptr;
     }
-    text = "{\"v\":1}\n{\"id\":\"update\",\"op\":\"Event.Update\"}\n";
+    text = behavior ? "{\"v\":1,\"keys\":{\"target\":{\"type\":\"object\"}}}\n{\"id\":\"root\",\"type\":\"Selector\"}\n"
+                    : "{\"v\":1}\n{\"id\":\"update\",\"op\":\"Event.Update\"}\n";
   }
   const std::string marker = file + ".opening";
   std::error_code ec;
@@ -163,6 +168,10 @@ GraphDoc* GraphDocs::Open(const std::string& key, const std::string& file, bool 
       doc.material = true;
       doc.graph = MaterialTextToGraph(text, &doc.preamble);
       CheckMaterialGraph(*doc.graph, doc.preamble);
+    } else if (behavior) {
+      doc.behavior = true;
+      doc.graph = BtTextToGraph(text, &doc.preamble);
+      CheckBtGraph(*doc.graph);
     } else doc.graph = Graph::Parse(text);
     doc.loadProblems = doc.graph->problems.size();
     std::filesystem::remove(PathU8(marker), ec);
@@ -194,7 +203,8 @@ bool GraphDocs::Save(const std::string& key, std::string* error) {
     return true;
   }
   if (d->material) RefreshMaterialPreamble(*d);
-  const std::string text = d->material ? GraphToMaterialText(*d->graph, d->preamble) : d->graph->Write();
+  const std::string text = d->behavior ? GraphToBtText(*d->graph, d->preamble)
+                           : d->material ? GraphToMaterialText(*d->graph, d->preamble) : d->graph->Write();
   std::error_code ec;
   if (d->loadProblems > 0 && std::filesystem::exists(PathU8(d->file), ec)) { // the file had unreadable or wrong parts: keep what was there
     const std::string bak = d->file + ".bak";

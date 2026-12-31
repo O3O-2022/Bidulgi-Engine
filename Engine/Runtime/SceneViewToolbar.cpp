@@ -175,7 +175,7 @@ void SceneView::OpenChipMenu(const Chip& chip, EditorModel& model) {
   } else if (chip.name == "tool") {
     static const struct { const char* id; const char* label; } tools[] = {
         {"select", "Select (Q)"}, {"move", "Move (W)"}, {"rotate", "Rotate (E)"}, {"scale", "Scale (R)"},
-        {"measure", "Measure (M)"}, {"blockout", "Blockout (B)"}, {"terrain", "Terrain (T)"}, {"spline", "Spline (N)"}, {"view", "View (pan)"}};
+        {"measure", "Measure (M)"}, {"blockout", "Blockout (B)"}, {"terrain", "Terrain (T)"}, {"spline", "Spline (N)"}, {"tilemap", "Tilemap (2D)"}, {"view", "View (pan)"}};
     EditorModel* m = &model;
     for (auto& tl : tools)
       items.push_back({tl.label, [m, id = std::string(tl.id)] { m->tool = id; LogInfo("tool: {}", id); }, true, model.tool == tl.id});

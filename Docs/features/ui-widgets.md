@@ -109,6 +109,162 @@ UI.Image("crosshair").visible = aiming
 
 **남은 것**: UI 디자이너와 `.ui` 에셋·바인딩(`bind`), Flex/Grid 레이아웃, 9-slice, Toggle·Slider·InputField·Scroll, 키보드·패드로 버튼 고르기, 월드·카메라 공간 위젯, 현지화 키(`@loc`).
 
+## 꾸미기: `UILook` (GUI-1)
+
+UIElement가 있는 오브젝트에 **UILook** 컴포넌트를 더하면(Details > 컴포넌트 추가 > UI) 코드와 그림 없이 모양을 바꿉니다. 기본값은 UILook이 없을 때와 같은 그림이라, 필요한 값만 켜면 됩니다. Details, UI Designer, Lua, C#, 그래프에서 모두 바꿀 수 있습니다.
+
+| 묶음 | 필드 | 내용 |
+|---|---|---|
+| 상자 | `gradient` · `gradientColor` · `gradientAngle` | 배경색에서 두 번째 색으로. 0 = 왼쪽→오른쪽, 90 = 위→아래 |
+| | `outlineWidth` · `outlineColor` | 가장자리 안쪽의 선 |
+| | `shadowColor`(alpha 0 = 없음) · `shadowOffset` · `shadowBlur` | 부드러운 그림자(상자 안쪽은 도려내서 반투명 상자가 깨끗함) |
+| | `corners` | 왼쪽 위·오른쪽 위·오른쪽 아래·왼쪽 아래 둥글기. -1 = 요소의 `cornerRadius` |
+| 글자 | `font` | Assets 기준 `.ttf` / `.otf`. 그 글꼴에 없는 글자(한글 등)는 엔진 글꼴로 |
+| | `textWeight` | 굵은 글자(글자를 사방으로 키움, 16px 이하에서는 0, 클수록 더 굵게까지) |
+| | `textOutlineWidth` · `textOutlineColor` | 글자 외곽선(작은 글자에서 뭉개지지 않게 글자 크기의 6%까지) |
+| | `textShadowColor` · `textShadowOffset` · `textShadowBlur` | 글자 그림자 |
+| | `textGradient` · `textGradientColor` · `textGradientAngle` | 글자 두 색 |
+| 손잡이·체크 상자 | `knobColor` · `knobCorner`(-1 = 둥근 손잡이, 0 = 네모) · `knobOutlineWidth` · `knobOutlineColor` | 슬라이더 손잡이·트랙과 토글 상자. 기본값은 원래 모습 |
+| 채움 (진행 막대) | `fillShape` | `Right`(기본)·`Left`·`Up`·`Down`·`Radial`(원형 게이지) |
+| | `fillImage` | 채워진 부분에 그릴 그림(늘리지 않고 잘라서). 요소의 `image`는 빈 바 |
+| | `fillGradient` · `fillGradientColor` · `fillGradientAngle` | 채움 두 색 (찬 만큼 드러남) |
+| | `fillPadding` | 테두리와 채움 사이. -1 = 기본 |
+| | `arcStart` · `arcSweep` · `thickness` · `roundCaps` | 원형: 시작 각(12시에서 시계 방향), 다 찼을 때 도는 각(음수 = 반대), 고리 두께(0 = 꽉 찬 원), 둥근 끝 |
+
+```jsonl
+{"id":"hp","name":"health","parent":"hud","UIElement":{"kind":"ProgressBar","position":[48,90],"size":[460,36],"fillColor":[0.95,0.25,0.3,1],"cornerRadius":18},
+ "UILook":{"outlineWidth":3,"outlineColor":[1,1,1,0.85],"shadowColor":[0,0,0,0.55],"fillGradient":true,"fillGradientColor":[1,0.72,0.2,1],"fillPadding":5}}
+```
+
+```lua
+Game.Find("combo"):Get("UILook").textOutlineWidth = 8
+```
+
+검사: `BDG_UILOOK_TEST`(속성마다 켠 그림과 끈 그림의 픽셀, 기본값 UILook = 없는 것).
+
+## 움직임: `UIMotion` (GUI-2)
+
+UIElement 오브젝트에 **UIMotion**을 더하면 코드 없이 움직입니다. 플레이 중(과 UI Designer 미리보기)에만 움직이고, 편집 중에는 다 나타난 모습으로 보입니다. 시간은 고정 길이라 프레임 속도가 달라도 같은 때에 끝납니다.
+
+| 묶음 | 필드 | 내용 |
+|---|---|---|
+| 상태 색 | `hoverColor`·`pressedColor`·`selectedColor`·`disabledColor` | 배경색을 바꿈. alpha 0 = 원래 모습(버튼의 기본 밝게·어둡게) |
+| 상태 크기 | `hoverScale`·`pressedScale`·`selectedScale`, `stateTime` | 선택 = 키보드·패드 초점. 커져도 누르는 영역은 그대로 |
+| 나타남·사라짐 | `appear`·`disappear` | `None`·`Fade`·`FromLeft`·`FromRight`·`FromTop`·`FromBottom`·`Pop`. 사라짐은 `visible = false`나 `UI.Close`(다 움직인 뒤에 지움) |
+| | `duration`·`delay`·`distance`·`ease` | `delay`를 조금씩 늘리면 버튼이 차례로 들어옴. `ease` = `Out`·`InOut`·`Back`(살짝 넘침)·`Linear` |
+| 값 | `valueTime` | 진행 막대가 새 값까지 가는 시간 |
+| | `ghost`·`ghostColor`·`ghostDelay`·`ghostTime` | 깎인 만큼 잠깐 남았다가 줄어드는 잔상 |
+| 시간 | `unscaledTime`(기본 켬) | 게임이 멈추거나 느려져도 메뉴는 그대로 움직임. 끄면 게임 시간을 따름 |
+
+검사: `BDG_UIMOTION_TEST`(시간을 정해 그린 픽셀, 30 fps와 240 fps가 같은 그림), 닫히는 화면은 단위 테스트.
+
+## 스타일: `.uistyle` (GUI-3)
+
+한 화면의 모양을 파일 하나로 맞춥니다. **Canvas나 바깥 패널에 UILook을 붙이고 `style`만 고르면** 그 안의 모든 요소가 씁니다(안쪽 요소가 다른 `style`을 고르면 그쪽). `style` 값은 `clean`(깔끔함)·`action`(액션)·`pixel`(픽셀) 또는 Assets 기준 `.uistyle` 파일 경로입니다.
+
+```jsonc
+// Assets/UIStyles/game.uistyle  — 주석과 끝 쉼표 허용. 저장하면 바로 반영
+{
+  "*":      { "UILook":    { "textShadowColor": [0,0,0,0.5] } },          // 모든 요소
+  "Button": { "UIElement": { "color": [0.2,0.44,0.94,1], "cornerRadius": 12 },
+              "UIMotion":  { "hoverScale": 1.05 } },                      // 종류별
+  "title":  { "UIElement": { "fontSize": 72 } }                           // UILook.styleClass = "title"
+}
+```
+
+- 구역: `"*"` → 종류(`Panel`·`Text`·`Button`·`ProgressBar`…) → 클래스 이름 순으로 덮어씁니다. 값은 `UIElement`·`UILook`·`UIMotion` 아래에 필드 이름 그대로.
+- **요소에서 고친 값(기본값이 아닌 값)이 우선**입니다. 기본값으로 되돌리면 다시 스타일을 따릅니다.
+- `kind`·`text`·`value`·`bind`·`onClick`·`visible`처럼 요소 자체를 정하는 값은 스타일에 넣을 수 없습니다(경고).
+- 내장 3종에는 `title`·`danger`(액션은 `combo`도) 클래스가 있습니다. 내장을 고치려면 `Engine/GameUI/UIStyle.cpp`의 글을 복사해 파일로 두고 그 경로를 고르거나, 프로젝트 Assets에 같은 이름(`action.uistyle`)으로 둡니다.
+- 스타일로 준 `disappear`도 `UI.Close`가 다 움직일 때까지 기다립니다.
+
+검사: `BDG_UISTYLE_TEST`(상속, 종류·클래스, 요소 값 우선, 핫 리로드, 내장 3종).
+
+## 기본 위젯: 배치와 표시 (GUI-6)
+
+UI Designer 팔레트에서 끌어다 놓습니다. 모두 마우스·터치와 키보드·게임패드(방향키·A)로 조작됩니다.
+
+| 위젯 (`kind` / 팔레트) | 쓰는 법 |
+|---|---|
+| `WrapBox` · `Overlay` | `layout: "Wrap"`(자리가 없으면 다음 줄) · `"Overlay"`(자식을 모두 겹쳐 꽉 채움) |
+| `Separator` · `Spacer` | 긴 쪽 방향의 선 · 배치 안의 빈 자리 |
+| `Throbber` · `Spinner` | 로딩 표시(점 세 개 · 도는 고리), 색은 `fillColor` 또는 `color` |
+| `Gauge` | 원형 게이지 (ProgressBar + `UILook.fillShape: "Radial"`) |
+| `RichText` | `<color=#ffcc33>…</color>`, `<b>…</b>`, `<icon=Assets 경로>`, `<br>`; 폭에 맞춰 줄 바꿈 |
+| `Switcher` | 자식 페이지 중 `value`번째만 보임 |
+| `Tabs` | `options`의 이름이 탭, `value` = 고른 탭, 자식 = 페이지. 좌우 키로 넘김 |
+| `Expander` | 머리줄(`text`)을 누르면 자식을 접고 폄 (`value` 1/0) |
+| `Split` | 자식 둘을 나눠 놓고 가운데 선을 끌어 비율(`value`) 바꿈. `layout: "Vertical"`이면 위아래 |
+| `ScrollBar` | `value` 0..1, 손잡이 크기 `UIRange.page`. ScrollView는 막대를 끌거나 내용을 끌어(터치) 굴림 |
+| `SizeBox` · `ScaleBox` · `SafeZone` · `Mask` | Panel + **UIFit**: `minSize`·`maxSize`·`aspect`(비율 유지), `scaleContent`+`designSize`(통째로 확대·축소), `safeArea`(노치 피하기), `mask`(모서리 모양대로 자식을 자름) |
+
+검사: `BDG_UIWIDGETS_TEST`.
+
+### 입력 위젯
+
+| 위젯 (`kind` / 팔레트) | 쓰는 법 |
+|---|---|
+| `SpinBox` | `value`가 숫자, `UIRange.min`·`max`·`step`. -/+를 누르고 있으면 반복, 좌우 키 |
+| `RangeSlider` | 위 끝 = `value`, 아래 끝 = `UIRange.low`. 가까운 손잡이를 끌고, A/Enter로 손잡이를 바꿔 좌우 키 |
+| `TextArea` | 여러 줄 입력(Enter = 줄 바꿈, 폭에 맞춰 넘김) |
+| `RadioGroup` | `options` 중 하나(`value`). `layout: "Horizontal"`이면 버튼 줄 |
+| `Selector` | `< 선택 >` (설정 메뉴용), 좌우 키 |
+| `RepeatButton` · `HoldButton` | Button + **UIPress**: `repeatRate`·`repeatDelay`(누르는 동안 반복), `holdTime`(길게 눌러 확인) |
+| `KeyBind` | `text` = 입력 액션 이름. 누르면 다음에 누른 키·마우스·패드 버튼으로 바꿈(Escape 취소, 저장은 게임 설정) |
+| `Joystick` | 화면 조이스틱: 패드 왼쪽 스틱처럼 동작(`options: "right"`면 오른쪽). 터치는 손가락 하나만 받음 |
+
+검사: `BDG_UIINPUT_TEST`.
+
+### 목록과 창
+
+| 위젯 (`kind` / 팔레트) | 쓰는 법 |
+|---|---|
+| `ListView` · `TileView` · `TreeView` | **UIList**.`items`(한 줄에 하나, 트리는 앞의 탭으로 단계), `itemHeight`·`tileWidth`. `value` = 고른 줄. 보이는 줄만 만들어 1만 줄도 가볍고, 휠·끌기·방향키로 굴림. 트리는 삼각형이나 좌우 키로 접음 |
+| `Menu` | 누르면 `options` 목록, 고르면 `value`·클릭 |
+| `Dialog` | `text` + `options` 버튼. 떠 있는 동안 뒤는 눌리지 않음. 고르면 `value`에 번호, Escape·패드 B는 -1, 그리고 숨음 |
+| `HintBar` (`Hints`) | `options: "A:선택|B:뒤로"` 버튼 안내 |
+| `Tooltip` | 아무 요소에 **UIHint**: `tooltip`, `delay` |
+| `BlurPanel` | `UILook.backgroundBlur`: 상자 뒤의 게임 화면을 흐리게(게임 화면만, 아래 UI는 아님) |
+| `View3D` | UI 안의 3D 모습(캐릭터 미리 보기): `text` = 카메라 오브젝트 이름. 미리 보기 카메라는 계층에서 게임 카메라 **뒤에** 두세요(첫 카메라가 게임 화면). 그 카메라가 보는 장면을 한 번 더 그리므로, 미리 볼 캐릭터는 멀리 떨어진 곳에 둡니다 |
+| 화면 쌓기 | `UICanvas.closeOnBack`: Escape·패드 B로 닫히고, 가장 위의 메뉴만 입력을 받음 |
+
+검사: `BDG_UILISTS_TEST`(1만 줄 목록의 한 프레임 입력+배치+그리기 CPU 시간을 로그 `uilists time`으로 남김).
+
+## 완성품 (GUI-4)
+
+UI Designer 팔레트 아래쪽에서 끌어다 놓습니다. 그림 파일 없이 만들었고 `action` 스타일을 씁니다(화면 캔버스의 `UILook.style`만 바꾸면 전체가 바뀝니다). 놓은 뒤에는 보통 요소라 글자·위치·색을 마음대로 고칩니다.
+
+| 완성품 | 내용 | 스크립트에서 |
+|---|---|---|
+| `HealthBar` | 체력(잔상·흔들림)과 기력 | `UI.Bar("health").value = hp / maxHp` |
+| `BossBar` | 위에서 내려오는 보스 이름과 체력 | `UI.Panel("boss").visible = true`, `UI.Bar("bossHealth")`, `UI.Text("bossName")` |
+| `Combo` | 바뀔 때마다 통 튀는 콤보 글자 | `UI.Text("combo").text = n .. " HIT"` |
+| `TitleScreen` | 제목, 시작·설정·끝내기 | 버튼에 이미 동작이 있음 |
+| `PauseMenu` | 이어 하기·설정·타이틀로, 게임이 멈춤. 처음에는 숨김 | HUD 캔버스의 `backOpens: "PauseMenu"`면 Escape·패드 B로 열림 |
+| `SettingsScreen` | 소리 4종, 화질·창 모드·수직 동기·UI 크기, 키 바꾸기. **플레이어 설정에 바로 연결·저장** | `show:SettingsScreen` |
+| `Inventory` | 타일 목록 | `UI.List("items").items`, `.index` |
+| `Dialogue` | 누를 때마다 다음 말, 마지막 뒤에 닫힘 | `UIList.items`(한 줄 = 한 마디), `UI.Text("speaker")` |
+| `Result` | 승리·점수·시간이 차례로 들어옴 | `UI.Text("resultScore")` |
+
+### 코드 없이 잇기
+
+- `onClick`에 쓰는 내장 동작: `show:이름` · `hide:이름`(요소나 캔버스) · `open:화면` · `close:화면` · `quit`. `;`로 여러 개.
+- `bind: "settings:audio.master"`: 플레이어 설정과 양방향(슬라이더·토글·선택). 바꾸면 바로 적용·저장.
+- `UICanvas.pausesGame`: 떠 있는 동안 게임(스크립트·물리·애니메이션)이 멈추고 UI와 소리만 돎.
+- `UICanvas.backOpens`: 메뉴가 없을 때 Escape·패드 B로 그 캔버스를 띄움.
+- `UIMotion.bump`(글자·값이 바뀌면 통 튐), `shake`(값이 줄면 흔들림).
+
+검사: `BDG_UIPARTS_TEST`(9종을 마우스·패드로 끝까지, 1280x720·1920x1080·세로에서 잘림 없음), `BDG_UIPAUSE_TEST`(일시 정지 중 물리·C#·Lua가 멈추고 뒤에 다시 돎).
+
+**확인하지 못한 것:** 실제 게임패드와 터치 기기에서는 시험하지 않았습니다. 패드·터치 검사는 모두 입력을 코드로 만들어 넣은 것입니다.
+
+## 템플릿 적용과 화면 가장자리 (GUI-7)
+
+- `pixelhop` = `pixel` 스타일(점수·최고 점수 판, 일시 정지 버튼, 일시 정지·설정 창), `thirdperson` = `action` 스타일(HUD, 일시 정지·저장·설정 창). 만드는 곳은 `tools/gen_pixelhop.py`·`tools/gen_menus.py`.
+- 노치·둥근 모서리: HUD를 `UIFit.safeArea` 안에 둡니다. 웹은 브라우저의 `env(safe-area-inset-*)`를 읽고, PC는 0입니다. 시험할 때는 `BDG_SAFE_AREA="왼,위,오른,아래"`(픽셀).
+- 넓은 창(저장·설정)은 `matchHeight: 0.25`라 세로 화면에서도 잘리지 않습니다(글자는 작아집니다).
+- 웹 확인은 C#을 쓰지 않는 `pixelhop`으로 했습니다(C# 템플릿은 웹 빌드 불가). 실제 노치 기기·휴대폰 브라우저에서는 확인하지 못했습니다.
+
 ## UI Designer 워크스페이스
 
 ```

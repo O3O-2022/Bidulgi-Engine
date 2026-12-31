@@ -1,0 +1,8 @@
+{"context":"Play","priority":0}
+{"action":"Left","key":"A"}
+{"action":"Left","key":"Left"}
+{"action":"Right","key":"D"}
+{"action":"Right","key":"Right"}
+{"action":"Jump","key":"Space"}
+{"action":"Jump","key":"W"}
+{"action":"Jump","key":"Up"}

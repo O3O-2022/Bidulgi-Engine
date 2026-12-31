@@ -159,7 +159,7 @@ public:
   // style, not an item; hidden while a search filter is typed).
   // detail: a line about the item, shown under the list while it is the hot one (a menu with any detail gets that box);
   // words: more text the search box finds it by (another language, what it does)
-  struct MenuItem { std::string label; std::function<void()> run; bool enabled = true; bool checked = false; std::string keys = {}; bool header = false; std::string detail = {}, words = {}; };
+  struct MenuItem { std::string label; std::function<void()> run; bool enabled = true; bool checked = false; std::string keys = {}; bool header = false; std::string detail = {}, words = {}; std::string icon = {}; };
   // minWidth / maxRows: a palette is wide and shows a fixed number of rows (the rest scroll); 0 rows = as many as fit
   // search: a filter box on top (type to narrow the list; Up/Down/Enter pick). Long combo lists use it.
   void OpenMenu(float x, float y, std::vector<MenuItem> items, bool search = false, float minWidth = 160, int maxRows = 0);
@@ -331,6 +331,7 @@ private:
   void DrawDragOverlay();
 
   Window* window_ = nullptr;
+  bool menuIcons_ = false; // the open menu has icons: every label makes room
   float scale_ = 1.f;
   Batch2D& batch_;
   Font* font_;

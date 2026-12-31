@@ -18,7 +18,7 @@
 namespace bdg {
 namespace {
 // features the web build leaves out (their storage arrays read as zero): light probe volumes; parallax height maps and screen-space reflections (texture units: WebGL2 has 16)
-const std::vector<std::string> kEsOff = {"uVolSH", "uVolVis", "uHeightMap", "uGeoSSR", "uPrevColor"};
+const std::vector<std::string> kEsOff = {"uVolSH", "uVolVis", "uHeightMap", "uGeoSSR", "uPrevColor", "uRtRefl", "uRtGi"};
 #ifndef BDG_GLES
 GLADapiproc LoadProc(const char* name) { return (GLADapiproc)Window::GetGLProcAddress(name); }
 
@@ -211,6 +211,7 @@ void RHI::CopyBuffer(BufferHandle from, BufferHandle to, size_t size) {
 void RHI::DestroyBuffer(BufferHandle b) {
   if (!b.Valid()) return;
   if (auto it = bufferBytes_.find(b.id); it != bufferBytes_.end()) { mem_.buffers -= it->second; bufferBytes_.erase(it); }
+  ReleaseImportedBuffer(b.id);
 #ifdef BDG_GLES
   if (auto it = storage_.find(b.id); it != storage_.end()) {
     if (it->second.tex) glDeleteTextures(1, &it->second.tex);
@@ -760,15 +761,91 @@ bool RHI::FetchReadback(uint32_t slot, std::vector<float>& rgba, int32_t& w, int
   r.busy = false;
   glBindBuffer(GL_PIXEL_PACK_BUFFER, r.pbo);
   const size_t count = (size_t)r.w * r.h * 4;
+#ifdef BDG_GLES // no buffer mapping in ES 3.0 / WebGL2: no picture comes back, so the occlusion culling (which needs one) culls nothing there
+  (void)count;
+  const bool got = false;
+#else
   const void* p = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)(count * sizeof(float)), GL_MAP_READ_BIT);
   if (p) {
     rgba.assign(static_cast<const float*>(p), static_cast<const float*>(p) + count);
     glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
   }
+  const bool got = p != nullptr;
+#endif
   glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
   w = r.w;
   h = r.h;
-  return p != nullptr;
+  return got;
+}
+
+bool RHI::ReadBufferBlocking(BufferHandle buffer, size_t bytes, std::vector<uint32_t>& words) {
+#ifndef BDG_GLES
+  if (!buffer.Valid() || bytes == 0) return false;
+  glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+  words.resize((bytes + 3) / 4);
+  glGetNamedBufferSubData(buffer.id, 0, (GLsizeiptr)bytes, words.data());
+  return true;
+#else
+  (void)buffer; (void)bytes; (void)words;
+  return false;
+#endif
+}
+uint32_t RHI::CreateBufferReadback() {
+  for (size_t i = 0; i < bufReads_.size(); ++i)
+    if (!bufReads_[i].used) { bufReads_[i] = {}; bufReads_[i].used = true; return (uint32_t)i + 1; }
+  bufReads_.push_back({});
+  bufReads_.back().used = true;
+  return (uint32_t)bufReads_.size();
+}
+void RHI::DestroyBufferReadback(uint32_t slot) {
+  if (slot == 0 || slot > bufReads_.size()) return;
+  BufReadGL& r = bufReads_[slot - 1];
+#ifndef BDG_GLES
+  if (r.fence) glDeleteSync(static_cast<GLsync>(r.fence));
+  if (r.buf) { GLuint b = r.buf; glDeleteBuffers(1, &b); }
+#endif
+  r = {};
+}
+bool RHI::StartBufferReadback(uint32_t slot, BufferHandle buffer, size_t bytes) {
+#ifndef BDG_GLES
+  if (slot == 0 || slot > bufReads_.size() || !buffer.Valid() || bytes == 0) return false;
+  BufReadGL& r = bufReads_[slot - 1];
+  if (r.busy) return false;
+  if (r.capacity < bytes) {
+    if (r.buf) { GLuint b = r.buf; glDeleteBuffers(1, &b); }
+    GLuint b = 0;
+    glCreateBuffers(1, &b);
+    glNamedBufferStorage(b, (GLsizeiptr)bytes, nullptr, GL_CLIENT_STORAGE_BIT);
+    r.buf = b;
+    r.capacity = bytes;
+  }
+  glCopyNamedBufferSubData(buffer.id, r.buf, 0, 0, (GLsizeiptr)bytes);
+  r.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+  r.bytes = bytes;
+  r.busy = true;
+  return true;
+#else
+  (void)slot; (void)buffer; (void)bytes;
+  return false;
+#endif
+}
+bool RHI::FetchBufferReadback(uint32_t slot, std::vector<uint32_t>& words) {
+#ifndef BDG_GLES
+  if (slot == 0 || slot > bufReads_.size()) return false;
+  BufReadGL& r = bufReads_[slot - 1];
+  if (!r.busy) return false;
+  const GLenum st = glClientWaitSync(static_cast<GLsync>(r.fence), 0, 0);
+  if (st != GL_ALREADY_SIGNALED && st != GL_CONDITION_SATISFIED) return false;
+  glDeleteSync(static_cast<GLsync>(r.fence));
+  r.fence = nullptr;
+  r.busy = false;
+  words.resize(r.bytes / 4);
+  glGetNamedBufferSubData(r.buf, 0, (GLsizeiptr)r.bytes, words.data());
+  return true;
+#else
+  (void)slot; (void)words;
+  return false;
+#endif
 }
 
 void RHI::EndRenderTarget() {
@@ -925,7 +1002,7 @@ void RHI::Dispatch(PipelineHandle p, uint32_t x, uint32_t y, uint32_t z) {
   glDispatchCompute(x, y, z);
 }
 
-void RHI::ComputeBarrier() { glMemoryBarrier(GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT | GL_ELEMENT_ARRAY_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT); }
+void RHI::ComputeBarrier() { glMemoryBarrier(GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT | GL_ELEMENT_ARRAY_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT | GL_COMMAND_BARRIER_BIT); }
 #endif
 
 void RHI::DestroyPipeline(PipelineHandle p) {
@@ -1022,6 +1099,20 @@ void RHI::DrawIndexedInstanced(PipelineHandle p, BufferHandle vertices, BufferHa
   glDrawElementsInstancedBaseInstance(GL_TRIANGLES, (GLsizei)count, GL_UNSIGNED_INT, nullptr, (GLsizei)instances, firstInstance);
 #endif
   ++drawCalls_;
+}
+
+void RHI::DrawIndexedIndirect(PipelineHandle p, BufferHandle vertices, BufferHandle indices, BufferHandle instanceData, BufferHandle commands, uint32_t index) {
+#ifndef BDG_GLES
+  const PipelineGL* g = Bind(p, vertices);
+  if (!g || !commands.Valid()) return;
+  if (g->instanceStride && instanceData.Valid()) glVertexArrayVertexBuffer(g->vao, 1, instanceData.id, 0, (GLsizei)g->instanceStride);
+  glVertexArrayElementBuffer(g->vao, indices.id);
+  glBindBuffer(GL_DRAW_INDIRECT_BUFFER, commands.id);
+  glDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, (const void*)((size_t)index * 20));
+  ++drawCalls_;
+#else
+  (void)p; (void)vertices; (void)indices; (void)instanceData; (void)commands; (void)index;
+#endif
 }
 
 bool RHI::VideoMemoryKB(int64_t& total, int64_t& available) const {

@@ -1,4 +1,8 @@
 // UI screens, bindings, events and navigation (queue 7-3).
+#include "Core/Utf8Path.h"
+#include "GameUI/UIStyle.h"
+#include <filesystem>
+#include <fstream>
 #include "GameUI/GameUI.h"
 #include "GameUI/GameUIComponents.h"
 #include "GameUI/UIRuntime.h"
@@ -98,6 +102,40 @@ TEST_CASE("ui screens: a .ui asset opens and closes by name; UIScreen opens one 
   rt.Begin(s, bus); // openOnStart
   CHECK(UIRuntime::IsOpen(s, "MainMenu") && s.ObjectCount() == 3);
   rt.End();
+  { // a screen whose element has a way out (UIMotion.disappear) goes after it played
+    Scene t;
+    CommandBus tbus(t);
+    const std::string root = UIRuntime::Open(t, tbus, "MainMenu", &err);
+    const std::string button = t.Find(root)->children.at(0);
+    auto* m = static_cast<UIMotion*>(t.AddComponent(button, UIMotion::StaticType()));
+    m->disappear = UIAnim::Fade;
+    m->duration = 0.25f;
+    CHECK(UIRuntime::Close(t, tbus, "MainMenu") && !UIRuntime::IsOpen(t, "MainMenu") && t.ObjectCount() == 2);
+    UIRuntime run;
+    run.Frame(t, tbus, 0.2);
+    CHECK(t.ObjectCount() == 2);
+    run.Frame(t, tbus, 0.1);
+    CHECK(t.ObjectCount() == 0);
+    run.End();
+  }
+  { // the way out may come from a style alone (here the screen's own file): Close waits for it too
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "bdg-uiclose-test";
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "leave.uistyle", std::ios::binary) << R"({ "Button": { "UIMotion": { "disappear": "Fade", "duration": 0.5 } } })";
+    UIStyles::SetAssetsDir(PathToU8(dir));
+    Scene t;
+    CommandBus tbus(t);
+    const std::string root = UIRuntime::Open(t, tbus, "MainMenu", &err);
+    static_cast<UILook*>(t.AddComponent(root, UILook::StaticType()))->style = "leave";
+    CHECK(UIRuntime::Close(t, tbus, "MainMenu") && t.ObjectCount() == 2);
+    UIRuntime run;
+    run.Frame(t, tbus, 0.4);
+    CHECK(t.ObjectCount() == 2);
+    run.Frame(t, tbus, 0.2);
+    CHECK(t.ObjectCount() == 0);
+    run.End();
+    UIStyles::SetAssetsDir({});
+  }
   SetPrefabLoader(nullptr);
   ClearPrefabCache();
 }

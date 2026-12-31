@@ -10,8 +10,9 @@ param(
   [string]$Bdg = '',
   [int]$Port = 8793,
   [double]$Max2dDiff = 5.0,
-  [string]$Game = '',     # 'webrunner': check Templates/webrunner instead (bdg new, web build, keys + touch + coins + saved best score)
-  [string]$Shot = ''      # webrunner: where to write a picture of the canvas (PNG)
+  [string]$Game = '',     # 'decal': two decals and a GPU particle effect (GFX-14); 'webrunner': check Templates/webrunner instead (bdg new, web build, keys + touch + coins + saved best score); 'pixelhop': Templates/pixelhop (2D sprites and tilemap: the browser picture against the packaged desktop game's)
+  [string]$Shot = '',     # webrunner / pixelhop / skin / decal: where to write a picture of the canvas (PNG)
+  [switch]$Heavy          # skin: the crowd is 20 characters of 10,000 vertices and 52 joints (made by code) instead of the light one
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
@@ -39,6 +40,196 @@ function Invoke-Bdg($dir, [string[]]$arguments) {
   try { $out = & $Bdg @arguments 2>&1 | Out-String } finally { Pop-Location }
   if ($LASTEXITCODE -ne 0) { throw "bdg $($arguments -join ' ') failed in ${dir}:`n$out" }
   return $out
+}
+
+if ($Game -eq 'skin') {
+  # Skinning without compute shaders (the web): three characters frozen mid-bend (Animator speed 0) are drawn by the browser and by the packaged PC
+  # game: same shapes; then twenty animated characters in the browser must hold the frame rate. Needs the web player and Bin/bdg.exe.
+  try {
+    $gen = Join-Path $work 'walker.gltf'
+    & $python "$PSScriptRoot/gen_skin_gltf.py" $gen | Out-Null
+    $heavyGen = Join-Path $work 'walker-heavy.gltf'
+    if ($Heavy) { $env:SKIN_COLS = '100'; $env:SKIN_ROWS = '100'; $env:SKIN_JOINTS = '52'; & $python "$PSScriptRoot/gen_skin_gltf.py" $heavyGen | Out-Null; Remove-Item Env:SKIN_COLS, Env:SKIN_ROWS, Env:SKIN_JOINTS }
+    function New-SkinProject($name, [string[]]$objects, $model = $gen) {
+      $d = Join-Path $work $name
+      & $Bdg new $d --template basic3d --name $name | Out-Null
+      Copy-Item $model (Join-Path $d 'Assets/walker.gltf')
+      $head = @(
+        '{"v":1,"defaults":"1.0","scene":"Skin","mode":"3d"}',
+        '{"id":"sky","name":"Sky","Sky":{"zenith":[0.2,0.52,0.95,1],"horizon":[0.2,0.52,0.95,1],"ground":[0.2,0.52,0.95,1],"sunSize":0}}',
+        '{"id":"sun","name":"Sun","rot":[-40,-25,0],"Light":{"type":"Directional","intensity":3}}')
+      [System.IO.File]::WriteAllLines((Join-Path $d 'Scenes/Main.scene'), ($head + $objects), (New-Object System.Text.UTF8Encoding $false))
+      return $d
+    }
+    $pose = New-SkinProject 'SkinPose' (@('{"id":"cam","name":"Main Camera","pos":[0,1,10],"Camera":{"orthographic":true,"orthographicSize":1.5}}') +
+      (0..2 | ForEach-Object { '{"id":"w' + $_ + '","name":"w' + $_ + '","pos":[' + (($_ - 1) * 1.6) + ',0,0],"MeshRenderer":{"mesh":"walker.gltf"},"Animator":{"clip":"Sway","speed":0}}' }))
+    $crowdObjects = @('{"id":"cam","name":"Main Camera","pos":[3,2,10],"Camera":{"orthographic":true,"orthographicSize":4.6}}')
+    foreach ($k in 0..19) { $crowdObjects += '{"id":"c' + $k + '","name":"c' + $k + '","pos":[' + (($k % 5) * 1.3 - 0.6) + ',' + ([math]::Floor($k / 5) * 2.3 - 2.3) + ',0],"MeshRenderer":{"mesh":"walker.gltf"},"Animator":{"clip":"Sway","speed":1}}' }
+    $crowd = New-SkinProject 'SkinCrowd' $crowdObjects $(if ($Heavy) { $heavyGen } else { $gen })
+    $code = 0
+    $poseWeb = if ($Shot) { $Shot } else { Join-Path $work 'skin-web.png' }
+    $ch = Start-Process $Chrome -ArgumentList ($gpu + @('--remote-debugging-port=9333', "--user-data-dir=$(Join-Path $work 'chrome')", 'about:blank')) -PassThru
+    $started += $ch
+    Start-Sleep 3
+    $i = 0
+    foreach ($proj in @($pose, $crowd)) {
+      Invoke-Bdg $proj @('build', '--platform', 'web') | Out-Null
+      $srv = Start-Process $Bdg -ArgumentList @('serve', (Join-Path $proj 'Builds/Web-Development'), '--port', ($Port + $i)) -PassThru -WindowStyle Hidden
+      $started += $srv
+      $ErrorActionPreference = 'Continue'
+      $minFps = if ($i -eq 1) { 55 } else { 45 }
+      $png = if ($i -eq 0) { $poseWeb } else { Join-Path $work 'skin-crowd.png' }
+      $out = (& $python -I "$PSScriptRoot/check.py" --port 9333 --url "http://localhost:$($Port + $i)/index.html" --game skin --shot $png --min-fps $minFps 2>&1 | Out-String).Trim()
+      $ErrorActionPreference = 'Stop'
+      Write-Host "$(if ($i -eq 0) { 'POSE ' } else { 'CROWD' }) $out"
+      if ($out -notmatch 'WEBCHECK SKIN PASS') { $code = 1 }
+      $i++
+    }
+    # the packaged desktop game draws the posed characters with the GPU skinning pass
+    Invoke-Bdg $pose @('build') | Out-Null
+    $deskPng = Join-Path $work 'skin-desktop.png'
+    $env:BDG_SCREENSHOT = $deskPng; $env:BDG_PLAYER_QUIET = '1'
+    $exe = Get-ChildItem (Join-Path $pose 'Builds/Windows-Development') -Filter '*.exe' | Select-Object -First 1
+    Start-Process $exe.FullName -ArgumentList @('--frames', 120) -PassThru -Wait | Out-Null
+    Remove-Item Env:BDG_SCREENSHOT, Env:BDG_PLAYER_QUIET -ErrorAction SilentlyContinue
+    if ((Test-Path $deskPng) -and (Test-Path $poseWeb)) {
+      $bx = (& $python "$PSScriptRoot/boxes.py" $deskPng $poseWeb --parts 3 --tolerance 8 2>&1 | Out-String).Trim()
+      Write-Host "WEBCHECK SKIN SHAPES: $bx"
+      if ($bx -match 'FAIL') { $code = 1 }
+      $cmp = (& $python "$PSScriptRoot/compare.py" $deskPng $poseWeb --max 2 2>&1 | Out-String).Trim()
+      Write-Host "WEBCHECK SKIN PICTURE: $cmp"
+      if ($cmp -match 'FAIL') { $code = 1 }
+    } else { Write-Host 'WEBCHECK SKIN PICTURE FAIL: a picture is missing'; $code = 1 }
+  } finally {
+    foreach ($p in $started) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch {} }
+  }
+  exit $code
+}
+
+if ($Game -eq 'decal') { # GFX-14: two decals on a floor and a GPU particle effect, in the real web player
+  try {
+    $dir = Join-Path $work 'Decal'
+    & $Bdg new $dir --template basic3d --name 'Decal' | Out-Null
+    New-Item -ItemType Directory (Join-Path $dir 'Assets/Effects') -Force | Out-Null
+    $vfx = @(
+      '{"vfx":"GpuCheck"}',
+      '{"emitter":"Sparks","max":300,"loop":true,"sim":"gpu"}',
+      '{"stage":"emitter-update","module":"SpawnRate","rate":80}',
+      '{"stage":"particle-spawn","module":"Lifetime","value":2}',
+      '{"stage":"particle-spawn","module":"Size","value":0.5}',
+      '{"stage":"particle-spawn","module":"Color","value":[1,0.9,0,1]}',
+      '{"stage":"render","module":"Sprite","blend":"additive","intensity":4}')
+    [System.IO.File]::WriteAllLines((Join-Path $dir 'Assets/Effects/GpuCheck.vfx'), $vfx, (New-Object System.Text.UTF8Encoding $false))
+    $vfxCpu = $vfx.Clone(); $vfxCpu[0] = '{"vfx":"CpuCheck"}'; $vfxCpu[1] = '{"emitter":"Sparks","max":300,"loop":true}'; $vfxCpu[5] = '{"stage":"particle-spawn","module":"Color","value":[0,1,1,1]}'
+    [System.IO.File]::WriteAllLines((Join-Path $dir 'Assets/Effects/CpuCheck.vfx'), $vfxCpu, (New-Object System.Text.UTF8Encoding $false))
+    $scene = @(
+      '{"v":1,"defaults":"1.0","scene":"Decal","mode":"3d"}',
+      '{"id":"cam","name":"Main Camera","pos":[0,5,0],"rot":[-90,0,0],"Camera":{}}',
+      '{"id":"sun","name":"Sun","rot":[-45,-30,0],"Light":{"type":"Directional","intensity":3}}',
+      '{"id":"sky","name":"Sky","Sky":{}}',
+      '{"id":"ground","name":"Ground","pos":[0,-0.5,0],"scale":[20,1,20],"MeshRenderer":{"mesh":"Plane","material":"bdg:Grid"}}',
+      '{"id":"d1","name":"Decal","pos":[0.5,-0.5,0],"rot":[90,0,0],"Decal":{"material":"red","size":[3,3,1]}}',
+      '{"id":"d2","name":"Decal 2","pos":[2.5,-0.5,1.5],"rot":[90,0,0],"Decal":{"material":"green","size":[2,2,1],"order":1}}',
+      '{"id":"fx","name":"Particles (GPU)","pos":[-3,0,-2],"ParticleSystem":{"effect":"Effects/GpuCheck.vfx"}}',
+      '{"id":"fx2","name":"Particles (CPU)","pos":[-3,0,2],"ParticleSystem":{"effect":"Effects/CpuCheck.vfx"}}')
+    [System.IO.File]::WriteAllLines((Join-Path $dir 'Scenes/Main.scene'), $scene, (New-Object System.Text.UTF8Encoding $false))
+    New-Item -ItemType Directory (Join-Path $dir 'ProjectSettings') -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $dir 'ProjectSettings/Project.json'), '{"description":{"name":"Decal","version":"0.1.0"},"maps":{"gameStartScene":"Scenes/Main.scene"},"display":{"width":1280,"height":720,"startQuality":"High"}}', (New-Object System.Text.UTF8Encoding $false))
+    Invoke-Bdg $dir @('build', '--platform', 'web') | Out-Null
+    $webPng = if ($Shot) { $Shot } else { Join-Path $work 'decal-web.png' }
+    $srv = Start-Process $Bdg -ArgumentList @('serve', (Join-Path $dir 'Builds/Web-Development'), '--port', $Port) -PassThru -WindowStyle Hidden
+    $started += $srv
+    $ch = Start-Process $Chrome -ArgumentList ($gpu + @('--remote-debugging-port=9333', "--user-data-dir=$(Join-Path $work 'chrome')", 'about:blank')) -PassThru
+    $started += $ch
+    Start-Sleep 3
+    $ErrorActionPreference = 'Continue'
+    $out = (& $python -I "$PSScriptRoot/check.py" --port 9333 --url "http://localhost:$Port/index.html" --game decal --shot $webPng 2>&1 | Out-String).Trim()
+    $ErrorActionPreference = 'Stop'
+    Write-Host $out
+    $code = if ($out -match '^WEBCHECK DECAL PASS') { 0 } else { 1 }
+  } finally {
+    foreach ($p in $started) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch {} }
+  }
+  exit $code
+}
+
+if ($Game -eq 'morph') {
+  try {
+    $dir = Join-Path $work 'Morph'
+    & $Bdg new $dir --template basic3d --name 'Morph' | Out-Null
+    Copy-Item (Join-Path $root 'Tests/Morph/morph_static.gltf'), (Join-Path $root 'Tests/Morph/morph_skin.gltf') (Join-Path $dir 'Assets')
+    $scene = @(
+      '{"v":1,"defaults":"1.0","scene":"Morph","mode":"3d"}',
+      '{"id":"sky","name":"Sky","Sky":{"zenith":[0.2,0.52,0.95,1],"horizon":[0.2,0.52,0.95,1],"ground":[0.2,0.52,0.95,1],"sunSize":0}}',
+      '{"id":"sun","name":"Sun","rot":[-40,-25,0],"Light":{"type":"Directional","intensity":3}}',
+      '{"id":"cam","name":"Main Camera","pos":[2,0.8,10],"Camera":{"orthographic":true,"orthographicSize":2}}',
+      '{"id":"stat","name":"stat","pos":[0,0,0],"MeshRenderer":{"mesh":"morph_static.gltf"},"MorphTargets":{"names":["Smile","Wide"],"values":[1,0]}}',
+      '{"id":"skin","name":"skin","pos":[3,0,0],"MeshRenderer":{"mesh":"morph_skin.gltf"},"MorphTargets":{"names":["Smile","Wide"],"values":[0,1]}}')
+    [System.IO.File]::WriteAllLines((Join-Path $dir 'Scenes/Main.scene'), $scene, (New-Object System.Text.UTF8Encoding $false))
+    Invoke-Bdg $dir @('build', '--platform', 'web') | Out-Null
+    $webPng = if ($Shot) { $Shot } else { Join-Path $work 'morph-web.png' }
+    $srv = Start-Process $Bdg -ArgumentList @('serve', (Join-Path $dir 'Builds/Web-Development'), '--port', $Port) -PassThru -WindowStyle Hidden
+    $started += $srv
+    $ch = Start-Process $Chrome -ArgumentList ($gpu + @('--remote-debugging-port=9333', "--user-data-dir=$(Join-Path $work 'chrome')", 'about:blank')) -PassThru
+    $started += $ch
+    Start-Sleep 3
+    $ErrorActionPreference = 'Continue'
+    $out = (& $python -I "$PSScriptRoot/check.py" --port 9333 --url "http://localhost:$Port/index.html" --game morph --shot $webPng 2>&1 | Out-String).Trim()
+    $ErrorActionPreference = 'Stop'
+    Write-Host $out
+    $code = if ($out -match '^WEBCHECK MORPH PASS') { 0 } else { 1 }
+    Invoke-Bdg $dir @('build') | Out-Null
+    $deskPng = Join-Path $work 'morph-desktop.png'
+    $env:BDG_SCREENSHOT = $deskPng; $env:BDG_PLAYER_QUIET = '1'
+    $exe = Get-ChildItem (Join-Path $dir 'Builds/Windows-Development') -Filter '*.exe' | Select-Object -First 1
+    $pp = Start-Process $exe.FullName -ArgumentList @('--frames', 120) -PassThru -Wait
+    Remove-Item Env:BDG_SCREENSHOT, Env:BDG_PLAYER_QUIET -ErrorAction SilentlyContinue
+    if ((Test-Path $deskPng) -and (Test-Path $webPng)) {
+      $cmp = (& $python "$PSScriptRoot/compare.py" $deskPng $webPng --max 2 2>&1 | Out-String).Trim()
+      Write-Host "WEBCHECK MORPH PICTURE: $cmp"
+      if ($cmp -match 'FAIL') { $code = 1 }
+      $bx = (& $python "$PSScriptRoot/boxes.py" $deskPng $webPng 2>&1 | Out-String).Trim() # the quads are small on a flat sky: the mean hardly moves, so the boxes are compared too
+      Write-Host "WEBCHECK MORPH SHAPES: $bx"
+      if ($bx -match 'FAIL') { $code = 1 }
+    } else { Write-Host 'WEBCHECK MORPH PICTURE FAIL: a picture is missing'; $code = 1 }
+  } finally {
+    foreach ($p in $started) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch {} }
+  }
+  exit $code
+}
+
+if ($Game -eq 'pixelhop') {
+  try {
+    $dir = Join-Path $work 'PixelHop'
+    & $Bdg new $dir --template pixelhop --name 'Pixel Hop' | Out-Null
+    Invoke-Bdg $dir @('build', '--platform', 'web') | Out-Null
+    $webPng = if ($Shot) { $Shot } else { Join-Path $work 'hop-web.png' }
+    $srv = Start-Process $Bdg -ArgumentList @('serve', (Join-Path $dir 'Builds/Web-Development'), '--port', $Port) -PassThru -WindowStyle Hidden
+    $started += $srv
+    $ch = Start-Process $Chrome -ArgumentList ($gpu + @('--remote-debugging-port=9333', "--user-data-dir=$(Join-Path $work 'chrome')", 'about:blank')) -PassThru
+    $started += $ch
+    Start-Sleep 3
+    $ErrorActionPreference = 'Continue'
+    $out = (& $python -I "$PSScriptRoot/check.py" --port 9333 --url "http://localhost:$Port/index.html" --game hop --shot $webPng 2>&1 | Out-String).Trim()
+    $ErrorActionPreference = 'Stop'
+    Write-Host $out
+    $code = if ($out -match '^WEBCHECK HOP PASS') { 0 } else { 1 }
+    # the packaged desktop game (the same files in the .exe's package): its first moments, drawn on the real GPU
+    Invoke-Bdg $dir @('build') | Out-Null
+    $deskPng = Join-Path $work 'hop-desktop.png'
+    $env:BDG_SCREENSHOT = $deskPng; $env:BDG_PLAYER_QUIET = '1'
+    $exe = Get-ChildItem (Join-Path $dir 'Builds/Windows-Development') -Filter '*.exe' | Select-Object -First 1
+    $pp = Start-Process $exe.FullName -ArgumentList @('--frames', 120) -PassThru -Wait
+    Remove-Item Env:BDG_SCREENSHOT, Env:BDG_PLAYER_QUIET -ErrorAction SilentlyContinue
+    if ((Test-Path $deskPng) -and (Test-Path $webPng)) {
+      $cmp = (& $python "$PSScriptRoot/compare.py" $deskPng $webPng --max 2 2>&1 | Out-String).Trim()
+      Write-Host "WEBCHECK HOP PICTURE: $cmp"
+      if ($cmp -match 'FAIL') { $code = 1 }
+    } else { Write-Host 'WEBCHECK HOP PICTURE FAIL: a picture is missing'; $code = 1 }
+  } finally {
+    foreach ($p in $started) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch {} }
+  }
+  exit $code
 }
 
 if ($Game -eq 'webrunner') {

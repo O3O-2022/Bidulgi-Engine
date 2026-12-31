@@ -3,6 +3,15 @@
 게임 스크립트(`Behaviour`를 상속한 클래스)에서 쓰는 공개 API입니다. 이름은 유니티와 비슷하게 맞췄습니다.
 이 파일은 `tools/gen_llms.py`가 `Scripting/Bidulgi.Scripting/*.cs`에서 만듭니다(주석 = 설명).
 
+## AI.cs
+
+
+### `public static class AI`
+
+- `public static void MakeNoise(Vector3 position, float loudness = 1f, GameObject? source = null)`
+- `public static bool CanSee(GameObject watcher, GameObject other)` — <summary>The watcher's perception sees the object right now.</summary>
+- `public static string Target(GameObject watcher)` — <summary>Id of the watcher's current target ("" = none).</summary>
+
 ## AnimNotify.cs
 
 
@@ -33,6 +42,24 @@ A playing sound. Stop() any time; Playing turns false when it ends.
 - `public static void SetGroupVolume(string group, float volume)`
 - `public static float GroupVolume(string group)`
 - `public static void StopAll()`
+
+## BT.cs
+
+
+### `public static class BT`
+
+- `public static void Finish(GameObject who, bool success = true)`
+- `public static void Set(GameObject who, string key, bool value)`
+- `public static void Set(GameObject who, string key, float value)`
+- `public static void Set(GameObject who, string key, string value)`
+- `public static void Set(GameObject who, string key, Vector3 value)`
+- `public static void Set(GameObject who, string key, GameObject value)`
+- `public static void Clear(GameObject who, string key)`
+- `public static JsonNode? Get(GameObject who, string key)` — <summary>The value as JSON (null: not set); the typed getters below are usually what you want.</summary>
+- `public static float GetFloat(GameObject who, string key)`
+- `public static bool GetBool(GameObject who, string key)`
+- `public static string GetString(GameObject who, string key)` — <summary>Text, or the id of an object value.</summary>
+- `public static Vector3 GetVector3(GameObject who, string key)`
 
 ## Behaviour.cs
 
@@ -73,7 +100,7 @@ Inspector attributes (4-3), Unity style. [Edit] shows a field in the Inspector a
 - `public static float fixedDeltaTime` — inside FixedUpdate: the fixed step
 - `public static float time` — game seconds since Play
 - `public static int frameCount`
-- `public Action<Behaviour>? Awake, OnEnable, Start, Update, FixedUpdate, LateUpdate, OnDisable, OnDestroy`
+- `public Action<Behaviour>? Awake, OnEnable, Start, Update, FixedUpdate, LateUpdate, OnDisable, OnDestroy, OnGUI`
 - `public int Place` — NetPlace: [ServerOnly] / [ClientOnly] (N-5)
 - `public required Behaviour B`
 - `public required Events E`
@@ -164,6 +191,7 @@ The easy functions, usable from any code (Behaviour has the same ones as members
 - `public static GameObject FindNearest(string? name, Vector3 from, float radius = float.PositiveInfinity, GameObject? except = null)` — The nearest object named `name` ("" or null = any) within `radius` of `from`; GameObject.None when none.
 - `public static GameObject Spawn(GameObject original, Vector3? position = null, Vector3? rotation = null, GameObject? parent = null, string? name = null)` — ---- making and removing ---- A copy of `original` (with its children and C# behaviours, which wake up at the start of the next frame). Any object of the scene can be the template; for a prefab asset use Spawn("Prefabs/Enemy.prefab") below (6-1).
 - `public static GameObject Spawn(string name, Vector3? position = null, Vector3? rotation = null, GameObject? parent = null)` — A new empty object with a Transform, or with a .prefab path ("Prefabs/Enemy.prefab", "guid:...") an instance of it.
+- `public static GameObject SpawnDecal(Vector3 position, Vector3 normal, float size = 0.5f, string material = "", float lifetime = 0f)` — A decal (bullet hole, dirt, paint) laid on a surface: Game.SpawnDecal(hit.Point, hit.Normal, 0.4f, "M_BulletHole", 20). With a lifetime it fades and is removed after that many seconds; 0 stays.
 - `public static void Destroy(GameObject go, float after = 0)` — Removes the object and its children (after: seconds of game time later). Their behaviours get OnDisable and OnDestroy right away, and their timers, tweens and waits are cancelled.
 - `public static Timer After(float seconds, Action action)` — ---- time ---- Runs `action` once, `seconds` of game time from now. Cancelled when the calling behaviour is disabled or destroyed.
 - `public static Timer Every(float seconds, Action action, float? first = null)` — Runs `action` every `seconds` (the first time after `first` seconds; default: one interval). Cancel() stops it.
@@ -311,6 +339,31 @@ Entry points the engine calls (UnmanagedCallersOnly: plain C function pointers).
 
 - `public static int Count(string name)`
 
+## GUI.cs
+
+
+### `public static class GUI`
+
+
+### `public readonly record struct Rect(float X, float Y, float Width, float Height)`
+
+- `public static void Window(string key, string title, float x, float y, Action body, float width = 260, float height = 0, bool debug = false)` — <summary>A window that can be dragged by its title and collapsed; x, y: where it first appears.</summary>
+- `public static void Horizontal(Action body)`
+- `public static void Vertical(Action body)`
+- `public static void Scroll(string key, float height, Action body)`
+- `public static void Space(float pixels = 8)`
+- `public static void Label(string text, Rect? at = null)`
+- `public static bool Button(string label, string? key = null, Rect? at = null)`
+- `public static bool RepeatButton(string label, string? key = null, Rect? at = null)` — <summary>True on every frame the button is held.</summary>
+- `public static bool Toggle(string label, bool value, string? key = null, Rect? at = null)`
+- `public static float Slider(string label, float value, float min, float max, string? key = null, Rect? at = null)`
+- `public static string TextField(string key, string text, Rect? at = null)`
+- `public static string TextArea(string key, string text, int lines = 3, Rect? at = null)`
+- `public static int Toolbar(string key, int selected, string[] items, Rect? at = null)` — <summary>The chosen index, from 0.</summary>
+- `public static int SelectionGrid(string key, int selected, string[] items, int columns, Rect? at = null)`
+- `public static void ProgressBar(float fraction, string label = "", Rect? at = null)`
+- `public static void Image(string asset, float width, float height, Rect? at = null)`
+
 ## Input.cs
 
 
@@ -350,6 +403,18 @@ A job started with Jobs.Run: pass it as `after` to start another job when it is 
 - `public static void ParallelFor(int count, Action<int> body)`
 - `public static JobHandle Run(Action work, params JobHandle[] after)`
 - `public static void Wait(JobHandle job)` — Blocks until the job is done; rethrows what it threw.
+
+## Nav.cs
+
+
+### `public static class Nav`
+
+- `public static void MoveTo(GameObject who, Vector3 position)`
+- `public static void Follow(GameObject who, GameObject other)`
+- `public static void Stop(GameObject who)`
+- `public static string Status(GameObject who)` — <summary>"Idle", "Moving", "Arrived" or "Failed".</summary>
+- `public static float Remaining(GameObject who)` — <summary>Metres left along the path.</summary>
+- `public static bool TryPath(Vector3 from, Vector3 to, out List<Vector3> points)`
 
 ## Net.cs
 
@@ -525,6 +590,7 @@ A running After / Every: Cancel() stops it. Cancelled by itself when its behavio
 - `public static T Get<T>(string key, T fallback = default!)`
 - `public static void Set<T>(string key, T value)`
 - `public static void Apply()` — <summary>Makes the values count now: volumes, key bindings, window mode / size, vsync, frame limit, quality.</summary>
+- `public static bool IsSupported(string key)` — <summary>Can this PC show what the setting turns on? False for the ray traced effects (graphics.rayShadows / rayReflections / rayIndirect) without a ray tracing GPU, and for unknown keys: grey those out in a menu.</summary>
 - `public static bool Save()`
 - `public static void Reset()`
 - `public static List<string> Resolutions()`
@@ -616,6 +682,36 @@ Controls (round 7). Each OnChanged calls `action` with the new value whenever it
 
 - `public float scroll` — How far the content is scrolled down (reference pixels).
 
+### `public sealed class UINumber : UIWidget`
+
+The ready-made widgets (GUI-6). SpinBox / Number: the number itself; the others hold the index of the choice.
+
+- `public float value`
+- `public Timer OnChanged(Action<float> action)`
+
+### `public sealed class UIChoice : UIWidget`
+
+- `public int index`
+- `public string[] options`
+- `public string selected`
+- `public Timer OnChanged(Action<int> action)`
+
+### `public sealed class UIDialog : UIWidget`
+
+A dialog: show it with visible = true; it hides itself when answered (index: the button, -1: Back).
+
+- `public void Show()`
+- `public Timer OnAnswered(Action<int> action)`
+
+### `public sealed class UIListView : UIWidget`
+
+List / tile / tree view (UIList): the lines and the chosen one.
+
+- `public string[] items`
+- `public int index`
+- `public string selected` — The chosen line without its tree indent ("" when there is none).
+- `public Timer OnChanged(Action<int> action)`
+
 ### `public static class UI`
 
 - `public static GameObject Open(string screen)` — <summary>Opens a UI screen (a .ui asset made in the UI Designer) by name; returns its canvas object.</summary>
@@ -631,6 +727,13 @@ Controls (round 7). Each OnChanged calls `action` with the new value whenever it
 - `public static UIInput Input(string name)`
 - `public static UIDropdown Dropdown(string name)`
 - `public static UIScrollView ScrollView(string name)`
+- `public static UINumber SpinBox(string name)`
+- `public static UIChoice Selector(string name)`
+- `public static UIChoice Radio(string name)`
+- `public static UIChoice Tabs(string name)`
+- `public static UIChoice Menu(string name)`
+- `public static UIDialog Dialog(string name)`
+- `public static UIListView List(string name)`
 
 ## Vfx.cs
 

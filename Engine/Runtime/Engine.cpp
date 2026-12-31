@@ -1,4 +1,5 @@
 // C API hub implementation: every bdg_api.h function forwards into the C++ engine here.
+#include "Scripting/GameSettings.h"
 #include "bdg/bdg_api.h"
 #include "Core/Crash.h"
 #include "Spline/SplineCurve.h"
@@ -53,6 +54,8 @@
 #include "Scripting/NativeModule.h"
 #include "Runtime/MaterialLibrary.h"
 #include "GameUI/GameUI.h"
+#include "GameUI/HostInput.h"
+#include "Runtime/UIViews.h"
 #include "Input/InputActions.h"
 #include "Render3D/Quality.h"
 #include "Assets/TextureCooker.h"
@@ -61,7 +64,11 @@
 #include "Assets/MaterialFile.h"
 #include "Build/Build.h"
 #include "Project/ProjectSettings.h"
+#include "AI/AiComponents.h"
+#include "AI/BtComponents.h"
+#include "AI/NavComponents.h"
 #include "Runtime/EditorTests/Registry.h"
+#include "Tilemap/TilemapData.h"
 #include "Runtime/ProjectSettingsPanel.h"
 #include "Scene/Components.h"
 #include "Assets/AssetDatabase.h"
@@ -74,6 +81,7 @@
 #include "UI/UI.h"
 #include "UI/IconAtlas.h"
 #include "Runtime/PlayMode.h"
+#include "GameUI/OnGui.h"
 #include "Input/GameInput.h"
 #include "Input/InputActions.h"
 #include "Scene/SampleComponents.h"
@@ -1197,7 +1205,7 @@ void SetupShortcuts(bdg_engine* e) {
   s.Register("graph.continue", "Graph: Continue", [e] { GraphContinue(e); });
   s.Register("scene.dropToGround", "Drop to Ground", [e] { DropToGround(e, false); }); // UX-1
   s.Register("scene.alignToSlope", "Align to Ground Slope", [e] { DropToGround(e, true); });
-  for (const char* t : {"view", "select", "move", "rotate", "scale", "measure", "blockout", "terrain", "spline"})
+  for (const char* t : {"view", "select", "move", "rotate", "scale", "measure", "blockout", "terrain", "spline", "tilemap"})
     s.Register(std::string("tool.") + t, std::string("Tool: ") + t, [m, t] { m->tool = t; bdg::LogInfo("tool: {}", t); });
   s.Register("view.focus", "Focus Selected", [e, m] { if (e->sceneView) e->sceneView->FrameSmooth(*m); });
   s.Register("view.gallery", "Component Gallery", [e] { e->showGallery = !e->showGallery; });
@@ -1248,6 +1256,7 @@ void SetupShortcuts(bdg_engine* e) {
 // File, Edit, Assets, GameObject, Component, Build, Window, Help open lists of what the editor can do; an item with
 // a shortcut shows it at the right (from the shortcut table, so a changed binding shows its new keys).
 bdg::GameUI& GameViewUI(); // (defined below, outside the anonymous namespace)
+bdg::UIViews& GameViewPictures();
 namespace {
 // A new file in the Project panel's current folder (unique name), then selected there.
 void NewAssetFile(bdg_engine* e, const std::string& stem, const std::string& ext, const std::string& content) {
@@ -1939,10 +1948,14 @@ void SetupMenuBar(bdg_engine* e) {
           {"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
           {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"}, {"settings", "Project Settings"}, {"ai", "AI"}, {"vfx", "VFX"}};
       std::vector<Item> open;
-      for (auto& p : panels) open.push_back({p.label, panel(p.id)});
+      for (auto& p : panels) {
+        open.push_back({p.label, panel(p.id)});
+        if (const char* icon = bdg::PanelIconName(p.id)) open.back().icon = icon;
+      }
       open.push_back({"Package Manager", [e] {
                         if (bdg::Widget* dw = e->editor->Find("dock")) bdg::PackagesPanel::Open(*dw);
                       }});
+      open.back().icon = "tab-packages";
       std::vector<Item> devices; // the Game view as a phone or tablet, with its safe area
       devices.push_back({"자유 (창 크기에 맞춤)", [e] { e->gameDevice = -1; }, true, e->gameDevice < 0});
       for (int i = 0; i < (int)bdg::GameDevices().size(); ++i)
@@ -2208,6 +2221,10 @@ bool UIDesignerActive(bdg_engine* e) {
 }
 
 // In-game UI (7-3) over the Game view: buttons react while playing with the Game view focused.
+bdg::UIViews& GameViewPictures() {
+  static bdg::UIViews views;
+  return views;
+}
 bdg::GameUI& GameViewUI() {
   static bdg::GameUI ui;
   return ui;
@@ -2218,10 +2235,23 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   const bdg::GameUI::Rect r = gf.aspect > 0 ? bdg::GameUI::Rect{gf.sx, gf.sy, gf.sw, gf.sh} : bdg::GameUI::Rect{w.x, w.y, w.w, w.h};
   bdg::InputSystem& in = bdg::InputSystem::Instance();
   const bdg::InputSystem::UIKeys keys = in.TakeUIKeys(); // typed text, Backspace, Enter, wheel (input fields, scroll views)
-  if (e->play.Playing() && in.gameFocused)
-    GameViewUI().Input(e->model->scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate});
+  bdg::OnGui& gui = bdg::OnGui::Instance(); // OnGUI (GUI-5) is over the game's UI and takes what is on its windows
+  const bool live = e->play.Playing() && in.gameFocused;
+  bdg::OnGui::Capture held;
+  if (live) {
+    gui.Update({in.MousePosition(), in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate, keys.back},
+               {r.x, r.y, r.w, r.h});
+    held = gui.Guard(in.MousePosition(), in.MouseButton(1));
+  } else gui.Update({}, {r.x, r.y, r.w, r.h});
+  if (live)
+    GameViewUI().Input(e->model->scene, r, bdg::GamePointer(in, keys, held));
   const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
+  bdg::SafeInsets(GameViewUI().safeInset); // BDG_SAFE_AREA (a device preset places the UI inside its safe area already)
+  GameViewUI().animate = e->play.Playing();
+  GameViewUI().gameSpeed = e->play.Paused() ? 0.f : e->play.TimeScale();
+  GameViewUI().backdrop = {e->sceneView ? e->sceneView->GameColor() : bdg::TextureHandle{}, gf.aspect > 0 ? bdg::GameUI::Rect{gf.x, gf.y, gf.w, gf.h} : r, true};
   GameViewUI().Draw(e->model->scene, ui.Batch(), e->hasFont ? &e->font : nullptr, e->rhi, r, assets);
+  if (e->play.Playing()) gui.Draw(ui.Batch(), e->hasFont ? &e->font : nullptr, &e->rhi, assets);
   if (e->play.Playing() && e->sceneView) { // Debug.Draw* shapes over the game's picture (4-4b)
     bdg::Camera3D cam;
     int32_t pw = 0, ph = 0;
@@ -2374,12 +2404,21 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/animgraph.inl" // 7-1: the Anim Graph editor
 #include "Runtime/EditorTests/hub.inl"      // 1.0: the project hub, the first-run tutorial
 #include "Runtime/EditorTests/spline.inl"   // 6-5c: spline tools
+#include "Runtime/EditorTests/nav.inl"      // AI-1: navigation
+#include "Runtime/EditorTests/btree.inl"    // AI-2: behavior trees
+#include "Runtime/EditorTests/senses.inl"   // AI-3: sight and hearing
+#include "Runtime/EditorTests/enemyai.inl"  // AI: the sample game, 50 enemies
+#include "Runtime/EditorTests/ongui.inl"    // GUI-5: OnGUI
+#include "Runtime/EditorTests/lodload.inl"  // how long opening a heavy scene stops the main thread
 #include "Runtime/EditorTests/tasks.inl"    // 4-6b / 4-6c: waiting (C++, Lua, graphs), jobs, thread check
 #include "Runtime/EditorTests/packages.inl" // packages: Package Manager panel, read-only package assets, embed
 #include "Runtime/EditorTests/physanim.inl" // 7-1b: foot placement on a slope, ragdoll from Lua, spring bones
 #include "Runtime/EditorTests/cppreload.inl" // 4-6: a game C++ module edited, broken and fixed while playing
 #include "Runtime/EditorTests/netproject.inl" // N-5: a "멀티플레이 기본" project plays with two players
 #include "Runtime/EditorTests/sprites.inl"    // 2D-1: sprites (draw, pick, bounds, drop)
+#include "Runtime/EditorTests/tilemap.inl"    // 2D-4: tilemap brush, eraser, rectangle, palette
+#include "Runtime/EditorTests/morph.inl"      // ANIM-8: blend shapes (rest weights, weights, undo, cost)
+#include "Runtime/EditorTests/pixelhop.inl"   // 2D-5: the pixel hop template plays
 #include "Runtime/EditorTests/problems.inl"   // UX-2: the Problems tab
 #include "Runtime/EditorTests/ai.inl"         // 6-6: the AI panel (fake agent)
 #include "Runtime/EditorTests/drawer.inl"     // UX-3: asset drawer, Details views
@@ -2397,6 +2436,9 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/matkinds.inl"    // GFX-3: material kinds
 #include "Runtime/EditorTests/arealights.inl"  // GFX-4: area lights, contact shadows
 #include "Runtime/EditorTests/rtreflect.inl"  // GFX-10: reflections from rays
+#include "Runtime/EditorTests/rtshadow.inl"   // GFX-13: sun shadows by ray
+#include "Runtime/EditorTests/decal.inl"      // GFX-14: decals
+#include "Runtime/EditorTests/gpucull.inl"   // GFX-15: GPU culling
 #include "Runtime/EditorTests/parallax.inl"  // GFX-6: parallax surfaces
 #include "Runtime/EditorTests/motionblur.inl"  // GFX-5: motion blur
 #include "Runtime/EditorTests/upscale.inl"     // GFX-8: temporal upscaling
@@ -2408,6 +2450,8 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
+#include "Runtime/EditorTests/settingsapi.inl" // player settings from C#
+#include "Runtime/EditorTests/gameui.inl"     // lane E: game UI looks, motion, styles, widgets
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
 
 extern "C" {
@@ -2448,6 +2492,7 @@ void UseEngineFolder() {
 
 bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
   UseEngineFolder(); // before the first log line: Bidulgi.log opens in the working folder
+  if (const char* log = std::getenv("BDG_LOG")) bdg::SetLogFile(log); // two scripted editors in one folder: one log each
   if (!desc || !out) { bdg::LogWarn("bdg_engine_create: desc and out must not be null"); return BDG_ERR_INVALID_ARG; }
   *out = nullptr;
   bdg::LogInfo("Bidulgi Engine {}", bdg_version_string());
@@ -2456,6 +2501,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
   if (!e) return BDG_ERR_PLATFORM;
   e->createdAt = std::chrono::steady_clock::now();
   e->maxFrames = desc->max_frames;
+  // automated runs draw the same pictures every time: they wait for the levels of detail (BDG_LOD_ASYNC=1: as interactive)
+  bdg::LodBuilder::Instance().SetWait(desc->max_frames > 0 && !std::getenv("BDG_LOD_ASYNC"));
   e->stress = std::getenv("BDG_BATCH_STRESS") != nullptr;
   e->selfTest = std::getenv("BDG_UI_SELFTEST") != nullptr;
   e->dockTest = std::getenv("BDG_DOCK_TEST") != nullptr;
@@ -2571,7 +2618,10 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
     e->r3d = std::make_unique<bdg::Renderer3D>();
     e->sceneView = std::make_unique<bdg::SceneView>();
     if (e->r3d->Init(e->rhi) && e->sceneView->Init(e->rhi, *e->r3d)) {
+      bdg::GameSettings::Instance().rayTracing = [r = e->r3d.get()] { return r->RayTracingAvailable(); }; // Settings.IsSupported in Play
       e->sceneView->onQuick = [e](const std::string& name) { QuickAction(e, name); }; // UX-1
+      // models appear when they have been read; automated runs read them at once, so their frames are the same every run
+      e->sceneView->asyncModels = !AutomatedRun(e) || std::getenv("BDG_LOD_ASYNC");
       e->materials.Init(e->rhi);
       e->sceneView->SetMaterials(&e->materials);
       e->previews.Init(e->rhi, *e->r3d, &e->materials);
@@ -3024,6 +3074,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     bdg::UIContext& active = Screen(e);
     int32_t waitMs = 0;
     caretDue = {};
+    // models being read and levels of detail being made arrive without any input: keep drawing until they are in
+    if (onDemand && pending == 0 && ((e->sceneView && e->sceneView->ModelsLoading() > 0) || bdg::LodBuilder::Instance().Pending() > 0)) pending = 1;
     if (onDemand && pending == 0 && !idleShown) { // about to sleep: say so once (one more frame)
       idleShown = true;
       pending = 1;
@@ -3526,8 +3578,12 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         e->sceneView->gameShake = e->play.Shake(); // camera shake while playing (E-9)
         e->sceneView->gameFrame = bdg::FitGameFrame(game->x, game->y, game->w, game->h, e->gameDevice, e->gameLandscape);
         e->sceneView->renderScalePercent = e->project.display.renderScale; // GFX-8
+        e->sceneView->rayShadows = e->project.display.rayShadows;
+        e->sceneView->rayReflections = e->project.display.rayReflections;
+        e->sceneView->rayIndirect = e->project.display.rayIndirect;
         e->sceneView->targetFps = e->project.display.targetFps;
         e->sceneView->RenderGame(*e->model, e->assetsOpen ? &e->assets : nullptr, *game, scale);
+        GameViewPictures().Render(GameViewUI(), e->rhi, *e->r3d, e->sceneView->Materials(), *e->model, e->assetsOpen ? &e->assets : nullptr, *e->sceneView);
       }
       if (e->previewsReady && e->model && &ui == e->editor.get()) { // thumbnails a few per frame, the Inspector preview
         if (e->previews.Update(2) > 0 || e->previews.Pending() > 0) pending = std::max(pending, 2);

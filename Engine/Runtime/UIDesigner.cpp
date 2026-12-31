@@ -2,6 +2,9 @@
 #include "Core/Command.h"
 #include "Core/Log.h"
 #include "GameUI/GameUIComponents.h"
+#include "GameUI/UIParts.h"
+#include <map>
+#include <yyjson.h>
 #include "Render2D/Batch2D.h"
 #include "Runtime/EditorModel.h"
 #include "Scene/Prefab.h"
@@ -56,13 +59,30 @@ const std::vector<UIDesigner::Preset>& UIDesigner::Presets() {
   return p;
 }
 
+const std::vector<std::pair<std::string, std::vector<std::string>>>& UIDesigner::PaletteGroups() {
+  static const std::vector<std::pair<std::string, std::vector<std::string>>> g = {
+      {"기본", {"Panel", "Text", "Image", "Button", "ProgressBar", "Toggle", "Slider", "InputField", "ScrollView", "Dropdown"}},
+      {"배치", {"HBox", "VBox", "Grid", "WrapBox", "Overlay", "Separator", "Spacer", "Switcher", "Tabs", "Expander", "Split", "ScrollBar", "SizeBox",
+                "ScaleBox", "SafeZone", "Mask"}},
+      {"표시", {"Gauge", "Throbber", "Spinner", "RichText", "BlurPanel", "View3D"}},
+      {"입력", {"SpinBox", "RangeSlider", "TextArea", "RadioGroup", "Selector", "RepeatButton", "HoldButton", "KeyBind", "Joystick"}},
+      {"목록·창", {"ListView", "TileView", "TreeView", "Menu", "Dialog", "HintBar", "Tooltip"}},
+      {"완성품", {"HealthBar", "BossBar", "Combo", "TitleScreen", "PauseMenu", "SettingsScreen", "Inventory", "Dialogue", "Result"}}};
+  return g;
+}
+
 const std::vector<std::string>& UIDesigner::PaletteKinds() {
-  static const std::vector<std::string> k = {"Panel", "Text", "Image", "Button", "ProgressBar", "Toggle", "Slider", "InputField", "ScrollView", "Dropdown", "HBox", "VBox", "Grid"};
+  static const std::vector<std::string> k = [] {
+    std::vector<std::string> all;
+    for (const auto& [title, kinds] : PaletteGroups()) all.insert(all.end(), kinds.begin(), kinds.end());
+    return all;
+  }();
   return k;
 }
 
 std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, float x, float y) {
-  struct Look { const char* kind; float w, h; const char* extra; const char* uik = nullptr; }; // uik: the UIKind when it is not the name (layout boxes are Panels)
+  struct Look { const char* kind; float w, h; const char* extra; const char* uik = nullptr; const char* comp = nullptr; const char* value = nullptr; int pages = 0; };
+  // uik: the UIKind when it is not the name (layout boxes are Panels); comp + value: a second component; pages: child panels
   static const Look looks[] = {
       {"Panel", 400, 300, R"(,"color":[0.15,0.17,0.22,0.9])"},
       {"Text", 320, 60, R"(,"text":"Text")"},
@@ -76,10 +96,49 @@ std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, 
       {"Dropdown", 320, 64, R"(,"options":"Option A|Option B|Option C","value":0)"},
       {"HBox", 560, 90, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Horizontal","spacing":16,"padding":12)", "Panel"},
       {"VBox", 320, 380, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Vertical","spacing":16,"padding":12)", "Panel"},
-      {"Grid", 440, 320, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Grid","spacing":12,"padding":12,"cellSize":[120,120])", "Panel"}};
+      {"Grid", 440, 320, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Grid","spacing":12,"padding":12,"cellSize":[120,120])", "Panel"},
+      {"WrapBox", 440, 220, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Wrap","spacing":12,"padding":12)", "Panel"},
+      {"Overlay", 300, 300, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Overlay")", "Panel"},
+      {"SpinBox", 240, 60, R"(,"value":5)", nullptr, "UIRange", R"({"min":0,"max":10,"step":1})"},
+      {"RangeSlider", 400, 44, R"(,"value":75)", nullptr, "UIRange", R"({})"},
+      {"TextArea", 420, 180, R"(,"text":"","placeholder":"Enter text...","align":"Left","fontSize":28)"},
+      {"RadioGroup", 300, 150, R"(,"options":"Low|Mid|High","value":1,"fontSize":28)"},
+      {"Selector", 360, 60, R"(,"options":"Easy|Normal|Hard","value":1,"fontSize":30)"},
+      {"RepeatButton", 160, 72, R"(,"text":"+")", "Button", "UIPress", R"({"repeatRate":10})"},
+      {"HoldButton", 300, 80, R"(,"text":"Hold to confirm","fontSize":30)", "Button", "UIPress", R"({"holdTime":1})"},
+      {"KeyBind", 260, 60, R"(,"text":"Jump","fontSize":30)"},
+      {"Joystick", 220, 220, ""},
+      {"ListView", 360, 320, R"(,"fontSize":26)", nullptr, "UIList", R"({"items":"Item 1\nItem 2\nItem 3\nItem 4\nItem 5\nItem 6\nItem 7\nItem 8\nItem 9"})"},
+      {"TileView", 500, 320, R"(,"fontSize":24)", nullptr, "UIList", R"({"items":"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12","itemHeight":120})"},
+      {"TreeView", 360, 320, R"(,"fontSize":26)", nullptr, "UIList", R"({"items":"Weapons\n\tSword\n\tBow\nItems\n\tPotion"})"},
+      {"Menu", 240, 60, R"(,"text":"Menu","options":"New|Load|Quit","fontSize":30)"},
+      {"Dialog", 640, 300, R"(,"text":"Are you sure?","options":"Yes|No","fontSize":30)"},
+      {"HintBar", 560, 48, R"(,"options":"A:Select|B:Back","fontSize":24)", "Hints"},
+      {"Tooltip", 280, 72, R"(,"text":"Hover me")", "Button", "UIHint", R"({"tooltip":"Help text"})"},
+      {"View3D", 320, 400, R"(,"text":"PreviewCamera","color":[0,0,0,0])"},
+      {"BlurPanel", 480, 320, R"(,"color":[0.1,0.12,0.18,0.35],"cornerRadius":20)", "Panel", "UILook", R"({"backgroundBlur":16,"outlineWidth":1,"outlineColor":[1,1,1,0.2]})"},
+      {"Separator", 400, 16, ""},
+      {"Spacer", 100, 100, ""},
+      {"Gauge", 160, 160, R"(,"value":0.7)", "ProgressBar", "UILook", R"({"fillShape":"Radial","roundCaps":true})"},
+      {"Throbber", 140, 40, ""},
+      {"Spinner", 80, 80, ""},
+      {"RichText", 440, 140, R"(,"text":"<b>Bold</b> <color=#ffcc33>colour</color> text")"},
+      {"Switcher", 400, 260, R"(,"color":[0.15,0.17,0.22,0.6],"value":0)", nullptr, nullptr, nullptr, 2},
+      {"Tabs", 480, 320, R"(,"color":[0.15,0.17,0.22,0.9],"options":"Page 1|Page 2","value":0,"fontSize":28)", nullptr, nullptr, nullptr, 2},
+      {"Expander", 420, 240, R"(,"text":"Details","value":1,"fontSize":28)", nullptr, nullptr, nullptr, 1},
+      {"Split", 560, 300, R"(,"color":[0.15,0.17,0.22,0.6],"value":0.5)", nullptr, nullptr, nullptr, 2},
+      {"ScrollBar", 24, 300, R"(,"value":0)", nullptr, "UIRange", R"({})"},
+      {"SizeBox", 320, 200, R"(,"color":[0.15,0.17,0.22,0.6])", "Panel", "UIFit", R"({"minSize":[160,100],"maxSize":[640,400]})"},
+      {"ScaleBox", 320, 200, R"(,"color":[0.15,0.17,0.22,0.6])", "Panel", "UIFit", R"({"scaleContent":true,"designSize":[320,200]})"},
+      {"SafeZone", 600, 400, "", "Panel", "UIFit", R"({"safeArea":true})"},
+      {"Mask", 200, 200, R"(,"color":[0.15,0.17,0.22,1],"cornerRadius":100)", "Panel", "UIFit", R"({"mask":true})"}};
   const Look* look = nullptr;
   for (const Look& l : looks)
     if (kind == l.kind) look = &l;
+  const UIPart* part = nullptr;
+  for (const UIPart& q : UIParts())
+    if (kind == q.name) part = &q;
+  if (part) return AddPart(model, *part, x, y);
   if (!look) return "";
   auto unique = [&](const std::string& base) {
     std::string id = base;
@@ -136,14 +195,126 @@ std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, 
   run("add", "", std::format(R"({{"id":"{}","name":"{}","parent":"{}"}})", id, kind, parent));
   run("addcomp", id, std::format(R"({{"type":"UIElement","value":{{"kind":"{}","anchor":"TopLeft","position":[{},{}],"size":[{},{}]{}}}}})", look->uik ? look->uik : kind.c_str(),
                                  Num(px), Num(py), Num(w), Num(h), look->extra));
+  if (look->comp) run("addcomp", id, std::format(R"({{"type":"{}","value":{}}})", look->comp, look->value));
+  for (int k = 0; k < look->pages; ++k) { // containers come with their pages
+    const std::string page = unique(std::format("{}_page", id));
+    run("add", "", std::format(R"({{"id":"{}","name":"Page {}","parent":"{}"}})", page, k + 1, id));
+    run("addcomp", page, std::format(R"({{"type":"UIElement","value":{{"kind":"Panel","anchor":"Stretch","position":[8,8],"size":[8,8],"color":[{},{},{},0.5]}}}})",
+                                     page, 0.22 + 0.08 * k, 0.26, 0.36) );
+  }
   model.bus.EndGroup();
   model.Select(id);
   return id;
 }
 
+// A finished part (GUI-4): its objects, under fresh ids. Screens bring their canvas; the rest go into the canvas under
+// the drop point (or a new one). Returns the first object's id; one undo step.
+std::string UIDesigner::AddPart(EditorModel& model, const UIPart& part, float x, float y) {
+  auto run = [&](const char* name, const std::string& target, const std::string& args) {
+    Command c;
+    c.name = name;
+    c.target = target;
+    c.args = args;
+    std::string err;
+    const bool ok = model.bus.Execute(c, &err);
+    if (!ok) LogWarn("ui designer: {} {}: {}", name, target, err);
+    return ok;
+  };
+  std::string host; // the canvas for parts without their own: a HUD, never a menu screen
+  auto hud = [&](const std::string& id) {
+    SceneObject* o = model.scene.Find(id);
+    Component* c = o ? o->Find("UICanvas") : nullptr;
+    if (!c) return false;
+    const UICanvas& cv = *static_cast<const UICanvas*>(c->data);
+    return !cv.closeOnBack && !cv.pausesGame;
+  };
+  for (const GameUI::Placed& p : placed_)
+    if (Inside(screen_, x, y) && hud(p.canvas)) host = p.canvas;
+  if (host.empty())
+    for (const std::string& root : model.scene.Roots())
+      if (hud(root)) {
+        host = root;
+        break;
+      }
+  model.bus.BeginGroup(std::string("Add UI ") + part.name, "ui");
+  std::map<std::string, std::string> ids; // the part's own id -> the scene's
+  std::string first;
+  const std::string lines = part.lines;
+  for (size_t a = 0; a < lines.size();) {
+    size_t n = lines.find('\n', a);
+    if (n == std::string::npos) n = lines.size();
+    yyjson_doc* doc = yyjson_read(lines.data() + a, n - a, 0);
+    a = n + 1;
+    if (!doc) continue;
+    yyjson_val* root = yyjson_doc_get_root(doc);
+    const std::string own = yyjson_get_str(yyjson_obj_get(root, "id")), up = yyjson_get_str(yyjson_obj_get(root, "parent")),
+                      name = yyjson_get_str(yyjson_obj_get(root, "name"));
+    std::string id = std::format("ui_{}_{}", part.name, own);
+    for (int k = 2; model.scene.Find(id); ++k) id = std::format("ui_{}_{}{}", part.name, own, k);
+    ids[own] = id;
+    std::string parent = up.empty() ? std::string() : up == "*" ? host : ids[up];
+    if (up == "*" && host.empty()) {
+      const Preset& pr = Presets()[(size_t)std::clamp(preset, 0, (int)Presets().size() - 1)];
+      host = "canvas_hud";
+      for (int k = 2; model.scene.Find(host); ++k) host = std::format("canvas_hud{}", k);
+      run("add", "", std::format(R"({{"id":"{}","name":"HUD"}})", host));
+      run("addcomp", host, std::format(R"({{"type":"UICanvas","value":{{"referenceSize":[{},{}],"matchHeight":0.5}}}})", pr.w, pr.h));
+      parent = host;
+    }
+    run("add", "", parent.empty() ? std::format(R"({{"id":"{}","name":"{}"}})", id, name)
+                                  : std::format(R"({{"id":"{}","name":"{}","parent":"{}"}})", id, name, parent));
+    yyjson_obj_iter it = yyjson_obj_iter_with(root);
+    while (yyjson_val* key = yyjson_obj_iter_next(&it)) {
+      const std::string type = yyjson_get_str(key);
+      if (type == "id" || type == "parent" || type == "name") continue;
+      char* json = yyjson_val_write(yyjson_obj_iter_get_val(key), 0, nullptr);
+      run("addcomp", id, std::format(R"({{"type":"{}","value":{}}})", type, json ? json : "{}"));
+      std::free(json);
+    }
+    yyjson_doc_free(doc);
+    if (first.empty()) first = id;
+  }
+  model.bus.EndGroup();
+  model.Select(first);
+  return first;
+}
+
 void UIDesigner::DrawKindIcon(UIContext& ui, const std::string& kind, float x, float y, Color c) {
   Batch2D& b = ui.Batch();
   const Color clear{0, 0, 0, 0};
+  if (kind == "SpinBox" || kind == "Selector") { b.Rect(x, y + 2, 14, 10, clear, 2, 1.5f, c); b.Rect(x + 2, y + 6, 3, 2, c); b.Rect(x + 9, y + 6, 3, 2, c); return; }
+  if (kind == "RangeSlider") { b.Rect(x, y + 6, 14, 2, c, 1); b.Rect(x + 2, y + 3, 4, 8, c, 2); b.Rect(x + 9, y + 3, 4, 8, c, 2); return; }
+  if (kind == "TextArea") { b.Rect(x, y + 1, 14, 12, clear, 2, 1.5f, c); b.Rect(x + 3, y + 4, 8, 1.5f, c); b.Rect(x + 3, y + 7, 6, 1.5f, c); return; }
+  if (kind == "RadioGroup") { b.Rect(x, y + 1, 6, 6, clear, 3, 1.5f, c); b.Rect(x + 2, y + 3, 2, 2, c, 1); b.Rect(x, y + 8, 6, 6, clear, 3, 1.5f, c); b.Rect(x + 8, y + 3, 6, 2, c); b.Rect(x + 8, y + 10, 6, 2, c); return; }
+  if (kind == "RepeatButton" || kind == "HoldButton") { b.Rect(x, y + 2, 14, 7, c, 3); b.Rect(x + 1, y + 11, kind == "HoldButton" ? 8.f : 12.f, 2, c, 1); return; }
+  if (kind == "KeyBind") { b.Rect(x + 1, y + 1, 12, 12, clear, 3, 1.5f, c); b.Rect(x + 5, y + 5, 4, 4, c, 1); return; }
+  if (kind == "Joystick") { b.Rect(x, y, 14, 14, clear, 7, 1.5f, c); b.Rect(x + 4, y + 4, 6, 6, c, 3); return; }
+  if (kind == "ListView" || kind == "TreeView") { for (int k = 0; k < 3; ++k) b.Rect(x + (kind == "TreeView" && k ? 4.f : 1.f), y + 2 + k * 4.f, kind == "TreeView" && k ? 9.f : 12.f, 2, c); return; }
+  if (kind == "TileView") { for (int k = 0; k < 4; ++k) b.Rect(x + 1 + (k % 2) * 7.f, y + 1 + (k / 2) * 7.f, 5, 5, c, 1); return; }
+  if (kind == "Menu") { b.Rect(x, y + 1, 14, 4, c, 1); b.Rect(x + 2, y + 6, 10, 8, clear, 1, 1.5f, c); return; }
+  if (kind == "Dialog") { b.Rect(x, y + 1, 14, 12, clear, 2, 1.5f, c); b.Rect(x + 2, y + 9, 4, 2.5f, c, 1); b.Rect(x + 8, y + 9, 4, 2.5f, c, 1); return; }
+  if (kind == "HintBar") { b.Rect(x, y + 4, 6, 6, c, 3); b.Rect(x + 8, y + 6, 6, 2, c); return; }
+  if (kind == "Tooltip") { b.Rect(x, y + 1, 14, 8, clear, 2, 1.5f, c); b.Rect(x + 5, y + 10, 4, 3, c, 1); return; }
+  if (kind == "BlurPanel") { b.Rect(x, y + 1, 14, 12, {c.r, c.g, c.b, c.a * 0.35f}, 3, 1.5f, c); return; }
+  for (const UIPart& q : UIParts())
+    if (kind == q.name) { b.Rect(x, y + 1, 14, 12, {c.r, c.g, c.b, c.a * 0.4f}, 3, 1.5f, c); b.Rect(x + 3, y + 8, 8, 2.5f, c, 1); return; }
+  if (kind == "View3D") { b.Rect(x, y + 1, 14, 12, clear, 2, 1.5f, c); b.Rect(x + 5, y + 4, 4, 6, c, 2); return; }
+  if (kind == "Separator") { b.Rect(x, y + 6, 14, 2, c, 1); return; }
+  if (kind == "Spacer") { b.Rect(x, y + 2, 2, 10, c); b.Rect(x + 12, y + 2, 2, 10, c); b.Rect(x + 3, y + 6, 8, 2, c); return; }
+  if (kind == "Gauge" || kind == "Spinner") { b.Arc(x + 7, y + 7, 7, 2.5f, 0, kind == "Gauge" ? 4.4f : 4.7f, c, kind == "Spinner"); return; }
+  if (kind == "Throbber") { for (int k = 0; k < 3; ++k) b.Rect(x + k * 5.f, y + 5, 4, 4, c, 2); return; }
+  if (kind == "RichText") { b.Rect(x + 1, y + 2, 12, 2, c); b.Rect(x + 1, y + 6, 8, 2, c); b.Rect(x + 1, y + 10, 10, 2, c); return; }
+  if (kind == "Tabs" || kind == "Switcher") { b.Rect(x, y + 4, 14, 9, clear, 2, 1.5f, c); b.Rect(x, y + 1, 6, 4, c, 1); return; }
+  if (kind == "Expander") { b.Rect(x, y + 1, 14, 4, c, 1); b.Rect(x, y + 7, 14, 6, clear, 2, 1.5f, c); return; }
+  if (kind == "Split") { b.Rect(x, y + 1, 14, 12, clear, 2, 1.5f, c); b.Rect(x + 6, y + 1, 2, 12, c); return; }
+  if (kind == "ScrollBar") { b.Rect(x + 4, y, 6, 14, clear, 3, 1.5f, c); b.Rect(x + 5, y + 2, 4, 6, c, 2); return; }
+  if (kind == "WrapBox" || kind == "Overlay" || kind == "SizeBox" || kind == "ScaleBox" || kind == "SafeZone" || kind == "Mask") {
+    b.Rect(x, y + 1, 14, 12, clear, kind == "Mask" ? 6.f : 2.f, 1.5f, c);
+    if (kind == "WrapBox") { b.Rect(x + 3, y + 4, 3, 3, c); b.Rect(x + 8, y + 4, 3, 3, c); b.Rect(x + 3, y + 8, 3, 3, c); }
+    else if (kind == "Overlay") { b.Rect(x + 3, y + 4, 6, 5, c); b.Rect(x + 6, y + 6, 5, 5, clear, 0, 1.f, c); }
+    else b.Rect(x + 4, y + 5, 6, 4, clear, 1, 1.f, c);
+    return;
+  }
   if (kind == "Panel") b.Rect(x, y + 1, 14, 12, clear, 2, 1.5f, c);
   else if (kind == "Text") { b.Rect(x + 2, y + 1, 10, 2, c); b.Rect(x + 6, y + 1, 2, 12, c); }
   else if (kind == "Image") {
@@ -592,6 +763,10 @@ void UIDesigner::HandleEvents(std::vector<InputEvent>& events, const Widget& vie
         if (hit) {
           const std::string n = hit->name;
           if (n.starts_with("pal.")) { drag_ = Drag::Place; placeKind_ = n.substr(4); break; } // dragged onto the screen
+          if (n.starts_with("group.")) {
+            if (!closedGroups_.erase(n.substr(6))) closedGroups_.insert(n.substr(6));
+            break;
+          }
           if (n == "preset") OpenPresetMenu(hit->x, hit->y + hit->h + 3);
           else if (n == "zoom") OpenZoomMenu(hit->x, hit->y + hit->h + 3);
           else if (n == "empty.canvas") AddElement(model, "Panel", screen_.x + screen_.w * 0.5f, screen_.y + screen_.h * 0.5f);
@@ -756,6 +931,7 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     for (const GameUI::Placed& p : placed_)
       if (UIElement* e = ElementOf(model, p.object)) e->hovered = e->pressed = false;
   }
+  game_.animate = preview; // the preview moves as the game does; editing shows everything at rest
   game_.Draw(model.scene, b, font, rhi, screen_, assetsDir);
   placed_ = game_.Placement();
   if (placed_.empty()) {
@@ -823,14 +999,29 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
       py += 20;
     }
     const float ix = w.x + 6, iw = paletteW_ - 12;
-    for (const std::string& k : PaletteKinds()) {
-      const bool hot = drag_ == Drag::Place && placeKind_ == k, over = hover(ix, py, iw, 24) && py >= top && py + 24 <= top + clipH;
-      b.Rect(ix, py, iw, 24, hot ? t.C("selection") : over ? t.C("raise-hover") : WithAlpha(t.C("win"), 0.9f), t.N("radius-md", 4), 1,
-             hot ? t.C("focus") : t.C("line"));
-      DrawKindIcon(ui, k, narrow ? ix + (iw - 14) * 0.5f : ix + 6, py + 5, t.C(hot || over ? "fg" : "fg-dim"));
-      if (!narrow) ui.Text(ix + 26, py + (24 - fsChip) * 0.5f - 1, fsChip, t.C("fg"), Spaced(k));
-      if (py + 24 > top && py < top + clipH) controls_.push_back({"pal." + k, ix, std::max(py, top), iw, std::min(py + 24, top + clipH) - std::max(py, top)});
-      py += 28;
+    for (const auto& [title, kinds] : PaletteGroups()) {
+      const bool shut = closedGroups_.count(title) > 0;
+      { // the group's title: a click folds it
+        const float hh = 18;
+        if (hover(ix, py, iw, hh) && py >= top && py + hh <= top + clipH) b.Rect(ix, py, iw, hh, t.C("raise-hover"), t.N("radius-md", 4));
+        const float cx = ix + 7, cy = py + hh * 0.5f;
+        const float down[4][2] = {{cx - 3.5f, cy - 2}, {cx + 3.5f, cy - 2}, {cx, cy + 3}, {cx, cy + 3}};
+        const float right[4][2] = {{cx - 2, cy - 3.5f}, {cx + 3, cy}, {cx - 2, cy + 3.5f}, {cx - 2, cy + 3.5f}};
+        b.Quad(shut ? right : down, t.C("fg-faint"));
+        if (!narrow) ui.Text(ix + 16, py + (hh - fsChip) * 0.5f - 1, fsChip, t.C("fg-dim"), title);
+        if (py + hh > top && py < top + clipH) controls_.push_back({"group." + title, ix, std::max(py, top), iw, std::min(py + hh, top + clipH) - std::max(py, top)});
+        py += hh + 4;
+      }
+      if (shut) continue;
+      for (const std::string& k : kinds) {
+        const bool hot = drag_ == Drag::Place && placeKind_ == k, over = hover(ix, py, iw, 24) && py >= top && py + 24 <= top + clipH;
+        b.Rect(ix, py, iw, 24, hot ? t.C("selection") : over ? t.C("raise-hover") : WithAlpha(t.C("win"), 0.9f), t.N("radius-md", 4), 1,
+               hot ? t.C("focus") : t.C("line"));
+        DrawKindIcon(ui, k, narrow ? ix + (iw - 14) * 0.5f : ix + 6, py + 5, t.C(hot || over ? "fg" : "fg-dim"));
+        if (!narrow) ui.Text(ix + 26, py + (24 - fsChip) * 0.5f - 1, fsChip, t.C("fg"), Spaced(k));
+        if (py + 24 > top && py < top + clipH) controls_.push_back({"pal." + k, ix, std::max(py, top), iw, std::min(py + 24, top + clipH) - std::max(py, top)});
+        py += 28;
+      }
     }
     paletteMax_ = std::max(0.f, py + paletteScroll_ - (top + clipH) + 6);
     paletteScroll_ = std::min(paletteScroll_, paletteMax_);

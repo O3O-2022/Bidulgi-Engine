@@ -250,6 +250,74 @@ std::pair<float, float> OptimizeSkinned(MeshData& m, std::vector<SkinVertex>& sk
   return {before, after};
 }
 
+// ANIM-8: the same passes for a primitive with morph targets (and perhaps a skin): vertices only merge when every stream agrees,
+// and every stream (skin weights, each target's position and normal deltas) is remapped alongside.
+std::pair<float, float> OptimizeMorph(MeshData& m, std::vector<SkinVertex>* skin, std::vector<MorphTarget>& morphs) {
+  size_t ic = m.indices.size();
+  const size_t n = m.vertices.size();
+  float before = meshopt_analyzeVertexCache(m.indices.data(), ic, n, 16, 0, 0).acmr;
+  std::vector<meshopt_Stream> streams{{m.vertices.data(), sizeof(Vertex3D), sizeof(Vertex3D)}};
+  if (skin) streams.push_back({skin->data(), sizeof(SkinVertex), sizeof(SkinVertex)});
+  for (MorphTarget& t : morphs) {
+    streams.push_back({t.dPos.data(), sizeof(glm::vec3), sizeof(glm::vec3)});
+    if (!t.dNormal.empty()) streams.push_back({t.dNormal.data(), sizeof(glm::vec3), sizeof(glm::vec3)});
+  }
+  std::vector<unsigned int> remap(n);
+  const size_t vc = meshopt_generateVertexRemapMulti(remap.data(), m.indices.data(), ic, n, streams.data(), streams.size());
+  std::vector<uint32_t> idx(ic);
+  meshopt_remapIndexBuffer(idx.data(), m.indices.data(), ic, remap.data());
+  // first remap every stream to the deduplicated order, then once more to the fetch order
+  auto remapTo = [&](auto& vec, size_t from, const unsigned int* map, size_t to) {
+    using T = typename std::decay_t<decltype(vec)>::value_type;
+    if (vec.empty()) return;
+    std::vector<T> out(to);
+    meshopt_remapVertexBuffer(out.data(), vec.data(), from, sizeof(T), map);
+    vec = std::move(out);
+  };
+  remapTo(m.vertices, n, remap.data(), vc);
+  if (skin) remapTo(*skin, n, remap.data(), vc);
+  for (MorphTarget& t : morphs) {
+    remapTo(t.dPos, n, remap.data(), vc);
+    remapTo(t.dNormal, n, remap.data(), vc);
+  }
+  meshopt_optimizeVertexCache(idx.data(), idx.data(), ic, vc);
+  meshopt_optimizeOverdraw(idx.data(), idx.data(), ic, &m.vertices[0].px, vc, sizeof(Vertex3D), 1.05f);
+  std::vector<unsigned int> fetch(vc);
+  const size_t used = meshopt_optimizeVertexFetchRemap(fetch.data(), idx.data(), ic, vc);
+  meshopt_remapIndexBuffer(idx.data(), idx.data(), ic, fetch.data());
+  remapTo(m.vertices, vc, fetch.data(), used);
+  if (skin) remapTo(*skin, vc, fetch.data(), used);
+  for (MorphTarget& t : morphs) {
+    remapTo(t.dPos, vc, fetch.data(), used);
+    remapTo(t.dNormal, vc, fetch.data(), used);
+  }
+  m.indices = std::move(idx);
+  float after = meshopt_analyzeVertexCache(m.indices.data(), ic, m.vertices.size(), 16, 0, 0).acmr;
+  return {before, after};
+}
+
+// ANIM-8: the position (and normal) deltas of every morph target of a primitive; `global` maps its k-th target to the model's list.
+void ReadMorphs(const cgltf_primitive& p, size_t n, const std::vector<int>& global, std::vector<MorphTarget>& out) {
+  for (cgltf_size k = 0; k < p.targets_count && k < global.size(); ++k) {
+    const cgltf_accessor *pos = nullptr, *nrm = nullptr;
+    for (cgltf_size i = 0; i < p.targets[k].attributes_count; ++i) {
+      const cgltf_attribute& a = p.targets[k].attributes[i];
+      if (a.type == cgltf_attribute_type_position) pos = a.data;
+      if (a.type == cgltf_attribute_type_normal) nrm = a.data;
+    }
+    if (!pos || pos->count != n) continue; // a target without positions moves nothing
+    MorphTarget t;
+    t.index = global[k];
+    t.dPos.assign(n, glm::vec3(0.f));
+    for (size_t v = 0; v < n; ++v) cgltf_accessor_read_float(pos, v, &t.dPos[v].x, 3);
+    if (nrm && nrm->count == n) {
+      t.dNormal.assign(n, glm::vec3(0.f));
+      for (size_t v = 0; v < n; ++v) cgltf_accessor_read_float(nrm, v, &t.dNormal[v].x, 3);
+    }
+    out.push_back(std::move(t));
+  }
+}
+
 void Decompose(const glm::mat4& m, glm::vec3& t, glm::quat& r, glm::vec3& s) {
   t = glm::vec3(m[3]);
   s = {glm::length(glm::vec3(m[0])), glm::length(glm::vec3(m[1])), glm::length(glm::vec3(m[2]))};
@@ -306,9 +374,9 @@ void BuildSkeleton(const cgltf_data* data, std::vector<int>& nodeJoint, Skeleton
   sk.root = best;
 }
 
-// 7-1: animations on skeleton joints (translation, rotation, scale; morph weights and other nodes are not read).
+// 7-1: animations on skeleton joints (translation, rotation, scale) and, ANIM-8, morph weights; other nodes are not read.
 // CUBICSPLINE keys keep their values and play linearly.
-void ReadClips(const cgltf_data* data, const std::vector<int>& nodeJoint, std::vector<AnimClip>& clips) {
+void ReadClips(const cgltf_data* data, const std::vector<int>& nodeJoint, const std::vector<std::vector<int>>& meshGlobal, std::vector<AnimClip>& clips) {
   size_t skipped = 0;
   for (cgltf_size ai = 0; ai < data->animations_count; ++ai) {
     const cgltf_animation& a = data->animations[ai];
@@ -316,10 +384,33 @@ void ReadClips(const cgltf_data* data, const std::vector<int>& nodeJoint, std::v
     clip.name = a.name && *a.name ? a.name : std::format("Clip{}", ai);
     for (cgltf_size ci = 0; ci < a.channels_count; ++ci) {
       const cgltf_animation_channel& ch = a.channels[ci];
-      const int j = ch.target_node ? nodeJoint[ch.target_node - data->nodes] : -1;
       const cgltf_animation_sampler* smp = ch.sampler;
-      if (j < 0 || !smp || !smp->input || !smp->output || ch.target_path == cgltf_animation_path_type_weights ||
-          ch.target_path == cgltf_animation_path_type_invalid) { ++skipped; continue; }
+      if (ch.target_path == cgltf_animation_path_type_weights) { // ANIM-8: one Weight channel per morph target of the node's mesh
+        if (!ch.target_node || !ch.target_node->mesh || !smp || !smp->input || !smp->output) { ++skipped; continue; }
+        const std::vector<int>& map = meshGlobal[(size_t)(ch.target_node->mesh - data->meshes)];
+        const bool cubic = smp->interpolation == cgltf_interpolation_type_cubic_spline;
+        const size_t n = smp->input->count, targets = map.size();
+        if (!targets || smp->output->count < n * targets * (cubic ? 3 : 1)) { ++skipped; continue; }
+        for (size_t k = 0; k < targets; ++k) {
+          AnimChannel c;
+          c.joint = map[k];
+          c.path = AnimChannel::Weight;
+          c.step = smp->interpolation == cgltf_interpolation_type_step;
+          c.times.resize(n);
+          c.values.resize(n, glm::vec4(0.f));
+          for (size_t i = 0; i < n; ++i) {
+            cgltf_accessor_read_float(smp->input, i, &c.times[i], 1);
+            float v = 0;
+            cgltf_accessor_read_float(smp->output, (cubic ? i * 3 + 1 : i) * targets + k, &v, 1);
+            c.values[i] = {v, 0, 0, 0};
+          }
+          if (n) clip.duration = std::max(clip.duration, c.times.back());
+          clip.channels.push_back(std::move(c));
+        }
+        continue;
+      }
+      const int j = ch.target_node ? nodeJoint[ch.target_node - data->nodes] : -1;
+      if (j < 0 || !smp || !smp->input || !smp->output || ch.target_path == cgltf_animation_path_type_invalid) { ++skipped; continue; }
       AnimChannel c;
       c.joint = j;
       c.path = ch.target_path == cgltf_animation_path_type_rotation ? AnimChannel::Rotation
@@ -341,7 +432,7 @@ void ReadClips(const cgltf_data* data, const std::vector<int>& nodeJoint, std::v
     }
     if (!clip.channels.empty()) clips.push_back(std::move(clip));
   }
-  if (skipped) LogInfo("gltf: {} animation channels skipped (not on a skeleton joint, or morph weights)", skipped);
+  if (skipped) LogInfo("gltf: {} animation channels skipped (not on a skeleton joint or a mesh with morph targets)", skipped);
 }
 
 void Walk(const cgltf_data* data, const cgltf_node* node, const std::vector<int>& meshFirst, ImportedModel& out) {
@@ -384,12 +475,31 @@ bool Import(cgltf_data* data, const fs::path& baseDir, const cgltf_options& opt,
     for (ImportedMaterial& m : out.materials)
       for (int* t : {&m.baseColorTex, &m.metalRoughTex, &m.normalTex, &m.occlusionTex, &m.emissiveTex}) dropMissing(*t);
 
+  // ANIM-8: one list of morph targets for the file, by name (an ARKit-style face is a few meshes sharing 52 names)
+  std::vector<std::vector<int>> meshGlobal(data->meshes_count);
+  for (cgltf_size mi = 0; mi < data->meshes_count; ++mi) {
+    const cgltf_mesh& mesh = data->meshes[mi];
+    const cgltf_size count = mesh.primitives_count ? mesh.primitives[0].targets_count : 0;
+    for (cgltf_size k = 0; k < count; ++k) {
+      const std::string name = k < mesh.target_names_count && mesh.target_names[k] && *mesh.target_names[k] ? mesh.target_names[k] : std::format("Target{}", k);
+      auto it = std::find(out.morphNames.begin(), out.morphNames.end(), name);
+      if (it == out.morphNames.end()) {
+        out.morphNames.push_back(name);
+        out.morphRest.push_back(k < mesh.weights_count ? (float)mesh.weights[k] : 0.f);
+        it = out.morphNames.end() - 1;
+      }
+      meshGlobal[mi].push_back((int)(it - out.morphNames.begin()));
+    }
+  }
+
   std::vector<int> nodeJoint;
   std::vector<const cgltf_skin*> meshSkin(data->meshes_count, nullptr);
-  if (data->skins_count) {
+  if (data->skins_count || (!out.morphNames.empty() && data->animations_count)) { // (blend shapes alone: weight clips without a skeleton)
     out.skinned = std::make_shared<SkinnedModelData>();
     BuildSkeleton(data, nodeJoint, out.skinned->skeleton);
-    ReadClips(data, nodeJoint, out.skinned->clips);
+    ReadClips(data, nodeJoint, meshGlobal, out.skinned->clips);
+    out.skinned->skeleton.morphNames = out.morphNames;
+    out.skinned->skeleton.morphRest = out.morphRest;
     for (cgltf_size i = 0; i < data->nodes_count; ++i) {
       const cgltf_node& n = data->nodes[i];
       if (n.mesh && n.skin && !meshSkin[n.mesh - data->meshes]) meshSkin[n.mesh - data->meshes] = n.skin;
@@ -410,7 +520,10 @@ bool Import(cgltf_data* data, const fs::path& baseDir, const cgltf_options& opt,
       } else {
         out.stats.sourceVertices += ip.mesh.vertices.size();
         if (meshSkin[mi]) ReadSkin(data, p, meshSkin[mi], nodeJoint, ip.mesh.vertices.size(), ip.skin);
-        auto [b, a] = ip.skin.empty() ? Optimize(ip.mesh) : OptimizeSkinned(ip.mesh, ip.skin);
+        ReadMorphs(p, ip.mesh.vertices.size(), meshGlobal[mi], ip.morphs);
+        auto [b, a] = !ip.morphs.empty() ? OptimizeMorph(ip.mesh, ip.skin.empty() ? nullptr : &ip.skin, ip.morphs)
+                      : ip.skin.empty()  ? Optimize(ip.mesh)
+                                         : OptimizeSkinned(ip.mesh, ip.skin);
         cacheBefore += b * ip.mesh.indices.size();
         cacheAfter += a * ip.mesh.indices.size();
         out.stats.vertices += ip.mesh.vertices.size();
@@ -490,6 +603,7 @@ bool ImportGltfMemory(const void* bytes, size_t size, const fs::path& baseDir, I
 
 std::pair<float, float> OptimizeMesh(MeshData& m) { return Optimize(m); }
 std::pair<float, float> OptimizeMesh(MeshData& m, std::vector<SkinVertex>& skin) { return OptimizeSkinned(m, skin); }
+std::pair<float, float> OptimizeMeshMorph(MeshData& m, std::vector<SkinVertex>* skin, std::vector<MorphTarget>& morphs) { return OptimizeMorph(m, skin, morphs); }
 
 bool ImportGltf(const fs::path& path, ImportedModel& out, std::string* error, bool images) {
   std::vector<uint8_t> bytes;

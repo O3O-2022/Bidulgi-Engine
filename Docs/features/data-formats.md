@@ -213,7 +213,7 @@ scenes/forest_01/
 {"v":1, "defaults":"1.0", "scene":"stage_1", "mode":"2d"}
 {"id":"hero", "type":"Sprite", "pos":[2,1], "Sprite":{"img":"sprites/hero.png", "order":10}, "BoxCollider2D":{"size":[0.8,1.6]}, "Rigidbody2D":{}, "Hero":{"speed":4}}
 {"id":"coin_01", "prefab":"prefabs/coin.prefab", "pos":[5,2]}
-{"id":"ground", "type":"Tilemap", "Tilemap":{"palette":{"#":"tiles/stone"}, "chunks":{"0,0":["","","########"]}}}
+{"id":"ground", "type":"Tilemap", "Tilemap":{"palette":[{"symbol":"#","image":"tiles/stone.png"}], "chunks":[{"x":0,"y":0,"rows":["................","................","################"]}]}}
 ```
 
 ## AI가 읽을 때: 압축 표기 (`bdg view`)

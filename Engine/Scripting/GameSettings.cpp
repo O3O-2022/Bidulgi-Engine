@@ -28,6 +28,9 @@ const std::vector<Def>& Defs() {
       {"graphics.windowMode", 'e', 0, 0, "\"Windowed\"", {"Windowed", "Borderless", "Fullscreen"}},
       {"graphics.vsync", 'b', 0, 0, "true", {}},
       {"graphics.frameLimit", 'n', 0, 500, "0", {}},
+      {"graphics.rayShadows", 'e', 0, 0, "\"Default\"", {"Default", "On", "Off"}},
+      {"graphics.rayReflections", 'e', 0, 0, "\"Default\"", {"Default", "On", "Off"}},
+      {"graphics.rayIndirect", 'e', 0, 0, "\"Default\"", {"Default", "On", "Off"}},
       {"audio.master", 'n', 0, 1, "1", {}},
       {"audio.music", 'n', 0, 1, "1", {}},
       {"audio.effects", 'n', 0, 1, "1", {}},
@@ -184,6 +187,12 @@ std::string GameSettings::Str(const std::string& key) const {
   std::string s = d && yyjson_is_str(yyjson_doc_get_root(d)) ? yyjson_get_str(yyjson_doc_get_root(d)) : "";
   if (d) yyjson_doc_free(d);
   return s;
+}
+
+bool GameSettings::Supported(const std::string& key) const {
+  if (!FindDef(key)) return false;
+  if (key.rfind("graphics.ray", 0) != 0) return true;
+  return rayTracing && rayTracing();
 }
 
 bool GameSettings::Load() {

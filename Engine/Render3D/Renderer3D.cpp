@@ -1,6 +1,9 @@
-#include <meshoptimizer.h>
 #include "Render3D/Renderer3D.h"
 #include "Render3D/RtReflect.h"
+#include "Render3D/GpuShadowCull.h"
+#ifndef __EMSCRIPTEN__
+#include "RT/RtDraws.h"
+#endif
 #include "Render3D/DynamicGI.h"
 #include "Core/DDS.h"
 #include "Assets/GltfImport.h"
@@ -10,10 +13,15 @@
 #include <chrono>
 #include "Core/Log.h"
 #include <algorithm>
+#ifndef __EMSCRIPTEN__
+#include <execution>
+#endif
+#include <numeric>
 #include <chrono>
 #include <unordered_set>
 #include <cmath>
 #include <cstring>
+#include <numeric>
 #include <string>
 #include <format>
 #include <functional>
@@ -44,6 +52,8 @@ const char* kFrameUBO = R"(layout(std140, binding = 1) uniform Frame3D {
   vec4 uSsr;                                     // SSR (round 6): on (previous frame there), max distance m, thickness m, steps
   vec4 uCloud; vec4 uCloud2;                     // clouds (GFX-1): wind offset x, z, coverage, steps; base, thickness, density, -
   vec4 uRt;                                      // reflections from rays (GFX-10): x = on
+  vec4 uRtSun;                                   // the sun by ray (GFX-13): x = on; y: GFX-11 comes from the GPU
+  vec4 uDecal;                                   // decals (GFX-14): x = the decal images are there
 };
 )";
 // Sky colour along a direction; blur widens the horizon (rough reflections). Used by the sky pass and shading.
@@ -533,7 +543,15 @@ layout(binding = 7) uniform sampler2D uLightmap;
 layout(binding = 8) uniform sampler2D uSSAO; // screen-space ambient occlusion, half resolution (3-5b)
 layout(binding = 10) uniform sampler2D uGeoSSR;   // SSR (round 6): this frame's prepass (normal, view depth)
 layout(binding = 11) uniform sampler2D uPrevColor; // SSR: the previous frame's resolved HDR picture
+layout(binding = 23) uniform sampler2D uDecalA;    // GFX-14: decal albedo (rgb) and coverage (a), full size
+layout(binding = 24) uniform sampler2D uDecalN;    // GFX-14: decal normal (rgb * 0.5 + 0.5) where a decal has a normal map
+layout(binding = 22) uniform sampler2D uRtGi;      // GFX-11: indirect light from rays, half size (rgb, a = how much to trust it)
 layout(binding = 21) uniform sampler2D uRtRefl;    // GFX-10: reflections from rays, half size (rgb, a = how much to trust it)
+#ifndef GL_ES
+layout(binding = 25) uniform sampler2D uRtSunLit;  // GFX-13: the sun seen by ray (a = the share that sees it)
+layout(binding = 26) uniform sampler2D uRtSunInfo; // ... and (y) the depth of the surface each ray looked at
+layout(binding = 27) uniform sampler2D uRtGiInfo;  // GFX-11 from the GPU: the depths of its half-size texels
+#endif
 #SSR_FN
 #VIEW_FN
 layout(std430, binding = 2) readonly buffer LightList3D { vec4 uLL[]; }; // per light: pos + range, colour, dir + cos outer, cos inner + spot
@@ -880,6 +898,46 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
   vec3 color = diffuse / PI * (1.0 - Fd) * irradiance + spec;
   return color * lc.rgb * window * shadow;
 }
+#ifndef GL_ES
+// GFX-13: the ray traced sun. What the rays did not look at (glass, water over the surface) keeps the shadow map.
+float RaySun(float mapped) {
+  float z = dot(vWorld - uCamPos.xyz, uCamFwd.xyz);
+  // the four texels around this pixel that looked at this surface (a result of half the size does not bleed over edges)
+  ivec2 size = textureSize(uRtSunLit, 0);
+  vec2 at = gl_FragCoord.xy * uScreen.zw * vec2(size) - 0.5;
+  ivec2 first = ivec2(floor(at));
+  vec2 f = at - vec2(first);
+  float sum = 0.0, weight = 0.0;
+  for (int k = 0; k < 4; ++k) {
+    ivec2 q = clamp(first + ivec2(k & 1, k >> 1), ivec2(0), size - 1);
+    float seen = texelFetch(uRtSunInfo, q, 0).y;
+    if (seen < 0.0 || abs(z - seen) > 0.04 * z + 0.04) continue;
+    float w = ((k & 1) != 0 ? f.x : 1.0 - f.x) * ((k >> 1) != 0 ? f.y : 1.0 - f.y) + 1e-4;
+    sum += texelFetch(uRtSunLit, q, 0).a * w;
+    weight += w;
+  }
+  return weight > 0.0 ? sum / weight * CloudShadow(vWorld) : mapped;
+}
+// GFX-11 from the GPU: the half-size light of the four texels around that looked at this surface (no bleeding over edges)
+vec4 RayIndirect() {
+  float z = dot(vWorld - uCamPos.xyz, uCamFwd.xyz);
+  ivec2 size = textureSize(uRtGi, 0);
+  vec2 at = gl_FragCoord.xy * uScreen.zw * vec2(size) - 0.5;
+  ivec2 first = ivec2(floor(at));
+  vec2 f = at - vec2(first);
+  vec3 sum = vec3(0.0);
+  float weight = 0.0;
+  for (int k = 0; k < 4; ++k) {
+    ivec2 q = clamp(first + ivec2(k & 1, k >> 1), ivec2(0), size - 1);
+    float seen = texelFetch(uRtGiInfo, q, 0).y;
+    if (seen < 0.0 || abs(z - seen) > 0.04 * z + 0.04) continue;
+    float w = ((k & 1) != 0 ? f.x : 1.0 - f.x) * ((k >> 1) != 0 ? f.y : 1.0 - f.y) + 1e-4;
+    sum += texelFetch(uRtGi, q, 0).rgb * w;
+    weight += w;
+  }
+  return weight > 0.0 ? vec4(sum / weight, 1.0) : vec4(0.0);
+}
+#endif
 )" R"(void main() {
   gKind = Kinds(uKindA.x, uKindA.y, uKindA.z, uKindC.rgb, uKindA.w, uKindB.rgb, uKindB.w, uKindC.w, uObjects[vObject].lightmap.w);
   // The surface and every derivative are taken before any branch (implicit LOD needs uniform control flow).
@@ -930,6 +988,25 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
   } else if (gParallax && view != 12)
     N = gParN;
 
+  if (uDecal.x > 0.5 && view == 0 && uParams.w < 1.5) { // GFX-14: what the decals painted here (opaque surfaces)
+    vec2 dUV = gl_FragCoord.xy * uScreen.zw;
+    vec4 da = textureLod(uDecalA, dUV, 0.0);
+    if (da.a > 0.0) {
+      base.rgb = mix(base.rgb, da.rgb, da.a);
+      vec4 dn = textureLod(uDecalN, dUV, 0.0); // rg: the tilted normal (octahedral) when a normal map painted it; b: roughness; a: 0.1 + 0.4 metallic, or 0.55 + 0.45 metallic with a normal
+      if (dn.a > 0.0) {
+        bool withN = dn.a > 0.52;
+        if (withN) {
+          vec2 e = dn.rg * 2.0 - 1.0;
+          vec3 dnv = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+          if (dnv.z < 0.0) dnv.xy = (1.0 - abs(dnv.yx)) * vec2(dnv.x >= 0.0 ? 1.0 : -1.0, dnv.y >= 0.0 ? 1.0 : -1.0);
+          N = normalize(mix(N, normalize(dnv), da.a));
+        }
+        surf.rough = mix(surf.rough, dn.b, da.a);
+        surf.metallic = mix(surf.metallic, withN ? (dn.a - 0.55) / 0.45 : (dn.a - 0.1) / 0.4, da.a);
+      }
+    }
+  }
   vec3 V = normalize(uCamPos.xyz - vWorld), L = normalize(uToLight.xyz), H = normalize(V + L);
   float NoV = max(dot(N, V), 1e-4), NoL = max(dot(N, L), 0.0), NoH = max(dot(N, H), 0.0), VoH = max(dot(V, H), 0.0);
   float metallic = surf.metallic, rough = surf.rough;
@@ -963,6 +1040,12 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
     ambient = VolumeIrradiance(vWorld + ng * 0.25 * min(cell.x, min(cell.y, cell.z)), N);
   }
   if (uObjects[vObject].lightmap.x > 0.5) ambient = textureLod(uLightmap, vLightUV, 0.0).rgb; // baked (GI Tier 0-C)
+  else if (uRt.z > 0.5) {
+    vec4 gi = textureLod(uRtGi, gl_FragCoord.xy * uScreen.zw, 0.0);
+#ifndef GL_ES
+    if (uRtSun.y > 0.5) gi = RayIndirect();
+#endif
+    ambient = uRt.w > 1.5 ? gi.rgb : uRt.w > 0.5 ? vec3(gi.a) : mix(ambient, gi.rgb, gi.a); } // GFX-11: near light by rays, the rest is the probe's
   float ssao = uFlags.x > 0.5 ? textureLod(uSSAO, gl_FragCoord.xy * uScreen.zw, 0.0).r : 1.0;
   uint lightFirst = 0u, lightCount = uint(uCluster.w + 0.5);
   if (uCluster2.z > 0.5) ClusterLights(vWorld, lightFirst, lightCount);
@@ -977,12 +1060,19 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
            : view == 8 ? (uShadow.x < 0.5 ? vec3(0.3)
                           : vec3[](vec3(1.0, 0.35, 0.3), vec3(0.35, 1.0, 0.35), vec3(0.35, 0.5, 1.0), vec3(1.0, 0.9, 0.3))[ShadowCascade(vWorld)]
                             * (0.4 + 0.6 * ShadowFactor(vWorld, ng)))                              // shadow cascades, darkened in shadow
-           : vec3(ShadowFactor(vWorld, ng));
+           :
+#ifndef GL_ES
+             uRtSun.x > 0.5 ? vec3(RaySun(ShadowFactor(vWorld, ng))) :
+#endif
+             vec3(ShadowFactor(vWorld, ng));
     oColor = vec4(pow(d, vec3(2.2)), 1.0); // data, not colour: undo the display curve applied in post
     return;
   }
   vec3 f0 = mix(vec3(0.04), base.rgb, metallic), diffuse = base.rgb * (1.0 - metallic);
   float sunlit = ShadowFactor(vWorld, ng);
+#ifndef GL_ES
+  if (uRtSun.x > 0.5) sunlit = RaySun(sunlit);
+#endif
   if (gKinds && gKind.skin > 0.0) // where skin turns away from the sun the shadow map would only cut off the wrapped light
     sunlit = mix(sunlit, 1.0, gKind.skin * (1.0 - smoothstep(-0.1, 0.35, dot(ng, L))));
   sunlit *= gParSun; // the relief shadows itself (GFX-6)
@@ -1007,10 +1097,16 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
   vec3 env = ProbeSpecular(probe, R, vWorld, rough);   // and what the surface mirrors, blurred by roughness
   if (uRt.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // GFX-10: what rays found off screen, under the SSR below (where the picture has it, SSR wins; at its fading edge both mix)
     vec4 rtr = textureLod(uRtRefl, gl_FragCoord.xy * uScreen.zw, 0.0);
-    env = mix(env, rtr.rgb, rtr.a * (1.0 - smoothstep(0.25, 0.32, rough)));
+    env = mix(env, rtr.rgb, rtr.a * (1.0 - smoothstep(0.55, 0.65, rough)));
   }
   if (uSsr.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // (under a coat the march is the coat's) // screen-space reflection where the ray finds the picture; the probe elsewhere
+    if (uRt.x > 0.5 && rough < 0.1) gSsrJitter = 0.0; // the march's noise would speckle the sharp reflection the rays laid under it
     vec4 ssr = TraceSSR(vWorld, ng, R, rough);
+    if (uRt.x > 0.5 && view == 0) { // a march that "hit" something behind an object shows a colour the rays know is not there
+      vec4 rtr = textureLod(uRtRefl, gl_FragCoord.xy * uScreen.zw, 0.0);
+      float seen = dot(ssr.rgb, vec3(0.2126, 0.7152, 0.0722)), known = dot(rtr.rgb, vec3(0.2126, 0.7152, 0.0722));
+      ssr.a *= 1.0 - rtr.a * smoothstep(0.35, 0.7, abs(seen - known) / (max(seen, known) + 0.01)) * (1.0 - smoothstep(0.15, 0.4, rough));
+    }
     env = mix(env, ssr.rgb, ssr.a);
   }
   vec2 ab = EnvBRDFApprox(NoV, rough);
@@ -1436,6 +1532,150 @@ void main() {
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
   oColor = vec4(n, dot(vWorld - uCamPos.xyz, uCamFwd.xyz));
+}
+)";
+// GPU culling (GFX-15): one thread per item. Boxes outside the camera's frustum are dropped; the others take a slot in their run's stretch
+// of the instance stream (an atomic on the run's instance count, which the indirect draw reads).
+const char* kGpuCullCS = R"(#version 450 core
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Bounds { vec4 uBound[]; };   // per item, three vec4: lo.xyz + first run of its group (-1 = not drawn here); hi.xyz + 1 when it has a box; scale
+layout(std430, binding = 1) buffer Commands { uint uCmd[]; };           // per run: indexCount, instanceCount, firstIndex, baseVertex, baseInstance
+layout(std430, binding = 2) writeonly buffer Ids { float uIds[]; };     // the instance stream: object indices
+layout(std430, binding = 4) readonly buffer Groups { vec4 uGroup[]; };  // per run (the first of a group): levels, then the error of each (two vec4)
+layout(std430, binding = 5) buffer State { uint uState[]; };            // per item: the level of detail it had last frame (0xFFFFFFFF = none yet)
+layout(binding = 0) uniform sampler2D uOccDepth;
+layout(std140, binding = 3) uniform Cull {
+  vec4 uPlane[6];  // inside when dot(n, p) + w >= 0
+  vec4 uInfo;      // x items, y culling on
+  vec4 uCam;       // xyz camera, w near
+  vec4 uLod;       // x pixels per unit at 1 m, y pixel budget (0 = no levels of detail), z occlusion on, w occlusion margin
+  mat4 uOccVP;
+  vec4 uOccInfo;   // x, y: the depth picture's size
+};
+bool Occluded(vec3 lo, vec3 hi) { // the CPU test of the occlusion culling (GFX-7), on the newest depth picture that has arrived
+  lo -= vec3(uLod.w);
+  hi += vec3(uLod.w);
+  float nearZ = 1e30, minX = 1e30, minY = 1e30, maxX = -1e30, maxY = -1e30;
+  for (int k = 0; k < 8; ++k) {
+    vec4 c = uOccVP * vec4((k & 1) != 0 ? hi.x : lo.x, (k & 2) != 0 ? hi.y : lo.y, (k & 4) != 0 ? hi.z : lo.z, 1.0);
+    if (c.w <= 0.1) return false;
+    nearZ = min(nearZ, c.w);
+    minX = min(minX, c.x / c.w); maxX = max(maxX, c.x / c.w);
+    minY = min(minY, c.y / c.w); maxY = max(maxY, c.y / c.w);
+  }
+  if (maxX < -1.0 || minX > 1.0 || maxY < -1.0 || minY > 1.0) return false;
+  int W = int(uOccInfo.x), H = int(uOccInfo.y);
+  int x0 = clamp(int(floor((minX * 0.5 + 0.5) * float(W))) - 1, 0, W - 1), x1 = clamp(int(ceil((maxX * 0.5 + 0.5) * float(W))) + 1, 0, W - 1);
+  int y0 = clamp(int(floor((minY * 0.5 + 0.5) * float(H))) - 1, 0, H - 1), y1 = clamp(int(ceil((maxY * 0.5 + 0.5) * float(H))) + 1, 0, H - 1);
+  float farthest = 0.0;
+  for (int y = y0; y <= y1; ++y)
+    for (int x = x0; x <= x1; ++x) farthest = max(farthest, texelFetch(uOccDepth, ivec2(x, y), 0).r);
+  return nearZ > farthest * 1.03 + 0.5;
+}
+int Coarsest(uint g, float pxScale, float budget) {
+  int best = 0;
+  int n = int(uGroup[g * 2u].x);
+  for (int k = 0; k < n; ++k) {
+    float err = k < 3 ? uGroup[g * 2u].yzw[k] : uGroup[g * 2u + 1u][k - 3];
+    if (err * pxScale <= budget) best = k + 1;
+  }
+  return best;
+}
+void main() {
+  uint i = gl_GlobalInvocationID.x;
+  if (i >= uint(uInfo.x)) return;
+  vec4 a = uBound[3u * i], b = uBound[3u * i + 1u], c2 = uBound[3u * i + 2u];
+  int base = int(a.w);
+  if (base < 0) return;
+  bool box = b.w > 0.5;
+  if (box && uInfo.y > 0.5) {
+    vec3 c = (a.xyz + b.xyz) * 0.5, e = (b.xyz - a.xyz) * 0.5;
+    for (int k = 0; k < 6; ++k) {
+      float r = dot(e, abs(uPlane[k].xyz));
+      if (dot(uPlane[k].xyz, c) + uPlane[k].w < -r) return;
+    }
+    if (uLod.z > 0.5 && Occluded(a.xyz, b.xyz)) return;
+  }
+  int level = 0;
+  if (uLod.y > 0.0 && box && uGroup[uint(base) * 2u].x > 0.5) { // the coarsest level whose error stays under the pixel budget, with hysteresis
+    vec3 c = (a.xyz + b.xyz) * 0.5;
+    float dist = max(length(c - uCam.xyz) - length(b.xyz - a.xyz) * 0.5, uCam.w);
+    float pxScale = c2.x * uLod.x / dist;
+    level = Coarsest(uint(base), pxScale, uLod.y);
+    uint was = uState[i];
+    if (was != 0xFFFFFFFFu && uint(level) > was) level = int(max(was, uint(Coarsest(uint(base), pxScale, uLod.y * 0.7))));
+    level = min(level, 7);
+    uState[i] = uint(level);
+  }
+  uint run = uint(base + level);
+  uint slot = atomicAdd(uCmd[run * 5u + 1u], 1u);
+  uIds[uCmd[run * 5u + 4u] + slot] = float(i);
+}
+)";
+// Decals (GFX-14). One box per decal, 36 vertices pulled by gl_VertexID (decal = id / 36). The fragment reads the prepass (world normal,
+// view depth), puts the surface point into the decal's space and paints it when it is inside the box and not turned too far from the decal's
+// face. The albedo pass writes colour + coverage, the normal pass the tilted normal; a later decal replaces an earlier one where it paints.
+constexpr int kDecalBlock = 96, kMaxDecals = 4032; // decals per uniform block (15 360 bytes, a multiple of the 256-byte offset alignment), and the most drawn
+const char* kDecalVS = R"(#version 450 core
+layout(std140, binding = 8) uniform DecalFrame { mat4 uViewProj; mat4 uInvVP; vec4 uPos; vec4 uFwd; };
+struct Decal { mat4 model; mat4 inv; vec4 color; vec4 params; }; // params: cos of the fade angle, base map, normal map, normal scale
+layout(std140, binding = 9) uniform DecalData { Decal uD[96]; };
+flat out int vId;
+const vec3 kCorner[8] = vec3[](vec3(-0.5, -0.5, -0.5), vec3(0.5, -0.5, -0.5), vec3(0.5, 0.5, -0.5), vec3(-0.5, 0.5, -0.5),
+                               vec3(-0.5, -0.5, 0.5), vec3(0.5, -0.5, 0.5), vec3(0.5, 0.5, 0.5), vec3(-0.5, 0.5, 0.5));
+const int kIdx[36] = int[](0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 6, 2, 3, 7, 6, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5);
+void main() {
+  int d = (gl_VertexID / 36) % 96;
+  vId = d;
+  gl_Position = uViewProj * uD[d].model * vec4(kCorner[kIdx[gl_VertexID % 36]], 1.0);
+}
+)";
+const char* kDecalFS = R"(#version 450 core
+layout(std140, binding = 8) uniform DecalFrame { mat4 uViewProj; mat4 uInvVP; vec4 uPos; vec4 uFwd; };
+struct Decal { mat4 model; mat4 inv; vec4 color; vec4 params; };
+layout(std140, binding = 9) uniform DecalData { Decal uD[96]; };
+layout(binding = 0) uniform sampler2D uBase;
+layout(binding = 1) uniform sampler2D uNormalMap;
+layout(binding = 2) uniform sampler2D uGeo;
+flat in int vId;
+out vec4 oColor;
+void main() {
+  Decal D = uD[vId];
+  vec2 uv = gl_FragCoord.xy / vec2(textureSize(uGeo, 0));
+  vec4 g = textureLod(uGeo, uv, 0.0);
+  if (g.w > 60000.0) discard;
+  vec4 wp = uInvVP * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+  vec3 ray = normalize(wp.xyz / wp.w - uPos.xyz);
+  vec3 P = uPos.xyz + ray * (g.w / dot(ray, uFwd.xyz));
+  vec3 lp = (D.inv * vec4(P, 1.0)).xyz;
+  if (any(greaterThan(abs(lp), vec3(0.5)))) discard;
+  vec3 n = normalize(g.xyz);
+  float facing = dot(n, -normalize(D.model[2].xyz)); // 1 when the surface faces the decal squarely
+  float angle = smoothstep(D.params.x, D.params.x + 0.12, facing);
+  float edge = smoothstep(0.5, 0.38, abs(lp.z));      // soft where the box ends in depth
+  vec2 tuv = vec2(lp.x + 0.5, 0.5 - lp.y);
+  vec4 tex = D.params.y > 0.5 ? texture(uBase, tuv) : vec4(1.0);
+  float a = D.color.a * tex.a * angle * edge;
+#ifdef DECAL_NORMAL
+  if (a <= 0.003 || D.params.z < 0.5) discard;
+  int kind = int(D.params.z + 0.5); // 1: a normal map, 2: the material's roughness and metallic, 3: both
+  float metal = clamp(D.inv[1].w, 0.0, 1.0), rough = clamp(D.inv[0].w, 0.045, 1.0);
+  if ((kind & 1) != 0) {
+    vec3 X = normalize(D.model[0].xyz), Y = normalize(D.model[1].xyz);
+    vec3 T = normalize(X - n * dot(n, X)), B = normalize(Y - n * dot(n, Y));
+    vec3 nt = texture(uNormalMap, tuv).xyz * 2.0 - 1.0;
+    nt.xy *= D.params.w;
+    vec3 nw = normalize(T * nt.x + B * nt.y + n * max(nt.z, 0.05));
+    vec2 o = nw.xy / (abs(nw.x) + abs(nw.y) + abs(nw.z)); // octahedral
+    if (nw.z < 0.0) o = (1.0 - abs(o.yx)) * vec2(o.x >= 0.0 ? 1.0 : -1.0, o.y >= 0.0 ? 1.0 : -1.0);
+    oColor = vec4(o * 0.5 + 0.5, (kind & 2) != 0 ? rough : 0.5, 0.55 + 0.45 * ((kind & 2) != 0 ? metal : 0.0));
+  } else {
+    oColor = vec4(0.5, 0.5, rough, 0.1 + 0.4 * metal);
+  }
+#else
+  if (a <= 0.003) discard;
+  oColor = vec4(tex.rgb * D.color.rgb, a);
+#endif
 }
 )";
 // Reflections from rays (GFX-10): the accumulation of the half-size ray image. A pixel the tracer wrote this frame (|alpha| = the
@@ -2251,6 +2491,8 @@ struct FrameData {
   float ssr[4];
   float cloud[4], cloud2[4];
   float rt[4];
+  float rtSun[4];
+  float decal[4];
 };
 struct SsaoData { float ao[4], ao2[4]; };
 struct WaterData { float rect[4], size[4], w[4][4], ws[4][4], shallow[4], deep[4], misc[4]; };
@@ -2634,6 +2876,38 @@ bool Renderer3D::Init(RHI& rhi) {
   pp.debugName = "rtreflect.blur";
   rtBlur_ = rhi.CreatePipeline(pp);
   rtUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(float) * (16 * 2 + 4 * 4), true);
+  { // a software rasteriser draws on the CPU inside the calls: the automatic GPU culling is for real GPUs
+    std::string n = rhi.gpuName;
+    for (char& c : n) c = (char)std::tolower((unsigned char)c);
+    softwareGl_ = n.find("llvmpipe") != std::string::npos || n.find("softpipe") != std::string::npos || n.find("swrast") != std::string::npos || n.find("software") != std::string::npos ||
+                  n.find("warp") != std::string::npos || n.find("basic render") != std::string::npos;
+  }
+  if (rhi.SupportsCompute()) { // GPU culling (GFX-15)
+    gpuShadowCull_ = std::make_shared<GpuShadowCull>();
+    if (!gpuShadowCull_->Create(rhi)) gpuShadowCull_.reset();
+    gpuCull_ = rhi.CreateComputePipeline(kGpuCullCS, "cull.camera");
+    gpuCullUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, 256, true);
+  }
+  { // decals (GFX-14): boxes pulled by vertex id, no depth test (the prepass is read), written over what is there
+    PipelineDesc dd;
+    dd.vertexSource = kDecalVS;
+    dd.attrCount = 0;
+    dd.stride = 4;
+    dd.depthTest = false;
+    dd.depthWrite = false;
+    dd.alphaBlend = false;
+    dd.cull = CullMode::None;
+    const std::string albedoFS = kDecalFS, normalFS = std::string(kDecalFS).insert(std::strlen("#version 450 core\n"), "#define DECAL_NORMAL\n");
+    dd.fragmentSource = albedoFS.c_str();
+    dd.debugName = "decal.albedo";
+    decalA_ = rhi.CreatePipeline(dd);
+    dd.fragmentSource = normalFS.c_str();
+    dd.debugName = "decal.normal";
+    decalN_ = rhi.CreatePipeline(dd);
+    decalFrame_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(float) * (16 * 2 + 4 * 2), true);
+    decalData_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, (size_t)kDecalBlock * 40 * sizeof(float) * (kMaxDecals / kDecalBlock), true);
+  }
+  if (!rtDenoise_.Init(rhi, pp)) return false;
   if (!ssao_.Valid() || !aoBlur_.Valid() || !occReduce_.Valid() || !rtAccum_.Valid() || !rtBlur_.Valid()) return false;
   ssaoUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(SsaoData), true);
   { // temporal anti-aliasing (round 6)
@@ -2746,6 +3020,7 @@ void Renderer3D::ReleaseTemporal(Temporal& t) {
 
 void Renderer3D::Shutdown() {
   if (!rhi_) return;
+  LodBuilder::Instance().Cancel();
   for (auto& [id, t] : temporal_) ReleaseTemporal(t);
   temporal_.clear();
   rhi_->DestroyBuffer(temporalUbo_);
@@ -2806,11 +3081,32 @@ void Renderer3D::Shutdown() {
   rhi_->DestroyBuffer(clusterBuffer_);
   for (PipelineHandle p : {prepass_, prepassTwo_, ssao_, aoBlur_, occReduce_, rtAccum_, rtBlur_}) rhi_->DestroyPipeline(p);
   rhi_->DestroyBuffer(rtUbo_);
-  for (auto& [id, st] : rtRefl_) {
+  if (gpuShadowCull_) gpuShadowCull_->Destroy(*rhi_);
+  gpuShadowCull_.reset();
+  for (PipelineHandle p : {decalA_, decalN_, gpuCull_}) rhi_->DestroyPipeline(p);
+  for (BufferHandle b : {gpuCam_.bounds, gpuCam_.commands, gpuCam_.ids, gpuCam_.table, gpuCam_.state, gpuCullUbo_}) rhi_->DestroyBuffer(b);
+  rhi_->DestroyTexture(gpuCam_.occTex);
+  for (uint32_t slot : gpuCam_.reads) rhi_->DestroyBufferReadback(slot);
+  gpuCam_ = {};
+  for (RenderTargetHandle t : {decalAlbedo_, decalNormal_}) rhi_->DestroyRenderTarget(t);
+  rhi_->DestroyBuffer(decalFrame_);
+  rhi_->DestroyBuffer(decalData_);
+  for (auto* stages : {&rtRefl_, &rtGi_}) for (auto& [id, st] : *stages) {
     rhi_->DestroyTexture(st.rays);
+#ifndef __EMSCRIPTEN__
+    if (st.sharedId) {
+      rt::SharedImage old{st.shared, st.w, st.h, st.sharedId};
+      vk_->DestroyImage(old);
+    }
+#endif
     for (RenderTargetHandle t : {st.acc[0], st.acc[1], st.blur}) rhi_->DestroyRenderTarget(t);
+    rtDenoise_.Destroy(st.denoise);
   }
+  rtDenoise_.Shutdown();
   rtRefl_.clear();
+  rtGi_.clear();
+  vk_.reset(); // before the RHI it shares with goes
+  vkTried_ = false;
   for (auto& [id, st] : occlusion_) {
     rhi_->DestroyRenderTarget(st.rt);
     for (uint32_t slot : st.slots) rhi_->DestroyReadback(slot);
@@ -2853,41 +3149,14 @@ Mesh3D Renderer3D::CreateMesh(const MeshData& d, bool autoLods) {
   m.indices = rhi_->CreateBuffer(BufferUsage::Index, d.indices.data(), d.indices.size() * sizeof(uint32_t));
   m.indexCount = (uint32_t)d.indices.size();
   m.source = std::make_shared<const MeshData>(d);
-  m.contentHash = 1469598103934665603ull;
-  auto fold = [&](const void* p, size_t n) {
-    const uint8_t* b = static_cast<const uint8_t*>(p);
-    for (size_t i = 0; i < n; ++i) m.contentHash = (m.contentHash ^ b[i]) * 1099511628211ull;
-  };
-  fold(d.vertices.data(), d.vertices.size() * sizeof(Vertex3D));
-  fold(d.indices.data(), d.indices.size() * sizeof(uint32_t));
+  m.contentHash = MeshContentHash(d);
   for (size_t i = 0; i < d.vertices.size(); ++i) {
     glm::vec3 p(d.vertices[i].px, d.vertices[i].py, d.vertices[i].pz);
     m.boundsMin = i ? glm::min(m.boundsMin, p) : p;
     m.boundsMax = i ? glm::max(m.boundsMax, p) : p;
   }
-  // Levels of detail (GFX-7): the full mesh's indices thinned to about 1/2, 1/4 and 1/10 (meshoptimizer, normals and UVs kept as
-  // attributes so seams hold). Same vertex buffer. Small meshes have none.
-  if (autoLods && d.indices.size() >= 3 * 400 && d.vertices.size() > 0) {
-    const float scale = meshopt_simplifyScale(&d.vertices[0].px, d.vertices.size(), sizeof(Vertex3D));
-    const float weights[5] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f}; // normal xyz, uv
-    size_t lastCount = d.indices.size();
-    for (float keep : {0.5f, 0.25f, 0.1f}) {
-      const size_t target = std::max<size_t>((size_t)((float)d.indices.size() * keep) / 3 * 3, 3 * 40);
-      if (target >= lastCount * 9 / 10) continue;
-      std::vector<uint32_t> out(d.indices.size());
-      float relErr = 0.f;
-      const size_t n = meshopt_simplifyWithAttributes(out.data(), d.indices.data(), d.indices.size(), &d.vertices[0].px, d.vertices.size(), sizeof(Vertex3D),
-                                                      &d.vertices[0].nx, sizeof(Vertex3D), weights, 5, nullptr, target, 1.f, 0, &relErr);
-      if (n < 3 || n >= lastCount * 9 / 10) continue; // stalled (topology): this level would not save anything
-      out.resize(n);
-      Mesh3D::Lod lod;
-      lod.indices = rhi_->CreateBuffer(BufferUsage::Index, out.data(), out.size() * sizeof(uint32_t));
-      lod.indexCount = (uint32_t)n;
-      lod.error = relErr * scale;
-      m.lods.push_back(lod);
-      lastCount = n;
-    }
-  }
+  // Levels of detail (GFX-7) are made off the main thread and arrive in a later frame (LodBuilder::Pump in Render).
+  if (autoLods && WantsLods(*m.source)) LodBuilder::Instance().Request(m.lods.Own(), m.source, m.contentHash);
   return m;
 }
 
@@ -2948,11 +3217,10 @@ void Renderer3D::DestroySkinSource(SkinSource& s) {
 }
 
 Mesh3D Renderer3D::CreateSkinTarget(const MeshData& bind) {
-  Mesh3D m = CreateMesh(bind);
+  Mesh3D m = CreateMesh(bind, false); // the bind pose's levels would not follow the pose
+  m.bind = std::move(m.source); // (GFX-12: the ray tracer)
   m.source.reset();      // the pose changes every frame: no lightmap unwrap or baked-GI cache for it
   m.contentHash = 0;
-  for (Mesh3D::Lod& l : m.lods) rhi_->DestroyBuffer(l.indices); // the bind pose's levels would not follow the pose
-  m.lods.clear();
   return m;
 }
 
@@ -2988,6 +3256,7 @@ void Renderer3D::DestroyMesh(Mesh3D& m) {
   rhi_->DestroyBuffer(m.indices);
   rhi_->DestroyBuffer(m.prevVertices);
   for (Mesh3D::Lod& l : m.lods) rhi_->DestroyBuffer(l.indices);
+  m.lods.Kill(); // levels still being made for it are dropped
   m = {};
 }
 
@@ -3040,6 +3309,13 @@ TextureHandle Renderer3D::UploadDDS(const DdsImage& img, bool srgb, bool repeat,
 }
 
 Model3D Renderer3D::UploadModel(const ImportedModel& im) {
+  Model3D m = BeginModel(im);
+  for (size_t i = 0; i < im.primitives.size(); ++i) AddModelPrimitive(m, im, i);
+  FinishModel(m, im);
+  return m;
+}
+
+Model3D Renderer3D::BeginModel(const ImportedModel& im) {
   Model3D m;
   for (const ImportedTexture& t : im.textures) {
     if (t.dds) { m.textures.push_back(UploadDDS(*t.dds, t.srgb, !t.clamp, t.nearest)); continue; }
@@ -3053,8 +3329,13 @@ Model3D Renderer3D::UploadModel(const ImportedModel& im) {
     d.nearest = t.nearest;
     m.textures.push_back(rhi_->CreateTexture(d, t.rgba.data()));
   }
+  return m;
+}
+
+void Renderer3D::AddModelPrimitive(Model3D& m, const ImportedModel& im, size_t index) {
   auto tex = [&](int i) { return i >= 0 && i < (int)m.textures.size() ? m.textures[i] : TextureHandle{}; };
-  for (const ImportedPrimitive& p : im.primitives) {
+  {
+    const ImportedPrimitive& p = im.primitives[index];
     m.meshes.push_back(p.mesh.indices.empty() ? Mesh3D{} : CreateMesh(p.mesh));
     Material3D mat; // glTF default material: white, metallic 1, roughness 1
     mat.baseColor = {1, 1, 1, 1};
@@ -3080,10 +3361,12 @@ Model3D Renderer3D::UploadModel(const ImportedModel& im) {
     }
     m.materials.push_back(mat);
   }
+}
+
+void Renderer3D::FinishModel(Model3D& m, const ImportedModel& im) {
   for (const ImportedModel::Instance& in : im.instances) m.instances.push_back({in.primitive, in.world});
   m.boundsMin = im.boundsMin;
   m.boundsMax = im.boundsMax;
-  return m;
 }
 
 void Renderer3D::DestroyModel(Model3D& m) {
@@ -3203,9 +3486,27 @@ struct CpuPhases {
 }
 std::string RenderCpuPhases() { return gPhases.text; }
 
+bool Renderer3D::GpuCullSurvivors(std::vector<std::pair<uint32_t, uint8_t>>& out) {
+  out.clear();
+  const GpuGroup& gg = gpuCam_;
+  if (!stats_.gpuCull || gg.runs.empty()) return false;
+  std::vector<uint32_t> cmd, ids;
+  if (!rhi_->ReadBufferBlocking(gg.commands, gg.runs.size() * 20, cmd) || !rhi_->ReadBufferBlocking(gg.ids, gg.slots * 4, ids)) return false;
+  for (size_t r = 0; r < gg.runs.size(); ++r)
+    for (uint32_t k = 0; k < cmd[r * 5 + 1] && gg.runs[r].first + k < ids.size(); ++k) {
+      float f;
+      std::memcpy(&f, &ids[gg.runs[r].first + k], 4);
+      out.push_back({(uint32_t)f, (uint8_t)gg.runs[r].lod});
+    }
+  std::sort(out.begin(), out.end());
+  return true;
+}
+
 void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camera3D& camIn, const Light3D& light,
                         const std::vector<DrawItem3D>& itemsIn, Color clear, const RenderExtras* extras, const QualitySettings* quality) {
   if (!rhi_ || !rt.Valid() || w <= 0 || h <= 0) return;
+  // levels of detail that workers have finished since the last frame become index buffers, a few megabytes a frame
+  LodBuilder::Instance().Pump([this](const void* data, size_t bytes) { return rhi_->CreateBuffer(BufferUsage::Index, data, bytes); });
   gPhases.Mark("begin");
   // Lightmapped items draw their own mesh copy (atlas coordinates) while mesh and placement match the bake.
   std::vector<DrawItem3D> swapped;
@@ -3286,9 +3587,18 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   const bool taaOn = q.taa && view == DebugView::Lit && !(extras && extras->linearOutput);
   // Screen-space reflections (round 6): per-pixel lighting on a camera's lit view; they read the previous frame.
   const bool ssrOn = q.ssr && q.lighting == LightingMode::Pixel && view == DebugView::Lit && !(extras && extras->linearOutput);
-  // Reflections of what is off screen (GFX-10): rays traced on the CPU for now (Render3D/RtReflect), per-pixel lighting on a camera's lit view.
-  const bool rtOn = q.rtReflect > 0 && rtAccum_.Valid() && rtBlur_.Valid() && q.lighting == LightingMode::Pixel && (view == DebugView::Lit || view == DebugView::Reflections) &&
+  // Reflections of what is off screen (GFX-10): rays on the ray tracing GPU (or, for checks, the CPU), per-pixel lighting on a camera's lit view.
+  bool rtOn = q.rtReflect > 0 && rtAccum_.Valid() && rtBlur_.Valid() && q.lighting == LightingMode::Pixel && (view == DebugView::Lit || view == DebugView::Reflections) &&
                     !(extras && extras->linearOutput);
+  if (rtOn && !q.rtReflectCpu) rtOn = GpuRays();
+  bool rtShadowOn = q.rtShadow > 0 && light.shadows && light.intensity > 0 && glm::length(light.toLight) > 1e-6f && q.lighting == LightingMode::Pixel &&
+                    (view == DebugView::Lit || view == DebugView::Shadow) && !(extras && extras->linearOutput);
+  if (rtShadowOn) rtShadowOn = GpuRays();
+  // Fine indirect light (GFX-11): a ray per pixel at half size; the probes still give what is far. It replaces SSAO where it runs.
+  bool rtGiOn = q.rtGi > 0 && rtAccum_.Valid() && rtBlur_.Valid() && q.lighting == LightingMode::Pixel && (view == DebugView::Lit || view == DebugView::Indirect) && !(extras && extras->linearOutput);
+  if (rtGiOn && !q.rtGiCpu) rtGiOn = GpuRays();
+  // Decals (GFX-14): painted into two full-size images before the scene pass, which reads them (per-pixel lighting, a camera's lit picture).
+  const bool decalOn = !light.decals.empty() && decalA_.Valid() && decalN_.Valid() && q.lighting == LightingMode::Pixel && view == DebugView::Lit && !(extras && extras->linearOutput);
   // Contact shadows (GFX-4): High and up, for the sun or lights that ask.
   bool contactOn = q.contactSteps > 0 && q.lighting == LightingMode::Pixel && view == DebugView::Lit && !(extras && extras->linearOutput);
   if (contactOn) {
@@ -3571,7 +3881,12 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   Put(f.camFwd, glm::normalize(cam.target - cam.position));
   std::memcpy(f.prevViewProj, glm::value_ptr(temporal && temporal->valid ? temporal->prevVP : vp0), sizeof(f.prevViewProj));
   f.rt[0] = rtOn ? 1.f : 0.f;
+  f.rtSun[0] = rtShadowOn ? 1.f : 0.f;
+  f.rtSun[1] = rtGiOn && !q.rtGiCpu ? 1.f : 0.f; // the indirect light comes denoised from the ray tracing GPU (GFX-11)
   f.rt[1] = std::getenv("BDG_RTREFLECT_ALPHA") ? 1.f : 0.f;
+  f.rt[2] = rtGiOn ? 1.f : 0.f;
+  f.decal[0] = decalOn ? 1.f : 0.f;
+  f.rt[3] = rtGiOn && std::getenv("BDG_RTGI_VIEW") ? (float)std::atoi(std::getenv("BDG_RTGI_VIEW")) : 0.f; // debugging: 1 = how much the rays are trusted, 2 = the rays alone
   f.ssr[0] = ssrOn && temporal && temporal->valid ? 1.f : 0.f;
   f.ssr[1] = std::max(q.ssrDistance, 1.f);
   f.ssr[2] = 0.2f; // thickness of what the depth buffer shows (m); thicker smears reflections of small things
@@ -3580,7 +3895,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   f.screen[1] = (float)h;
   f.screen[2] = 1.f / w;
   f.screen[3] = 1.f / h;
-  const bool ssaoOn = q.ssao && q.lighting == LightingMode::Pixel;
+  const bool ssaoOn = q.ssao && q.lighting == LightingMode::Pixel && !rtGiOn; // (the rays see the contact the occlusion pass would darken)
   f.flags[0] = ssaoOn ? 1.f : 0.f;
   f.fog2[1] = q.lighting == LightingMode::Pixel && view != DebugView::LightingOnly ? (float)q.parallaxSteps : 0.f;
   f.flags[1] = contactOn && light.contactShadows ? 1.f : 0.f;
@@ -3908,16 +4223,27 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     return std::make_tuple((uint32_t)0, (uintptr_t)items[i].mesh, masked ? m.baseMap.id : 0u, (uint32_t)0, (uint32_t)0, (uint32_t)0,
                            (uint32_t)0, (uint32_t)lodOf[i]); // same shape as runKey
   };
+  // GFX-15: the camera pass's opaque objects can be picked on the GPU (levels of detail, occlusion and motion vectors included); not with material graphs,
+  // skinned or "sharp" objects while motion vectors are made, or a debug view
+  bool gpuAutoOk = q.gpuCull == 1;
+  if (q.gpuCull == 2) { // automatic: from 1000 objects, unless a trial found too many runs for the objects (each run costs a draw call whether or not anything in it is seen)
+    gpuAutoOk = !softwareGl_ && items.size() >= 1000 && gpuAutoSkip_ <= 0;
+    if (gpuAutoSkip_ > 0) --gpuAutoSkip_;
+  }
+  const bool gpuWant = gpuAutoOk && gpuCull_.Valid() && rhi_->SupportsCompute() && q.culling && q.instancing && view == DebugView::Lit && !(extras && extras->linearOutput) &&
+                       !(extras && extras->wireframe);
   std::vector<glm::vec3> worldLo(items.size()), worldHi(items.size());
   std::vector<bool> drawable(items.size(), false);
-  for (size_t i = 0; i < items.size(); ++i) {
-    const Mesh3D* m = items[i].mesh;
-    if (!m || !m->indexCount) continue;
-    drawable[i] = true;
-    TransformBounds(items[i].model, m->boundsMin, m->boundsMax, worldLo[i], worldHi[i]);
-  }
+  auto computeBounds = [&]() {
+    for (size_t i = 0; i < items.size(); ++i)
+      if (drawable[i]) TransformBounds(items[i].model, items[i].mesh->boundsMin, items[i].mesh->boundsMax, worldLo[i], worldHi[i]);
+  };
+  for (size_t i = 0; i < items.size(); ++i) drawable[i] = items[i].mesh && items[i].mesh->indexCount;
+  if (!gpuWant) computeBounds(); // (the GPU path needs the world boxes only when something moved)
   uint64_t trianglesSaved = 0;
   uint32_t lodCounts[4] = {};
+  // (gpuWant: above, with the world boxes)
+  auto computeLods = [&]() {
   if (q.lodPixelError > 0.f) { // levels of detail: the coarsest one whose error stays under the pixel budget, with hysteresis
     const float pxPerUnit = cam.orthoSize > 0.f ? (float)h / (2.f * cam.orthoSize) : (float)h / (2.f * std::tan(glm::radians(cam.fovY) * 0.5f));
     std::unordered_map<const Mesh3D*, uint32_t> seen;
@@ -3952,6 +4278,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     }
     lodState_.swap(next);
   } else lodState_.clear();
+  };
+  if (!gpuWant) computeLods();
   auto inside = [&](const Frustum& fr, size_t i) {
     const Mesh3D* m = items[i].mesh;
     return !q.culling || m->boundsMin == m->boundsMax || fr.Intersects(worldLo[i], worldHi[i]);
@@ -4023,6 +4351,187 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       for (int x = x0; x <= x1; ++x) farthest = std::max(farthest, occ->depth[((size_t)y * occ->depthW + x) * 4]);
     return nearZ > farthest * 1.03f + 0.5f;
   };
+  bool gpuMode = gpuWant, gpuModelsSame = false; // gpuModelsSame: no object moved since last frame, nor was the list regrouped
+  GpuGroup& gg = gpuCam_;
+  const bool useOcc = gpuMode && occTest && occ && !occ->depth.empty();
+  float pxPerUnitGpu = 0.f;
+  if (gpuMode) {
+    pxPerUnitGpu = cam.orthoSize > 0.f ? (float)h / (2.f * cam.orthoSize) : (float)h / (2.f * std::tan(glm::radians(cam.fovY) * 0.5f));
+    constexpr uint64_t K = 1099511628211ull, S0 = 1469598103934665603ull;
+    auto pf = [](float x, float y) { uint32_t a, b; std::memcpy(&a, &x, 4); std::memcpy(&b, &y, 4); return ((uint64_t)a << 32) | b; };
+    // the pass over the items, in chunks on all cores: each chunk's hashes (four chains each: the multiplies overlap) and its blended objects; the chunks are folded in order
+    struct Chunk { uint64_t L[4], D[4], M[4]; std::vector<size_t> blend; bool bad = false; };
+    constexpr size_t kChunk = 4096;
+    const size_t chunkCount = (items.size() + kChunk - 1) / kChunk;
+    std::vector<Chunk> chunks(chunkCount);
+    std::vector<size_t> chunkIds(chunkCount);
+    std::iota(chunkIds.begin(), chunkIds.end(), size_t{0});
+    auto hashChunk = [&](size_t c) {
+      Chunk& ch = chunks[c];
+      for (int k = 0; k < 4; ++k) ch.L[k] = ch.D[k] = ch.M[k] = S0 + (uint64_t)k;
+      uint32_t ln = 0, dn = 0, mn = 0;
+      auto ml = [&](uint64_t v) { ch.L[ln & 3] = (ch.L[ln & 3] ^ v) * K; ++ln; };
+      auto md = [&](uint64_t v) { ch.D[dn & 3] = (ch.D[dn & 3] ^ v) * K; ++dn; };
+      auto mm = [&](uint64_t v) { ch.M[mn & 3] = (ch.M[mn & 3] ^ v) * K; ++mn; };
+      for (size_t i = c * kChunk, e = std::min(items.size(), (c + 1) * kChunk); i < e; ++i) {
+        if (!drawable[i]) { ml(0xdeadull); continue; }
+        const Material3D& m = items[i].material;
+        if (m.alpha == Material3D::Alpha::Blend) { ml(0xb1e4dull); ch.blend.push_back(i); continue; }
+        if (m.graph || (velocityOn && (items[i].mesh->poseSerial || items[i].sharp))) { ch.bad = true; return; }
+        const Mesh3D* mesh = items[i].mesh;
+        ml((uint64_t)(uintptr_t)mesh);
+        ml((uint64_t)pipeOf(m).id | ((uint64_t)m.baseMap.id << 32));
+        ml((uint64_t)m.metalRoughMap.id | ((uint64_t)m.normalMap.id << 32));
+        ml((uint64_t)m.occlusionMap.id | ((uint64_t)m.emissiveMap.id << 32));
+        ml((uint64_t)m.heightMap.id | ((uint64_t)(mesh->boundsMin != mesh->boundsMax) << 32) | ((uint64_t)mesh->lods.size() << 40));
+        const uint64_t* wd = (const uint64_t*)&items[i].model;
+        for (int k = 0; k < 8; ++k) md(wd[k]);
+        // what the object constants are made of besides the placement
+        mm(pf(m.baseColor.r, m.baseColor.g)); mm(pf(m.baseColor.b, m.baseColor.a)); mm(pf(m.metallic, m.roughness));
+        mm(pf(m.emissive.r, m.emissive.g)); mm(pf(m.emissive.b, m.normalScale)); mm(pf(m.occlusionStrength, m.alphaCutoff));
+        mm(pf(m.anisotropyAngle, m.heightScale)); mm(pf(m.clearCoat, m.clearCoatRoughness)); mm(pf(m.subsurface, m.sheen));
+        mm(pf(m.sheenColor.r, m.sheenColor.g)); mm(pf(m.sheenColor.b, m.sheenRoughness)); mm(pf(m.subsurfaceColor.r, m.subsurfaceColor.g));
+        mm(pf(m.subsurfaceColor.b, m.anisotropy));
+        mm((uint64_t)m.unlit | ((uint64_t)m.alpha << 1) | ((uint64_t)items[i].sharp << 4) | ((uint64_t)items[i].lod << 8) | ((uint64_t)(usesLightmap.empty() ? 0 : usesLightmap[i]) << 16));
+      }
+    };
+#ifdef __EMSCRIPTEN__
+    std::for_each(chunkIds.begin(), chunkIds.end(), hashChunk);
+#else
+    std::for_each(std::execution::par, chunkIds.begin(), chunkIds.end(), hashChunk);
+#endif
+    uint64_t lh = S0, dh = S0, mh = S0;
+    for (const Chunk& ch : chunks) {
+      if (ch.bad) gpuMode = false;
+      for (int k = 0; k < 4; ++k) { lh = (lh ^ ch.L[k]) * K; dh = (dh ^ ch.D[k]) * K; mh = (mh ^ ch.M[k]) * K; }
+      blendList.insert(blendList.end(), ch.blend.begin(), ch.blend.end());
+    }
+    uint64_t objKey = (mh * K ^ (lh * K ^ dh)) * K;
+    for (int pi = 0; pi < bakedProbes_; ++pi) { // the baked probe an object takes its sky from
+      objKey = (objKey ^ pf(probes_[pi].boxMin.x, probes_[pi].boxMin.y)) * K;
+      objKey = (objKey ^ pf(probes_[pi].boxMax.x, probes_[pi].boxMax.y)) * K;
+      objKey = (objKey ^ pf(probes_[pi].boxMin.z, probes_[pi].boxMax.z)) * K;
+    }
+    gg.objKey = objKey;
+    if (!gpuMode) {
+      blendList.clear();
+      computeBounds(); // the CPU lists after all
+      computeLods();
+    } else {
+      const bool regroup = lh != gg.layoutHash || items.size() != gg.items;
+      gpuModelsSame = !regroup && dh == gg.dataHash;
+      const bool needBounds = regroup || dh != gg.dataHash || gg.objKey != objectsHash_ || !tileVP.empty() || (f.shadow[0] > 0.5f && !(gpuShadowCull_ && gpuShadowCull_->Ready()));
+      if (needBounds) {
+        computeBounds();
+        gg.minY = 1e30f;
+        for (size_t i = 0; i < items.size(); ++i)
+          if (drawable[i] && items[i].mesh->boundsMin != items[i].mesh->boundsMax) gg.minY = std::min(gg.minY, worldLo[i].y);
+      } else if (extras) {
+        for (size_t i : extras->outlined) // (the selection outline tests its few objects)
+          if (i < items.size() && drawable[i]) TransformBounds(items[i].model, items[i].mesh->boundsMin, items[i].mesh->boundsMax, worldLo[i], worldHi[i]);
+      }
+      if (regroup) { // the sort the CPU path does every frame, once; every group gets a run for each level of detail its mesh has
+        std::vector<size_t> list;
+        for (size_t i = 0; i < items.size(); ++i)
+          if (drawable[i] && items[i].material.alpha != Material3D::Alpha::Blend) list.push_back(i);
+        std::stable_sort(list.begin(), list.end(), [&](size_t x, size_t y) { return runKey(x) < runKey(y); });
+        gg.runs.clear();
+        gg.runOf.assign(items.size(), -1);
+        std::vector<std::pair<size_t, int>> bases; // (first run, levels)
+        uint32_t slot = 0;
+        for (size_t k = 0; k < list.size();) {
+          size_t e = k + 1;
+          while (e < list.size() && runKey(list[e]) == runKey(list[k])) ++e;
+          const Mesh3D* gm = items[list[k]].mesh;
+          const int levels = (int)std::min<size_t>(gm->lods.size(), 7);
+          const int32_t base = (int32_t)gg.runs.size();
+          for (size_t j = k; j < e; ++j) gg.runOf[list[j]] = base;
+          bases.push_back({(size_t)base, levels});
+          for (int l = 0; l <= levels; ++l) {
+            gg.runs.push_back({(uint32_t)list[k], slot, (uint32_t)(e - k), (uint32_t)l});
+            slot += (uint32_t)(e - k);
+          }
+          k = e;
+        }
+        gg.slots = slot;
+        gg.layoutHash = lh;
+        gg.items = items.size();
+        std::vector<float> table(std::max<size_t>(gg.runs.size(), 1) * 8, 0.f);
+        for (const auto& [base, levels] : bases) {
+          const Mesh3D* gm = items[gg.runs[base].item].mesh;
+          table[base * 8] = (float)levels;
+          for (int l = 0; l < levels; ++l) table[base * 8 + 1 + (size_t)l] = gm->lods[(size_t)l].error;
+        }
+        if (table.size() * sizeof(float) > gg.tableCap) {
+          rhi_->DestroyBuffer(gg.table);
+          gg.tableCap = table.size() * sizeof(float) * 2;
+          gg.table = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, gg.tableCap, true);
+        }
+        rhi_->UpdateBuffer(gg.table, table.data(), table.size() * sizeof(float));
+        if (items.size() * 4 > gg.stateCap) {
+          rhi_->DestroyBuffer(gg.state);
+          gg.stateCap = std::max<size_t>(items.size(), 256) * 4 * 2;
+          gg.state = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, gg.stateCap, true);
+        }
+        const std::vector<uint32_t> none(items.size(), 0xFFFFFFFFu);
+        if (!none.empty()) rhi_->UpdateBuffer(gg.state, none.data(), none.size() * 4);
+      }
+      if (regroup || dh != gg.dataHash) { // run ids, world boxes and scales to the GPU
+        std::vector<float> bd(items.size() * 12, 0.f);
+        for (size_t i = 0; i < items.size(); ++i) {
+          float* o = &bd[i * 12];
+          if (!drawable[i]) { o[3] = -1.f; continue; }
+          o[0] = worldLo[i].x; o[1] = worldLo[i].y; o[2] = worldLo[i].z; o[3] = (float)gg.runOf[i];
+          o[4] = worldHi[i].x; o[5] = worldHi[i].y; o[6] = worldHi[i].z;
+          o[7] = items[i].mesh->boundsMin != items[i].mesh->boundsMax ? 1.f : 0.f;
+          o[8] = std::max({glm::length(glm::vec3(items[i].model[0])), glm::length(glm::vec3(items[i].model[1])), glm::length(glm::vec3(items[i].model[2]))});
+        }
+        if (bd.size() * sizeof(float) > gg.boundsCap) {
+          rhi_->DestroyBuffer(gg.bounds);
+          gg.boundsCap = bd.size() * sizeof(float) * 2;
+          gg.bounds = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, gg.boundsCap, true);
+        }
+        if (!bd.empty()) rhi_->UpdateBuffer(gg.bounds, bd.data(), bd.size() * sizeof(float));
+        gg.dataHash = dh;
+      }
+      if (gg.commandsCap < gg.runs.size() * 20) {
+        rhi_->DestroyBuffer(gg.commands);
+        gg.commandsCap = std::max<size_t>(gg.runs.size(), 64) * 20 * 2;
+        gg.commands = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, gg.commandsCap, true);
+      }
+      if (gg.idsCap < gg.slots * 4) {
+        rhi_->DestroyBuffer(gg.ids);
+        gg.idsCap = std::max<size_t>(gg.slots, 256) * 4 * 2;
+        gg.ids = rhi_->CreateBuffer(BufferUsage::Vertex, nullptr, gg.idsCap, true);
+      }
+      if (useOcc) { // the depth picture the occlusion test reads
+        if (!gg.occTex.Valid() || gg.occW != occ->depthW || gg.occH != occ->depthH) {
+          rhi_->DestroyTexture(gg.occTex);
+          TextureDesc td;
+          td.w = occ->depthW;
+          td.h = occ->depthH;
+          td.format = TextureFormat::RGBA16F;
+          td.nearest = true;
+          gg.occTex = rhi_->CreateTexture(td, occ->depth.data());
+          gg.occW = occ->depthW;
+          gg.occH = occ->depthH;
+          gg.occFrame = occ->depthFrame;
+        } else if (gg.occFrame != occ->depthFrame) {
+          rhi_->UpdateTexture2D(gg.occTex, 0, 0, occ->depthW, occ->depthH, TextureFormat::RGBA16F, occ->depth.data());
+          gg.occFrame = occ->depthFrame;
+        }
+      }
+    }
+  }
+  if (gpuMode && q.gpuCull == 2 && gg.runs.size() * 16 > items.size()) { // not worth it: the objects mostly differ (Bistro: 1 600 objects, 3 000 runs), so the empty draws cost more than the culling saves
+    gpuMode = false;
+    gpuAutoSkip_ = 120;
+    gg.layoutHash = 0;
+    blendList.clear();
+    computeBounds();
+    computeLods();
+  }
+  if (!gpuMode)
   for (size_t i = 0; i < items.size(); ++i) {
     if (!drawable[i]) continue;
     if (!inside(camFrustum, i)) { ++culled; continue; }
@@ -4030,14 +4539,25 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     (items[i].material.alpha == Material3D::Alpha::Blend ? blendList : opaqueList).push_back(i);
   }
   std::stable_sort(opaqueList.begin(), opaqueList.end(), [&](size_t x, size_t y) { return runKey(x) < runKey(y); });
+  if (debugCullCapture) {
+    debugCpuOpaque.clear();
+    for (size_t i : opaqueList) debugCpuOpaque.push_back({(uint32_t)i, lodOf[i]});
+  }
   auto dist = [&](size_t i) { return glm::distance(glm::vec3(items[i].model[3]), cam.position); };
   std::sort(blendList.begin(), blendList.end(), [&](size_t x, size_t y) { return dist(x) > dist(y); });
   std::vector<Run> runs = buildRuns(opaqueList, runKey, true);
+  if (gpuMode) // the whole runs (the visible stretch of each is worked out on the GPU)
+    for (const GpuGroup::GRun& r : gg.runs) runs.push_back({r.first, r.count, r.item});
   const size_t opaqueRuns = runs.size();
   for (const Run& r : buildRuns(blendList, runKey, false)) runs.push_back(r);
+  gPhases.Mark("camera culling, sort, runs");
   // shadow pass: opaque and masked objects inside the light's frustum
   std::vector<Run> shadowRuns[4];
   size_t shadowCulled = 0;
+  const bool gpuShadow = gpuMode && f.shadow[0] > 0.5f && gpuShadowCull_ && gpuShadowCull_->Ready(); // GFX-15: the cascades' casters are picked on the GPU
+  bool gpuSweep = false;
+  float gpuMinY = 0.f;
+  glm::vec4 gpuCamPlanes[6] = {};
   glm::vec3 sliceLo[4], sliceHi[4]; // the camera frustum slice each cascade receives shadows on (world box)
   std::vector<glm::vec3> sweptLo, sweptHi;
   std::vector<uint8_t> shadowReaches; // GFX-7: can the caster's shadow fall on anything the camera sees? (swept down to the lowest ground)
@@ -4045,13 +4565,20 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     const glm::vec3 L = glm::normalize(light.toLight);
     if (L.y > 0.05f) {
       float minY = 1e30f;
-      for (size_t i = 0; i < items.size(); ++i)
-        if (drawable[i] && items[i].mesh->boundsMin != items[i].mesh->boundsMax) minY = std::min(minY, worldLo[i].y);
-      shadowReaches.assign(items.size(), 1);
-      sweptLo.assign(items.size(), glm::vec3(0.f));
-      sweptHi.assign(items.size(), glm::vec3(0.f));
+      if (gpuShadow) minY = gg.minY;
+      else
+        for (size_t i = 0; i < items.size(); ++i)
+          if (drawable[i] && items[i].mesh->boundsMin != items[i].mesh->boundsMax) minY = std::min(minY, worldLo[i].y);
+      if (!gpuShadow) {
+        shadowReaches.assign(items.size(), 1);
+        sweptLo.assign(items.size(), glm::vec3(0.f));
+        sweptHi.assign(items.size(), glm::vec3(0.f));
+      }
+      gpuSweep = true;
+      gpuMinY = minY;
       const glm::mat4 invVP = glm::inverse(vp0); // without the TAA jitter: the casters kept must not change from frame to frame (the shadow cache)
       const Frustum camFrustum0 = Frustum::FromMatrix(vp0);
+      for (int k = 0; k < 6; ++k) gpuCamPlanes[k] = camFrustum0.planes[k];
       const glm::vec3 fwd = glm::normalize(cam.target - cam.position);
       for (int c = 0; c < cascades; ++c) { // slice c: view depth from the last split (0 for the first) to this one
         const float d0 = c == 0 ? 0.f : f.cascadeSplit[c - 1], d1 = f.cascadeSplit[c];
@@ -4071,7 +4598,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         sliceLo[c] -= glm::vec3(1.f);
         sliceHi[c] += glm::vec3(1.f);
       }
-      for (size_t i = 0; i < items.size(); ++i) {
+      for (size_t i = 0; i < items.size() && !gpuShadow; ++i) {
         if (!drawable[i] || items[i].mesh->boundsMin == items[i].mesh->boundsMax) continue;
         const float len = std::clamp((worldHi[i].y - minY) / L.y, 0.f, 150.f);
         const glm::vec3 off = -L * len;
@@ -4081,9 +4608,36 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       }
     }
   }
+  if (gpuShadow) { // GFX-15: the caster groups once (while the list keeps its layout), the world boxes when something moved, the picking every frame
+    GpuShadowCull& gs = *gpuShadowCull_;
+    if (gs.LayoutHash() != gg.layoutHash || gs.Items() != items.size()) {
+      std::vector<size_t> casters, groupFirst;
+      for (size_t i = 0; i < items.size(); ++i)
+        if (drawable[i] && items[i].material.alpha != Material3D::Alpha::Blend) casters.push_back(i);
+      std::stable_sort(casters.begin(), casters.end(), [&](size_t x, size_t y) { return shadowKey(x) < shadowKey(y); });
+      for (size_t k = 0; k < casters.size(); ++k)
+        if (k == 0 || !(shadowKey(casters[k]) == shadowKey(casters[k - 1]))) groupFirst.push_back(k);
+      gs.Build(*rhi_, items, casters, groupFirst, worldLo, worldHi, gg.layoutHash);
+    }
+    if (gs.DataHash() != gg.dataHash) gs.Upload(*rhi_, items, worldLo, worldHi, gg.dataHash);
+  }
   if (f.shadow[0] > 0.5f) {
     for (int c = 0; c < cascades; ++c) {
       if (tileReuse[c]) { shadowRuns[c].clear(); continue; } // this tile keeps its last picture
+      if (gpuShadow) {
+        GpuShadowCull::Params gp;
+        const Frustum lf = Frustum::FromMatrix(cascadeVP_[c]);
+        for (int k = 0; k < 6; ++k) { gp.planes[k] = lf.planes[k]; gp.camPlanes[k] = gpuCamPlanes[k]; }
+        gp.culling = q.culling;
+        gp.smallFactor = q.shadowSmallCull ? f.cascadeInfo[c][2] : 0.f;
+        gp.sweep = gpuSweep;
+        gp.toLight = glm::normalize(light.toLight);
+        gp.minY = gpuMinY;
+        gp.sliceLo = sliceLo[c];
+        gp.sliceHi = sliceHi[c];
+        gpuShadowCull_->Cull(*rhi_, c, gp);
+        continue;
+      }
       const Frustum lightFrustum = Frustum::FromMatrix(cascadeVP_[c]);
       std::vector<size_t> casters;
       for (size_t i = 0; i < items.size(); ++i) {
@@ -4098,6 +4652,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       shadowRuns[c] = buildRuns(casters, shadowKey, true);
     }
   }
+  if (gpuShadow) rhi_->ComputeBarrier();
+  gPhases.Mark("cascade culling, runs");
   // point / spot shadow tiles (3-4b): opaque and masked objects inside each tile's frustum (cone or cube face)
   std::vector<std::vector<Run>> localRuns(tileVP.size());
   for (size_t t = 0; t < tileVP.size(); ++t) {
@@ -4116,6 +4672,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   if (items.size() > objectCapacity_) {
     rhi_->DestroyBuffer(objectBuffer_);
     objectCapacity_ = std::max<size_t>(items.size(), 256) * 2;
+    objectsHash_ = 0; // (a new buffer: nothing in it)
     objectBuffer_ = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, objectCapacity_ * sizeof(ObjectData), true);
   }
   if (indexStream.size() > indexCapacity_) {
@@ -4124,12 +4681,62 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     instanceIds_ = rhi_->CreateBuffer(BufferUsage::Vertex, nullptr, indexCapacity_ * sizeof(float), true);
   }
   if (!indexStream.empty()) rhi_->UpdateBuffer(instanceIds_, indexStream.data(), indexStream.size() * sizeof(float));
+  if (gpuMode && !gg.runs.empty()) { // GFX-15: clear the counts, pick the visible objects, then the draws read the counts
+    std::vector<uint32_t> cmd(gg.runs.size() * 5, 0u);
+    for (size_t r = 0; r < gg.runs.size(); ++r) {
+      const Mesh3D& rm = *items[gg.runs[r].item].mesh;
+      const uint32_t lv = gg.runs[r].lod;
+      cmd[r * 5] = lv ? rm.lods[lv - 1].indexCount : rm.indexCount;
+      cmd[r * 5 + 4] = gg.runs[r].first;
+    }
+    rhi_->UpdateBuffer(gg.commands, cmd.data(), cmd.size() * sizeof(uint32_t));
+    struct CullData { float plane[6][4]; float info[4]; float cam[4]; float lod[4]; float occVP[16]; float occInfo[4]; } cd{};
+    for (int k = 0; k < 6; ++k) std::memcpy(cd.plane[k], &camFrustum.planes[k], 16);
+    cd.info[0] = (float)items.size();
+    cd.info[1] = q.culling ? 1.f : 0.f;
+    Put(cd.cam, cam.position);
+    cd.cam[3] = cam.nearZ;
+    cd.lod[0] = pxPerUnitGpu;
+    cd.lod[1] = q.lodPixelError;
+    cd.lod[2] = useOcc ? 1.f : 0.f;
+    cd.lod[3] = occGrow;
+    if (useOcc) {
+      std::memcpy(cd.occVP, glm::value_ptr(occ->depthVP), 64);
+      cd.occInfo[0] = (float)occ->depthW;
+      cd.occInfo[1] = (float)occ->depthH;
+    }
+    rhi_->UpdateBuffer(gpuCullUbo_, &cd, sizeof(cd));
+    rhi_->BindStorageBuffer(0, gg.bounds);
+    rhi_->BindStorageBuffer(1, gg.commands);
+    rhi_->BindStorageBuffer(2, gg.ids);
+    rhi_->BindStorageBuffer(4, gg.table);
+    rhi_->BindStorageBuffer(5, gg.state);
+    rhi_->BindUniformBuffer(3, gpuCullUbo_);
+    rhi_->BindTexture(0, useOcc ? gg.occTex : white_);
+    rhi_->Dispatch(gpuCull_, (uint32_t)((items.size() + 63) / 64));
+    rhi_->ComputeBarrier();
+    // the counts of the run (objects kept, triangles) read back without waiting: they arrive a frame or two late
+    for (uint32_t& slot : gg.reads) if (!slot) slot = rhi_->CreateBufferReadback();
+    std::vector<uint32_t> got;
+    for (uint32_t k = 0; k < 3; ++k) {
+      if (!rhi_->FetchBufferReadback(gg.reads[k], got) || got.size() < gg.runs.size() * 5) continue;
+      uint64_t objs = 0, tris = 0;
+      for (size_t r = 0; r < gg.runs.size(); ++r) { objs += got[r * 5 + 1]; tris += (uint64_t)got[r * 5] / 3 * got[r * 5 + 1]; }
+      gg.shownObjects = objs;
+      gg.shownTriangles = tris;
+    }
+    if (rhi_->StartBufferReadback(gg.reads[gg.readNext % 3], gg.commands, gg.runs.size() * 20)) ++gg.readNext;
+  }
+  stats_.gpuCull = gpuMode;
   gPhases.Mark("culling, runs");
-  std::vector<ObjectData> objects(items.size());
+  // GFX-15: the object constants (placement, material, probe) are made again only when something they come from changed; the buffer keeps them
+  const bool objSkip = gpuMode && gg.objKey == objectsHash_ && objectsHash_ != 0;
+  objectsHash_ = gpuMode ? gg.objKey : 0;
+  std::vector<ObjectData> objects(objSkip ? 0 : items.size());
   std::vector<float> matBlock(4, 0.f); // graph materials' parameters (storage buffer 12): per object [time, parameters...] in vec4 slots
   static const auto matClock0 = std::chrono::steady_clock::now();
   const float matTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - matClock0).count();
-  for (size_t k = 0; k < items.size(); ++k) {
+  for (size_t k = 0; k < items.size() && !objSkip; ++k) {
     if (!drawable[k]) continue;
     const DrawItem3D& it = items[k];
     ObjectData& o = objects[k];
@@ -4169,6 +4776,12 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   }
   rhi_->UpdateBuffer(matParamBuffer_, matBlock.data(), matBlock.size() * sizeof(float));
   rhi_->BindStorageBuffer(12, matParamBuffer_);
+  auto drawIndirect = [&](PipelineHandle p, size_t r) { // GFX-15: run r of the camera pass, as many instances as the culling found
+    const Mesh3D& mesh = *items[runs[r].item].mesh;
+    const uint32_t lv = gg.runs[r].lod;
+    rhi_->DrawIndexedIndirect(p, mesh.vertices, lv ? mesh.lods[lv - 1].indices : mesh.indices, gg.ids, gg.commands, (uint32_t)r);
+    ++draws_;
+  };
   auto drawRun = [&](PipelineHandle p, const Run& r) {
     const Mesh3D& mesh = *items[r.item].mesh;
     const uint8_t lv = lodOf[r.item];
@@ -4180,7 +4793,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   // the list from frame to frame), for the motion vectors; this frame's placements are kept for the next one.
   std::vector<glm::mat4> prevModels;
   std::unordered_map<uint64_t, glm::mat4> nextModels;
+  bool prevSkip = false; // GFX-15: nothing moved for two frames: last frame's placements are this frame's, in the buffer and in the map already
   if (temporal && velocityOn) {
+    prevSkip = gpuMode && gpuModelsSame && gg.prevIsCurrent;
+    if (!prevSkip) {
     prevModels.resize(std::max<size_t>(items.size(), 1), glm::mat4(1.f));
     std::unordered_map<const Mesh3D*, uint32_t> seen;
     for (size_t i = 0; i < items.size(); ++i) {
@@ -4196,6 +4812,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       prevModelBuffer_ = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, prevModelCapacity_, true);
     }
     rhi_->UpdateBuffer(prevModelBuffer_, prevModels.data(), prevModels.size() * sizeof(glm::mat4));
+    if (gpuMode) gg.prevIsCurrent = gpuModelsSame;
+    }
     TemporalData td{};
     std::memcpy(td.curVP, glm::value_ptr(vp0), sizeof(td.curVP));
     std::memcpy(td.prevVP, glm::value_ptr(temporal->valid ? temporal->prevVP : vp0), sizeof(td.prevVP));
@@ -4267,6 +4885,15 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     const uint64_t keyCascades = key;
     fold(&q.shadowMapSize, sizeof(q.shadowMapSize));
     fold(&skinSerial_, sizeof(skinSerial_));
+    if (gpuShadow) { // the casters are picked on the GPU: the key is what the picking depends on
+      fold(&gg.layoutHash, sizeof(gg.layoutHash));
+      fold(&gg.dataHash, sizeof(gg.dataHash));
+      fold(&gpuMinY, sizeof(gpuMinY));
+      fold(&gpuSweep, sizeof(gpuSweep));
+      fold(gpuCamPlanes, sizeof(gpuCamPlanes));
+      fold(&light.toLight, sizeof(light.toLight));
+      for (const GpuShadowCull::Run& r : gpuShadowCull_->Runs()) fold(&items[r.item].mesh->contentHash, sizeof(items[r.item].mesh->contentHash));
+    }
     for (int c = 0; c < cascades; ++c)
       for (const Run& r : shadowRuns[c]) {
         fold(&r.count, sizeof(r.count));
@@ -4305,6 +4932,16 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rhi_->SetViewport(c * q.shadowMapSize, 0, q.shadowMapSize, q.shadowMapSize);
       rhi_->UpdateBuffer(shadowPassUbo_, glm::value_ptr(cascadeVP_[c]), sizeof(float) * 16);
       rhi_->BindUniformBuffer(2, shadowPassUbo_);
+      if (gpuShadow) {
+        const std::vector<GpuShadowCull::Run>& gr = gpuShadowCull_->Runs();
+        for (size_t r = 0; r < gr.size(); ++r) {
+          const Mesh3D& mesh = *items[gr[r].item].mesh;
+          const Material3D& m = items[gr[r].item].material;
+          rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_);
+          rhi_->DrawIndexedIndirect(shadowPipe_, mesh.vertices, mesh.indices, gpuShadowCull_->Ids(c), gpuShadowCull_->Commands(c), (uint32_t)r);
+          ++draws_;
+        }
+      } else
       for (const Run& r : shadowRuns[c]) { // alike casters in one draw too
         const Material3D& m = items[r.item].material;
         if (const GraphPipes* g = graphOf(m); g && m.alpha == Material3D::Alpha::Mask) { bindGraphTex(m); drawRun(g->shadow, r); }
@@ -4357,6 +4994,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
                        q.toneMap, q.fxaa, q.bloom, view, stats_.passes};
   stats_.graphMaterials = graphCount;
   stats_.graphPending = graphWaiting;
+  stats_.gpuCull = gpuMode;
+  stats_.gpuCullLag = gpuMode ? 2 : 0;
   stats_.occluded = occludedCount;
   stats_.trianglesSaved = trianglesSaved;
   std::memcpy(stats_.lodCounts, lodCounts, sizeof(lodCounts));
@@ -4401,7 +5040,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   // Water (GFX-2): the full look on the Medium tier and up in a camera's lit picture, a flat tinted sheet otherwise.
   const bool waterDraw = !light.waters.empty() && view == DebugView::Lit;
   const bool waterFull = waterDraw && q.water && q.lighting == LightingMode::Pixel && !(extras && extras->linearOutput);
-  if (waterFull || blurOn || contactOn || ssaoOn || dofOn || shaftsOn || ssrOn || rtOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
+  if (waterFull || blurOn || contactOn || ssaoOn || dofOn || shaftsOn || ssrOn || rtOn || rtGiOn || rtShadowOn || decalOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
     const int aw = std::max(w / 2, 1), ah = std::max(h / 2, 1);
     if (!geoRT_.Valid() || geoW_ != w || geoH_ != h) {
       for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1]}) rhi_->DestroyRenderTarget(t);
@@ -4416,7 +5055,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       const Material3D& m = items[runs[r].item].material;
       if (const GraphPipes* g = graphOf(m); g && m.alpha == Material3D::Alpha::Mask) { bindGraphTex(m); drawRun(m.doubleSided ? g->prepassTwo : g->prepass, runs[r]); continue; }
       rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_);
-      drawRun(m.doubleSided ? prepassTwo_ : prepass_, runs[r]);
+      if (gpuMode) drawIndirect(m.doubleSided ? prepassTwo_ : prepass_, r);
+      else drawRun(m.doubleSided ? prepassTwo_ : prepass_, runs[r]);
     }
     rhi_->EndRenderTarget();
     ++draws_;
@@ -4488,13 +5128,38 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     if (timing) Mark(timer, "ssao");
   }
   gPhases.Mark("local shadows, fog, geo, ssao");
-  if (rtOn && geoDrawn_) { // GFX-10: trace the next rows, accumulate, blur; the scene pass reads the result at texture unit 21 (20 is the height map)
-    RtState& rs = rtRefl_[rt.id];
+  // GFX-10 (reflections) and GFX-11 (fine indirect light): rays from the CPU source into a half-size image, accumulated over frames with the surface's own motion,
+  // blurred where depth and normal agree; the scene shader reads them at texture unit 21 (reflections) and 22 (indirect light; 20 is the height map)
+#ifndef __EMSCRIPTEN__
+  int traced = -1; // the traced scene is brought up to date once a frame, however many effects use it
+  auto traceScene = [&] {
+    if (traced < 0) {
+      std::vector<rt::RtInstance> scene;
+      rt::RtInstances(itemsIn, scene);
+      rt::RtShading(itemsIn, scene, [this](TextureHandle t) { return GITextureMean(t); });
+      traced = vk_->SetScene(scene, 4.0) ? 1 : 0; // new meshes a few milliseconds at a time
+    }
+    return traced == 1;
+  };
+#endif
+  auto rtStage = [&](bool gi) {
+    RtState& rs = (gi ? rtGi_ : rtRefl_)[rt.id];
+    const auto rtStart = std::chrono::steady_clock::now();
     const int hw = std::max(w / 2, 1), hh = std::max(h / 2, 1);
     const glm::vec3 fwdNow = glm::normalize(cam.target - cam.position);
+    const bool gpu = gi ? !q.rtGiCpu : !q.rtReflectCpu;
     if (rs.w != hw || rs.h != hh || !rs.rays.Valid()) {
       rhi_->DestroyTexture(rs.rays);
+#ifndef __EMSCRIPTEN__
+      if (rs.sharedId) {
+        rt::SharedImage old{rs.shared, rs.w, rs.h, rs.sharedId};
+        vk_->DestroyImage(old);
+        rs.shared = {};
+        rs.sharedId = 0;
+      }
+#endif
       for (RenderTargetHandle t : {rs.acc[0], rs.acc[1], rs.blur}) rhi_->DestroyRenderTarget(t);
+      rtDenoise_.Destroy(rs.denoise);
       const std::vector<float> zero((size_t)hw * hh * 4, 0.f);
       TextureDesc td;
       td.w = hw;
@@ -4510,51 +5175,261 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     if (glm::distance(rs.prevPos, cam.position) > 2.f || glm::dot(rs.prevFwd, fwdNow) < 0.85f) rs.valid = false; // a camera cut starts again
     if (!rtReflect_) rtReflect_ = std::make_shared<RtReflect>();
     DynamicGI* world = q.dynamicGI && dynGI_ && dynGI_->Triangles() > 0 ? dynGI_.get() : nullptr;
-    if (!world) { // no GI grid tracing the scene: a scene of its own, checked every few frames
-      if (rs.sceneAge++ % 10 == 0) rtReflect_->Own().SetScene(itemsIn, [this](TextureHandle t) { return GITextureMean(t); });
-      world = &rtReflect_->Own();
+    const glm::mat4 invVP = glm::inverse(vp0);
+    if (!gi) stats_.rtReflectGpu = false;
+#ifndef __EMSCRIPTEN__
+    if (gpu) {
+      if (!rs.sharedId) {
+        const rt::SharedImage made = vk_->CreateImage(hw, hh);
+        rs.shared = made.texture;
+        rs.sharedId = made.id;
+      }
+      rt::RtReflectFrame rf;
+      rf.invViewProj = invVP;
+      rf.camPos = cam.position;
+      rf.toSun = glm::length(light.toLight) > 1e-6f ? glm::normalize(light.toLight) : glm::vec3(0, 1, 0);
+      rf.sunColor = {light.color.r, light.color.g, light.color.b};
+      rf.sunIntensity = light.intensity;
+      rf.sunShadows = light.shadows;
+      rf.sky = {light.sky.r, light.sky.g, light.sky.b};
+      rf.ground = {light.ground.r, light.ground.g, light.ground.b};
+      rf.mirrorBelow = RtReflect::kMirrorBelow;
+      rf.offAbove = RtReflect::kOffAbove;
+      for (const LocalLight3D& l : light.locals) {
+        if (l.intensity <= 0 || rf.lights.size() >= 64) continue; // the first 64 reach a hit
+        rt::RtLight g;
+        g.positionRange = glm::vec4(l.position, std::max(l.range, 1e-3f));
+        g.colorIntensity = {l.color.r, l.color.g, l.color.b, l.intensity};
+        if (l.spot) {
+          g.directionSpot = glm::vec4(glm::normalize(l.direction), 1.f);
+          g.cone = {std::cos(glm::radians(std::max(l.outerAngle, 0.1f) * 0.5f)),
+                    std::cos(glm::radians(std::clamp(l.innerAngle, 0.f, l.outerAngle - 0.01f) * 0.5f)), 0.f, 0.f};
+        }
+        rf.lights.push_back(g);
+      }
+      if (world && world->Probes() > 0 && world->Seeded()) {
+        const ProbeVolume3D& v = world->Volume();
+        rf.probeSH = &world->SH();
+        rf.probeVisibility = &world->Visibility();
+        rf.boxMin = v.boxMin;
+        rf.boxMax = v.boxMax;
+        rf.probeCount = v.count;
+        rf.probeIntensity = v.intensity;
+        rf.probeVersion = world->Version();
+      }
+      rf.frame = rs.frame;
+      if (gi) {
+        rf.pass = rt::RtReflectFrame::Pass::IndirectLight;
+        rf.giRange = RtReflect::kGiRange;
+      }
+      rf.skyDrawn = light.background.draw;
+      const SkyBackground3D& bg = light.background;
+      rf.zenith = glm::vec3(bg.zenith.r, bg.zenith.g, bg.zenith.b) * bg.intensity;
+      rf.horizon = glm::vec3(bg.horizon.r, bg.horizon.g, bg.horizon.b) * bg.intensity;
+      rf.skyGround = glm::vec3(bg.ground.r, bg.ground.g, bg.ground.b) * bg.intensity;
+      if (rs.sharedId && traceScene()) {
+        const bool traced_ = vk_->Reflect({rs.shared, hw, hh, rs.sharedId}, rf);
+        if (!gi) stats_.rtReflectGpu = traced_;
+        else stats_.rtGiGpu = traced_;
+      }
+      stats_.rtReflectMs = vk_->Stats().reflectMs;
+      stats_.rtPending = vk_->Stats().pending;
+      const double step = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rtStart).count();
+      if (stats_.rtPending) ++rs.buildFrames, rs.buildWorst = std::max(rs.buildWorst, step);
+      else if (rs.buildFrames) {
+        LogInfo("ray traced scene built over {} frames, longest step {:.0f} ms", rs.buildFrames + 1, std::max(rs.buildWorst, step));
+        rs.buildFrames = 0;
+        rs.buildWorst = 0;
+      }
+    } else
+#endif
+    {
+      if (!world) { // no GI grid tracing the scene: a scene of its own, checked every few frames
+        if (rs.sceneAge++ % 10 == 0 && !(rtOn && !gpu && gi)) rtReflect_->Own().SetScene(itemsIn, [this](TextureHandle t) { return GITextureMean(t); });
+        world = &rtReflect_->Own();
+      }
+      RtReflect::Camera rc;
+      rc.pos = cam.position;
+      rc.invViewProj = invVP;
+      RtReflect::Rows rows;
+      if (gi) rtReflect_->TraceGi(*world, light, rc, hw, hh, rs.frame, q.rtGiCpu * 1000, rows);
+      else rtReflect_->Trace(*world, light, rc, hw, hh, rs.frame, hw * hh, rows); // every texel: the denoiser counts each as a new sample
+      if (gi && std::getenv("BDG_RTGI_LOG") && rs.frame % 30 == 0) { // debugging: what the rays bring back
+        double sum = 0;
+        int n = 0, none = 0;
+        for (size_t k = 0; k + 3 < rows.rgba.size(); k += 4) {
+          if (rows.rgba[k + 3] > 0) { sum += rows.rgba[k] + rows.rgba[k + 1] + rows.rgba[k + 2]; ++n; } else ++none;
+        }
+        LogInfo("rtgi: frame {} world {} triangles, probes {} seeded {}; {} rays with a surface, mean rgb sum {:.3f}; {} without", rs.frame, world->Scene().Triangles(), world->Probes(), world->Seeded(), n, n ? sum / n : 0.0, none);
+      }
+      for (size_t k = 0; k < rows.y.size(); ++k) rhi_->UpdateTexture2D(rs.rays, 0, rows.y[k], hw, 1, TextureFormat::RGBA16F, &rows.rgba[k * (size_t)hw * 4]);
     }
-    RtReflect::Camera rc;
-    rc.pos = cam.position;
-    rc.invViewProj = glm::inverse(vp0);
-    RtReflect::Rows rows;
-    rtReflect_->Trace(*world, light, rc, hw, hh, rs.frame, q.rtReflect * 1000, rows);
-    for (size_t k = 0; k < rows.y.size(); ++k) rhi_->UpdateTexture2D(rs.rays, 0, rows.y[k], hw, 1, TextureFormat::RGBA16F, &rows.rgba[k * (size_t)hw * 4]);
-    struct RtData { float invVP[16], prevVP[16], pos[4], fwd[4], p[4], qq[4]; } rd{};
-    std::memcpy(rd.invVP, glm::value_ptr(rc.invViewProj), sizeof(rd.invVP));
-    std::memcpy(rd.prevVP, glm::value_ptr(rs.valid ? rs.prevVP : vp0), sizeof(rd.prevVP));
-    Put(rd.pos, cam.position);
-    Put(rd.fwd, fwdNow);
-    rd.p[0] = (float)hw;
-    rd.p[1] = (float)hh;
-    rd.p[2] = 0.3f; // weight of a new sample against the history
-    rd.p[3] = RtReflect::Stamp(rs.frame);
-    rd.qq[0] = rs.valid ? 1.f : 0.f;
-    rhi_->UpdateBuffer(rtUbo_, &rd, sizeof(rd));
-    rhi_->BindUniformBuffer(8, rtUbo_);
+    TextureHandle denoised{};
+    const bool denoised_ = !gi || gpu; // the CPU's indirect light keeps its own stages below
+    if (denoised_) // GFX-12: the shared denoiser (history of the surface point, clamped to the neighbourhood, then a-trous)
+      denoised = rtDenoise_.Run(rs.denoise, gpu && rs.sharedId ? rs.shared : rs.rays, rhi_->RenderTargetColor(geoRT_), hw, hh,
+                                {invVP, rs.valid ? rs.prevVP : vp0, cam.position, fwdNow, rs.prevPos, rs.prevFwd}, rs.valid, fullscreen_,
+                                gi ? RtDenoise::Settings{0.03f, 2.f, 5} : RtDenoise::Settings{});
     const int prev = rs.cur, next = 1 - rs.cur;
-    rhi_->BeginRenderTarget(rs.acc[next], {0, 0, 0, 0});
-    rhi_->BindTexture(0, rs.rays);
-    rhi_->BindTexture(1, rhi_->RenderTargetColor(rs.acc[prev]));
-    rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
-    rhi_->Draw(rtAccum_, fullscreen_, 3);
-    rhi_->EndRenderTarget();
-    rhi_->BeginRenderTarget(rs.blur, {0, 0, 0, 0});
-    rhi_->BindTexture(0, rhi_->RenderTargetColor(rs.acc[next]));
-    rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
-    rhi_->Draw(rtBlur_, fullscreen_, 3);
-    rhi_->EndRenderTarget();
-    draws_ += 2;
+    if (!denoised_) {
+      struct RtData { float invVP[16], prevVP[16], pos[4], fwd[4], p[4], qq[4]; } rd{};
+      std::memcpy(rd.invVP, glm::value_ptr(invVP), sizeof(rd.invVP));
+      std::memcpy(rd.prevVP, glm::value_ptr(rs.valid ? rs.prevVP : vp0), sizeof(rd.prevVP));
+      Put(rd.pos, cam.position);
+      Put(rd.fwd, fwdNow);
+      rd.p[0] = (float)hw;
+      rd.p[1] = (float)hh;
+      rd.p[2] = gi ? 0.08f : 0.3f; // weight of a new sample against the history (the light is one noisy ray a frame: it averages longer)
+      rd.p[3] = RtReflect::Stamp(rs.frame);
+      rd.qq[0] = rs.valid ? 1.f : 0.f;
+      rhi_->UpdateBuffer(rtUbo_, &rd, sizeof(rd));
+      rhi_->BindUniformBuffer(8, rtUbo_);
+      rhi_->BeginRenderTarget(rs.acc[next], {0, 0, 0, 0});
+      rhi_->BindTexture(0, gpu && rs.sharedId ? rs.shared : rs.rays);
+      rhi_->BindTexture(1, rhi_->RenderTargetColor(rs.acc[prev]));
+      rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
+      rhi_->Draw(rtAccum_, fullscreen_, 3);
+      rhi_->EndRenderTarget();
+      rhi_->BeginRenderTarget(rs.blur, {0, 0, 0, 0});
+      rhi_->BindTexture(0, rhi_->RenderTargetColor(rs.acc[next]));
+      rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
+      rhi_->Draw(rtBlur_, fullscreen_, 3);
+      rhi_->EndRenderTarget();
+      { // a second pass, into the target the next frame writes its accumulation to
+        rhi_->BeginRenderTarget(rs.acc[prev], {0, 0, 0, 0});
+        rhi_->BindTexture(0, rhi_->RenderTargetColor(rs.blur));
+        rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
+        rhi_->Draw(rtBlur_, fullscreen_, 3);
+        rhi_->EndRenderTarget();
+        denoised = rhi_->RenderTargetColor(rs.acc[prev]);
+        ++draws_;
+      }
+      draws_ += 2;
+    } else draws_ += 5;
     rs.cur = next;
     rs.prevVP = vp0;
     rs.prevPos = cam.position;
     rs.prevFwd = fwdNow;
     rs.valid = true;
     ++rs.frame;
-    rhi_->BindTexture(21, rhi_->RenderTargetColor(rs.blur));
-    stats_.rtReflect = true;
-  } else {
-    stats_.rtReflect = false;
+    rhi_->BindTexture(gi ? 22 : 21, denoised);
+    if (gi && gpu && rs.sharedId) rhi_->BindTexture(27, rtDenoise_.Info(rs.denoise)); // the depths it looked at, for the upsample
+    if (!gi) {
+      stats_.rtReflectCpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rtStart).count();
+      if (timing) Mark(timer, "rt reflections");
+    } else if (timing) Mark(timer, "rt indirect");
+  };
+  stats_.rtReflect = rtOn && geoDrawn_;
+  stats_.rtGi = rtGiOn && geoDrawn_;
+  if (stats_.rtReflect) rtStage(false);
+  if (stats_.rtGi) rtStage(true);
+  stats_.rtShadow = false;
+#ifndef __EMSCRIPTEN__
+  if (rtShadowOn && geoDrawn_) { // GFX-13: a ray to the sun per pixel, denoised; the scene pass reads it at texture units 25 (with 26: the depth it looked at)
+    const auto start = std::chrono::steady_clock::now();
+    RtState& rs = rtShadows_[rt.id];
+    const glm::vec3 fwdNow = glm::normalize(cam.target - cam.position);
+    const int sw = q.rtShadow >= 2 ? w : std::max(w / 2, 1), sh = q.rtShadow >= 2 ? h : std::max(h / 2, 1);
+    if (rs.w != sw || rs.h != sh || !rs.sharedId) {
+      if (rs.sharedId) {
+        rt::SharedImage old{rs.shared, rs.w, rs.h, rs.sharedId};
+        vk_->DestroyImage(old);
+      }
+      const rt::SharedImage made = vk_->CreateImage(sw, sh);
+      rs.shared = made.texture;
+      rs.sharedId = made.id;
+      rs.w = sw;
+      rs.h = sh;
+      rs.valid = false;
+    }
+    if (glm::distance(rs.prevPos, cam.position) > 2.f || glm::dot(rs.prevFwd, fwdNow) < 0.85f) rs.valid = false;
+    rt::RtReflectFrame rf;
+    rf.pass = rt::RtReflectFrame::Pass::SunShadows;
+    rf.invViewProj = glm::inverse(vp0);
+    rf.camPos = cam.position;
+    rf.toSun = glm::normalize(light.toLight);
+    rf.sunRadius = glm::radians(q.rtSunSize);
+    rf.frame = rs.frame;
+    if (rs.sharedId && traceScene() && vk_->Reflect({rs.shared, sw, sh, rs.sharedId}, rf)) {
+      const glm::mat4 invVP = rf.invViewProj;
+      const TextureHandle lit = rtDenoise_.Run(rs.denoise, rs.shared, rhi_->RenderTargetColor(geoRT_), sw, sh,
+                                               {invVP, rs.valid ? rs.prevVP : vp0, cam.position, fwdNow, rs.prevPos, rs.prevFwd}, rs.valid, fullscreen_);
+      rhi_->BindTexture(25, lit);
+      rhi_->BindTexture(26, rtDenoise_.Info(rs.denoise));
+      stats_.rtShadow = true;
+      draws_ += 5;
+    }
+    rs.prevVP = vp0;
+    rs.prevPos = cam.position;
+    rs.prevFwd = fwdNow;
+    rs.valid = stats_.rtShadow;
+    ++rs.frame;
+    stats_.rtShadowCpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (timing) Mark(timer, "rt shadows");
+  }
+#endif
+  stats_.decals = 0;
+  if (decalOn && geoDrawn_) { // GFX-14
+    if (timing) Mark(timer, "before decals");
+    if (!decalAlbedo_.Valid() || decalW_ != w || decalH_ != h) {
+      rhi_->DestroyRenderTarget(decalAlbedo_);
+      rhi_->DestroyRenderTarget(decalNormal_);
+      decalAlbedo_ = rhi_->CreateRenderTargetEx(w, h, 1, true, false);
+      decalNormal_ = rhi_->CreateRenderTargetEx(w, h, 1, true, false);
+      decalW_ = w;
+      decalH_ = h;
+    }
+    std::vector<size_t> order(std::min<size_t>(light.decals.size(), (size_t)kMaxDecals));
+    std::iota(order.begin(), order.end(), size_t{0});
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return light.decals[a].order < light.decals[b].order; });
+    const size_t blocks = (order.size() + kDecalBlock - 1) / kDecalBlock;
+    std::vector<float> data(blocks * kDecalBlock * 40, 0.f);
+    for (size_t k = 0; k < order.size(); ++k) {
+      const Decal3D& d = light.decals[order[k]];
+      float* o = &data[k * 40];
+      const glm::mat4 inv = glm::inverse(d.model);
+      std::memcpy(o, glm::value_ptr(d.model), 64);
+      std::memcpy(o + 16, glm::value_ptr(inv), 64);
+      o[19] = d.roughness; // the inverse is affine: the w of its first two columns is free for the surface values (the shader reads xyz of the product)
+      o[23] = d.metallic;
+      o[32] = d.color.r, o[33] = d.color.g, o[34] = d.color.b, o[35] = d.color.a;
+      o[36] = std::cos(glm::radians(std::clamp(d.fadeAngle, 1.f, 89.f)));
+      o[37] = d.baseMap.Valid() ? 1.f : 0.f;
+      o[38] = (d.normalMap.Valid() ? 1.f : 0.f) + (d.paintSurface ? 2.f : 0.f);
+      o[39] = d.normalScale;
+    }
+    rhi_->UpdateBuffer(decalData_, data.data(), data.size() * sizeof(float));
+    struct DecalFrame { float viewProj[16], invVP[16], pos[4], fwd[4]; } df{};
+    std::memcpy(df.viewProj, glm::value_ptr(vp0), 64);
+    std::memcpy(df.invVP, glm::value_ptr(glm::inverse(vp0)), 64);
+    Put(df.pos, cam.position);
+    Put(df.fwd, glm::normalize(cam.target - cam.position));
+    rhi_->UpdateBuffer(decalFrame_, &df, sizeof(df));
+    rhi_->BindUniformBuffer(8, decalFrame_);
+    const size_t blockBytes = (size_t)kDecalBlock * 40 * sizeof(float);
+    for (int pass = 0; pass < 2; ++pass) { // 0: albedo and coverage, 1: normals (only decals with a normal map)
+      rhi_->BeginRenderTarget(pass == 0 ? decalAlbedo_ : decalNormal_, {0, 0, 0, 0});
+      rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
+      size_t k = 0;
+      while (k < order.size()) { // runs of decals with the same maps inside one uniform block
+        const Decal3D& first = light.decals[order[k]];
+        size_t e = k + 1;
+        while (e < order.size() && e / kDecalBlock == k / kDecalBlock && light.decals[order[e]].baseMap.id == first.baseMap.id && light.decals[order[e]].normalMap.id == first.normalMap.id && light.decals[order[e]].paintSurface == first.paintSurface) ++e;
+        if (pass == 0 || first.normalMap.Valid() || first.paintSurface) {
+          rhi_->BindUniformBufferRange(9, decalData_, (k / kDecalBlock) * blockBytes, blockBytes);
+          rhi_->BindTexture(0, first.baseMap.Valid() ? first.baseMap : white_);
+          rhi_->BindTexture(1, first.normalMap.Valid() ? first.normalMap : white_);
+          rhi_->Draw(pass == 0 ? decalA_ : decalN_, fullscreen_, (uint32_t)(36 * (e - k)), (uint32_t)(36 * k));
+          ++draws_;
+        }
+        k = e;
+      }
+      rhi_->EndRenderTarget();
+    }
+    rhi_->BindTexture(23, rhi_->RenderTargetColor(decalAlbedo_));
+    rhi_->BindTexture(24, rhi_->RenderTargetColor(decalNormal_));
+    stats_.decals = (uint32_t)order.size();
+    if (timing) Mark(timer, "decals");
   }
   rhi_->BindTexture(8, ssaoOn ? rhi_->RenderTargetColor(aoRT_[0]) : white_);
   if (ssrOn) { // SSR: this frame's depth / normals, the previous frame's picture
@@ -4600,12 +5475,14 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     if (r == runs.size()) break;
     const Material3D& m = items[runs[r].item].material;
     bindMaps(m);
-    drawRun(pipeOf(m), runs[r]);
+    if (gpuMode && r < opaqueRuns) drawIndirect(pipeOf(m), r);
+    else drawRun(pipeOf(m), runs[r]);
     ++sceneDraws;
-    triangles_ += (uint64_t)((lodOf[runs[r].item] ? items[runs[r].item].mesh->lods[lodOf[runs[r].item] - 1].indexCount : items[runs[r].item].mesh->indexCount) / 3) * runs[r].count;
+    if (!(gpuMode && r < opaqueRuns)) triangles_ += (uint64_t)((lodOf[runs[r].item] ? items[runs[r].item].mesh->lods[lodOf[runs[r].item] - 1].indexCount : items[runs[r].item].mesh->indexCount) / 3) * runs[r].count;
   }
   stats_.sceneDraws = sceneDraws;
-  stats_.objects = opaqueList.size() + blendList.size();
+  stats_.objects = opaqueList.size() + blendList.size() + (gpuMode ? gg.shownObjects : 0); // (GPU culling: what the newest readback said)
+  if (gpuMode) triangles_ += gg.shownTriangles;
   stats_.culled = culled;
   stats_.shadowCulled = shadowCulled;
   stats_.lightmapped = 0;
@@ -4620,6 +5497,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->BeginRenderTarget(temporal->velocity, {0, 0, 0, 0});
     rhi_->CopyDepth(hdrRT_, temporal->velocity);
     std::unordered_map<const Mesh3D*, uint64_t> poses;
+    if (gpuMode) { // GFX-15: every object the culling kept, when anything moved (nothing moved: nothing to draw, as in the CPU path)
+      if (!gpuModelsSame)
+        for (size_t r = 0; r < opaqueRuns; ++r) drawIndirect(velocity_, r);
+    } else
     for (size_t r = 0; r < opaqueRuns; ++r) {
       // a skinned mesh whose pose changed since this view last drew it moves by its joints too (GFX-5)
       const Mesh3D* m = items[runs[r].item].mesh;
@@ -4683,7 +5564,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rhi_->BindUniformBuffer(9, temporalUbo_);
       rhi_->Draw(motionViz_, fullscreen_, 3);
       rhi_->EndRenderTarget();
-      temporal->prevModels = std::move(nextModels);
+      if (!prevSkip) temporal->prevModels = std::move(nextModels);
     }
     ++draws_;
     hdr = rhi_->RenderTargetColor(debugRT_);
@@ -4765,7 +5646,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     draws_ += 2;
     hdr = rhi_->RenderTargetColor(t.out);
     t.cur = next;
-    t.prevModels = std::move(nextModels);
+    if (!prevSkip) t.prevModels = std::move(nextModels);
     ++t.jitterIndex;
     if (timing) Mark(timer, "taa");
   } else if (ssrOn) { // keep this frame's picture for the next frame's reflections
@@ -4803,7 +5684,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     pass(2, blurNeighbor_, rhi_->RenderTargetColor(blurRT_[1]), white_, white_);
     pass(3, blurGather_, hdr, rhi_->RenderTargetColor(blurRT_[0]), rhi_->RenderTargetColor(blurRT_[2]));
     hdr = rhi_->RenderTargetColor(blurRT_[3]);
-    if (!taaOn) temporal->prevModels = std::move(nextModels);
+    if (!taaOn && !prevSkip) temporal->prevModels = std::move(nextModels);
     if (timing) Mark(timer, "motionblur");
   }
   if (temporal) {
@@ -5269,6 +6150,20 @@ bool Renderer3D::LightmapAt(const glm::vec3& p, const glm::vec3& n, glm::vec3& v
     if (d2 < best) { best = d2; value = lmTexelValue_[i]; }
   }
   return best < 1e30f;
+}
+
+bool Renderer3D::GpuRays() {
+#ifndef __EMSCRIPTEN__
+  if (!vkTried_) {
+    vkTried_ = true;
+    std::string why;
+    vk_ = rt::VulkanRT::Create(*rhi_, why);
+    if (!vk_) LogInfo("ray traced reflections are off: {}", why);
+  }
+  return vk_ && !vk_->Lost();
+#else
+  return false;
+#endif
 }
 
 glm::vec3 Renderer3D::GITextureMean(TextureHandle t) { // a texture's mean linear colour, read once from its smallest mip

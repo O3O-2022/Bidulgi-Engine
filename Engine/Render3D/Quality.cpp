@@ -218,6 +218,7 @@ bool ParseProjectQuality(std::string_view json, ProjectQuality& out, std::string
 }
 
 bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::string* error) {
+  bool all = true; // a key nobody knows is skipped; the ones after it still count
   while (!list.empty()) {
     size_t comma = list.find(',');
     std::string_view item = list.substr(0, comma);
@@ -250,6 +251,12 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
     else if (key == "lodpx") q.lodPixelError = std::clamp((float)v, 0.f, 16.f);
     else if (key == "occcull") q.occlusionCull = v != 0;
     else if (key == "rtrefl") q.rtReflect = (int)v;
+    else if (key == "rtreflcpu") q.rtReflectCpu = v != 0;
+    else if (key == "rtshadow") q.rtShadow = std::clamp((int)v, 0, 2);
+    else if (key == "rtsunsize") q.rtSunSize = std::clamp((float)v, 0.f, 10.f);
+    else if (key == "gpucull") q.gpuCull = (int)std::clamp((double)v, 0.0, 2.0);
+    else if (key == "rtgi") q.rtGi = v != 0;
+    else if (key == "rtgicpu") q.rtGiCpu = std::clamp((int)v, 0, 4096);
     else if (key == "shstagger") q.shadowStagger = v != 0;
     else if (key == "shcache") q.shadowCache = v != 0;
     else if (key == "giprobes") q.giProbesPerFrame = std::clamp((int)v, 1, 4096);
@@ -280,11 +287,11 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
       bool known = false;
       for (int g = 0; g < kTextureGroups; ++g)
         if (key.substr(4) == TextureGroupKey((TextureGroup)g)) { q.textureMax[g] = std::clamp((int)v, 1, 16384); known = true; }
-      if (!known) { if (error) *error = "unknown texture group " + key.substr(4); return false; }
+      if (!known) { if (error) *error = "unknown texture group " + key.substr(4); all = false; }
     }
-    else { if (error) *error = "unknown quality key " + key; return false; }
+    else { if (error) *error = "unknown quality key " + key; all = false; }
   }
-  return true;
+  return all;
 }
 
 float TierCost(QualityTier t) {

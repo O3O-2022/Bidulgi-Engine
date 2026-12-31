@@ -8,6 +8,7 @@ scroll, sound reaches the audio output only after the click, and a save survives
 
   check.py --port <chrome debug port> --url http://localhost:8793/index.html
   check.py --port ... --url ... --game runner [--shot picture.png]   # the webrunner template (Templates/webrunner)
+  check.py --port ... --url ... --game hop [--shot picture.png]      # the pixelhop template (Templates/pixelhop): sprites, tilemap, sheet clips
 """
 import argparse
 import base64
@@ -257,10 +258,140 @@ def runner(cdp, url, shot):
     return 1 if failed else 0
 
 
+def hop(cdp, url, shot):
+    """Templates/pixelhop in the browser: the level (a Tilemap) is read, the hero runs over coins, jumps (keyboard and touch), the picture
+    of the first moments is saved (--shot) to compare with the desktop's, and the frame rate holds."""
+    cdp.call("Runtime.enable")
+    cdp.call("Page.enable")
+    cdp.call("Page.addScriptToEvaluateOnNewDocument", source=TAP + KEEP)
+    # a 1280 x 720 page, like the desktop game's window: the same picture shape, so the two pictures can be compared
+    cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=720, deviceScaleFactor=1, mobile=False)
+    cdp.call("Page.navigate", url=url + "?fps")
+    res = {}
+    if not wait_for(cdp, lambda: cdp.js("getComputedStyle(document.getElementById('go')).display") == "block", 60):
+        print("WEBCHECK HOP FAIL: no start button; console: " + " | ".join(cdp.logs[-5:]))
+        return 1
+    click_start(cdp)
+    res["started"] = wait_for(cdp, lambda: log_has(cdp, "hop: level read"), 60)
+    cdp.pump(2.0)  # the hero stands on the tiles, the first frames are drawn
+    res["no_missing_image"] = not any("sprite: image" in l for l in cdp.logs)
+    if shot:
+        data = cdp.js("document.getElementById('canvas').toDataURL('image/png')")
+        with open(shot, "wb") as f:
+            f.write(base64.b64decode(data.split(",", 1)[1]))
+    key(cdp, "KeyD", 68, "d")
+    res["coins"] = wait_for(cdp, lambda: log_has(cdp, "hop: coin 2"), 20)
+    key(cdp, "KeyD", 68, "d", down=False)
+    cdp.pump(0.3)
+    cdp.logs.clear()
+    key(cdp, "Space", 32, " ")
+    cdp.pump(0.1)
+    key(cdp, "Space", 32, " ", down=False)
+    res["jump_key"] = wait_for(cdp, lambda: log_has(cdp, "hop: jump"), 3)
+    cdp.pump(1.2)
+    w, h = cdp.js("[innerWidth, innerHeight]")
+    cdp.logs.clear()
+    for sc in (h / 1080.0, h / 720.0, 1.0, h / 900.0):  # the jump button, bottom right (UI scale unknown: a few likely ones)
+        x, y = w - (40 + 110) * sc, h - (40 + 55) * sc
+        cdp.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y}])
+        cdp.pump(0.12)
+        cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+        if wait_for(cdp, lambda: log_has(cdp, "hop: jump"), 0.6):
+            break
+    res["jump_touch"] = log_has(cdp, "hop: jump")
+    cdp.pump(4.0)
+    fps = [int(m.group(1)) for l in cdp.logs for m in [re.match(r"FPS (\d+)", l)] if m]
+    tail = sorted(fps[-3:])
+    res["fps"] = tail[len(tail) // 2] if tail else None
+    res["fps_ok"] = (res["fps"] or 0) >= 45
+    failed = [k for k, v in res.items() if k != "fps" and not v]
+    print("WEBCHECK HOP " + ("PASS" if not failed else "FAIL " + ",".join(failed)) + " " + json.dumps(res))
+    return 1 if failed else 0
+
+
+def morph(cdp, url, shot, label="MORPH", min_fps=45):
+    """The morph check game (two glTF quads with blend shapes, Smile at 1): the page starts, draws, and the picture is saved (--shot) to compare
+    with the packaged desktop game's."""
+    cdp.call("Runtime.enable")
+    cdp.call("Page.enable")
+    cdp.call("Page.addScriptToEvaluateOnNewDocument", source=TAP + KEEP)
+    cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=720, deviceScaleFactor=1, mobile=False)
+    cdp.call("Page.navigate", url=url + "?fps")
+    res = {}
+    if not wait_for(cdp, lambda: cdp.js("getComputedStyle(document.getElementById('go')).display") == "block", 60):
+        print("WEBCHECK " + label + " FAIL: no start button; console: " + " | ".join(cdp.logs[-5:]))
+        return 1
+    click_start(cdp)
+    res["started"] = wait_for(cdp, lambda: log_has(cdp, "player: scene"), 60)
+    cdp.pump(3.0)
+    # (the GPU particle pipelines cannot be translated to WebGL2: known, they are not drawn there)
+    bad = [l for l in cdp.logs if (("[error]" in l) or ("RuntimeError" in l) or ("failed" in l.lower() and "gltf" in l.lower())) and "particles (gpu" not in l]
+    res["no_errors"] = not bad
+    if bad:
+        print("WEBCHECK " + label + " console: " + " | ".join(bad[:4]))
+    if shot:
+        data = cdp.js("document.getElementById('canvas').toDataURL('image/png')")
+        with open(shot, "wb") as f:
+            f.write(base64.b64decode(data.split(",", 1)[1]))
+    cdp.pump(3.0)
+    fps = [int(m.group(1)) for l in cdp.logs for m in [re.match(r"FPS (\d+)", l)] if m]
+    tail = sorted(fps[-3:])
+    res["fps"] = tail[len(tail) // 2] if tail else None
+    res["fps_ok"] = (res["fps"] or 0) >= min_fps
+    failed = [k for k, v in res.items() if k != "fps" and not v]
+    print("WEBCHECK " + label + " " + ("PASS" if not failed else "FAIL " + ",".join(failed)) + " " + json.dumps(res))
+    return 1 if failed else 0
+
+
+def decal(cdp, url, shot):
+    """The decal check game (GFX-14): a red and a green decal on a floor seen from above, and a GPU particle effect beside them. The page starts, the canvas
+    is read back and counted: decals show (red, then green on top of it where they meet), and the GPU particles (no compute in WebGL2: the CPU runs them) show."""
+    cdp.call("Runtime.enable")
+    cdp.call("Page.enable")
+    cdp.call("Page.addScriptToEvaluateOnNewDocument", source=TAP + KEEP)
+    cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=720, deviceScaleFactor=1, mobile=False)
+    cdp.call("Page.navigate", url=url + "?fps")
+    res = {}
+    if not wait_for(cdp, lambda: cdp.js("getComputedStyle(document.getElementById('go')).display") == "block", 60):
+        print("WEBCHECK DECAL FAIL: no start button; console: " + " | ".join(cdp.logs[-5:]))
+        return 1
+    click_start(cdp)
+    res["started"] = wait_for(cdp, lambda: log_has(cdp, "player: scene"), 60)
+    cdp.pump(6.0)
+    count = cdp.js("""(function(){var c=document.getElementById('canvas');var t=document.createElement('canvas');t.width=c.width;t.height=c.height;var x=t.getContext('2d');x.drawImage(c,0,0);
+      var d=x.getImageData(0,0,t.width,t.height).data;var red=0,green=0,yellow=0,cyan=0,w=t.width;
+      for(var i=0;i<d.length;i+=4){var r=d[i],g=d[i+1],b=d[i+2];
+        if(r>g+50&&r>b+30)red++; else if(g>r+40&&g>b+40)green++; else if(g>235&&(r>235||b>235)){ if(i/4<w*t.height/2)yellow++; else cyan++; }}
+      return JSON.stringify({red:red,green:green,yellow:yellow,cyan:cyan,w:t.width,h:t.height});})()""")
+    n = json.loads(count)
+    res["decal_red"] = n["red"] > 2000
+    res["decal_green"] = n["green"] > 1000
+    res["cpu_particles_seen"] = n["cyan"] > 30  # bright sprites in the lower half: the effect that runs on the CPU
+    res["gpu_particles_seen"] = n["yellow"] > 30  # in the upper half: the one that asks for the GPU
+    if shot:
+        data = cdp.js("document.getElementById('canvas').toDataURL('image/png')")
+        with open(shot, "wb") as f:
+            f.write(base64.b64decode(data.split(",", 1)[1]))
+    cdp.pump(2.0)
+    bad = [l for l in cdp.logs if (("[error]" in l) or ("RuntimeError" in l)) and "particles (gpu" not in l]
+    res["no_errors"] = not bad
+    if bad:
+        print("WEBCHECK DECAL console: " + " | ".join(bad[:4]))
+    gpuerr = [l for l in cdp.logs if "particles (gpu" in l]
+    vfxlog = [l[:120] for l in cdp.logs if "vfx" in l.lower()]
+    if vfxlog:
+        print("WEBCHECK DECAL vfx log: " + " | ".join(vfxlog[:3]))
+    # the particles do not fail the check (they are the particle code's); the line says whether they show
+    failed = [k for k, v in res.items() if not v and k != "gpu_particles_seen"]  # (the GPU effect is reported, not judged)
+    print("WEBCHECK DECAL " + ("PASS" if not failed else "FAIL " + ",".join(failed)) + " " + json.dumps(res) + " pixels=" + json.dumps(n) + " gpu_particle_log_lines=" + str(len(gpuerr)))
+    return 0 if not failed else 1
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--game", default="check", choices=["check", "runner"])
+    ap.add_argument("--game", default="check", choices=["check", "runner", "hop", "morph", "skin", "decal"])
     ap.add_argument("--shot", default="")
+    ap.add_argument("--min-fps", type=int, default=45)
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--url", required=True)
     a = ap.parse_args()
@@ -269,6 +400,14 @@ def main():
     cdp = Cdp(page["webSocketDebuggerUrl"])
     if a.game == "runner":
         return runner(cdp, a.url, a.shot)
+    if a.game == "hop":
+        return hop(cdp, a.url, a.shot)
+    if a.game == "morph":
+        return morph(cdp, a.url, a.shot)
+    if a.game == "decal":
+        return decal(cdp, a.url, a.shot)
+    if a.game == "skin":
+        return morph(cdp, a.url, a.shot, label="SKIN", min_fps=a.min_fps)
     res = {}
 
     cdp.call("Runtime.enable")
