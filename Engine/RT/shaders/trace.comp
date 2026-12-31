@@ -17,7 +17,7 @@ struct Surface {
   uvec2 attrs; uvec2 indices;
   vec4 albedo;   // a: alpha cutoff
   vec4 emissive; // a: roughness
-  uint alphaOffset; uint alphaSize; float metallic; uint unused;
+  uint alphaOffset; uint alphaSize; float metallic; uint stride;
 };
 layout(set = 0, binding = 3, std430) readonly buffer Surfaces { Surface surfaces[]; };
 layout(set = 0, binding = 4, std430) readonly buffer Coverage { uint coverage[]; }; // alpha grids, a byte per texel
@@ -34,7 +34,7 @@ bool Solid(Surface s, uint triangle, vec2 bary) {
   uvec3 c = Corners(s, triangle);
   vec3 w = vec3(1.0 - bary.x - bary.y, bary);
   vec2 uv = vec2(0.0);
-  for (int i = 0; i < 3; ++i) uv += w[i] * vec2(f.v[c[i] * 5u + 3u], f.v[c[i] * 5u + 4u]);
+  for (int i = 0; i < 3; ++i) uv += w[i] * vec2(f.v[c[i] * s.stride + 3u], f.v[c[i] * s.stride + 4u]);
   uvec2 size = uvec2(s.alphaSize & 0xffffu, s.alphaSize >> 16);
   uvec2 p = min(uvec2(fract(uv) * vec2(size)), size - 1u);
   uint k = p.y * size.x + p.x;
@@ -64,7 +64,7 @@ void main() {
     vec2 bary = rayQueryGetIntersectionBarycentricsEXT(q, true);
     vec3 w = vec3(1.0 - bary.x - bary.y, bary);
     vec3 n = vec3(0.0);
-    for (int k = 0; k < 3; ++k) n += w[k] * vec3(f.v[c[k] * 5u], f.v[c[k] * 5u + 1u], f.v[c[k] * 5u + 2u]);
+    for (int k = 0; k < 3; ++k) n += w[k] * vec3(f.v[c[k] * s.stride], f.v[c[k] * s.stride + 1u], f.v[c[k] * s.stride + 2u]);
     n = n * mat3(rayQueryGetIntersectionWorldToObjectEXT(q, true)); // the inverse transpose
     h.normal = vec4(normalize(n), 0.0);
     h.albedo = vec4(s.albedo.rgb, 0.0);

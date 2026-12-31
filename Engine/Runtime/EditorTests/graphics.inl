@@ -1516,6 +1516,9 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
       avg += a.first / std::max(a.second, 1);
     }
     bdg::LogInfo("perfscene: mean GPU {:.1f} ms", avg);
+    if (s.rtReflect)
+      bdg::LogInfo("perfscene: reflections from rays: {}, CPU {:.2f} ms, ray dispatch {:.3f} ms, {} meshes still to build", s.rtReflectGpu ? "ray tracing GPU" : "CPU rays",
+                   s.rtReflectCpuMs, s.rtReflectMs, s.rtPending);
   }
 }
 void ReportPerfSceneTest(bdg_engine*) {}

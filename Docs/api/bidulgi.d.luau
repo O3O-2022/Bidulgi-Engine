@@ -80,6 +80,16 @@ export type AudioSource = {
   maxDistance: number,
   rolloff: any,
   rolloffFactor: number,
+  occlusion: boolean,
+  [string]: any,
+}
+
+export type AudioZone = {
+  size: Vector3,
+  roomSize: number,
+  wet: number,
+  damping: number,
+  priority: number,
   [string]: any,
 }
 
@@ -227,6 +237,12 @@ export type MeshRenderer = {
   material: string,
   bakeLightmap: boolean,
   motionBlur: boolean,
+  [string]: any,
+}
+
+export type MorphTargets = {
+  names: any,
+  values: any,
   [string]: any,
 }
 
@@ -556,6 +572,62 @@ export type UIElement = {
   onClick: string,
   onChanged: string,
   navigable: boolean,
+  [string]: any,
+}
+
+export type UILook = {
+  gradient: boolean,
+  gradientColor: any,
+  gradientAngle: number,
+  outlineWidth: number,
+  outlineColor: any,
+  shadowColor: any,
+  shadowOffset: Vector3,
+  shadowBlur: number,
+  corners: any,
+  font: string,
+  textGradient: boolean,
+  textGradientColor: any,
+  textGradientAngle: number,
+  textOutlineWidth: number,
+  textOutlineColor: any,
+  textShadowColor: any,
+  textShadowOffset: Vector3,
+  textShadowBlur: number,
+  fillShape: any,
+  fillImage: string,
+  fillGradient: boolean,
+  fillGradientColor: any,
+  fillGradientAngle: number,
+  fillPadding: number,
+  arcStart: number,
+  arcSweep: number,
+  thickness: number,
+  roundCaps: boolean,
+  [string]: any,
+}
+
+export type UIMotion = {
+  hoverColor: any,
+  pressedColor: any,
+  selectedColor: any,
+  disabledColor: any,
+  hoverScale: number,
+  pressedScale: number,
+  selectedScale: number,
+  stateTime: number,
+  appear: any,
+  disappear: any,
+  duration: number,
+  delay: number,
+  distance: number,
+  ease: any,
+  valueTime: number,
+  ghost: boolean,
+  ghostColor: any,
+  ghostDelay: number,
+  ghostTime: number,
+  unscaledTime: boolean,
   [string]: any,
 }
 

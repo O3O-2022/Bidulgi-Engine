@@ -16,7 +16,7 @@
 ## 레퍼런스
 
 - [api/cli.md](api/cli.md): `bdg` 명령 20개
-- [api/components.md](api/components.md): 장면 컴포넌트 55개와 필드·타입·기본값
+- [api/components.md](api/components.md): 장면 컴포넌트 59개와 필드·타입·기본값
 - [api/csharp.md](api/csharp.md): C# 공개 API 439개
 - [QUEUE.md](QUEUE.md): 작업 큐, 빌드 방법, 자동 검사 환경 변수(`BDG_*_TEST`), 코드 지도
 
@@ -38,6 +38,7 @@
 - [세밀한 간접광 (광선, GFX-11)](features/fine-indirect-light.md): 픽셀마다 **코사인 광선**을 쏴서 가까운 빛과 가림은 광선으로, 먼 빛은 지금의 프로브로 셉니다. 켜면 SSAO를 대신합니다(광선이 맞은 면이 접촉 어둠을 이미 줍니다). **기본은 꺼짐**(`rtgi=0`)이고, 이유는 아래 "상태"에 적었습니다.
 - [멈춤 감시 (freeze watchdog)](features/freeze-watchdog.md): 에디터의 메인 루프가 **5초 넘게** 앞으로 가지 못하면 (그리고 일부러 기다리는 중이 아니면), 감시 스레드가 메인 스레드가 어디서 멈췄는지 호출 스택을 `Bidulgi.log`에 남깁니다.
 - [전역 조명 (GI) — 루멘을 넘어서는 목표](features/global-illumination.md): 가칭: **Halo GI**
+- [GPU가 그릴 물체 고르기 (GFX-15)](features/gpu-culling.md): 장면 패스의 **불투명 물체**를 컴퓨트 셰이더가 고르고(시야 절두체, 이전 프레임 깊이로 가려짐, 거리별 메시 단계), **간접 그리기**(`glDrawElementsIndirect`)로 그립니다. 물체가 5만 개일 때 CPU가 매 프레임 하던 일(모든 물체의 시야 검사, 같은…
 - [그래프 빠르게 만들기 (GX-2)](features/graph-build.md): [그림](../../prototype/v0.5/g2.jpg) · 기획: [ux-upgrades](../planning/ux-upgrades-2026-12.md#4-gx-2-빠르게-만들기-그림)
 - [실행이 보이는 그래프 (GX-1)](features/graph-debug.md): 플레이 중 그래프가 무엇을 했는지 보여 주는 기능입니다. **런타임 쪽**(기록 · 중단점 · 한 노드씩), **실행 기록 탭**, **그래프 편집기에 그리기**(GX-1b: 굵은 실행선, 선 위의 값, 중단점 점과 "왜" 메모, 볼 대상 고르기, 메모 상자)가 모두 들어갔습니다.
 - [그래프를 문장으로 보기 (GX-3)](features/graph-sentences.md): [그림](../../prototype/v0.5/g3.jpg) · 기획: [ux-upgrades](../planning/ux-upgrades-2026-12.md#6-gx-3-문장으로-보기-그림)
@@ -63,6 +64,7 @@
 - [Python 에디터 도구 (QUEUE 5-4)](features/python-tools.md): 프로젝트의 `Tools/*.py`가 에디터 메뉴와 검사를 더합니다. **PC에 이미 설치된 Python 3**을 자식 프로세스로 실행합니다.
 - [빠른 실행 (UX-1)](features/quick-actions.md): Scene 뷰에서 오브젝트를 고르면 그 위에 자주 하는 일을 버튼 한 줄로 띄우고, 명령 팔레트(Ctrl+K)도 지금 고른 것에 할 수 있는 일을 맨 위에 보여 줍니다.
 - [화면 밖 반사 (광선, GFX-10)](features/ray-reflections.md): 거울 바닥이나 벽에 **화면 밖 물체**(카메라 뒤, 시야 위쪽)가 비칩니다. SSR은 화면에 있는 것만 알아서 그 자리에는 지금까지 프로브(하늘)만 보였습니다. 이 기능은 반사 방향으로 광선을 쏴서 맞은 면을 확산면처럼 밝혀 돌려줍니다.
+- [광선 그림자 (GFX-13)](features/ray-shadows.md): 해 그림자를 그림자 맵 대신 광선으로 구합니다. 물체가 닿는 곳은 또렷하고, 가리는 물체에서 멀어질수록 부드러워집니다. 스킨 메시와 잎(알파 마스크)도 그림자를 드리웁니다.
 - [광선 추적 (Vulkan, GFX-9)](features/ray-tracing.md): 그리기는 OpenGL이 하고 **광선 추적만 Vulkan**(`VK_KHR_ray_query` 컴퓨트)이 합니다. 두 API가 텍스처와 세마포어를 공유합니다.
 - [시퀀서 (컷신·연출 타임라인)](features/sequencer.md): > **한눈에 보기** — 장면 오브젝트에 묶인 트랙으로 컷신과 연출을 만드는 타임라인입니다(언리얼 Level Sequencer 방식). 아래 패널의 **Sequencer** 탭에서 편집합니다.
 - [하늘과 구름 (GFX-1)](features/sky-and-clouds.md): `Sky` 컴포넌트의 **Atmosphere**를 켜면 하늘, 해, 달, 구름이 시간 값 하나(`timeOfDay`, 0~24시)로 정해집니다.

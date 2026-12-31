@@ -84,6 +84,17 @@
 | `maxDistance` | 최대 거리 | float | `50` |
 | `rolloff` | 거리 감쇠 방식 | AudioRolloff | `Inverse` |
 | `rolloffFactor` | 거리 감쇠 배율 | float | `1` |
+| `occlusion` |  | bool | `true` |
+
+## AudioZone
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `size` |  | vec3 | `10,4,10` |
+| `roomSize` |  | float | `0.5` |
+| `wet` |  | float | `0.3` |
+| `damping` |  | float | `0.5` |
+| `priority` |  | int | `0` |
 
 ## BehaviorTree
 
@@ -247,6 +258,13 @@
 | `material` | 머티리얼 | string | — |
 | `bakeLightmap` | 라이트맵 굽기 | bool | `false` |
 | `motionBlur` |  | bool | `true` |
+
+## MorphTargets
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `names` |  | vector | — |
+| `values` |  | vector | — |
 
 ## NavAgent
 
@@ -607,6 +625,64 @@
 | `onClick` |  | string | — |
 | `onChanged` |  | string | — |
 | `navigable` |  | bool | `true` |
+
+## UILook
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `gradient` |  | bool | `false` |
+| `gradientColor` |  | color | `0,0,0,1` |
+| `gradientAngle` |  | float | `90` |
+| `outlineWidth` |  | float | `0` |
+| `outlineColor` |  | color | `0,0,0,1` |
+| `shadowColor` |  | color | `0,0,0,0` |
+| `shadowOffset` |  | vec2 | `0,6` |
+| `shadowBlur` |  | float | `12` |
+| `corners` |  | vec4 | `-1,-1,-1,-1` |
+| `font` |  | string | — |
+| `textGradient` |  | bool | `false` |
+| `textGradientColor` |  | color | `1,0.6,0.1,1` |
+| `textGradientAngle` |  | float | `90` |
+| `textOutlineWidth` |  | float | `0` |
+| `textOutlineColor` |  | color | `0,0,0,1` |
+| `textShadowColor` |  | color | `0,0,0,0` |
+| `textShadowOffset` |  | vec2 | `0,3` |
+| `textShadowBlur` |  | float | `0` |
+| `fillShape` |  | UIFillShape | `Right` |
+| `fillImage` |  | string | — |
+| `fillGradient` |  | bool | `false` |
+| `fillGradientColor` |  | color | `1,0.85,0.2,1` |
+| `fillGradientAngle` |  | float | `0` |
+| `fillPadding` |  | float | `-1` |
+| `arcStart` |  | float | `0` |
+| `arcSweep` |  | float | `360` |
+| `thickness` |  | float | `18` |
+| `roundCaps` |  | bool | `false` |
+
+## UIMotion
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `hoverColor` |  | color | `0,0,0,0` |
+| `pressedColor` |  | color | `0,0,0,0` |
+| `selectedColor` |  | color | `0,0,0,0` |
+| `disabledColor` |  | color | `0,0,0,0` |
+| `hoverScale` |  | float | `1` |
+| `pressedScale` |  | float | `1` |
+| `selectedScale` |  | float | `1` |
+| `stateTime` |  | float | `0.1` |
+| `appear` |  | UIAnim | `None` |
+| `disappear` |  | UIAnim | `None` |
+| `duration` |  | float | `0.25` |
+| `delay` |  | float | `0` |
+| `distance` |  | float | `80` |
+| `ease` |  | UIEase | `Out` |
+| `valueTime` |  | float | `0` |
+| `ghost` |  | bool | `false` |
+| `ghostColor` |  | color | `1,1,1,0.85` |
+| `ghostDelay` |  | float | `0.5` |
+| `ghostTime` |  | float | `0.35` |
+| `unscaledTime` |  | bool | `true` |
 
 ## UIScreen
 

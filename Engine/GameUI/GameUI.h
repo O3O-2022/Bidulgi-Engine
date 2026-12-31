@@ -11,7 +11,9 @@
 //
 // rect is the game view in the caller's units (editor: UI units; player: pixels); mouse positions are in the same.
 #include "Core/Math.h"
+#include "GameUI/GameUIComponents.h"
 #include "RHI/RHI.h"
+#include <deque>
 #include <map>
 #include <memory>
 #include <string>
@@ -21,9 +23,7 @@ namespace bdg {
 class Scene;
 class Batch2D;
 class Font;
-struct UIElement;
-struct UILook;
-struct UIMotion;
+class UIStyles;
 
 class GameUI {
 public:
@@ -33,6 +33,8 @@ public:
   bool animate = true;
   float gameSpeed = 1.f;  // the game's time next to real time: 0 while paused (elements with unscaledTime off stop)
   float fixedDt = -1.f;   // seconds per Draw; < 0 = measured with a clock (tests and fixed-frame runs give it)
+  std::string assets;     // where .uistyle files are looked for (Draw sets it)
+  int StyleLoads() const; // style files parsed so far (tests)
   struct Rect { float x = 0, y = 0, w = 0, h = 0; };
   // One frame of input for the UI: the mouse, and what the keyboard / wheel gave since the last frame.
   struct Pointer {
@@ -87,6 +89,7 @@ private:
   struct Item {
     std::string object;
     UIElement* e = nullptr;
+    UIElement* v = nullptr; // as it looks: e, or a copy with the style's values
     const UILook* look = nullptr; // never null (a plain one when the object has no UILook)
     Rect r;
     float scale = 1;
@@ -120,6 +123,10 @@ private:
   bool wasDown_ = false;
   int clicks_ = 0;
   std::map<std::string, Anim> anims_;
+  std::unique_ptr<UIStyles> styles_;
+  std::deque<UIElement> styled_;  // this Layout's styled copies (Item pointers stay valid: deques do not move them)
+  std::deque<UILook> styledLooks_;
+  std::deque<UIMotion> styledMotions_;
   uint64_t frame_ = 1;      // Draw count
   bool stepping_ = false;   // the Layout inside Draw moves the motion on
   float dt_ = 0;
