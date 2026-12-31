@@ -521,3 +521,23 @@ foreach ($spCfg in @(@('1', ''), @($narrowScale, ''), @('1', '853x480'))) { # UI
   $splog = Get-Content "$sp/Bidulgi.log" -Raw -Encoding utf8
   if ($p.ExitCode -ne 0 -or $splog -notmatch 'sprite test: drawn=1 pick=1 bounds=1 drop=1 flip=1 ortho=1 persp=1 sheet=1') { $errors += "sprite test failed at UI scale ${spScale}: $($splog -split '\r?\n' | Where-Object { $_ -match 'sprite test' })" }
 }
+# 2D tilemap (queue 2D-4): a Tilemap object and one picture; the Tilemap tool paints a stroke (one undo step), erases, fills a rectangle and adds the
+# image selected in the Project panel to the palette; the tile row stays inside the view; the tiles are drawn by the sprite renderer
+foreach ($tmCfg in @(@('1', ''), @($narrowScale, ''), @('1', '853x480'))) {
+  $tmScale = $tmCfg[0]; $tmSize = $tmCfg[1]
+  $tm = Join-Path $env:RUNNER_TEMP 'bdg-tilemap'
+  Remove-Item -Recurse -Force $tm -ErrorAction SilentlyContinue
+  & build/Release/bdg.exe new $tm --name 'TM' | Out-Null
+  $stone = New-Object System.Drawing.Bitmap 16, 16
+  for ($y = 0; $y -lt 16; $y++) { for ($x = 0; $x -lt 16; $x++) { $edge = ($x -eq 0 -or $y -eq 0 -or $x -eq 15 -or $y -eq 15); $stone.SetPixel($x, $y, [System.Drawing.Color]::FromArgb(255, $(if ($edge) { 70 } else { 130 }), 130, 140)) } }
+  $stone.Save("$tm/Assets/stone.png", [System.Drawing.Imaging.ImageFormat]::Png); $stone.Save("$tm/Assets/gem.png", [System.Drawing.Imaging.ImageFormat]::Png); $stone.Dispose()
+  $tmScene = @(Get-Content "$tm/Scenes/Main.scene" -Encoding utf8)
+  $tmScene += '{"id":"map","name":"Map","Tilemap":{"palette":[{"symbol":"#","image":"stone.png"}]}}'
+  [System.IO.File]::WriteAllLines("$tm/Scenes/Main.scene", $tmScene, (New-Object System.Text.UTF8Encoding $false))
+  $env:BDG_TILEMAP_TEST = '1'; $env:BDG_UI_SCALE = $tmScale
+  $tmArgs = @('--frames', 60); if ($tmSize) { $tmArgs += @('--size', $tmSize); $env:BDG_DISPLAY_SCALE = '1' }
+  $p = Start-Process 'build/Release/BidulgiEditor.exe' -ArgumentList $tmArgs -WorkingDirectory $tm -PassThru -Wait
+  Remove-Item Env:BDG_TILEMAP_TEST, Env:BDG_UI_SCALE, Env:BDG_DISPLAY_SCALE -ErrorAction SilentlyContinue
+  $tmlog = Get-Content "$tm/Bidulgi.log" -Raw -Encoding utf8
+  if ($p.ExitCode -ne 0 -or $tmlog -notmatch 'tilemap test: brush=1 undo=1 eraser=1 rect=1 add=1 panel=1 drawn=1') { $errors += "tilemap test failed at UI scale ${tmScale} ${tmSize}: $($tmlog -split '\r?\n' | Where-Object { $_ -match 'tilemap test' })" }
+}

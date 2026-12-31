@@ -81,6 +81,45 @@ public:
   bool started = false; // not saved: playOnStart was applied
 };
 
+// Tilemap (queue 2D-4, Docs/features/2d-3d.md): square tiles painted with a brush in the Scene view. Tiles are letters in
+// 16 x 16 chunks (empty cells are "."), the palette says what each letter is. A tile is drawn like a Sprite (same layer and
+// order rules, unlit) and `solid` ones become static Box2D colliders, merged into as few rectangles as possible.
+BSTRUCT()
+struct TilePaletteEntry {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "One character that stands for this tile in the chunks (not \".\", that is empty)") std::string symbol;
+  BPROPERTY(Edit, Tooltip = "Image file (Assets-relative); a sheet with columns / rows shows one cell") std::string image;
+  BPROPERTY(Edit, Range = "1,256") int32_t columns = 1;
+  BPROPERTY(Edit, Range = "1,256") int32_t rows = 1;
+  BPROPERTY(Edit, Range = "0,65535", Tooltip = "The cell of the sheet this tile shows") int32_t frame = 0;
+  BPROPERTY(Edit, Tooltip = "Blocks bodies: part of the merged colliders") bool solid = true;
+};
+
+// 16 x 16 tiles: `rows` are written top row first, 16 characters each; chunk (x, y) covers tiles x * 16 .. x * 16 + 15 and
+// y * 16 .. y * 16 + 15 (y grows up, like the world).
+BSTRUCT()
+struct TileChunk {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit) int32_t x = 0;
+  BPROPERTY(Edit) int32_t y = 0;
+  BPROPERTY(Edit) std::vector<std::string> rows;
+};
+
+BCLASS(Component)
+struct Tilemap {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "What each letter is (paint with the Tilemap tool in the Scene view)") std::vector<TilePaletteEntry> palette;
+  BPROPERTY(Edit, Tooltip = "The painted tiles, 16 x 16 per chunk") std::vector<TileChunk> chunks;
+  BPROPERTY(Edit, Range = "0.01,1000", Tooltip = "World size of one tile (the object's scale multiplies it)") float tileSize = 1.f;
+  BPROPERTY(Edit, Tooltip = "Tint of every tile") Color color{1, 1, 1, 1};
+  BPROPERTY(Edit, Range = "-100,100", Tooltip = "Sorting layer, like a Sprite's") int32_t layer = 0;
+  BPROPERTY(Edit, Range = "-32768,32767", Tooltip = "Order inside the layer") int32_t order = 0;
+  BPROPERTY(Edit, Tooltip = "Solid tiles block 2D bodies while playing (static Box2D colliders, merged)") bool collider = true;
+};
+
 BENUM()
 enum class LightType { Directional, Point, Spot, Rect, Tube };
 

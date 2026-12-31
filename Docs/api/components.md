@@ -476,6 +476,18 @@
 | `brushStrength` | 브러시 세기 | float | `0.5` |
 | `brushLayer` | 브러시 레이어 | int | `0` |
 
+## Tilemap
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `palette` |  | vector | — |
+| `chunks` |  | vector | — |
+| `tileSize` |  | float | `1` |
+| `color` |  | color | `1,1,1,1` |
+| `layer` |  | int | `0` |
+| `order` |  | int | `0` |
+| `collider` |  | bool | `true` |
+
 ## Transform (트랜스폼(위치·회전·크기))
 
 | 필드 | 한국어 | 타입 | 기본값 |

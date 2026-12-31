@@ -12,6 +12,7 @@
 namespace bdg {
 class Scene;
 struct Sprite;
+struct Tilemap;
 
 class SpriteRenderer {
 public:
@@ -31,6 +32,7 @@ public:
   // The scene walk is the caller's (SceneView::BuildItems already visits every object): Begin, then Add per Sprite.
   void Begin();
   void Add(RHI& rhi, const std::string& owner, const Sprite& sprite, const glm::mat4& world);
+  void AddTiles(RHI& rhi, const std::string& owner, const Tilemap& map, const glm::mat4& world); // every painted tile of a Tilemap (2D-4)
   size_t Draw(RHI& rhi, const glm::mat4& view, const glm::mat4& proj); // sorted, batched; returns sprites drawn
   void ReloadImages();                              // read every image (and its .meta) again on the next frame
   void Shutdown(RHI& rhi);
