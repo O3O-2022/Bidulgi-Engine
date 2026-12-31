@@ -59,6 +59,20 @@ const char* KindValue(AnimNotify::Kind k) { // Details value display (Korean, U1
     default: return "이벤트";
   }
 }
+// A button that reads as one in a Details panel (the UI's own buttons are flat until the mouse is over them)
+std::unique_ptr<Widget> RaisedButton(UIContext& ui, std::string id, const std::string& label) {
+  auto b = MakeCustom(std::move(id), [label](Widget& w, UIContext& u) {
+    const Theme& t = u.Tokens();
+    const float fs = t.FontSize("label", 12);
+    const Color fill = w.pressed ? t.C("raise-press") : w.hovered ? t.C("raise-hover") : t.C("raise");
+    u.Batch().Rect(w.x, w.y, w.w, w.h, fill, 4, 1, t.C("line-strong"));
+    u.Text(w.x + (w.w - u.Measure(fs, label)) * 0.5f, w.y + (w.h - fs) * 0.5f - 1, fs, t.C("fg"), label);
+  });
+  b->width = Length::Px(ui.Measure(12, label) + 28);
+  b->height = Length::Px(24);
+  b->focusable = true;
+  return b;
+}
 float Num(const std::string& s, float def) {
   char* end = nullptr;
   const float v = std::strtof(s.c_str(), &end);
@@ -1109,7 +1123,7 @@ void AnimEditor::BuildDetails(EditorModel& model, UIContext& ui) {
     auto& row = details_->Add(MakeBox(Axis::Row, 6));
     row.padT = 4;
     for (auto& [label, run] : list) {
-      auto& b = row.Add(MakeButton("anim.d.b" + std::to_string(row.children.size()), label));
+      auto& b = row.Add(RaisedButton(ui, "anim.d.b" + std::to_string(row.children.size()), label));
       b.onClick = [run](Widget&) { run(); };
     }
   };
@@ -1962,7 +1976,8 @@ void AnimEditor::DrawAssets(Widget& w, UIContext& ui) {
       }
       continue;
     }
-    const bool on = r.kind == 0 ? (montage.empty() && clip == r.path && workMode != Mode::Graph) : r.kind == 1 ? r.path == montage : r.path == graph;
+    const AnimClip* openClip = Clip(); // `clip` is empty until a clip is picked: the model's first one is the open one
+    const bool on = r.kind == 0 ? (montage.empty() && (openClip ? openClip->name : clip) == r.path && workMode != Mode::Graph) : r.kind == 1 ? r.path == montage : r.path == graph;
     if (on) b.Rect(w.x, r.y, w.w, kRowH, t.C("selection"), 3);
     ui.Text(w.x + 16, r.y + (kRowH - fs) * 0.5f - 1, fs, t.C("fg"), ui.FitText(fs, r.text, w.w - 22));
   }

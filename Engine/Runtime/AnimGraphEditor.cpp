@@ -33,6 +33,20 @@ void TriDown(Batch2D& b, float x, float y, float w, float h, Color c) {
   const float q[4][2] = {{x, y}, {x + w, y}, {x + w * 0.5f, y + h}, {x + w * 0.5f, y + h}};
   b.Quad(q, c);
 }
+// A button that reads as one in a Details panel (the UI's own buttons are flat until the mouse is over them)
+std::unique_ptr<Widget> RaisedButton(UIContext& ui, std::string id, const std::string& label) {
+  auto b = MakeCustom(std::move(id), [label](Widget& w, UIContext& u) {
+    const Theme& t = u.Tokens();
+    const float fs = t.FontSize("label", 12);
+    const Color fill = w.pressed ? t.C("raise-press") : w.hovered ? t.C("raise-hover") : t.C("raise");
+    u.Batch().Rect(w.x, w.y, w.w, w.h, fill, 4, 1, t.C("line-strong"));
+    u.Text(w.x + (w.w - u.Measure(fs, label)) * 0.5f, w.y + (w.h - fs) * 0.5f - 1, fs, t.C("fg"), label);
+  });
+  b->width = Length::Px(ui.Measure(12, label) + 28);
+  b->height = Length::Px(24);
+  b->focusable = true;
+  return b;
+}
 float Num(const std::string& s, float def) {
   char* end = nullptr;
   const float v = std::strtof(s.c_str(), &end);
@@ -1261,7 +1275,7 @@ void AnimGraphEditor::BuildDetails(EditorModel& model, UIContext& ui) {
     c.onChange = [commit](Widget& w) { commit(w.text2 == "true"); };
   };
   auto button = [&](const std::string& label, std::function<void()> run) {
-    auto& bt = details_->Add(MakeButton("ag.d.b" + std::to_string(details_->children.size()), label));
+    auto& bt = details_->Add(RaisedButton(ui, "ag.d.b" + std::to_string(details_->children.size()), label));
     bt.onClick = [run](Widget&) { run(); };
   };
   auto secs = [](float v) { return std::format("{:.3g}", v); };
