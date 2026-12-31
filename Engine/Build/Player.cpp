@@ -383,6 +383,9 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
   view->quality = bdg::QualityPreset(TierOf(d.startQuality));
   view->renderScalePercent = d.renderScale;
   view->targetFps = d.targetFps;
+  view->rayShadows = d.rayShadows;
+  view->rayReflections = d.rayReflections;
+  view->rayIndirect = d.rayIndirect;
 
   // the project is the working folder from here on (scenes, data tables and caches are found relative to it)
   fs::current_path(content, ec);
@@ -443,6 +446,13 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
       bdg::QualityTier parsed;
       if (q != "Auto" && bdg::TierFromString(q, parsed)) tier = parsed;
       view->quality = bdg::QualityPreset(tier);
+      auto wants = [&](const char* key, bool project) {
+        const std::string v = s.Str(key);
+        return v == "On" || (v != "Off" && project);
+      };
+      view->rayShadows = wants("graphics.rayShadows", d.rayShadows);
+      view->rayReflections = wants("graphics.rayReflections", d.rayReflections);
+      view->rayIndirect = wants("graphics.rayIndirect", d.rayIndirect);
     };
     gs.Apply();
   }
