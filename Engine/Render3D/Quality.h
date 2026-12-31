@@ -103,7 +103,9 @@ struct QualitySettings {
   float rtSunSize = 0.265f;   // GFX-13: angular RADIUS of the sun in degrees (the real sun is 0.53 across): how soft shadows get with distance
   int rtShadowSamples = 1;    // checks: rays per texel toward the sun's disc (many, with the filter off: the reference picture)
   bool rtShadowFilter = true; // checks: false shows what one frame's rays found, no history, no neighbours
+  float rtGiRange = 0.f;      // checks: metres the fine indirect rays stand for the light (0 = RtReflect::kGiRange)
   bool rtGiRef = false;       // checks: the indirect light averaged over many frames, rays all the way (no filter, no 4 m range)
+  bool rtReflectRef = false;   // checks: the reflection rays averaged over many frames, unfiltered and unclamped
   bool rtReflectCpu = false;  // trace those rays on the CPU instead of the ray tracing GPU (checks; without one the effect is off)
   int gpuCull = 2;            // GFX-15: 0 off, 1 on, 2 automatic (on for a scene of 1000 objects or more whose objects mostly share meshes and materials, on a real GPU); the opaque objects of the scene pass are picked by a compute shader (frustum, last frame's depth) and drawn by indirect draws; needs GL 4.3, never on the web. Was: the opaque objects of the scene pass are picked by a compute shader (frustum, last frame's depth) and drawn by indirect draws; needs GL 4.3, never on the web
   bool occlusionCull = false; // GFX-7: objects hidden behind others in the previous frames' depth are not drawn (read back a frame late, tested on the CPU)

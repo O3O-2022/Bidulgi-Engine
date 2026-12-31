@@ -106,7 +106,7 @@ void main() {
   bool last = uP.w >= uQ2.z; // the last pass takes the premultiplication away
   float wide = uP.w < 0.5 ? 0.0 : uQ2.w > 0.5 ? step(3.0, info.z) : smoothstep(0.08, 0.4, info.z); // (step 0: no filter asked for)
   if (wide <= 0.0) { oColor = last ? vec4(centre.rgb / max(centre.a, 1e-4), centre.a) : centre; return; } // a mirror stays sharp
-  int gap = uQ2.w > 0.5 ? max(1, int(info.z * 0.25 + 0.5)) : max(1, int(uP.w * wide + 0.5));
+  int gap = uQ2.w > 0.5 ? max(1, int(info.z * 0.25 + 0.5)) : max(1, int(uP.w * wide * (info.x < 8.0 ? 2.5 : 1.0) + 0.5)); // newly seen (short history): mix farther
   vec3 n0 = normalize(textureLod(uGeo, vUV, 0.0).xyz);
   vec4 sum = centre * 4.0;
   float wsum = 4.0;

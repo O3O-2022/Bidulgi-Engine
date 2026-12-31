@@ -1114,7 +1114,7 @@ vec4 RayIndirect() {
   vec3 env = ProbeSpecular(probe, R, vWorld, rough);   // and what the surface mirrors, blurred by roughness
   if (uRt.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // GFX-10: what rays found off screen, under the SSR below (where the picture has it, SSR wins; at its fading edge both mix)
     vec4 rtr = textureLod(uRtRefl, gl_FragCoord.xy * uScreen.zw, 0.0);
-    env = mix(env, rtr.rgb, rtr.a * (1.0 - smoothstep(0.55, 0.65, rough)));
+    env = mix(env, rtr.rgb, rtr.a * (1.0 - smoothstep(0.75, 0.85, rough)));
   }
   if (uSsr.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // (under a coat the march is the coat's) // screen-space reflection where the ray finds the picture; the probe elsewhere
     if (uRt.x > 0.5 && rough < 0.1) gSsrJitter = 0.0; // the march's noise would speckle the sharp reflection the rays laid under it
@@ -5252,7 +5252,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rf.frame = rs.frame;
       if (gi) {
         rf.pass = rt::RtReflectFrame::Pass::IndirectLight;
-        rf.giRange = q.rtGiRef ? 1e9f : RtReflect::kGiRange;
+        rf.giRange = q.rtGiRef ? 1e9f : q.rtGiRange > 0.f ? q.rtGiRange : RtReflect::kGiRange;
       }
       rf.skyDrawn = light.background.draw;
       const SkyBackground3D& bg = light.background;
@@ -5301,7 +5301,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     if (denoised_) // GFX-12: the shared denoiser (history of the surface point, clamped to the neighbourhood, then a-trous)
       denoised = rtDenoise_.Run(rs.denoise, gpu && rs.sharedId ? rs.shared : rs.rays, rhi_->RenderTargetColor(geoRT_), hw, hh,
                                 {invVP, rs.valid ? rs.prevVP : vp0, cam.position, fwdNow, rs.prevPos, rs.prevFwd}, rs.valid, fullscreen_,
-                                gi ? (q.rtGiRef ? RtDenoise::Settings{0.f, 1000.f, 0} : RtDenoise::Settings{0.03f, 2.f, 5}) : RtDenoise::Settings{});
+                                gi ? (q.rtGiRef ? RtDenoise::Settings{0.f, 1000.f, 0} : RtDenoise::Settings{0.03f, 2.f, 5}) : q.rtReflectRef ? RtDenoise::Settings{0.f, 1000.f, 0} : RtDenoise::Settings{});
     const int prev = rs.cur, next = 1 - rs.cur;
     if (!denoised_) {
       struct RtData { float invVP[16], prevVP[16], pos[4], fwd[4], p[4], qq[4]; } rd{};

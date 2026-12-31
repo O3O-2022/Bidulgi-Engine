@@ -1489,6 +1489,14 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
   const auto now = std::chrono::steady_clock::now();
   const double dt = std::chrono::duration<double, std::milli>(now - last).count();
   last = now;
+  // a slow turn, to look for flicker, ghosts and blotches: BDG_PERFSCENE_SPIN degrees a frame from frame 61 on (at frame 140 the
+  // camera has turned 80 times that; BDG_PERFSCENE_YAW turns a still camera there to compare), BDG_PERFSCENE_SEQ saves the last frames
+  if (const char* yaw = std::getenv("BDG_PERFSCENE_YAW"); yaw && frame == 3) sv->camera.yaw += (float)std::atof(yaw);
+  if (const char* spin = std::getenv("BDG_PERFSCENE_SPIN"); spin && frame > 60 && frame <= 140) sv->camera.yaw += (float)std::atof(spin);
+  if (const char* seq = std::getenv("BDG_PERFSCENE_SEQ"); seq && frame > 128 && frame <= 140) {
+    const gfxtest::Shot shot = gfxtest::Grab(e);
+    bdg::WritePNG(std::format("{}-{}.png", seq, frame).c_str(), shot.w, shot.h, shot.px.data(), true);
+  }
   if (path && frame >= 100 && frame < 220) {
     sv->camera.pivot += sv->camera.Forward() * 0.15f;
     sv->camera.yaw += 0.5f;

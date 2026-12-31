@@ -15,7 +15,7 @@
 namespace bdg {
 class RtReflect {
 public:
-  static constexpr float kMirrorBelow = 0.1f, kOffAbove = 0.65f; // roughness: one exact ray, no ray at all
+  static constexpr float kMirrorBelow = 0.1f, kOffAbove = 0.85f; // roughness: one exact ray, no ray at all
   struct Camera {
     glm::vec3 pos{0};
     glm::mat4 invViewProj{1.f};
@@ -37,7 +37,9 @@ public:
   // leaves (or goes beyond the range) takes what the probes have there; with no probe grid running the range is unlimited and the
   // ray that leaves sees the sky. Returns the light arriving along the ray (the same units as the probes' irradiance / pi).
   static glm::vec3 GiSample(const DynamicGI& world, const Light3D& light, const glm::vec3& p, const glm::vec3& n, uint32_t seed, float range);
-  static constexpr float kGiRange = 4.f; // metres: near light and occlusion by rays, the rest by the probes
+  // Metres a ray's hit is lit directly; farther, the probes stand in. 4 m let the coarse probes leak light into recesses
+  // (Bistro windows, Sponza arches: 2-3/255 too bright against whole paths), so only very far hits take them now.
+  static constexpr float kGiRange = 1000.f;
   // The same rows as Trace, for the diffuse light of the surface each pixel sees: alpha +stamp with rgb the sample, -stamp for sky.
   void TraceGi(const DynamicGI& world, const Light3D& light, const Camera& cam, int w, int h, uint32_t frame, int rays, Rows& out) const;
   DynamicGI& Own() { return own_; } // a scene of its own for when no GI grid is running

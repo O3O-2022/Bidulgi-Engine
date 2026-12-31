@@ -255,6 +255,8 @@ bool ApplyQualityOverrides(std::string_view list, QualitySettings& q, std::strin
     else if (key == "rtshadow") q.rtShadow = v != 0;
     else if (key == "rtshsamples") q.rtShadowSamples = std::clamp((int)v, 1, 256);
     else if (key == "rtshfilter") q.rtShadowFilter = v != 0;
+    else if (key == "rtreflref") q.rtReflectRef = v != 0;
+    else if (key == "rtgirange") q.rtGiRange = v;
     else if (key == "rtgiref") q.rtGiRef = v != 0;
     else if (key == "rtsunsize") q.rtSunSize = std::clamp((float)v, 0.f, 10.f);
     else if (key == "gpucull") q.gpuCull = (int)std::clamp((double)v, 0.0, 2.0);

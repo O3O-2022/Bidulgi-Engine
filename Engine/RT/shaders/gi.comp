@@ -209,6 +209,29 @@ vec2 Numbers(uvec2 at, float frame, float salt) {
   return fract(vec2(a, b) + frame * vec2(0.7548776662, 0.5698402909));
 }
 
+// The reference the two-bounce estimate below is judged against: a whole path, no probes, a new direction at every hit
+// (random, not the low-discrepancy sequence: eight correlated dimensions would bias it).
+vec3 Path(vec3 o, vec3 d, uvec2 at, float frame) {
+  vec3 light = vec3(0.0), kept = vec3(1.0);
+  uint seed = Hash(at.x + Hash(at.y + Hash(uint(frame))));
+  for (int bounce = 0; bounce < 8; ++bounce) {
+    Found hit;
+    if (!Trace(o, d, hit)) return light + kept * Sky(d);
+    vec3 n = hit.normal;
+    if (dot(n, d) > 0.0) n = -n;
+    vec3 p = o + d * hit.t;
+    Surface s = surfaces[hit.instance];
+    light += kept * Shade(p, n, s, false);
+    kept *= s.albedo.rgb;
+    seed = Hash(seed + 0x9e3779b9u);
+    float u = float(seed >> 8) / 16777216.0;
+    seed = Hash(seed + 0x9e3779b9u);
+    o = p + n * 0.01;
+    d = Cosine(n, vec2(u, float(seed >> 8) / 16777216.0));
+  }
+  return light;
+}
+
 void main() {
   uint w = f.grid.x, h = f.grid.y, x = gl_GlobalInvocationID.x, y = gl_GlobalInvocationID.y;
   if (x >= w || y >= h) return;
@@ -223,7 +246,8 @@ void main() {
     if (dot(n, d) > 0.0) n = -n;
     vec3 p = f.camPos.xyz + d * first.t, o = p + n * 0.01, d1 = Cosine(n, Numbers(uvec2(x, y), frame, 0.0));
     vec3 light;
-    if (!Trace(o, d1, second)) light = Sky(d1); // left the scene: the sky, whatever the range
+    if (range > 1e8) light = Path(o, d1, uvec2(x, y), frame); // the reference (rtgiref)
+    else if (!Trace(o, d1, second)) light = Sky(d1); // left the scene: the sky, whatever the range
     else if (f.probeCount.w != 0 && second.t > range) light = Irradiance(p + n * 0.05, n);
     else {
       vec3 n2 = second.normal;
