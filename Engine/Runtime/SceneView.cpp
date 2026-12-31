@@ -149,6 +149,8 @@ bool SceneView::Init(RHI& rhi, Renderer3D& r) {
 }
 
 void SceneView::Shutdown() {
+  if (uploading_ && r_) r_->DestroyModel(uploading_->model);
+  uploading_.reset();
   if (!r_) return;
   if (terrain_ && rhi_) terrain_->Shutdown(*rhi_, *r_);
   if (rhi_) ShutdownParticleRenderer(*rhi_);
@@ -195,22 +197,56 @@ void SceneView::DestroyMorphInst(MorphInst& m) {
   m = {};
 }
 
-const SceneView::MeshEntry* SceneView::Resolve(const std::string& name, const AssetDatabase* assets) {
+const SceneView::MeshEntry* SceneView::Resolve(const std::string& name, const AssetDatabase* assets, bool now) {
   if (name.empty()) return nullptr;
   std::string ext = Lower(bdg::PathToU8(fs::path(name).extension()));
   const AssetRecord* rec = assets && IsModelFile(ext) ? assets->ByPath(name) : nullptr;
   auto it = meshes_.find(name);
   if (it != meshes_.end() && (!rec || it->second.hash == rec->hash)) return it->second.missing ? &builtins_["cube"] : &it->second;
-  if (it != meshes_.end()) { DestroyEntry(it->second); meshes_.erase(it); } // the file changed: import again
+  std::unique_ptr<LoadedModel> loaded;
+  Model3D uploaded; // already on the GPU (asyncModels)
+  if (rec) {
+    const fs::path full = fs::path(std::u8string((const char8_t*)assets->Root().c_str())) / fs::path(std::u8string((const char8_t*)name.c_str()));
+    if (asyncModels && !now) {
+      const auto waiting = [&]() { return it != meshes_.end() && !it->second.missing ? &it->second : nullptr; }; // a changed file: the old one until then
+      if (!uploading_) { // one model at a time goes up
+        std::unique_ptr<LoadedModel> read = loader_.Take(full, rec->hash);
+        if (!read) return waiting();
+        if (read->ok) {
+          uploading_ = std::make_unique<Uploading>(Uploading{name, std::move(read), {}, 0});
+          uploading_->model = r_->BeginModel(uploading_->loaded->model); // the textures; the meshes follow from the next frame
+          uploadedThisFrame_ = true;
+          return waiting();
+        }
+        loaded = std::move(read);
+      } else {
+        if (uploading_->name != name || uploadedThisFrame_) return waiting();
+        uploadedThisFrame_ = true;
+        const ImportedModel& big = uploading_->loaded->model;
+        const auto start = std::chrono::steady_clock::now();
+        while (uploading_->next < big.primitives.size() && std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < 0.1)
+          r_->AddModelPrimitive(uploading_->model, big, uploading_->next++);
+        if (uploading_->next < big.primitives.size()) return waiting();
+        r_->FinishModel(uploading_->model, big);
+        uploaded = std::move(uploading_->model);
+        loaded = std::move(uploading_->loaded);
+        uploading_.reset();
+      }
+    } else {
+      loaded = std::make_unique<LoadedModel>();
+      loaded->ok = ImportModel(full, loaded->model, &loaded->error);
+    }
+  }
+  if (it != meshes_.end()) { DestroyEntry(it->second); meshes_.erase(it); } // the file changed: imported again
   MeshEntry e;
   if (rec) {
-    ImportedModel im;
-    std::string err;
-    fs::path full = fs::path(std::u8string((const char8_t*)assets->Root().c_str())) / fs::path(std::u8string((const char8_t*)name.c_str()));
-    if (ImportModel(full, im, &err)) {
+    ImportedModel& im = loaded->model;
+    const std::string& err = loaded->error;
+    const fs::path full = fs::path(std::u8string((const char8_t*)assets->Root().c_str())) / fs::path(std::u8string((const char8_t*)name.c_str()));
+    if (loaded->ok) {
       e.isModel = true;
       e.hash = rec->hash;
-      e.model = r_->UploadModel(im);
+      e.model = uploaded.meshes.empty() ? r_->UploadModel(im) : std::move(uploaded);
       e.gen = ++importGen_;
       if (!im.morphNames.empty()) { // ANIM-8: blend shapes
         e.morph = std::make_shared<MeshEntry::MorphInfo>();
@@ -293,6 +329,12 @@ Material3D SceneView::MaterialFor(const std::string& name) {
 }
 
 void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
+  loader_.NewFrame();
+  uploadedThisFrame_ = false;
+  if (assets && assets->Root() != lodRoot_) { // levels of detail are kept beside the project's other caches
+    lodRoot_ = assets->Root();
+    LodBuilder::Instance().SetCacheFolder(PathU8(lodRoot_).parent_path() / ".cache" / "lods");
+  }
   for (auto it = blocks_.begin(); it != blocks_.end();) { // greybox meshes nobody used last frame
     if (it->second.hash == 0) { r_->DestroyMesh(it->second.mesh); it = blocks_.erase(it); }
     else { it->second.hash = 0; ++it; }
@@ -1213,7 +1255,7 @@ const SceneView::MeshEntry* SceneView::SplineMeshFor(const std::string& id, cons
   sv.type = mv.type = FieldType::Struct;
   sv.structType = &Spline::StaticType();
   mv.structType = &SplineMesh::StaticType();
-  const MeshEntry* src = sm.shape == SplineMeshShape::Mesh ? Resolve(sm.mesh, assets) : nullptr;
+  const MeshEntry* src = sm.shape == SplineMeshShape::Mesh ? Resolve(sm.mesh, assets, true) : nullptr; // built once: read it now
   MeshData merged; // a model: every placed primitive in model space
   const MeshData* source = nullptr;
   if (src && !src->isModel) source = &src->cpu;
@@ -2264,7 +2306,7 @@ void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, cons
     if (!o) continue;
     for (auto c = o->children.rbegin(); c != o->children.rend(); ++c) stack.push_back(*c);
     for (const Component& c : o->components)
-      if (c.type == &Camera::StaticType()) { cam = static_cast<const Camera*>(c.data); camId = o->id; break; }
+      if (c.type == &Camera::StaticType() && (viewCamera.empty() || o->name == viewCamera)) { cam = static_cast<const Camera*>(c.data); camId = o->id; break; }
   }
   gameCamera_ = cam != nullptr;
   if (!cam) return;
@@ -2286,7 +2328,7 @@ void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, cons
   c.orthoSize = cam->orthographic ? std::max(cam->orthographicSize, 0.01f) : 0.f; // 2D (queue 2D-2)
   c.nearZ = std::max(cam->nearClip, 0.001f);
   c.farZ = std::max(cam->farClip, c.nearZ * 2);
-  if (const SequenceCameraState& sq = SequenceCamera(); sq.on) c = sq.camera; // 7-2: a sequence's camera cut
+  if (const SequenceCameraState& sq = SequenceCamera(); sq.on && viewCamera.empty()) c = sq.camera; // 7-2: a sequence's camera cut
   if (gameShake.Size() > 0) { // camera shake (E-9): offset along the camera's own axes, small turns, FOV
     glm::vec3 f = glm::normalize(c.target - c.position), u = c.up, r = glm::normalize(glm::cross(f, u));
     u = glm::normalize(glm::cross(r, f));
@@ -2370,6 +2412,13 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
   b.Image(w.x, w.y, w.w, w.h, rhi_->RenderTargetColor(rt_), 0, 1, 1, 0);
   b.PushClip(w.x, w.y, w.w, w.h);
   if (camera.twoD && showGrid) DrawGrid2D(b, t);
+  if (ModelsLoading() > 0) { // model files still being read or going up: they appear when ready
+    const float fs = t.FontSize("overlay", 11);
+    const std::string note = "모델 불러오는 중…";
+    const float nw = ui.Measure(fs, note) + 18;
+    b.Rect(w.x + 10, w.y + w.h - 32, nw, 22, t.C("win"), t.N("radius-pill", 12), 1, t.C("line"));
+    ui.Text(w.x + 19, w.y + w.h - 28, fs, t.C("fg-dim"), note);
+  }
   if (model) DrawSelectionShapes(b, t, *model); // camera frustum, light range / cone / direction (E-3)
   if (model && !camera.twoD) navView_.Draw(b, &ui, camera.ToCamera(), pw_, ph_, vx_, vy_, vw_, vh_, *model); // navigation mesh, paths (AI-1)
   if (model && model->playing) DebugDraw::Instance().Draw(b, &ui, camera.ToCamera(), pw_, ph_, vx_, vy_, vw_, vh_); // Debug.DrawLine ... (4-4b)

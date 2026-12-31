@@ -11,7 +11,7 @@
 // Toggle adds one in the middle. Preview: a click flips the toggle as in the game; leaving the preview puts it back
 // (no undo steps).
 namespace uidesignertest {
-std::string tab = "-", select = "-", move = "-", resize = "-", snap = "-", anchor = "-", undo = "-", resolution = "-", palette = "-", preview = "-";
+std::string tab = "-", select = "-", move = "-", resize = "-", snap = "-", anchor = "-", undo = "-", resolution = "-", palette = "-", preview = "-", groups = "-";
 std::string added;
 float dropX = 0, dropY = 0;
 bdg::GameUI::Rect r0, title0;
@@ -203,11 +203,25 @@ void InjectUIDesignerTest(bdg_engine* e, int frame, float scale) {
     bdg::UIElement* t = element(added.c_str());
     if (preview.empty()) preview = !d.preview && t && t->value == 1.f && m->bus.UndoDepth() == depth0 ? "1" : std::format("0(after: value {} undo {}->{})", t ? t->value : -1, depth0, m->bus.UndoDepth());
   }
+  if (frame == 41) { // a palette group folds and opens again by its title
+    float x, y;
+    if (d.ControlCenter("group.기본", x, y)) click(x, y);
+  }
+  if (frame == 43) {
+    float x, y;
+    const bool folded = !d.ControlCenter("pal.Panel", x, y) && d.ControlCenter("pal.HBox", x, y);
+    if (d.ControlCenter("group.기본", x, y)) click(x, y);
+    groups = folded ? "" : "0(not folded)";
+  }
+  if (frame == 45) {
+    float x, y;
+    if (groups.empty()) groups = d.ControlCenter("pal.Panel", x, y) ? "1" : "0(not opened)";
+  }
 }
 void ReportUIDesignerTest(bdg_engine*) {
   using namespace uidesignertest;
-  bdg::LogInfo("uidesigner test: tab={} select={} move={} resize={} snap={} anchor={} undo={} resolution={} palette={} preview={}", tab, select, move,
-               resize, snap, anchor, undo, resolution, palette, preview);
+  bdg::LogInfo("uidesigner test: tab={} select={} move={} resize={} snap={} anchor={} undo={} resolution={} palette={} preview={} groups={}", tab, select, move,
+               resize, snap, anchor, undo, resolution, palette, preview, groups);
 }
 BDG_EDITOR_TEST("BDG_UIDESIGNER_TEST", InjectUIDesignerTest, ReportUIDesignerTest)
 

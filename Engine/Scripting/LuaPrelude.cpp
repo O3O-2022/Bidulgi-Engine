@@ -346,7 +346,7 @@ function Input.EnableContext(name, on) call("inputcontext", { name = name, on = 
 
 UI = {}
 local uiSeenClicks = {}
-for _, kind in ipairs({ "Text", "Button", "Image", "Panel", "Bar", "Toggle", "Slider", "Input", "Dropdown", "ScrollView" }) do
+for _, kind in ipairs({ "Text", "Button", "Image", "Panel", "Bar", "Toggle", "Slider", "Input", "Dropdown", "ScrollView", "SpinBox", "Selector", "Radio", "Tabs", "Menu", "Dialog", "List" }) do
   UI[kind] = function(name)
     local g = Game.Find(name)
     if g == nil then error("UI." .. kind .. ": no object named " .. name, 2) end
@@ -361,9 +361,15 @@ for _, kind in ipairs({ "Text", "Button", "Image", "Panel", "Bar", "Toggle", "Sl
           return n > was
         end
         if k == "down" or k == "held" then return c.pressed == true end
+        if k == "items" then return component(id, "UIList").items end
+        if k == "index" then return math.floor(c.value + 0.5) end
         return c[k]
       end,
-      __newindex = function(_, k, v) c[k] = v end,
+      __newindex = function(_, k, v)
+        if k == "items" then component(id, "UIList").items = type(v) == "table" and table.concat(v, "\n") or v
+        elseif k == "index" then c.value = v
+        else c[k] = v end
+      end,
     })
   end
 end

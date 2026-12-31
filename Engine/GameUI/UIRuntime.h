@@ -33,6 +33,9 @@ public:
   static bool Close(Scene& scene, CommandBus& bus, const std::string& name);
   static bool IsOpen(const Scene& scene, const std::string& name);
   static bool AnyOpen(const Scene& scene); // some screen opened by UIScreen / UI.Open is up: a menu is showing
+  static bool PausesGame(const Scene& scene); // a visible canvas with pausesGame
+  static bool MenuUp(const Scene& scene);     // a visible canvas with closeOnBack: the arrows / pad work in it
+  std::function<void()> quit;                 // the "quit" action
 
   // "Object.Component.field" -> the value as JSON (false: not there). Exposed for tests and tools.
   static bool ReadBinding(Scene& scene, const std::string& path, std::string& json);
@@ -41,9 +44,12 @@ public:
   static void HideSubtitle(Scene& scene);
 
 private:
-  struct State { int clicks = 0; float value = 0; std::string text; bool seen = false; };
+  struct State { int clicks = 0; float value = 0; std::string text; bool seen = false; bool setting = false; float set = 0; };
+  static void BindSetting(struct UIElement& e, const std::string& key, State& st);
   std::string FindByName(Scene& scene, const std::string& name);
   void Dispatch(Scene& scene, CommandBus& bus, const std::string& target, const std::string& valueJson);
+  bool Action(Scene& scene, CommandBus& bus, const std::string& action); // "show:X" / "hide:X" / "open:S" / "close:S" / "quit"
+  void Show(Scene& scene, CommandBus& bus, const std::string& name, bool on);
   std::map<std::string, State> states_;
   std::map<std::string, std::string> byName_;
   size_t knownObjects_ = 0;

@@ -74,6 +74,8 @@ bool ImportGltf(const std::filesystem::path& path, ImportedModel& out, std::stri
 // meshoptimizer pass every importer uses: dedup, vertex cache, overdraw, fetch order. Returns ACMR {before, after}.
 std::pair<float, float> OptimizeMesh(MeshData& m);
 std::pair<float, float> OptimizeMesh(MeshData& m, std::vector<SkinVertex>& skin); // keeps the skin stream in step
+// Same with morph targets (and optionally a skin) kept in step: vertices only merge when every stream agrees (ANIM-8).
+std::pair<float, float> OptimizeMeshMorph(MeshData& m, std::vector<SkinVertex>* skin, std::vector<MorphTarget>& morphs);
 // The model's box over all instances (skinned primitives in their rest pose); both importers call it last.
 void ComputeModelBounds(ImportedModel& out);
 // Same from bytes already in memory (.gltf text or .glb); relative URIs resolve against baseDir.

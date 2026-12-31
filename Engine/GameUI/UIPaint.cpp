@@ -160,15 +160,22 @@ void UIPaint::Text(const UILook& L, float scale, float fontSize, const Rect& r, 
     float y = top + dy;
     for (size_t k = 0; k < lines.size(); ++k, y += lh) draw(xs[k] + dx, y, lines[k]);
   };
-  const float outline = L.textOutlineWidth * s;
+  // A style gives one weight and one rim for a class of text; on small letters both shrink, or the strokes run together.
+  const float weight = std::clamp((size - 16.f) * 0.045f, 0.f, L.textWeight * s); // bold: the glyphs themselves grown
+  const float rim = std::min(L.textOutlineWidth * s, size * 0.06f);
+  const float outline = L.textOutlineWidth > 0 ? rim + weight : weight; // the shadow covers the bold shape
+  const bool lined = L.textOutlineWidth > 0, styled = lined || weight > 0;
   if (L.textShadowColor.a > 0) {
-    const float blur = L.textShadowBlur * s;
-    each(L.textShadowOffset.x * s, L.textShadowOffset.y * s, [&](float x, float y, std::string_view l) {
+    // Under heavy letters a long shadow reads as a blot on small text: keep it near the letters there.
+    const float reach = styled ? size * 0.1f : 1e6f;
+    const float blur = std::min(L.textShadowBlur * s, reach);
+    const float dx = std::clamp(L.textShadowOffset.x * s, -reach, reach), dy = std::clamp(L.textShadowOffset.y * s, -reach, reach);
+    each(dx, dy, [&](float x, float y, std::string_view l) {
       if (outline > 0 || blur > 0) f->DrawStyled(b, x, y, size, L.textShadowColor, l, outline, blur);
       else f->DrawText(b, x, y, size, L.textShadowColor, l);
     });
   }
-  if (outline > 0)
+  if (lined)
     each(0, 0, [&](float x, float y, std::string_view l) { f->DrawStyled(b, x, y, size, L.textOutlineColor, l, outline, 0); });
   if (L.textGradient) {
     Color to = L.textGradientColor;
@@ -176,12 +183,11 @@ void UIPaint::Text(const UILook& L, float scale, float fontSize, const Rect& r, 
     b.Ramp(left, top, right - left, lh * (float)lines.size(), to, L.textGradientAngle);
   }
   each(0, 0, [&](float x, float y, std::string_view l) {
-    if (outline > 0) f->DrawStyled(b, x, y, size, col, l, 0, 0); // the same glyph shapes as its outline
+    if (styled) f->DrawStyled(b, x, y, size, col, l, weight, 0); // the same glyph shapes as its outline
     else f->DrawText(b, x, y, size, col, l);
   });
   b.EndRamp();
   if (f != font) b.SetTextAtlas(main);
-
 }
 
 } // namespace bdg

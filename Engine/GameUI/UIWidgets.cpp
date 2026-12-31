@@ -31,6 +31,19 @@ const UIRange& RangeOr(const UIRange* r) {
   static const UIRange plain;
   return r ? *r : plain;
 }
+// Letters on a bright accent: dark when white would not read, then without the outline and shadow meant for white.
+void AccentText(UIPaint& paint, const UILook& look, float s, float size, const UIPaint::Rect& r, const std::string& text, Color color, Color accent) {
+  const Color c = uistyle::Readable(color, accent);
+  if (c.r == color.r && c.g == color.g && c.b == color.b) {
+    paint.Text(look, s, size, r, text, UITextAlign::Center, c);
+    return;
+  }
+  UILook plain = look;
+  plain.textOutlineWidth = 0;
+  plain.textShadowColor.a = 0;
+  plain.textGradient = false;
+  paint.Text(plain, s, size, r, text, UITextAlign::Center, c);
+}
 // Where a number sits in its range, 0..1, and back; steps snap to min + n * step.
 float Unit(const UIRange& r, float v) { return r.max > r.min ? std::clamp((v - r.min) / (r.max - r.min), 0.f, 1.f) : 0.f; }
 float Snapped(const UIRange& r, float v) {
@@ -130,6 +143,17 @@ void GameUI::DrawWidget(const Item& i) {
       const Color face = L.knobColor.a > 0 ? L.knobColor : Color{1, 1, 1, 0.55f};
       b.Rect(t.x + 2 * s, t.y + 2 * s, t.w - 4 * s, t.h - 4 * s, Shade(face, e.pressed ? 0.8f : e.hovered ? 1.2f : 1.f), round,
              L.knobOutlineWidth > 0 ? L.knobOutlineWidth * s : 0, L.knobOutlineColor);
+      break;
+    }
+    case UIKind::View3D: {
+      paint.Box(L, s, P(i.r), e.color, rad);
+      const auto it = cameraPictures.find(e.text);
+      if (it != cameraPictures.end() && it->second.Valid()) {
+        b.Image(i.r.x, i.r.y, i.r.w, i.r.h, it->second, 0, 1, 1, 0);
+      } else { // not rendered here (the UI Designer): where it will be
+        b.Rect(i.r.x, i.r.y, i.r.w, i.r.h, {0, 0, 0, 0.35f}, rad, 2 * s, {1, 1, 1, 0.25f});
+        paint.Text(L, s, e.fontSize, P(i.r), e.text.empty() ? "3D" : "3D: " + e.text, UITextAlign::Center, Fade(e.textColor, 0.6f));
+      }
       break;
     }
     case UIKind::RichText:
@@ -255,7 +279,8 @@ void GameUI::DrawInputWidget(const Item& i) {
     }
     case UIKind::TextArea: { // many lines, wrapped; the last ones stay in view
       const bool on = e.focused;
-      paint.Box(L, s, P(i.r), field, rad, (on ? 2.f : 1.f) * s, on ? uistyle::kAccent : Color{1, 1, 1, e.hovered ? 0.6f : 0.3f});
+      const bool own = L.outlineWidth > 0 && !on && !e.hovered; // the style's line stands
+      paint.Box(L, s, P(i.r), field, rad, own ? 0.f : (on ? 2.f : 1.f) * s, on ? e.fillColor : Color{1, 1, 1, e.hovered ? 0.6f : 0.3f});
       const bool empty = e.text.empty();
       const std::string& t = empty ? e.placeholder : e.text;
       const float pad = 12 * s, room = i.r.w - 2 * pad, lh = e.fontSize * s * 1.3f;
@@ -297,14 +322,27 @@ void GameUI::DrawInputWidget(const Item& i) {
         for (int k = 0; k < n; ++k) {
           const UIPaint::Rect c{i.r.x + w * (float)k + 2 * s, i.r.y, w - 4 * s, i.r.h};
           paint.Box(L, s, c, k == at ? e.fillColor : uistyle::kButtonFill, corner(rad));
-          paint.Text(L, s, e.fontSize, c, names[(size_t)k], UITextAlign::Center, Fade(e.textColor, k == at ? 1.f : 0.7f));
+          if (k == at) AccentText(paint, L, s, e.fontSize, c, names[(size_t)k], e.textColor, e.fillColor);
+          else paint.Text(L, s, e.fontSize, c, names[(size_t)k], UITextAlign::Center, Fade(e.textColor, 0.7f));
         }
       } else { // round marks with their names
         const float h = i.r.h / (float)n, d = std::min(h - 6 * s, 30 * s);
         for (int k = 0; k < n; ++k) {
           const float y = i.r.y + h * (float)k + (h - d) * 0.5f;
-          b.Rect(i.r.x + 4 * s, y, d, d, uistyle::kFieldFill, corner(d * 0.5f), line > 0 ? line : 2 * s, line > 0 ? L.knobOutlineColor : Color{1, 1, 1, 0.6f});
-          if (k == at) b.Rect(i.r.x + 4 * s + d * 0.25f, y + d * 0.25f, d * 0.5f, d * 0.5f, e.fillColor, corner(d * 0.25f));
+          const Color edge = line > 0 ? L.knobOutlineColor : Color{1, 1, 1, 0.6f};
+          if (L.knobDiamond) {
+            const float cx = i.r.x + 4 * s + d * 0.5f, cy = y + d * 0.5f, thick = line > 0 ? line : 2 * s;
+            auto diamond = [&](float half, Color c) {
+              const float q[4][2] = {{cx, cy - half}, {cx + half, cy}, {cx, cy + half}, {cx - half, cy}};
+              b.Quad(q, c);
+            };
+            diamond(d * 0.62f, edge);
+            diamond(d * 0.62f - thick * 1.4f, uistyle::kFieldFill);
+            if (k == at) diamond(d * 0.28f, e.fillColor);
+          } else {
+            b.Rect(i.r.x + 4 * s, y, d, d, uistyle::kFieldFill, corner(d * 0.5f), line > 0 ? line : 2 * s, edge);
+            if (k == at) b.Rect(i.r.x + 4 * s + d * 0.25f, y + d * 0.25f, d * 0.5f, d * 0.5f, e.fillColor, corner(d * 0.25f));
+          }
           paint.Text(L, s, e.fontSize, {i.r.x + d + 12 * s, i.r.y + h * (float)k, i.r.w - d - 12 * s, h}, names[(size_t)k], UITextAlign::Left, e.textColor);
         }
       }
@@ -334,7 +372,7 @@ void GameUI::DrawInputWidget(const Item& i) {
     case UIKind::Joystick: {
       const float d = std::min(i.r.w, i.r.h), cx = i.r.x + i.r.w * 0.5f, cy = i.r.y + i.r.h * 0.5f, k = d * 0.42f;
       const float jx = i.object == joystick_ ? joyX_ : 0.f, jy = i.object == joystick_ ? joyY_ : 0.f;
-      b.Rect(cx - d * 0.5f, cy - d * 0.5f, d, d, e.color.a > 0 ? e.color : Color{0, 0, 0, 0.35f}, corner(d * 0.5f), 2 * s, {1, 1, 1, 0.35f});
+      b.Rect(cx - d * 0.5f, cy - d * 0.5f, d, d, e.color.a > 0 ? e.color : Color{0, 0, 0, 0.35f}, corner(d * 0.5f), line > 0 ? line : 2 * s, line > 0 ? L.knobOutlineColor : Color{1, 1, 1, 0.35f});
       b.Rect(cx + jx * (d - k) * 0.5f - k * 0.5f, cy - jy * (d - k) * 0.5f - k * 0.5f, k, k,
              L.knobColor.a > 0 ? L.knobColor : Color{1, 1, 1, i.object == joystick_ ? 0.9f : 0.6f}, corner(k * 0.5f), line, L.knobOutlineColor);
       break;
@@ -408,6 +446,23 @@ void GameUI::WidgetDrag(const Item& i, const Pointer& p) {
 void GameUI::WidgetClick(const Item& i, const Pointer& p) {
   UIElement& e = *i.e;
   const int count = (int)Split(e.options).size();
+  if (e.kind == UIKind::ListView || e.kind == UIKind::TileView || e.kind == UIKind::TreeView) {
+    ClickList(i, p);
+    return;
+  }
+  if (e.kind == UIKind::Dialog) { // one of its buttons answers and closes it
+    for (int k = 0; k < count; ++k)
+      if (In(DialogButton(i, k), p.x, p.y)) {
+        e.value = (float)k;
+        e.visible = false;
+      }
+    return;
+  }
+  if (e.kind == UIKind::Hints) {
+    for (int k = 0; k < count; ++k)
+      if (In(HintChip(i, k), p.x, p.y)) e.value = (float)k;
+    return;
+  }
   if (e.kind == UIKind::RadioGroup && count > 0) {
     const float t = i.v->layout == UILayout::Horizontal ? (p.x - i.r.x) / std::max(i.r.w, 1.f) : (p.y - i.r.y) / std::max(i.r.h, 1.f);
     e.value = std::clamp(std::floor(t * (float)count), 0.f, (float)(count - 1));
@@ -424,6 +479,11 @@ void GameUI::WidgetClick(const Item& i, const Pointer& p) {
 
 bool GameUI::WidgetNav(const Item& i, const Pointer& p) {
   UIElement& e = *i.e;
+  if (e.kind == UIKind::ListView || e.kind == UIKind::TileView || e.kind == UIKind::TreeView) return NavList(i, p);
+  if (e.kind == UIKind::Dialog) {
+    picked_ = std::clamp(picked_ + p.navX + p.navY, 0, std::max((int)Split(e.options).size() - 1, 0));
+    return true;
+  }
   if (e.kind == UIKind::SpinBox && p.navX != 0) {
     const UIRange& rg = RangeOr(i.range);
     e.value = Snapped(rg, e.value + rg.step * (float)p.navX);

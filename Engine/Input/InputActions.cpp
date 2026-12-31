@@ -245,6 +245,7 @@ void InputSystem::Feed(const InputEvent& ev) {
       if (ev.key == Key::Down) uiKeys_.navY = 1;
       if (ev.key == Key::Tab) uiKeys_.navY = ev.shift ? -1 : 1;
       if (ev.key == Key::Enter || ev.key == Key::Space) uiKeys_.activate = true;
+      if (ev.key == Key::Escape) uiKeys_.cancel = true;
       break;
     case T::Text: uiKeys_.text += ev.text; break;
     case T::KeyUp: keys_.erase(ev.key); break;
@@ -352,6 +353,7 @@ void InputSystem::Update(double dt, const GamepadState* padIn) {
     if (edges & bit(PadButton::DPadLeft)) uiKeys_.navX = -1;
     if (edges & bit(PadButton::DPadRight)) uiKeys_.navX = 1;
     if (edges & bit(PadButton::South)) uiKeys_.activate = true;
+    if (edges & bit(PadButton::East)) uiKeys_.cancel = true;
     if (edges & bit(PadButton::Back)) uiKeys_.back = true;
     if (capturing_ && edges)
       for (uint32_t b = 0; b < (uint32_t)PadButton::Count; ++b)

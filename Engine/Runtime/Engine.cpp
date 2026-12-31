@@ -54,6 +54,8 @@
 #include "Scripting/NativeModule.h"
 #include "Runtime/MaterialLibrary.h"
 #include "GameUI/GameUI.h"
+#include "GameUI/HostInput.h"
+#include "Runtime/UIViews.h"
 #include "Input/InputActions.h"
 #include "Render3D/Quality.h"
 #include "Assets/TextureCooker.h"
@@ -1254,6 +1256,7 @@ void SetupShortcuts(bdg_engine* e) {
 // File, Edit, Assets, GameObject, Component, Build, Window, Help open lists of what the editor can do; an item with
 // a shortcut shows it at the right (from the shortcut table, so a changed binding shows its new keys).
 bdg::GameUI& GameViewUI(); // (defined below, outside the anonymous namespace)
+bdg::UIViews& GameViewPictures();
 namespace {
 // A new file in the Project panel's current folder (unique name), then selected there.
 void NewAssetFile(bdg_engine* e, const std::string& stem, const std::string& ext, const std::string& content) {
@@ -2218,6 +2221,10 @@ bool UIDesignerActive(bdg_engine* e) {
 }
 
 // In-game UI (7-3) over the Game view: buttons react while playing with the Game view focused.
+bdg::UIViews& GameViewPictures() {
+  static bdg::UIViews views;
+  return views;
+}
 bdg::GameUI& GameViewUI() {
   static bdg::GameUI ui;
   return ui;
@@ -2237,12 +2244,11 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
     held = gui.Guard(in.MousePosition(), in.MouseButton(1));
   } else gui.Update({}, {r.x, r.y, r.w, r.h});
   if (live)
-    GameViewUI().Input(e->model->scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1) && !held.pointer, held.pointer ? 0.f : keys.wheel,
-                                            held.keyboard ? std::string() : keys.text, held.keyboard ? 0 : keys.backspaces, !held.keyboard && keys.enter,
-                                            held.pad ? 0 : keys.navX, held.pad ? 0 : keys.navY, !held.pad && !held.keyboard && keys.activate, !held.pad && !held.keyboard && in.UIActivateHeld()});
+    GameViewUI().Input(e->model->scene, r, bdg::GamePointer(in, keys, held));
   const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
   GameViewUI().animate = e->play.Playing();
   GameViewUI().gameSpeed = e->play.Paused() ? 0.f : e->play.TimeScale();
+  GameViewUI().backdrop = {e->sceneView ? e->sceneView->GameColor() : bdg::TextureHandle{}, gf.aspect > 0 ? bdg::GameUI::Rect{gf.x, gf.y, gf.w, gf.h} : r, true};
   GameViewUI().Draw(e->model->scene, ui.Batch(), e->hasFont ? &e->font : nullptr, e->rhi, r, assets);
   if (e->play.Playing()) gui.Draw(ui.Batch(), e->hasFont ? &e->font : nullptr, &e->rhi, assets);
   if (e->play.Playing() && e->sceneView) { // Debug.Draw* shapes over the game's picture (4-4b)
@@ -2402,6 +2408,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/senses.inl"   // AI-3: sight and hearing
 #include "Runtime/EditorTests/enemyai.inl"  // AI: the sample game, 50 enemies
 #include "Runtime/EditorTests/ongui.inl"    // GUI-5: OnGUI
+#include "Runtime/EditorTests/lodload.inl"  // how long opening a heavy scene stops the main thread
 #include "Runtime/EditorTests/tasks.inl"    // 4-6b / 4-6c: waiting (C++, Lua, graphs), jobs, thread check
 #include "Runtime/EditorTests/packages.inl" // packages: Package Manager panel, read-only package assets, embed
 #include "Runtime/EditorTests/physanim.inl" // 7-1b: foot placement on a slope, ragdoll from Lua, spring bones
@@ -2493,6 +2500,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
   if (!e) return BDG_ERR_PLATFORM;
   e->createdAt = std::chrono::steady_clock::now();
   e->maxFrames = desc->max_frames;
+  // automated runs draw the same pictures every time: they wait for the levels of detail (BDG_LOD_ASYNC=1: as interactive)
+  bdg::LodBuilder::Instance().SetWait(desc->max_frames > 0 && !std::getenv("BDG_LOD_ASYNC"));
   e->stress = std::getenv("BDG_BATCH_STRESS") != nullptr;
   e->selfTest = std::getenv("BDG_UI_SELFTEST") != nullptr;
   e->dockTest = std::getenv("BDG_DOCK_TEST") != nullptr;
@@ -2610,6 +2619,8 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
     if (e->r3d->Init(e->rhi) && e->sceneView->Init(e->rhi, *e->r3d)) {
       bdg::GameSettings::Instance().rayTracing = [r = e->r3d.get()] { return r->RayTracingAvailable(); }; // Settings.IsSupported in Play
       e->sceneView->onQuick = [e](const std::string& name) { QuickAction(e, name); }; // UX-1
+      // models appear when they have been read; automated runs read them at once, so their frames are the same every run
+      e->sceneView->asyncModels = !AutomatedRun(e) || std::getenv("BDG_LOD_ASYNC");
       e->materials.Init(e->rhi);
       e->sceneView->SetMaterials(&e->materials);
       e->previews.Init(e->rhi, *e->r3d, &e->materials);
@@ -3062,6 +3073,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
     bdg::UIContext& active = Screen(e);
     int32_t waitMs = 0;
     caretDue = {};
+    // models being read and levels of detail being made arrive without any input: keep drawing until they are in
+    if (onDemand && pending == 0 && ((e->sceneView && e->sceneView->ModelsLoading() > 0) || bdg::LodBuilder::Instance().Pending() > 0)) pending = 1;
     if (onDemand && pending == 0 && !idleShown) { // about to sleep: say so once (one more frame)
       idleShown = true;
       pending = 1;
@@ -3569,6 +3582,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         e->sceneView->rayIndirect = e->project.display.rayIndirect;
         e->sceneView->targetFps = e->project.display.targetFps;
         e->sceneView->RenderGame(*e->model, e->assetsOpen ? &e->assets : nullptr, *game, scale);
+        GameViewPictures().Render(GameViewUI(), e->rhi, *e->r3d, e->sceneView->Materials(), *e->model, e->assetsOpen ? &e->assets : nullptr, *e->sceneView);
       }
       if (e->previewsReady && e->model && &ui == e->editor.get()) { // thumbnails a few per frame, the Inspector preview
         if (e->previews.Update(2) > 0 || e->previews.Pending() > 0) pending = std::max(pending, 2);

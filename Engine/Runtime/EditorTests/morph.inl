@@ -7,7 +7,7 @@
 //   cost     a plain cube costs nothing (no morph instance), and weights that do not change upload nothing
 //   clip     while playing, an Animator whose clip has a weights channel writes the weights into the MorphTargets (and moves the picture)
 namespace edtest_morph {
-std::string rest = "?", weights = "?", names = "?", undo = "?", cost = "?", clip = "?";
+std::string rest = "?", weights = "?", names = "?", undo = "?", cost = "?", clip = "?", clip2 = "?", fbx = "?";
 }
 void InjectMorphTest(bdg_engine* e, int frame, float) {
   using namespace edtest_morph;
@@ -80,7 +80,7 @@ void InjectMorphTest(bdg_engine* e, int frame, float) {
   }
   static size_t uploads = 0;
   if (frame == 16) uploads = sv->MorphUploads();
-  if (frame == 22) cost = sv->MorphInstances() == 3 && sv->MorphUploads() == uploads ? "1" : std::format("0(instances {} uploads {} -> {})", sv->MorphInstances(), uploads, sv->MorphUploads());
+  if (frame == 22) cost = sv->MorphInstances() == 5 && sv->MorphUploads() == uploads ? "1" : std::format("0(instances {} uploads {} -> {})", sv->MorphInstances(), uploads, sv->MorphUploads());
   if (frame == 24) { // one command, one undo step
     bdg::Command c;
     c.name = "set";
@@ -93,19 +93,24 @@ void InjectMorphTest(bdg_engine* e, int frame, float) {
     m->bus.Undo();
     undo = set && mt && std::fabs(morph("stat")->values[0] - 1.f) < 1e-6f ? "1" : std::format("0(set {} after undo {})", set, morph("stat") ? morph("stat")->values[0] : -1.f);
   }
-  static bool driven = false, played = false;
+  static bool driven = false, driven2 = false, played = false;
   if (frame == 30) { TogglePlay(e); played = true; } // the clip "Talk" of "talk" has a weights channel 0 -> 1 over a second
   if (frame > 32 && frame < 54 && played) {
     const auto* mt = morph("talk");
     if (mt && mt->values.size() == 2 && std::fabs(mt->values[0] - 0.5f) > 0.02f) driven = true; // the file's rest weight is 0.5; the clip moves it
+    const auto* mt2 = morph("talk2"); // the same without a skeleton: a plain mesh with blend shapes and a weights clip
+    if (mt2 && mt2->values.size() == 2 && std::fabs(mt2->values[1] - 0.f) > 0.02f) driven2 = true;
   }
   if (frame == 54) {
     TogglePlay(e);
     clip = driven ? "1" : "0";
+    clip2 = driven2 ? "1" : "0";
+    const auto* f = morph("fbx"); // an FBX blend shape deformer: the names, the rest weight (DeformPercent 50)
+    fbx = f && f->names == std::vector<std::string>{"Smile", "Wide", "Fold"} && f->values.size() == 3 && std::fabs(f->values[0] - 0.5f) < 1e-4f ? "1" : std::format("0({} names)", f ? f->names.size() : 0);
   }
 }
 void ReportMorphTest(bdg_engine*) {
   using namespace edtest_morph;
-  bdg::LogInfo("morph test: rest={} weights={} names={} undo={} cost={} clip={}", rest, weights, names, undo, cost, clip);
+  bdg::LogInfo("morph test: rest={} weights={} names={} undo={} cost={} clip={} clip2={} fbx={}", rest, weights, names, undo, cost, clip, clip2, fbx);
 }
 BDG_EDITOR_TEST("BDG_MORPH_TEST", InjectMorphTest, ReportMorphTest)

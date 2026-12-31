@@ -539,6 +539,9 @@ export type UICanvas = {
   matchHeight: number,
   order: number,
   visible: boolean,
+  closeOnBack: boolean,
+  pausesGame: boolean,
+  backOpens: string,
   [string]: any,
 }
 
@@ -586,6 +589,19 @@ export type UIFit = {
   [string]: any,
 }
 
+export type UIHint = {
+  tooltip: string,
+  delay: number,
+  [string]: any,
+}
+
+export type UIList = {
+  items: string,
+  itemHeight: number,
+  tileWidth: number,
+  [string]: any,
+}
+
 export type UILook = {
   style: string,
   styleClass: string,
@@ -593,6 +609,7 @@ export type UILook = {
   gradientColor: any,
   gradientAngle: number,
   outlineWidth: number,
+  backgroundBlur: number,
   outlineColor: any,
   shadowColor: any,
   shadowOffset: Vector3,
@@ -602,7 +619,9 @@ export type UILook = {
   knobCorner: number,
   knobOutlineWidth: number,
   knobOutlineColor: any,
+  knobDiamond: boolean,
   font: string,
+  textWeight: number,
   textGradient: boolean,
   textGradientColor: any,
   textGradientAngle: number,
@@ -639,6 +658,8 @@ export type UIMotion = {
   delay: number,
   distance: number,
   ease: any,
+  bump: number,
+  shake: number,
   valueTime: number,
   ghost: boolean,
   ghostColor: any,

@@ -75,6 +75,16 @@ void shade() {
     oColor = vec4(vFill.rgb, vFill.a * mix(plain, cov, small));
     return;
   }
+  if (vUVMode.z > 9.5) {                                  // blurred picture: a spiral of taps around each pixel
+    vec3 sum = vec3(0.0);
+    for (int k = 0; k < 40; ++k) {
+      float t = (float(k) + 0.5) / 40.0, a = float(k) * 2.39996323;
+      sum += textureLod(uImage, vUVMode.xy + vec2(cos(a), sin(a)) * sqrt(t) * vShape, 0.0).rgb;
+    }
+    float corner = min(vBorder.x, min(vHalf.x, vHalf.y));
+    oColor = vec4(sum / 40.0, vFill.a * clamp(0.5 - sdRoundBox(vLocal, vHalf, corner), 0.0, 1.0));
+    return;
+  }
   if (vUVMode.z > 8.5) {                                  // drop shadow, the box itself (moved back by vBorder.xy) cut out
     float sr = min(vShape.x, min(vHalf.x, vHalf.y));
     float sd9 = sdRoundBox(vLocal, vHalf, sr);
@@ -274,6 +284,22 @@ void Batch2D::ArcImage(float cx, float cy, float radius, float thickness, float 
   if (image_.Valid() && image_.id != t.id) Flush();
   image_ = t;
   PushArc(cx, cy, radius, thickness, start, sweep, tint, 7.f);
+}
+
+void Batch2D::Blurred(float x, float y, float w, float h, TextureHandle t, float u0, float v0, float u1, float v1, float ru, float rv,
+                      float radius) {
+  if (!t.Valid()) return;
+  if (image_.Valid() && image_.id != t.id) Flush();
+  image_ = t;
+  if (vertices_.size() >= kMaxQuads * 4) Flush();
+  const float hw = w * 0.5f, hh = h * 0.5f;
+  const float px[4][2] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};
+  const float l[4][2] = {{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}};
+  const float uv[4][2] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
+  for (int i = 0; i < 4; ++i)
+    vertices_.push_back({px[i][0], px[i][1], l[i][0], l[i][1], hw, hh, ru, rv, 1, 1, 1, opacity_, radius, 0, 0, 0,
+                         uv[i][0], uv[i][1], 10, 0, clip_.x0, clip_.y0, clip_.x1, clip_.y1});
+  ++quadsFrame_;
 }
 
 void Batch2D::PushTextured(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color c, float mode,

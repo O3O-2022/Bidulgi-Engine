@@ -16,7 +16,8 @@ using edtest_rtreflect::Linear;
 using edtest_rtreflect::MeanDiff;
 struct Out {
   int ran = 0, paint = 0, outside = 0, edge = 0, order = 0, normal = 0, off = 0, speed = 0, rough = 0;
-  double offDiff = -1, ms = -1, baseMs = -1, edgeDiff = -1, normalDiff = -1, roughDiff = -1, gpuMs = -1;
+  double offDiff = -1, ms = -1, baseMs = -1, edgeDiff = -1, normalDiff = -1, roughDiff = -1, gpuMs = -1, gpuMsAll = -1;
+  int inView = 0;
 };
 Out out;
 
@@ -148,6 +149,28 @@ void Run(bdg::RHI& rhi) {
         if (std::string(p.name) == "decals") { if (i >= 10) { sum += p.ms; ++n; } }
     }
     out.gpuMs = n ? sum / n : -1;
+    { // the same 1000 decals all in view (a packed patch of floor in the middle of the picture)
+      big.light.decals.clear();
+      for (int i = 0; i < 1000; ++i) {
+        const float x = -2.f + 4.f * ((i * 37) % 100) / 100.f, z = -3.4f + 1.8f * ((i * 53) % 50) / 50.f;
+        bdg::Decal3D d = MakeDecal({x, 0, z}, {0, 1, 0}, {0.3f, 0.3f, 0.5f}, {0.1f, 0.1f, 0.1f, 0.8f}, i % 7);
+        d.paintSurface = true;
+        big.light.decals.push_back(d);
+      }
+      const glm::mat4 bigVP = big.ViewProj();
+      for (const bdg::Decal3D& d : big.light.decals) {
+        const glm::vec4 c = bigVP * d.model[3];
+        if (c.w > 0 && std::fabs(c.x) < c.w && std::fabs(c.y) < c.w) ++out.inView;
+      }
+      sum = 0;
+      n = 0;
+      for (int i = 0; i < 40; ++i) {
+        big.Shot(1, bdg::DebugView::Lit);
+        for (const auto& p : big.r.Stats().passes)
+          if (std::string(p.name) == "decals" && i >= 10) { sum += p.ms; ++n; }
+      }
+      out.gpuMsAll = n ? sum / n : -1;
+    }
   }
   out.ran = 1;
 }
@@ -159,6 +182,6 @@ void InjectDecalTest(bdg_engine* e, int frame, float) {
 void ReportDecalTest(bdg_engine*) {
   const auto& o = edtest_decal::out;
   bdg::LogInfo("decal test: ran={} paint={} outside={} edge={} order={} normal={} off={} speed={} rough={}", o.ran, o.paint, o.outside, o.edge, o.order, o.normal, o.off, o.speed, o.rough);
-  bdg::LogInfo("decal test: wall strip diff {:.4f}, normal map diff {:.4f}, off diff {:.6f}; roughness diff {:.4f}; 1000 decals cost {:.2f} ms a frame at 640x360 (frame {:.2f} ms without; wall clock on a shared PC, an upper bound), {:.3f} ms on the GPU at 1920x1080", o.edgeDiff, o.normalDiff, o.offDiff, o.roughDiff, o.ms, o.baseMs, o.gpuMs);
+  bdg::LogInfo("decal test: wall strip diff {:.4f}, normal map diff {:.4f}, off diff {:.6f}; roughness diff {:.4f}; 1000 decals cost {:.2f} ms a frame at 640x360 (frame {:.2f} ms without; wall clock on a shared PC, an upper bound), {:.3f} ms on the GPU at 1920x1080 (the spread-out set); with all 1000 in view ({} counted by centre): {:.3f} ms", o.edgeDiff, o.normalDiff, o.offDiff, o.roughDiff, o.ms, o.baseMs, o.gpuMs, o.inView, o.gpuMsAll);
 }
 BDG_EDITOR_TEST("BDG_DECAL_TEST", InjectDecalTest, ReportDecalTest)

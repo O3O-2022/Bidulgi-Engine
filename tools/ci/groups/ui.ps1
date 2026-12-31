@@ -125,7 +125,7 @@ $log = Invoke-Editor 'Release' @{ BDG_DECAL_TEST = '1' } 12
 if ($log -notmatch 'decal test: ran=1 paint=1 outside=1 edge=1 order=1 normal=1 off=1 speed=1 rough=1') { $errors += 'decal test failed' }
 # GFX-15 GPU culling and indirect draws: 50 000 objects, the picture of the CPU path, at least twice as fast on the CPU
 $log = Invoke-Editor 'Release' @{ BDG_GPUCULL_TEST = '1' } 12
-if ($log -notmatch 'gpucull test: ran=1 used=1 same=1 moving=1 fast=1') { $errors += 'GPU culling test failed' }
+if ($log -notmatch 'gpucull test: ran=1 used=1 same=1 moving=1 fast=1 counts=1 recolor=1 sets=1') { $errors += 'GPU culling test failed' }
 # The cached shadow map (GFX-7): moving, turning the sun and scaling a caster must each refresh the shadow in the same frame
 $log = Invoke-Editor 'Release' @{ BDG_SHADOWCACHE_TEST = '1' } 74
 if ($log -notmatch 'shadowcache test: ran=1 cube=1 sun=1 scale=1 changed=1') { $errors += 'shadow cache test failed' }
@@ -225,8 +225,8 @@ if ($log -notmatch 'toolbar test: modes=1 grid=1 ctrl=1 rotate=1 wheel=1 popup=1
 # UI designer (7-3): the UI Designer tab shows the canvas on a device screen; real drags move, resize, snap (guide);
 # the anchor picker keeps the on-screen rect, Ctrl+Z undoes it in one step, phone portrait keeps anchored layout
 # ... and the palette (a dragged Slider, a clicked Toggle; one undo step) and Preview (a click flips the toggle, put back after)
-$log = Invoke-Editor 'Release' @{ BDG_UIDESIGNER_TEST = '1' } 43
-if ($log -notmatch 'uidesigner test: tab=1 select=1 move=1 resize=1 snap=1 anchor=1 undo=1 resolution=1 palette=1 preview=1') { $errors += 'UI designer test failed' }
+$log = Invoke-Editor 'Release' @{ BDG_UIDESIGNER_TEST = '1' } 48
+if ($log -notmatch 'uidesigner test: tab=1 select=1 move=1 resize=1 snap=1 anchor=1 undo=1 resolution=1 palette=1 preview=1 groups=1') { $errors += 'UI designer test failed' }
 # GUI-1 game UI looks (UILook): each property drawn off and on into a render target and compared pixel by pixel; a UILook
 # of defaults is the same picture as none
 $log = Invoke-Editor 'Release' @{ BDG_UILOOK_TEST = '1' } 6
@@ -244,6 +244,19 @@ if ($log -notmatch 'uiwidgets test: separator=1 wrap=1 overlay=1 loading=1 switc
 # GUI-6 input widgets, by the pointer and by keys / pad
 $log = Invoke-Editor 'Release' @{ BDG_UIINPUT_TEST = '1' } 6
 if ($log -notmatch 'uiinput test: spinbox=1 range=1 textarea=1 radio=1 selector=1 repeat=1 hold=1 keybind=1 joystick=1') { $errors += 'UI input widgets test failed' }
+# GUI-6 lists (10,000 lines, only the visible ones), menu, dialog, tooltip, hint bar, Back on a menu screen, blurred backdrop
+$log = Invoke-Editor 'Release' @{ BDG_UILISTS_TEST = '1' } 6
+if ($log -notmatch 'uilists test: list=1 listdrag=1 fast=1 tiles=1 tree=1 menu=1 dialog=1 tooltip=1 hints=1 back=1 blur=1 ongui=1') { $errors += 'UI lists test failed' }
+# GUI-6 View3D: the scene from a named camera inside the UI
+$log = Invoke-Editor 'Release' @{ BDG_UIVIEW3D_TEST = '1' } 6
+if ($log -notmatch 'uiview3d test: views=1 picture=1') { $errors += 'UI View3D test failed' }
+# GUI-4 finished parts dropped from the palette and worked to the end by the pointer and the pad; nothing cut at three sizes
+$log = Invoke-Editor 'Release' @{ BDG_UIPARTS_TEST = '1' } 6
+if ($log -notmatch 'uiparts test: hud=1 title=1 pause=1 settings=1 inventory=1 dialogue=1 result=1 uncut=1') { $errors += 'UI finished parts test failed' }
+# GUI-4 a pausing canvas stops physics, C# and Lua; hidden again they go on
+$up = Join-Path $env:RUNNER_TEMP 'bdg-uipause'; New-Item -ItemType Directory -Force "$up/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_UIPAUSE_TEST = '1'; BDG_ASSETS = "$up/Assets"; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 92
+if ($log -notmatch 'uipause test: still=1 physics=1 csharp=1 lua=1') { $errors += 'UI pause test failed' }
 # C# UI controls: UI.Toggle / Slider / Input / Dropdown / ScrollView read, set, OnChanged once per change, missing = stand-in
 $log = Invoke-Editor 'Release' @{ BDG_UICSHARP_TEST = '1'; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 24
 if ($log -notmatch 'uicsharp test: ui probe: read=1 set=1 changed=1 missing=1') { $errors += 'C# UI controls test failed' }
