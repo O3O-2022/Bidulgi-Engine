@@ -279,6 +279,7 @@ struct RenderStats {
   uint32_t decals = 0;
   bool gpuCull = false;     // GFX-15: the opaque objects were picked on the GPU and drawn indirectly      // GFX-14: decals painted
   bool rtGi = false;        // GFX-11: fine indirect light from rays replaced the probe light (and SSAO)
+  bool rtGiGpu = false;     // ... and the rays ran on the ray tracing GPU
   bool rtReflect = false;   // GFX-10: reflections from rays were blended in
   bool rtReflectGpu = false; // ... and the rays ran on the ray tracing GPU
   double rtReflectMs = -1;   // GPU time of a recent ray dispatch

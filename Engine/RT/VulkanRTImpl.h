@@ -42,7 +42,7 @@ namespace bdg::rt {
   X(vkCmdClearColorImage)
 #define BDG_VK_DECLARE(name) PFN_##name name = nullptr;
 
-inline constexpr uint32_t kFrames = 6; // command buffers in flight
+inline constexpr uint32_t kFrames = 8; // command buffers in flight
 inline constexpr uint32_t kTlas = 3;   // top-level structures in turn: one may still be read while the next is built
 inline constexpr VkImageSubresourceRange kColor{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
@@ -168,7 +168,7 @@ struct VulkanRT::Impl {
   Mirror mirror[kFrames];
   VkDescriptorSetLayout reflectSetLayout = VK_NULL_HANDLE;
   VkPipelineLayout reflectLayout = VK_NULL_HANDLE;
-  VkPipeline reflectPipeline = VK_NULL_HANDLE, shadowPipeline = VK_NULL_HANDLE; // one layout for both
+  VkPipeline reflectPipeline = VK_NULL_HANDLE, shadowPipeline = VK_NULL_HANDLE, giPipeline = VK_NULL_HANDLE; // one layout for all
   VkDescriptorPool reflectDescriptors = VK_NULL_HANDLE;
   bool InitReflect();
   bool Reflect(const SharedImage& image, const RtReflectFrame& frame);

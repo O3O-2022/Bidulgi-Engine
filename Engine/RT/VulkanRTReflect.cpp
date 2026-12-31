@@ -3,6 +3,7 @@
 #include "RT/VulkanRTImpl.h"
 #include "RT/shaders/reflect.spv.h"
 #include "RT/shaders/shadow.spv.h"
+#include "RT/shaders/gi.spv.h"
 
 #include <cstring>
 
@@ -14,9 +15,9 @@ struct Params {
   glm::vec4 camPos, sunDir, sunColor, sky, ground, boxMin, boxMax;
   glm::ivec4 probeCount;
   glm::uvec4 grid, misc;
-  glm::vec4 limits;
+  glm::vec4 limits, zenith, horizon, skyGround;
 };
-static_assert(sizeof(Params) == 64 + 7 * 16 + 4 * 16 && sizeof(RtLight) == 64);
+static_assert(sizeof(Params) == 64 + 7 * 16 + 7 * 16 && sizeof(RtLight) == 64);
 } // namespace
 
 bool VulkanRT::Impl::InitReflect() {
@@ -45,7 +46,9 @@ bool VulkanRT::Impl::InitReflect() {
     vkDestroyShaderModule(device, module, nullptr);
     return made;
   };
-  if (!make(kSpirv_reflect, sizeof(kSpirv_reflect), reflectPipeline) || !make(kSpirv_shadow, sizeof(kSpirv_shadow), shadowPipeline)) return false;
+  if (!make(kSpirv_reflect, sizeof(kSpirv_reflect), reflectPipeline) || !make(kSpirv_shadow, sizeof(kSpirv_shadow), shadowPipeline) ||
+      !make(kSpirv_gi, sizeof(kSpirv_gi), giPipeline))
+    return false;
   const VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kFrames},
                                          {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kFrames},
                                          {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 * kFrames}};
@@ -108,7 +111,10 @@ bool VulkanRT::Impl::Reflect(const SharedImage& image, const RtReflectFrame& fra
   p.probeCount = glm::ivec4(frame.probeCount, probes ? 1 : 0);
   p.grid = glm::uvec4(image.w, image.h, frame.frame, 0);
   p.misc = glm::uvec4(0, (uint32_t)frame.lights.size(), 0, 0);
-  p.limits = glm::vec4(frame.sunRadius, frame.mirrorBelow, frame.offAbove, 0);
+  p.limits = glm::vec4(frame.sunRadius, frame.mirrorBelow, frame.offAbove, frame.giRange);
+  p.zenith = glm::vec4(frame.zenith, frame.skyDrawn ? 1.f : 0.f);
+  p.horizon = glm::vec4(frame.horizon, 0);
+  p.skyGround = glm::vec4(frame.skyGround, 0);
   std::memcpy(m.params.mapped, &p, sizeof(p));
   if (lightBytes) std::memcpy(static_cast<uint8_t*>(m.params.mapped) + sizeof(p), frame.lights.data(), lightBytes);
 
@@ -144,7 +150,8 @@ bool VulkanRT::Impl::Reflect(const SharedImage& image, const RtReflectFrame& fra
   vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
   vkCmdResetQueryPool(c, m.query, 0, 2);
   vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m.query, 0);
-  vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, frame.shadows ? shadowPipeline : reflectPipeline);
+  vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, frame.pass == RtReflectFrame::Pass::SunShadows ? shadowPipeline
+                                                       : frame.pass == RtReflectFrame::Pass::IndirectLight ? giPipeline : reflectPipeline);
   vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, reflectLayout, 0, 1, &m.set, 0, nullptr);
   vkCmdDispatch(c, (uint32_t)(image.w + 7) / 8, (uint32_t)(image.h + 7) / 8, 1);
   vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m.query, 1);
@@ -171,6 +178,7 @@ void VulkanRT::Impl::DestroyReflect() {
   if (reflectDescriptors) vkDestroyDescriptorPool(device, reflectDescriptors, nullptr);
   if (reflectPipeline) vkDestroyPipeline(device, reflectPipeline, nullptr);
   if (shadowPipeline) vkDestroyPipeline(device, shadowPipeline, nullptr);
+  if (giPipeline) vkDestroyPipeline(device, giPipeline, nullptr);
   if (reflectLayout) vkDestroyPipelineLayout(device, reflectLayout, nullptr);
   if (reflectSetLayout) vkDestroyDescriptorSetLayout(device, reflectSetLayout, nullptr);
 }

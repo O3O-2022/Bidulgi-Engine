@@ -119,7 +119,7 @@ $log = Invoke-Editor 'Release' @{ BDG_RTSHADOW_TEST = '1' } 12
 if ($log -notmatch 'rtshadow test: (ran=1 sharp=1 soft=1 skinned=1 leaf=1 ghost=1|unsupported same=1 ran=1)') { $errors += 'ray traced sun shadows test failed' }
 # GFX-11 fine indirect light (rays, off by default): the picture agrees with the mean ray sample, differs without rays, settles after the sun dims, leaves no ghost where a box was
 $log = Invoke-Editor 'Release' @{ BDG_RTGI_TEST = '1' } 12
-if ($log -notmatch 'rtgi test: ran=1 pipeline=1 teeth=1 blotch=1 ghost=1') { $errors += 'fine indirect light test failed' }
+if ($log -notmatch 'rtgi test: ran=1 pipeline=1 teeth=1 blotch=1 ghost=1 gpu=(1|unsupported)') { $errors += 'fine indirect light test failed' }
 # GFX-14 decals: paint, nothing outside, no stretch at a wall, order, normal map, off = the picture of the start
 $log = Invoke-Editor 'Release' @{ BDG_DECAL_TEST = '1' } 12
 if ($log -notmatch 'decal test: ran=1 paint=1 outside=1 edge=1 order=1 normal=1 off=1 speed=1 rough=1') { $errors += 'decal test failed' }
