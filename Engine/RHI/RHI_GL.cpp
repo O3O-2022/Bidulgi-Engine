@@ -760,15 +760,21 @@ bool RHI::FetchReadback(uint32_t slot, std::vector<float>& rgba, int32_t& w, int
   r.busy = false;
   glBindBuffer(GL_PIXEL_PACK_BUFFER, r.pbo);
   const size_t count = (size_t)r.w * r.h * 4;
+#ifdef BDG_GLES // no buffer mapping in ES 3.0 / WebGL2: no picture comes back, so the occlusion culling (which needs one) culls nothing there
+  (void)count;
+  const bool got = false;
+#else
   const void* p = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)(count * sizeof(float)), GL_MAP_READ_BIT);
   if (p) {
     rgba.assign(static_cast<const float*>(p), static_cast<const float*>(p) + count);
     glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
   }
+  const bool got = p != nullptr;
+#endif
   glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
   w = r.w;
   h = r.h;
-  return p != nullptr;
+  return got;
 }
 
 void RHI::EndRenderTarget() {
