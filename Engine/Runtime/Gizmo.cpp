@@ -288,31 +288,100 @@ GizmoDelta GizmoDrag::Update(const glm::vec2& mouse, bool snap, const SnapSettin
   return d;
 }
 
+namespace {
+// A small solid drawn as shaded faces over the picture: real 3D shapes (they turn and foreshorten with the view) without
+// a render pass of their own. Faces turned away are dropped; `lit` shades by the face's normal.
+struct SolidPainter {
+  Batch2D& b;
+  const GizmoView& v;
+  glm::vec3 light;
+
+  Color Lit(const Color& c, const glm::vec3& normal) const {
+    const float k = glm::clamp(0.72f + 0.45f * glm::dot(normal, light), 0.5f, 1.15f);
+    return {std::min(1.f, c.r * k), std::min(1.f, c.g * k), std::min(1.f, c.b * k), c.a};
+  }
+  // Corners counter-clockwise from outside (n = 3 or 4). A thin line along the face's edges softens the outline.
+  void Face(const glm::vec3* p, int n, const glm::vec3& normal, const Color& c) const {
+    glm::vec2 q[4];
+    for (int k = 0; k < n; ++k)
+      if (!v.Project(p[k], q[k])) return;
+    if (n == 3) q[3] = q[2];
+    float area = 0;
+    for (int k = 0; k < 4; ++k) area += q[k].x * q[(k + 1) % 4].y - q[(k + 1) % 4].x * q[k].y;
+    if (area >= 0) return; // screen y points down: a face towards the camera runs clockwise in these numbers
+    const Color lit = Lit(c, normal);
+    const float pts[4][2] = {{q[0].x, q[0].y}, {q[1].x, q[1].y}, {q[2].x, q[2].y}, {q[3].x, q[3].y}};
+    b.Quad(pts, lit);
+    for (int k = 0; k < n; ++k) b.Line(q[k].x, q[k].y, q[(k + 1) % n].x, q[(k + 1) % n].y, 0.6f, lit);
+  }
+  // Cone from its base centre along `dir` (unit), u and w across it.
+  void Cone(const glm::vec3& base, const glm::vec3& dir, const glm::vec3& u, const glm::vec3& w, float radius, float length, const Color& c) const {
+    constexpr int kSides = 20;
+    auto rim = [&](int k) { const float a = 2 * kPi * k / kSides; return u * std::cos(a) + w * std::sin(a); };
+    const glm::vec3 tip = base + dir * length;
+    for (int k = 0; k < kSides; ++k) { // the flat end
+      const glm::vec3 p[3] = {base, base + rim(k + 1) * radius, base + rim(k) * radius};
+      Face(p, 3, -dir, c);
+    }
+    for (int k = 0; k < kSides; ++k) {
+      const glm::vec3 p[3] = {base + rim(k) * radius, base + rim(k + 1) * radius, tip};
+      Face(p, 3, glm::normalize(glm::normalize(rim(k) + rim(k + 1)) * length + dir * radius), c);
+    }
+  }
+  void Box(const glm::vec3& centre, const glm::mat3& axes, float half, const Color& c) const {
+    for (int i = 0; i < 3; ++i)
+      for (float side : {-1.f, 1.f}) {
+        const glm::vec3 n = axes[i] * side, a = axes[(i + 1) % 3] * half, e = axes[(i + 2) % 3] * (half * side), m = centre + n * half;
+        const glm::vec3 p[4] = {m - a - e, m + a - e, m + a + e, m - a + e};
+        Face(p, 4, n, c);
+      }
+  }
+};
+} // namespace
+
 void DrawGizmo(Batch2D& b, const Theme& t, GizmoMode mode, const GizmoFrame& f, const GizmoView& v, GizmoHandle hot) {
   glm::vec2 o;
   if (!v.Project(f.origin, o)) return;
   const Color hotColor = t.C("gizmo-hot"); // the handle under the mouse
   const Color base[3] = {t.C("axis-x"), t.C("axis-y"), t.C("axis-z")};
   const GizmoHandle axisHandles[3] = {GizmoHandle::X, GizmoHandle::Y, GizmoHandle::Z};
+  const glm::vec3 toCam = glm::normalize(v.camera.position - f.origin);
   auto colorOf = [&](int i) { return hot == axisHandles[i] ? hotColor : base[i]; };
   if (mode == GizmoMode::Rotate) {
-    glm::vec3 toCam = glm::normalize(v.camera.position - f.origin);
-    float r = ViewRingPixels(f, v);
-    Color viewColor = hot == GizmoHandle::View ? hotColor : Color{t.C("fg").r, t.C("fg").g, t.C("fg").b, 0.8f};
-    for (int k = 0; k < kRingSegments; ++k) { // outer view ring
-      float a0 = 2 * kPi * k / kRingSegments, a1 = 2 * kPi * (k + 1) / kRingSegments;
-      b.Line(o.x + std::cos(a0) * r, o.y + std::sin(a0) * r, o.x + std::cos(a1) * r, o.y + std::sin(a1) * r, 1.5f, viewColor);
+    const float r = ViewRingPixels(f, v);
+    const Color viewColor = hot == GizmoHandle::View ? hotColor : Color{t.C("fg").r, t.C("fg").g, t.C("fg").b, 0.8f};
+    float pts[kRingSegments + 1][2];
+    for (int k = 0; k <= kRingSegments; ++k) { // outer view ring
+      const float a = 2 * kPi * (k % kRingSegments) / kRingSegments;
+      pts[k][0] = o.x + std::cos(a) * r, pts[k][1] = o.y + std::sin(a) * r;
     }
-    for (int i = 0; i < 3; ++i) {
-      Color c = colorOf(i);
-      for (int k = 0; k < kRingSegments; ++k) {
-        glm::vec3 p0 = RingPoint(f, i, 2 * kPi * k / kRingSegments), p1 = RingPoint(f, i, 2 * kPi * (k + 1) / kRingSegments);
-        glm::vec2 s0, s1;
-        if (!v.Project(p0, s0) || !v.Project(p1, s1)) continue;
-        bool front = glm::dot((p0 + p1) * 0.5f - f.origin, toCam) >= -1e-4f * f.size;
-        b.Line(s0.x, s0.y, s1.x, s1.y, front ? 2.6f : 1.2f, front ? c : Color{c.r, c.g, c.b, 0.3f});
+    b.Strip(pts, kRingSegments + 1, 1.5f, viewColor);
+    for (const bool front : {false, true}) // the far halves first, thin and faint
+      for (int i = 0; i < 3; ++i) {
+        const Color c = colorOf(i);
+        auto isFront = [&](int k) {
+          return glm::dot((RingPoint(f, i, 2 * kPi * k / kRingSegments) + RingPoint(f, i, 2 * kPi * (k + 1) / kRingSegments)) * 0.5f - f.origin, toCam) >= -1e-4f * f.size;
+        };
+        int start = 0; // begin where a run starts, so a half ring is one strip
+        while (start < kRingSegments && !(isFront(start) == front && isFront(start + kRingSegments - 1) != front)) ++start;
+        if (start == kRingSegments) start = 0;
+        int n = 0;
+        auto flush = [&] {
+          if (n > 1) b.Strip(pts, n, front ? 3.f : 1.2f, front ? c : Color{c.r, c.g, c.b, 0.3f});
+          n = 0;
+        };
+        for (int j = 0; j < kRingSegments; ++j) {
+          const int k = start + j;
+          glm::vec2 s0, s1;
+          if (isFront(k) != front || !v.Project(RingPoint(f, i, 2 * kPi * k / kRingSegments), s0) || !v.Project(RingPoint(f, i, 2 * kPi * (k + 1) / kRingSegments), s1)) {
+            flush();
+            continue;
+          }
+          if (n == 0) pts[n][0] = s0.x, pts[n][1] = s0.y, ++n;
+          pts[n][0] = s1.x, pts[n][1] = s1.y, ++n;
+        }
+        flush();
       }
-    }
     return;
   }
   if (mode == GizmoMode::Move) { // plane squares under the arrows
@@ -324,31 +393,49 @@ void DrawGizmo(Batch2D& b, const Theme& t, GizmoMode mode, const GizmoFrame& f, 
       bool ok = true;
       for (int k = 0; k < 4; ++k) ok = ok && v.Project(c[k], q[k]);
       if (!ok || QuadArea(q) <= 30.f) continue;
-      Color col = hot == planes[n] ? hotColor : base[n];
-      float pts[4][2] = {{q[0].x, q[0].y}, {q[1].x, q[1].y}, {q[2].x, q[2].y}, {q[3].x, q[3].y}};
+      const Color col = hot == planes[n] ? hotColor : base[n];
+      const float pts[5][2] = {{q[0].x, q[0].y}, {q[1].x, q[1].y}, {q[2].x, q[2].y}, {q[3].x, q[3].y}, {q[0].x, q[0].y}};
       b.Quad(pts, {col.r, col.g, col.b, hot == planes[n] ? 0.55f : 0.3f});
-      for (int k = 0; k < 4; ++k) b.Line(q[k].x, q[k].y, q[(k + 1) % 4].x, q[(k + 1) % 4].y, 1.2f, {col.r, col.g, col.b, 0.85f});
+      b.Strip(pts, 5, 1.4f, {col.r, col.g, col.b, 0.9f});
     }
   }
-  for (int i = 0; i < 3; ++i) {
-    glm::vec2 tip;
-    if (!v.Project(f.origin + f.axes[i] * f.size, tip) || glm::length(tip - o) < 8.f) continue;
-    glm::vec2 dir = glm::normalize(tip - o);
-    Color c = colorOf(i);
-    if (mode == GizmoMode::Move) {
-      glm::vec2 headBase = tip - dir * 16.f;
-      b.Line(o.x + dir.x * 10, o.y + dir.y * 10, headBase.x, headBase.y, 2.6f, c);
-      for (int k = 0; k < 4; ++k) { // tapered head (a cone seen from the side)
-        glm::vec2 a0 = headBase + dir * (4.f * k), a1 = headBase + dir * (4.f * (k + 1));
-        b.Line(a0.x, a0.y, a1.x, a1.y, 11.f - 2.6f * k, c);
-      }
-    } else {
-      b.Line(o.x + dir.x * 10, o.y + dir.y * 10, tip.x, tip.y, 2.6f, c);
-      b.Rect(tip.x - 5, tip.y - 5, 10, 10, c, 1.5f);
-    }
+  // Arrows (cones) or scale boxes: solids in the scene's space, the farthest axis first. The light comes from the
+  // camera's upper left, so a shape reads as round from every side.
+  glm::vec3 right = glm::cross(glm::vec3(0, 1, 0), toCam);
+  right = glm::length(right) > 1e-3f ? glm::normalize(right) : glm::vec3(1, 0, 0);
+  const SolidPainter solid{b, v, glm::normalize(toCam * 0.65f + glm::cross(toCam, right) * 0.6f - right * 0.4f)};
+  const float px = f.size / kGizmoPixels; // world length of one pixel at the gizmo
+  int order[3] = {0, 1, 2};
+  std::sort(order, order + 3, [&](int p, int q) { return glm::dot(f.axes[p], toCam) < glm::dot(f.axes[q], toCam); });
+  const Color centre = hot == GizmoHandle::Center ? hotColor : Color{t.C("fg").r, t.C("fg").g, t.C("fg").b, 1.f};
+  bool centreDrawn = false;
+  auto drawCentre = [&] {
+    centreDrawn = true;
+    if (mode == GizmoMode::Scale) { solid.Box(f.origin, f.axes, 6.f * px, centre); return; }
+    const Color shade{centre.r * 0.62f, centre.g * 0.62f, centre.b * 0.62f, 1.f}; // a ball: shade, body, highlight
+    b.Rect(o.x - 6, o.y - 6, 12, 12, shade, 6.f);
+    b.Rect(o.x - 5.6f, o.y - 5.8f, 10.4f, 10.4f, centre, 5.2f);
+    b.Rect(o.x - 3.6f, o.y - 4.2f, 4, 4, {1, 1, 1, 0.75f}, 2.f);
+  };
+  for (int i : order) {
+    const glm::vec3 dir = f.axes[i];
+    if (!centreDrawn && glm::dot(dir, toCam) > 0) drawCentre();
+    glm::vec2 tip, neck;
+    if (!v.Project(f.origin + dir * f.size, tip) || glm::length(tip - o) < 8.f) continue; // pointing at the camera: no handle
+    const Color c = colorOf(i);
+    const float head = mode == GizmoMode::Move ? 24.f * px : 5.5f * px; // from the tip back to where the shaft ends
+    if (!v.Project(f.origin + dir * (f.size - head), neck)) continue;
+    auto shaft = [&] {
+      const glm::vec2 d = neck - o;
+      if (glm::length(d) > 7.f) { const glm::vec2 a = o + glm::normalize(d) * 5.f; b.Line(a.x, a.y, neck.x, neck.y, 3.2f, c); }
+    };
+    auto top = [&] {
+      if (mode == GizmoMode::Move) solid.Cone(f.origin + dir * (f.size - head), dir, f.axes[(i + 1) % 3], f.axes[(i + 2) % 3], 7.5f * px, head, c);
+      else solid.Box(f.origin + dir * f.size, f.axes, 5.5f * px, c);
+    };
+    if (glm::dot(dir, toCam) >= 0) { shaft(); top(); } // the nearer part last
+    else { top(); shaft(); }
   }
-  Color centre = hot == GizmoHandle::Center ? hotColor : Color{t.C("fg").r, t.C("fg").g, t.C("fg").b, 0.9f};
-  if (mode == GizmoMode::Scale) b.Rect(o.x - 6, o.y - 6, 12, 12, centre, 2.f);
-  else b.Rect(o.x - 5, o.y - 5, 10, 10, centre, 5.f, 1.5f, {0.1f, 0.1f, 0.12f, 0.9f});
+  if (!centreDrawn) drawCentre();
 }
 }

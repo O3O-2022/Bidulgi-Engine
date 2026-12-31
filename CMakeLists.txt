@@ -474,6 +474,7 @@ add_executable(BidulgiTests # one file per line: branches that add tests then me
   Tests/SceneTests.cpp
   Tests/SceneFileTests.cpp
   Tests/AssetTests.cpp
+  Tests/IconTests.cpp
   Tests/InspectorTests.cpp
   Tests/RenderTests.cpp
   Tests/MaterialTests.cpp

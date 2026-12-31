@@ -219,6 +219,35 @@ void Batch2D::Line(float x0, float y0, float x1, float y1, float thickness, Colo
   PushQuad(c, l, hl, ht, 0.f, 0.f, color, color);
 }
 
+void Batch2D::Strip(const float (*p)[2], int n, float thickness, Color color) {
+  if (n < 2) return;
+  const float ht = thickness * 0.5f, side = ht + 1.f; // one more pixel on each side for the soft edge
+  auto normal = [&](int i, float& nx, float& ny) {    // of segment i
+    const float dx = p[i + 1][0] - p[i][0], dy = p[i + 1][1] - p[i][1], len = std::max(1e-4f, std::sqrt(dx * dx + dy * dy));
+    nx = -dy / len, ny = dx / len;
+  };
+  const bool closed = std::abs(p[0][0] - p[n - 1][0]) < 0.01f && std::abs(p[0][1] - p[n - 1][1]) < 0.01f;
+  auto corner = [&](int i, float& ox, float& oy) { // offset of the side at point i: the mean of its two segments, mitred
+    const int before = i > 0 ? i - 1 : closed ? n - 2 : 0, after = i < n - 1 ? i : closed ? 0 : n - 2;
+    float ax, ay, bx, by;
+    normal(before, ax, ay);
+    normal(after, bx, by);
+    const float mx = ax + bx, my = ay + by, mm = mx * mx + my * my;
+    const float k = mm > 0.4f ? 2.f / mm : 0.f; // a very sharp turn keeps the segment's own side
+    ox = (k > 0 ? mx * k : ax) * side, oy = (k > 0 ? my * k : ay) * side;
+  };
+  float x0, y0;
+  corner(0, x0, y0);
+  for (int i = 0; i + 1 < n; ++i) {
+    float x1, y1;
+    corner(i + 1, x1, y1);
+    const float c[4][2] = {{p[i][0] - x0, p[i][1] - y0}, {p[i + 1][0] - x1, p[i + 1][1] - y1}, {p[i + 1][0] + x1, p[i + 1][1] + y1}, {p[i][0] + x0, p[i][1] + y0}};
+    const float l[4][2] = {{0, -side}, {0, -side}, {0, side}, {0, side}};
+    PushQuad(c, l, 1e6f, ht, 0.f, 0.f, color, color);
+    x0 = x1, y0 = y1;
+  }
+}
+
 void Batch2D::Glyph(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color c) {
   if (vertices_.size() >= kMaxQuads * 4) Flush();
   const float px[4][2] = {{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}};

@@ -1939,10 +1939,14 @@ void SetupMenuBar(bdg_engine* e) {
           {"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
           {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"}, {"settings", "Project Settings"}, {"ai", "AI"}, {"vfx", "VFX"}};
       std::vector<Item> open;
-      for (auto& p : panels) open.push_back({p.label, panel(p.id)});
+      for (auto& p : panels) {
+        open.push_back({p.label, panel(p.id)});
+        if (const char* icon = bdg::PanelIconName(p.id)) open.back().icon = icon;
+      }
       open.push_back({"Package Manager", [e] {
                         if (bdg::Widget* dw = e->editor->Find("dock")) bdg::PackagesPanel::Open(*dw);
                       }});
+      open.back().icon = "tab-packages";
       std::vector<Item> devices; // the Game view as a phone or tablet, with its safe area
       devices.push_back({"자유 (창 크기에 맞춤)", [e] { e->gameDevice = -1; }, true, e->gameDevice < 0});
       for (int i = 0; i < (int)bdg::GameDevices().size(); ++i)
