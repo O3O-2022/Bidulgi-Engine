@@ -23,6 +23,7 @@ class Font;
 class UIContext;
 class Batch2D;
 struct UIElement;
+struct UIPart;
 struct Widget;
 
 class UIDesigner {
@@ -99,6 +100,7 @@ private:
   void OpenAnchorMenu(EditorModel& model, float x, float y);
   void OpenMoreMenu(EditorModel& model, float x, float y);
   void OpenElementMenu(EditorModel& model, const std::string& id, float x, float y);
+  std::string AddPart(EditorModel& model, const struct UIPart& part, float x, float y);
   static void DrawKindIcon(UIContext& ui, const std::string& kind, float x, float y, Color c);
   static void DrawAlignIcon(Batch2D& b, int op, float x, float y, Color c);
 };

@@ -249,6 +249,26 @@ void GameUI::DrawTooltip(const Rect& view) {
   }
 }
 
+std::vector<std::string> GameUI::Cut(const Rect& view) const {
+  std::vector<std::string> out;
+  for (const Item& i : layout_) {
+    const UIElement& e = *i.v;
+    if (i.clipped || i.alpha <= 0 || i.leaving) continue; // inside a scrolling view: cut on purpose
+    if (i.r.x < view.x - 1 || i.r.y < view.y - 1 || i.r.x + i.r.w > view.x + view.w + 1 || i.r.y + i.r.h > view.y + view.h + 1) {
+      out.push_back(i.object + " outside");
+      continue;
+    }
+    const bool words = e.kind == UIKind::Text || e.kind == UIKind::Button || e.kind == UIKind::Toggle;
+    for (size_t a = 0; words && a < e.text.size();) {
+      size_t n = e.text.find('\n', a);
+      if (n == std::string::npos) n = e.text.size();
+      if (paint_->Width(*i.look, i.scale, e.fontSize, e.text.substr(a, n - a)) > i.r.w + 1) out.push_back(i.object + " text");
+      a = n + 1;
+    }
+  }
+  return out;
+}
+
 void GameUI::Blur(const Item& i, float radius) {
   if (!backdrop.texture.Valid() || backdrop.area.w <= 0 || backdrop.area.h <= 0) return;
   const Rect& a = backdrop.area;

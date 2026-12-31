@@ -45,6 +45,9 @@ public:
   BPROPERTY(Edit) bool visible = true;
   BPROPERTY(Edit, Tooltip = "A menu screen: Escape / pad B closes it (a screen opened by UI.Open), and only the topmost such canvas takes input") bool closeOnBack = false;
   bool backRequested = false; // not saved: Back was pressed on it (UIRuntime closes it)
+  BPROPERTY(Edit, Tooltip = "While it shows, the game stands still (the UI goes on): pause menus, dialogue, results") bool pausesGame = false;
+  BPROPERTY(Edit, Tooltip = "Escape / pad B with no menu up shows this canvas (by object name) or opens this screen: a HUD opening its pause menu") std::string backOpens;
+  bool openRequested = false; // not saved
 };
 
 BCLASS(Component)
@@ -151,6 +154,8 @@ public:
   BPROPERTY(Edit, Range = "0,10", Tooltip = "Seconds before it appears (stagger the buttons of a menu)") float delay = 0.f;
   BPROPERTY(Edit, Range = "0,2000", Tooltip = "How far it slides in (reference pixels)") float distance = 80.f;
   BPROPERTY(Edit) UIEase ease = UIEase::Out;
+  BPROPERTY(Edit, Range = "0,1", Tooltip = "A quick pop when the text or value changes (0.3 = grows by 30% and settles): combo counters, scores") float bump = 0.f;
+  BPROPERTY(Edit, Range = "0,60", Tooltip = "Shakes when the value goes down (reference pixels): a health bar taking a hit") float shake = 0.f;
   BPROPERTY(Edit, Header = "Value", Range = "0,5", Tooltip = "Bar: seconds to reach a new value; 0 = at once") float valueTime = 0.f;
   BPROPERTY(Edit, Tooltip = "Bar: the lost part stays for a moment, then shrinks (a fighting game's health bar)") bool ghost = false;
   BPROPERTY(Edit, ShowIf = "ghost") Color ghostColor{1, 1, 1, 0.85f};

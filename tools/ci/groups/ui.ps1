@@ -250,6 +250,9 @@ if ($log -notmatch 'uilists test: list=1 listdrag=1 fast=1 tiles=1 tree=1 menu=1
 # GUI-6 View3D: the scene from a named camera inside the UI
 $log = Invoke-Editor 'Release' @{ BDG_UIVIEW3D_TEST = '1' } 6
 if ($log -notmatch 'uiview3d test: views=1 picture=1') { $errors += 'UI View3D test failed' }
+# GUI-4 finished parts dropped from the palette and worked to the end by the pointer and the pad; nothing cut at three sizes
+$log = Invoke-Editor 'Release' @{ BDG_UIPARTS_TEST = '1' } 6
+if ($log -notmatch 'uiparts test: hud=1 title=1 pause=1 settings=1 inventory=1 dialogue=1 result=1 uncut=1') { $errors += 'UI finished parts test failed' }
 # C# UI controls: UI.Toggle / Slider / Input / Dropdown / ScrollView read, set, OnChanged once per change, missing = stand-in
 $log = Invoke-Editor 'Release' @{ BDG_UICSHARP_TEST = '1'; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 24
 if ($log -notmatch 'uicsharp test: ui probe: read=1 set=1 changed=1 missing=1') { $errors += 'C# UI controls test failed' }

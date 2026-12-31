@@ -540,6 +540,8 @@ export type UICanvas = {
   order: number,
   visible: boolean,
   closeOnBack: boolean,
+  pausesGame: boolean,
+  backOpens: string,
   [string]: any,
 }
 
@@ -655,6 +657,8 @@ export type UIMotion = {
   delay: number,
   distance: number,
   ease: any,
+  bump: number,
+  shake: number,
   valueTime: number,
   ghost: boolean,
   ghostColor: any,

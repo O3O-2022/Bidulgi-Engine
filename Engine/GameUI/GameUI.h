@@ -43,6 +43,8 @@ public:
   // The picture behind the UI, for UILook.backgroundBlur: the texture drawn over `area` (flip: a render target).
   struct Backdrop { TextureHandle texture; Rect area; bool flip = true; };
   Backdrop backdrop;
+  // Elements whose text is wider than they are, or that reach outside the view (after Draw): none in a screen that fits.
+  std::vector<std::string> Cut(const Rect& view) const;
   // View3D elements: the scene as the camera object named by their `text` sees it. The host renders each one named by
   // CameraViews() (as the last Layout placed it) and puts its picture into cameraPictures before drawing.
   struct CameraView { std::string camera; int w = 0, h = 0; };
@@ -97,6 +99,8 @@ private:
     bool hiding = false, started = false;
     float hover = 0, press = 0, select = 0, off = 0; // state weights 0..1
     float shown = 0, start = 0, target = 0, valueT = 0;
+    size_t text = 0;                   // hash of the text last seen (bump)
+    float raw = 0, bumpT = 10, shakeT = 10; // the value last seen, seconds since a change / a loss
     float ghost = 0, ghostFrom = 0, wait = 0, ghostT = 0;
     float Presence(const UIMotion& m) const;
   };
