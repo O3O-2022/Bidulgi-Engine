@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -47,6 +48,10 @@ struct LodLevel {
   std::vector<uint32_t> indices;
   float error = 0; // how far (mesh units) its surface can lie from the full one
 };
+// The key of a mesh's data (vertices and indices): what Mesh3D::contentHash holds and cache files are named after.
+uint64_t MeshContentHash(const MeshData& mesh);
+bool WantsLods(const MeshData& mesh);           // big enough to have levels
+std::string LodFileName(const MeshData& mesh);  // in <project>/.cache/lods
 // The levels of one mesh: about 1/2, 1/4 and 1/10 of the triangles; none for small meshes.
 std::vector<LodLevel> BuildLods(const MeshData& mesh);
 bool SaveLods(const std::filesystem::path& file, const MeshData& mesh, const std::vector<LodLevel>& levels);

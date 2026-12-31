@@ -3143,20 +3143,14 @@ Mesh3D Renderer3D::CreateMesh(const MeshData& d, bool autoLods) {
   m.indices = rhi_->CreateBuffer(BufferUsage::Index, d.indices.data(), d.indices.size() * sizeof(uint32_t));
   m.indexCount = (uint32_t)d.indices.size();
   m.source = std::make_shared<const MeshData>(d);
-  m.contentHash = 1469598103934665603ull;
-  auto fold = [&](const void* p, size_t n) {
-    const uint8_t* b = static_cast<const uint8_t*>(p);
-    for (size_t i = 0; i < n; ++i) m.contentHash = (m.contentHash ^ b[i]) * 1099511628211ull;
-  };
-  fold(d.vertices.data(), d.vertices.size() * sizeof(Vertex3D));
-  fold(d.indices.data(), d.indices.size() * sizeof(uint32_t));
+  m.contentHash = MeshContentHash(d);
   for (size_t i = 0; i < d.vertices.size(); ++i) {
     glm::vec3 p(d.vertices[i].px, d.vertices[i].py, d.vertices[i].pz);
     m.boundsMin = i ? glm::min(m.boundsMin, p) : p;
     m.boundsMax = i ? glm::max(m.boundsMax, p) : p;
   }
   // Levels of detail (GFX-7) are made off the main thread and arrive in a later frame (LodBuilder::Pump in Render).
-  if (autoLods && m.source->indices.size() >= 3 * 400) LodBuilder::Instance().Request(m.lods.Own(), m.source, m.contentHash);
+  if (autoLods && WantsLods(*m.source)) LodBuilder::Instance().Request(m.lods.Own(), m.source, m.contentHash);
   return m;
 }
 

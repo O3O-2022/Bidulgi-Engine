@@ -21,10 +21,23 @@ struct Header {
 };
 }
 
+uint64_t MeshContentHash(const MeshData& d) { // FNV-1a over the bytes (also the key of baked GI: do not change)
+  uint64_t h = 1469598103934665603ull;
+  const auto fold = [&](const void* p, size_t n) {
+    const uint8_t* b = static_cast<const uint8_t*>(p);
+    for (size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull;
+  };
+  fold(d.vertices.data(), d.vertices.size() * sizeof(Vertex3D));
+  fold(d.indices.data(), d.indices.size() * sizeof(uint32_t));
+  return h;
+}
+bool WantsLods(const MeshData& d) { return d.indices.size() >= 3 * 400 && !d.vertices.empty(); }
+std::string LodFileName(const MeshData& d) { return std::format("{:016x}-{}.lod", MeshContentHash(d), d.indices.size()); }
+
 std::vector<LodLevel> BuildLods(const MeshData& d) {
   // GFX-7: the full mesh's indices thinned (normals and UVs kept as attributes so seams hold). Same vertex buffer.
   std::vector<LodLevel> levels;
-  if (d.indices.size() < 3 * 400 || d.vertices.empty()) return levels;
+  if (!WantsLods(d)) return levels;
   const float scale = meshopt_simplifyScale(&d.vertices[0].px, d.vertices.size(), sizeof(Vertex3D));
   const float weights[5] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f}; // normal xyz, uv
   size_t lastCount = d.indices.size();
@@ -49,7 +62,9 @@ std::vector<LodLevel> BuildLods(const MeshData& d) {
 bool SaveLods(const std::filesystem::path& file, const MeshData& mesh, const std::vector<LodLevel>& levels) {
   std::error_code ec;
   std::filesystem::create_directories(file.parent_path(), ec);
-  const std::filesystem::path partial = file.string() + ".tmp"; // written whole, then renamed: never half a file
+  // written whole under a name of this thread's own, then renamed: never half a file
+  std::filesystem::path partial = file;
+  partial += std::format(".{}.tmp", std::hash<std::thread::id>{}(std::this_thread::get_id()));
   {
     std::ofstream f(partial, std::ios::binary | std::ios::trunc);
     const Header h{kMagic, kVersion, mesh.vertices.size(), mesh.indices.size(), (uint32_t)levels.size(), 0};
