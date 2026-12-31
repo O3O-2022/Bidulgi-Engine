@@ -1118,6 +1118,7 @@ void EditorModel::Rebuild() {
       for (const TypeInfo* x : chain)
         for (const FieldInfo& f : x->fields) {
           if (!(f.flags & kEdit)) continue;
+          if (t.name == "MorphTargets" && targets.size() == 1 && (f.name == "names" || f.name == "values")) continue; // sliders below (ANIM-8)
           if (!UIFieldShown(c, f.name)) continue; // B15: a UI element shows what its kind uses
           if (!wholeCard && !SearchMatches(inspectorSearch, {f.name, Pretty(f.name), KoreanName(t.name + "." + f.name)})) continue; // searching
           if (!f.meta.header.empty() && wholeCard) card.Add(MakeLabel(f.meta.header)).variant = 3; // section caption
@@ -1251,6 +1252,47 @@ void EditorModel::Rebuild() {
             }
           }
         }
+      if (t.name == "MorphTargets" && targets.size() == 1) { // ANIM-8: one slider per blend shape of the model
+        MorphTargets* mt = static_cast<MorphTargets*>(c.data);
+        if (mt->names.empty()) card.Add(MakeLabel("모델의 블렌드 셰이프(모프 타깃)가 여기에 나열됩니다. MeshRenderer가 모프가 있는 glTF를 가리켜야 합니다")).variant = 1;
+        const std::vector<float> before = mt->values;
+        for (size_t i = 0; i < mt->names.size(); ++i) {
+          const float v = i < mt->values.size() ? mt->values[i] : 0.f;
+          auto& sl = card.Add(MakeField("morph." + std::to_string(i), mt->names[i], std::format("{:.2f}", v)));
+          sl.slider = true;
+          sl.sliderMin = 0;
+          sl.sliderMax = 1;
+          const std::string objectId = o->id;
+          sl.onChange = [this, objectId, i](Widget& w) { // live: the picture follows the slider, no undo step yet
+            if (SceneObject* so = scene.Find(objectId))
+              if (Component* mc = so->Find("MorphTargets")) {
+                MorphTargets& m = *static_cast<MorphTargets*>(mc->data);
+                if (m.values.size() <= i) m.values.resize(i + 1, 0.f);
+                m.values[i] = std::clamp((float)std::strtod(w.text2.c_str(), nullptr), 0.f, 1.f);
+              }
+          };
+          sl.onCommit = [this, objectId, i, before](Widget& w) { // the end of the drag: one "set" command, one undo step
+            SceneObject* so = scene.Find(objectId);
+            Component* mc = so ? so->Find("MorphTargets") : nullptr;
+            if (!mc) return;
+            MorphTargets& m = *static_cast<MorphTargets*>(mc->data);
+            std::vector<float> after = m.values;
+            if (after.size() <= i) after.resize(i + 1, 0.f);
+            after[i] = std::clamp((float)std::strtod(w.text2.c_str(), nullptr), 0.f, 1.f);
+            m.values = before; // back to what the command will replace (so undo restores exactly this)
+            if (after == before) return;
+            std::string json = "[";
+            for (size_t k = 0; k < after.size(); ++k) json += std::format("{}{}", k ? "," : "", after[k]);
+            Command cmd;
+            cmd.name = "set";
+            cmd.target = objectId;
+            cmd.args = std::format("{{\"path\":\"MorphTargets.values\",\"value\":{}}}", json + "]");
+            std::string err;
+            if (!bus.Execute(cmd, &err)) LogWarn("morph: {}", err);
+            needRefresh_ = true;
+          };
+        }
+      }
       if (t.name == "Animator" && playing && targets.size() == 1) { // 7-1: what it plays right now, and its variables
         const Animator& a = *static_cast<const Animator*>(c.data);
         card.Add(MakeLabel("실행 중")).variant = 3;
@@ -1449,7 +1491,7 @@ std::string EditorModel::ComponentGroup(const std::string& type) {
       {"물리", {"Rigidbody", "Collider", "PhysicsMaterial", "Rigidbody2D", "Collider2D", "Ragdoll"}},
       {"애니메이션", {"Animator", "AnimatorIK", "SpringBones"}},
       {"오디오", {"AudioSource", "AudioListener"}},
-      {"UI", {"UICanvas", "UIElement"}},
+      {"UI", {"UICanvas", "UIElement", "UILook", "UIMotion"}},
       {"효과", {"ParticleSystem"}},
       {"월드", {"Terrain", "Water", "WorldSettings"}},
       {"네트워크", {"NetworkObject", "NetworkTransform", "GameMode", "PlayerStart"}},

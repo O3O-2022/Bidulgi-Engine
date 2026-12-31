@@ -502,6 +502,8 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
                                       held.keyboard ? std::string() : keys.text, held.keyboard ? 0 : keys.backspaces, !held.keyboard && keys.enter,
                                       held.pad ? 0 : keys.navX, held.pad ? 0 : keys.navY, !held.pad && !held.keyboard && keys.activate});
       }
+      gameUi.gameSpeed = play.Paused() ? 0.f : play.TimeScale();
+      if (maxFrames > 0) gameUi.fixedDt = (float)dt; // automated runs: the same motion on every machine
       gameUi.Draw(model.scene, batch, haveFont ? &font : nullptr, rhi, r, U(content / "Assets"));
       gui.Draw(batch, haveFont ? &font : nullptr, &rhi, U(content / "Assets"));
     }

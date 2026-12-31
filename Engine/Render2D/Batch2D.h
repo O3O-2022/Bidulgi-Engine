@@ -25,7 +25,25 @@ public:
   // One glyph quad sampled from the SDF text atlas (see SetTextAtlas).
   void GlyphBitmap(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color c); // hinted coverage, mode 5
   void Glyph(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color color);
-  void SetTextAtlas(TextureHandle atlas); // single atlas for now
+  void SetTextAtlas(TextureHandle atlas); // flushes when it changes (the game UI draws with several fonts)
+  TextureHandle TextAtlas() const { return atlas_; }
+  // Looks for the game UI (GUI-1). None of them changes what the calls above draw.
+  // Rounded rect with a radius per corner (top left, top right, bottom right, bottom left); blur > 0: a soft shadow.
+  void RoundRect(float x, float y, float w, float h, const float radii[4], Color fill, float border = 0.f,
+                 Color borderColor = {0, 0, 0, 0}, float blur = 0.f);
+  // The soft shadow of that box, moved by (dx, dy) and cut out where the box is, so a see-through box stays clean.
+  void DropShadow(float x, float y, float w, float h, const float radii[4], float dx, float dy, float blur, Color color);
+  // Ring (thickness > 0) or pie (0) sector: `start` is measured clockwise from 12 o'clock, `sweep` < 0 runs the
+  // other way (radians). With an image it is cut to the sector (uv over the circle's bounding square).
+  void Arc(float cx, float cy, float radius, float thickness, float start, float sweep, Color color, bool roundCaps = false);
+  void ArcImage(float cx, float cy, float radius, float thickness, float start, float sweep, TextureHandle texture, Color tint);
+  // An SDF glyph grown by `grow` and softened by `soft` (both in atlas distance units): text outlines and shadows.
+  void GlyphStyled(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color color, float grow, float soft);
+  // Every colour drawn until EndRamp() blends from its own to `to` along `degrees` (0 = left to right, 90 = top to
+  // bottom) over the box. EndRamp() switches it off.
+  void Ramp(float x, float y, float w, float h, Color to, float degrees);
+  void EndRamp() { ramp_ = false; }
+  void Opacity(float a) { opacity_ = a; } // every colour drawn from now on is this much opaque (1 = as given)
   // Editor icons (UI/IconAtlas): their own texture slot, so icons never split the batch. uv as for Glyph.
   void SetIconAtlas(TextureHandle atlas) { icons_ = atlas; }
   void Icon(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color tint = {1, 1, 1, 1});
@@ -57,6 +75,17 @@ private:
   void PushQuad(const float corners[4][2], const float local[4][2], float hw, float hh,
                 float radius, float border, Color fill, Color borderColor, float mode = 0.f, float blur = 0.f);
   void Flush();
+  void PushBox(float x, float y, float w, float h, const float radii[4], Color fill, float border, Color borderColor, float mode, float blur);
+  void PushTextured(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color c, float mode,
+                    float radius = 0.f, float border = 0.f, float blur = 0.f);
+  void PushArc(float cx, float cy, float radius, float thickness, float start, float sweep, Color color, float mode);
+  void ApplyPaint(); // the ramp and the opacity, to the last four vertices
+  bool Painted() const { return ramp_ || opacity_ < 1.f; }
+  float opacity_ = 1.f;
+
+  bool ramp_ = false;
+  Color rampTo_{0, 0, 0, 0};
+  float rampX_ = 0, rampY_ = 0, rampDirX_ = 1, rampDirY_ = 0, rampMin_ = 0, rampLen_ = 1;
 
   RHI* rhi_ = nullptr;
   PipelineHandle pipeline_;

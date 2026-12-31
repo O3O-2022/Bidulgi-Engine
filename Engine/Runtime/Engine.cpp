@@ -2240,6 +2240,8 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
                                             held.keyboard ? std::string() : keys.text, held.keyboard ? 0 : keys.backspaces, !held.keyboard && keys.enter,
                                             held.pad ? 0 : keys.navX, held.pad ? 0 : keys.navY, !held.pad && !held.keyboard && keys.activate});
   const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
+  GameViewUI().animate = e->play.Playing();
+  GameViewUI().gameSpeed = e->play.Paused() ? 0.f : e->play.TimeScale();
   GameViewUI().Draw(e->model->scene, ui.Batch(), e->hasFont ? &e->font : nullptr, e->rhi, r, assets);
   if (e->play.Playing()) gui.Draw(ui.Batch(), e->hasFont ? &e->font : nullptr, &e->rhi, assets);
   if (e->play.Playing() && e->sceneView) { // Debug.Draw* shapes over the game's picture (4-4b)
@@ -2406,6 +2408,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/netproject.inl" // N-5: a "멀티플레이 기본" project plays with two players
 #include "Runtime/EditorTests/sprites.inl"    // 2D-1: sprites (draw, pick, bounds, drop)
 #include "Runtime/EditorTests/tilemap.inl"    // 2D-4: tilemap brush, eraser, rectangle, palette
+#include "Runtime/EditorTests/morph.inl"      // ANIM-8: blend shapes (rest weights, weights, undo, cost)
 #include "Runtime/EditorTests/pixelhop.inl"   // 2D-5: the pixel hop template plays
 #include "Runtime/EditorTests/problems.inl"   // UX-2: the Problems tab
 #include "Runtime/EditorTests/ai.inl"         // 6-6: the AI panel (fake agent)
@@ -2436,6 +2439,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
+#include "Runtime/EditorTests/gameui.inl"     // lane E: game UI looks, motion, styles, widgets
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
 
 extern "C" {
