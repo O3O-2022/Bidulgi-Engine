@@ -81,7 +81,7 @@ void InjectAnimGraphTest(bdg_engine* e, int frame, float scale) {
       if (since == 1)
         if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = 2;
       if (since == 4)
-        if (bdg::Widget* d = e->editor->Find("dock"); d && d->dock) d->dock->SelectPanel("anim.graph"); // the Anim Graph tab
+        e->animEditor.SetMode(bdg::AnimEditor::Mode::Graph); // the Anim Graph mode
       if (since == 6 && ag.ControlCenter("graph", x, y)) click(x, y);
       if (since == 8) {
         clickMenu("새 애님 그래프 만들기");
@@ -162,7 +162,7 @@ void InjectAnimGraphTest(bdg_engine* e, int frame, float scale) {
         ag.FitView();
         TogglePlay(e);
         e->play.SetPaused(true);
-        if (bdg::Widget* d = e->editor->Find("dock"); d && d->dock) d->dock->SelectPanel("anim.graph"); // watch the graph while playing
+        e->animEditor.SetMode(bdg::AnimEditor::Mode::Graph); // watch the graph while playing
         next();
       }
       break;

@@ -2462,7 +2462,7 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
   const float rowY = w.y + 8;
   const bool several = model && model->Selection().size() >= 2;
   chips_.clear();
-  DrawToolbar(b, t, ui, w, model, rowY);
+  if (!hideChrome) DrawToolbar(b, t, ui, w, model, rowY);
   if (model && model->tool == "blockout") { // greybox (3-3c): add blocks; handles on the selected block's faces
     float bx2 = w.x + 10, by2 = rowY + (several && alignOpen_ ? 54 : 28);
     for (int s = 0; s < 4; ++s) {
@@ -2493,7 +2493,7 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
         ax2 += cw + (m[0] == 'd' ? 12 : 4);
       }
   }
-  if (model) DrawQuickBar(b, t, ui, w, *model, rowY + 26 + (several && alignOpen_ ? 26 : 0) + (model->tool == "blockout" ? 26 : 0)); // UX-1
+  if (model && !hideChrome) DrawQuickBar(b, t, ui, w, *model, rowY + 26 + (several && alignOpen_ ? 26 : 0) + (model->tool == "blockout" ? 26 : 0)); // UX-1
   { // snap target (vertex / surface) and the ruler
     float sx, sy;
     if (hasSnapTarget_ && ProjectUI(snapTarget_, sx, sy)) b.Rect(sx - 5, sy - 5, 10, 10, {0, 0, 0, 0}, t.N("radius-xs", 2), 2.f, t.C("gizmo-hot"));
@@ -2577,10 +2577,12 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
     ui.Text(w.x + (w.w - nw) * 0.5f + 12, w.y + 49, t.FontSize("control", 12.5f), t.C("fg"), bookmarkNote_);
   }
   std::string stats = std::format("Draw {}  ·  Tris {}  ·  {:.2f} ms", r_->DrawsLastFrame(), r_->TrianglesLastFrame(), renderMs_);
+  if (!hideChrome || statsChip) {
   float sw = ui.Measure(t.FontSize("overlay", 11), stats) + 18;
-  const float sy = rowY + 28; // under the toolbar, at the right
+  const float sy = (hideChrome ? w.y + chromeTop : rowY + 28); // under the toolbar, at the right
   b.Rect(w.x + w.w - sw - 10, sy, sw, 22, WithAlpha(t.C("win"), 0.85f), t.N("radius-pill", 12), 1, t.C("line"));
   ui.Text(w.x + w.w - sw - 1, sy + 4, t.FontSize("overlay", 11), t.C("fg-dim"), stats);
+  }
   // Axis widget (bottom-left): world axes turned by the view.
   float ax = w.x + 36, ay = w.y + w.h - 36;
   b.Rect(ax - 26, ay - 26, 52, 52, WithAlpha(t.C("win"), 0.6f), 26);
@@ -2611,7 +2613,7 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
     legendRect_ = {0, 0, 0, 0};
   }
   // Controls hint (bottom-right, only while the pointer is over the view).
-  if (hover_) {
+  if (hover_ && !hideChrome) {
     const char* hint = "Alt+드래그 궤도 · 휠 확대 · 가운데 드래그 이동 · 우클릭+WASD 비행 · F 맞추기";
     float hw = ui.Measure(t.FontSize("overlay", 11), hint) + 16;
     b.Rect(w.x + w.w - hw - 10, w.y + w.h - 30, hw, 22, WithAlpha(t.C("win"), 0.8f), t.N("radius-lg", 5));
