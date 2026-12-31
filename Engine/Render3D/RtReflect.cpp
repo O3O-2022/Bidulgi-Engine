@@ -24,7 +24,7 @@ uint32_t Hash(uint32_t x) {
 float U01(uint32_t h) { return (float)(h >> 8) * (1.f / 16777216.f); }
 } // namespace
 
-glm::vec3 RtReflect::ShadeHit(const DynamicGI& world, const Light3D& light, const glm::vec3& p, const glm::vec3& n, const glm::vec3& albedo, const glm::vec3& emissive) {
+glm::vec3 RtReflect::ShadeHit(const DynamicGI& world, const Light3D& light, const glm::vec3& p, const glm::vec3& n, const glm::vec3& albedo, const glm::vec3& emissive, bool withAmbient) {
   const RayScene& scene = world.Scene();
   const glm::vec3 L = glm::length(light.toLight) > 1e-6f ? glm::normalize(light.toLight) : glm::vec3(0, 1, 0);
   glm::vec3 e(0.f); // light arriving at the hit, before / pi
@@ -48,6 +48,7 @@ glm::vec3 RtReflect::ShadeHit(const DynamicGI& world, const Light3D& light, cons
     if (atten <= 0 || scene.Occluded(p + n * 0.01f, dir, std::sqrt(d2) - 0.02f)) continue;
     e += V(l.color, l.intensity) * atten * ln;
   }
+  if (!withAmbient) return albedo * (e / kPi) + emissive;
   glm::vec3 ambient;
   if (world.Probes() > 0 && world.Seeded()) ambient = world.Irradiance(p + n * 0.05f, n, true);
   else if (light.background.draw) { // no grid: the sky's own colours (what the sky probe holds), up half zenith and horizon, down the ground
@@ -124,7 +125,23 @@ glm::vec3 RtReflect::GiSample(const DynamicGI& world, const Light3D& light, cons
   if (h.backface) return glm::vec3(0.f);
   if (probes && h.t > range) return world.Irradiance(p + n * 0.05f, n, true); // far surfaces are the probes' business (their value is the light from all directions)
   const std::vector<glm::vec3>& normal = world.Normals();
-  return ShadeHit(world, light, o + d * h.t, normal[h.tri], world.Albedos()[h.tri], world.Emissives()[h.tri]);
+  // The surface the ray found: what it lights directly, and one more bounce by a second ray (its own hit then has the probe's ambient), so that the
+  // probes' error is damped by the albedo twice and the light that bounces twice in a room comes from rays rather than from the probe.
+  const glm::vec3 p2 = o + d * h.t, n2 = normal[h.tri], a2 = world.Albedos()[h.tri];
+  glm::vec3 c = ShadeHit(world, light, p2, n2, a2, world.Emissives()[h.tri], false);
+  const uint32_t s2 = Hash(s + 7u);
+  const float v1 = U01(s2), v2 = U01(Hash(s2 + 1u)), r2 = std::sqrt(v1), ph2 = 2.f * kPi * v2;
+  const glm::vec3 t2 = glm::normalize(std::fabs(n2.x) > 0.5f ? glm::cross(n2, glm::vec3(0, 1, 0)) : glm::cross(n2, glm::vec3(1, 0, 0))), b2 = glm::cross(n2, t2);
+  const glm::vec3 d2 = glm::normalize(t2 * (r2 * std::cos(ph2)) + b2 * (r2 * std::sin(ph2)) + n2 * std::sqrt(1.f - v1));
+  RayHit h3;
+  const glm::vec3 o2 = p2 + n2 * 0.01f;
+  glm::vec3 li(0.f);
+  if (!scene.Intersect(o2, d2, 1e30f, h3)) li = world.Sky(light, d2);
+  else if (!h3.backface) {
+    if (probes && h3.t > range) li = world.Irradiance(p2 + n2 * 0.05f, n2, true);
+    else li = ShadeHit(world, light, o2 + d2 * h3.t, normal[h3.tri], world.Albedos()[h3.tri], world.Emissives()[h3.tri]);
+  }
+  return c + a2 * li;
 }
 
 void RtReflect::TraceGi(const DynamicGI& world, const Light3D& light, const Camera& cam, int w, int h, uint32_t frame, int rays, Rows& out) const {

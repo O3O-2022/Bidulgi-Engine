@@ -1058,10 +1058,10 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
     return n ? sum / (double)n : 0.0;
   };
   // mean error of an irradiance lookup against the path trace, over the points on the walls, floor and ceiling
-  auto errorAgainst = [&](const std::function<glm::vec3(const glm::vec3&, const glm::vec3&)>& lookup, bool eastWall, double& worst) {
+  auto errorAgainst = [&](const std::function<glm::vec3(const glm::vec3&, const glm::vec3&)>& lookup, bool eastWall, double& worst, bool cube = false) {
     refMeshes.clear();
     refItems.clear();
-    ReferenceItems(refMeshes, refItems, eastWall);
+    ReferenceItems(refMeshes, refItems, eastWall, cube);
     bdg::PathReference ref;
     const bdg::Light3D& light = sv->LastLight();
     ref.light = light;
@@ -1232,12 +1232,14 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
           glm::vec3 sum(0.f);
           for (uint32_t k = 0; k < samples; ++k) sum += bdg::RtReflect::GiSample(*gi, light, p, n, k * 2654435761u + 17u, bdg::RtReflect::kGiRange);
           return sum / (float)samples;
-        }, true, fineWorst) : 1.0;
+        }, true, fineWorst, true) : 1.0;
       };
-      double w16 = 0, w256 = 0, w4k = 0;
+      double w16 = 0, w256 = 0, w4k = 0, wP = 0;
       const double e16 = fineWith(16, w16), e256 = fineWith(256, w256), e4k = fineWith(4096, w4k);
-      fine = e4k < err ? "1" : std::format("0(fine {:.1f} % vs probes {:.1f} %)", 100 * e4k, 100 * err);
-      bdg::LogInfo("giroom: fine rays vs path trace: mean error {:.1f} %, worst {:.1f} % converged (4096 samples); {:.1f} % with 256, {:.1f} % with 16; probes alone {:.1f} %", 100 * e4k, 100 * w4k, 100 * e256, 100 * e16, 100 * err);
+      // (the scene has the free cube, so the reference gets it too; the probes are held against that same reference)
+      const double eProbe = gi ? errorAgainst([&](const glm::vec3& p, const glm::vec3& n) { return gi->Irradiance(p, n); }, true, wP, true) : 1.0;
+      fine = e4k < eProbe && e4k < 0.054 ? "1" : std::format("0(fine {:.1f} % vs probes {:.1f} %)", 100 * e4k, 100 * eProbe);
+      bdg::LogInfo("giroom: fine rays vs path trace: mean error {:.1f} %, worst {:.1f} % converged (4096 samples); {:.1f} % with 256, {:.1f} % with 16; probes alone {:.1f} % (with the cube in the reference too: {:.1f} %)", 100 * e4k, 100 * w4k, 100 * e256, 100 * e16, 100 * err, 100 * eProbe);
     }
     // the cube moved from a corner into the doorway's light: it gets different light, and what the reference says
     refAt[0] = {0.7f, 0.95f, -1.4f}; // above the cube

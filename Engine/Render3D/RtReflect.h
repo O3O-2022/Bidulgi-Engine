@@ -31,7 +31,7 @@ public:
   // the probes (its own scene when the GI is off: see Own()).
   void Trace(const DynamicGI& world, const Light3D& light, const Camera& cam, int w, int h, uint32_t frame, int rays, Rows& out) const;
   // What a surface at p with normal n, colour a and glow e sends back: the sun (shadow ray), local lights, the ambient.
-  static glm::vec3 ShadeHit(const DynamicGI& world, const Light3D& light, const glm::vec3& p, const glm::vec3& n, const glm::vec3& albedo, const glm::vec3& emissive);
+  static glm::vec3 ShadeHit(const DynamicGI& world, const Light3D& light, const glm::vec3& p, const glm::vec3& n, const glm::vec3& albedo, const glm::vec3& emissive, bool withAmbient = true);
   // GFX-11 fine indirect light: one cosine ray from a surface point. A hit within `range` is lit like a reflection's hit; a ray that
   // leaves (or goes beyond the range) takes what the probes have there; with no probe grid running the range is unlimited and the
   // ray that leaves sees the sky. Returns the light arriving along the ray (the same units as the probes' irradiance / pi).
