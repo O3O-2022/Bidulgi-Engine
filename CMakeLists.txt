@@ -293,6 +293,7 @@ add_library(BidulgiEngine STATIC
   Engine/RHI/RHI.h         Engine/RHI/RHI_GL.cpp Engine/RHI/RHI_GL_Interop.cpp Engine/RHI/GlslEs.cpp Engine/RHI/GlslEs.h
   Engine/RT/VulkanRT.h     Engine/RT/VulkanRT.cpp Engine/RT/VulkanRTImpl.h Engine/RT/VulkanRTScene.cpp
   Engine/Render2D/Batch2D.h Engine/Render2D/Batch2D.cpp
+  Engine/Render2D/SpriteRenderer.h Engine/Render2D/SpriteRenderer.cpp
   Engine/Render3D/MeshGen.h Engine/Render3D/MeshGen.cpp
   Engine/Render3D/MaterialGraph.h Engine/Render3D/MaterialGraph.cpp Engine/Render3D/MaterialGraphDoc.h Engine/Render3D/MaterialGraphDoc.cpp Engine/Render3D/Renderer3D.h Engine/Render3D/Renderer3D.cpp
   Engine/Render3D/Quality.h Engine/Render3D/Quality.cpp

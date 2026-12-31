@@ -44,6 +44,7 @@ bool CameraOf(const Scene& scene, const std::string& object, Camera3D& c) {
     if (comp.type == &Camera::StaticType()) {
       const Camera& cam = *static_cast<const Camera*>(comp.data);
       c.fovY = std::clamp(cam.fov, 1.f, 179.f);
+      c.orthoSize = cam.orthographic ? std::max(cam.orthographicSize, 0.01f) : 0.f;
       c.nearZ = std::max(cam.nearClip, 0.001f);
       c.farZ = std::max(cam.farClip, c.nearZ * 2);
     }

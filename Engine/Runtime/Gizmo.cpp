@@ -108,7 +108,8 @@ GizmoFrame MakeGizmoFrame(const GizmoView& v, const glm::vec3& origin, const glm
   f.origin = origin;
   for (int i = 0; i < 3; ++i) f.axes[i] = glm::normalize(axes[i]);
   float depth = std::max(glm::dot(origin - v.camera.position, CameraForward(v.camera)), 1e-3f);
-  float worldPerPixel = 2.f * depth * std::tan(glm::radians(v.camera.fovY * 0.5f)) / std::max(v.h, 1.f);
+  float worldPerPixel = v.camera.orthoSize > 0.f ? 2.f * v.camera.orthoSize / std::max(v.h, 1.f)
+                                                 : 2.f * depth * std::tan(glm::radians(v.camera.fovY * 0.5f)) / std::max(v.h, 1.f);
   f.size = kGizmoPixels * worldPerPixel;
   return f;
 }

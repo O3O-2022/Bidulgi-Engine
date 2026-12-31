@@ -3,6 +3,7 @@
 // item renames both files (GUIDs kept, references updated). Part of EditorModel.
 #include "Assets/AssetDatabase.h"
 #include "Assets/MaterialFile.h"
+#include "Assets/TextureCooker.h"
 #include "Packages/Packages.h"
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
@@ -705,6 +706,36 @@ void EditorModel::BuildAssetInspector() {
   const std::string e = Ext(r->path);
   if (r->importer == "model" || e == ".material" || e == ".matinst")
     inspector_->Add(MakeLabel("끌어서 돌리기 · 휠로 확대")).variant = 1;
+  if (r->importer == "texture") { // 2D-1: how a Sprite draws this image when it is magnified (the .meta "preset")
+    const std::filesystem::path meta = std::filesystem::path(std::u8string((const char8_t*)assets->Root().c_str())) /
+                                       std::filesystem::path(std::u8string((const char8_t*)(r->path + ".meta").c_str()));
+    std::string text;
+    {
+      std::ifstream in(meta, std::ios::binary);
+      std::stringstream ss;
+      ss << in.rdbuf();
+      text = ss.str();
+    }
+    const TexturePreset shown = ParseTextureSettings(text, r->path).preset;
+    const bool pixel = shown == TexturePreset::Pixel;
+    if (shown == TexturePreset::Default || shown == TexturePreset::Pixel) { // (normal maps and masks keep their preset)
+    auto& combo = inspector_->Add(MakeCombo("insp.texture.interp", "스프라이트 보간", {"부드럽게", "픽셀 아트"}, pixel ? "픽셀 아트" : "부드럽게"));
+    combo.onCommit = [this, path = r->path, meta](Widget& w) {
+      std::ifstream in(meta, std::ios::binary);
+      std::stringstream ss;
+      ss << in.rdbuf();
+      in.close();
+      const std::string out = RewriteTexturePreset(ss.str(), path, w.text2 == "픽셀 아트" ? TexturePreset::Pixel : TexturePreset::Default);
+      if (out.empty()) return; // already that way
+      std::ofstream f(meta, std::ios::binary | std::ios::trunc);
+      f << out;
+      f.close();
+      assets->Refresh();
+      if (textureImportChanged) textureImportChanged();
+      LogInfo("texture: {}: {}", path, w.text2);
+    };
+    }
+  }
   if (assetInspectorExtra) assetInspectorExtra(*inspector_, r->path);
   if (e == ".material" || e == ".matinst") BuildMaterialParams(*r);
 }
