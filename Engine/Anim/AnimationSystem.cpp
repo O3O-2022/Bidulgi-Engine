@@ -604,7 +604,7 @@ float AnimationSystem::PoseNodeWeight(std::string_view id, int node) const {
 }
 
 void AnimationSystem::Evaluate(Inst& in, Scene& scene, const std::string& id, bool rootMotion, float dt, PhysicsWorld* physics) {
-  if (!in.data || in.data->skeleton.Empty() || in.layers.empty()) return;
+  if (!in.data || (in.data->skeleton.Empty() && in.data->skeleton.morphNames.empty()) || in.layers.empty()) return; // (a model without joints but with blend shapes still plays its weight clips)
   const Skeleton& sk = in.data->skeleton;
   SceneObject* obj = scene.Find(id);
   Component* rc = obj ? obj->Find("Ragdoll") : nullptr;
