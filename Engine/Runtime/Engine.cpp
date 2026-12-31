@@ -41,6 +41,7 @@
 #include "VFX/VfxGraphDoc.h"
 #include "Runtime/ProblemsPanel.h"
 #include "Scene/SceneFile.h"
+#include "Scene/LightingPresets.h"
 #include "Runtime/GraphHistoryPanel.h"
 #include "Runtime/GraphSentencePanel.h"
 #include "Graph/GraphTrace.h"
@@ -1299,6 +1300,31 @@ void OpenVfxTab(bdg_engine* e) {
   }
   d.SelectPanel("vfx");
 }
+// GameObject > 조명 분위기: one undo step.
+// Centres of the small glowing parts the Scene view draws (lanterns, bulbs): where "night" puts its lamps.
+std::vector<glm::vec3> GlowingParts(const bdg_engine* e) {
+  std::vector<glm::vec3> at;
+  if (!e->sceneView) return at;
+  for (const bdg::DrawItem3D& it : e->sceneView->Items()) {
+    const bdg::Color& glow = it.material.emissive;
+    if (!it.mesh || std::max({glow.r, glow.g, glow.b}) < 0.05f) continue;
+    const glm::vec3 half = (it.mesh->boundsMax - it.mesh->boundsMin) * 0.5f;
+    float size = 0;
+    for (int i = 0; i < 3; ++i) size = std::max(size, glm::length(glm::vec3(it.model[i])) * half[i] * 2);
+    if (size <= 0 || size > 1.5f) continue; // a glowing wall or window front is not a lamp
+    at.push_back(glm::vec3(it.model * glm::vec4((it.mesh->boundsMin + it.mesh->boundsMax) * 0.5f, 1)));
+  }
+  return at;
+}
+
+void SetLighting(bdg_engine* e, const std::string& key) {
+  if (!e->model) return;
+  std::string err;
+  const std::vector<glm::vec3> glowing = GlowingParts(e), lamps = bdg::LampSpots(glowing, 1.0f, 48);
+  if (key == "night") bdg::LogInfo("lighting: {} glowing part(s), {} lamp(s)", glowing.size(), lamps.size());
+  if (!bdg::ApplyLightingPreset(e->model->scene, e->model->bus, key, &err, lamps)) bdg::LogWarn("lighting: {}", err);
+}
+
 void NewVfxEffect(bdg_engine* e) {
   if (!e->assetsOpen || !e->model) return;
   const std::string p = e->vfxEditor.NewEffect(*e->model);
@@ -1922,6 +1948,9 @@ void SetupMenuBar(bdg_engine* e) {
         byGroup.back().second.push_back(std::move(item));
       }
       for (auto& [group, items] : byGroup) it.push_back({group + " ▸", sub(x, y, std::move(items)), m != nullptr});
+      std::vector<Item> moods;
+      for (const bdg::LightingPreset& l : bdg::LightingPresets()) moods.push_back({l.label, [e, key = std::string(l.key)] { SetLighting(e, key); }, m != nullptr});
+      it.push_back({"조명 분위기 ▸", sub(x, y, std::move(moods)), m != nullptr});
     } else if (name == "component") { // the Inspector's Add Component list (EditorModel): grouped, searchable
       it = {{"컴포넌트 추가…", [e, x, y] { if (e->model) e->model->OpenAddComponentMenu(x, y); }, selected}};
     } else if (name == "build") {
@@ -2075,6 +2104,8 @@ void OpenPalette(bdg_engine* e, bool assetsFirst) {
     for (const bdg::EditorModel::CreateKind& k : bdg::EditorModel::CreateKinds())
       commands.push_back({std::string("GameObject › ") + (*k.group ? std::string(k.group) + " › " : std::string()) + k.label + " (" + k.key + ")", // the key: English words find it too
                           [m, key = std::string(k.key)] { m->CreateObject(key); }});
+    for (const bdg::LightingPreset& l : bdg::LightingPresets())
+      commands.push_back({std::string("GameObject › 조명 분위기 › ") + l.label + " (lighting " + l.key + ")", [e, key = std::string(l.key)] { SetLighting(e, key); }});
     commands.push_back({"Component › 컴포넌트 추가…", [e] { if (e->model) e->model->OpenAddComponentMenu(e->editor->Root()->w * 0.5f - 120, 90); }, !m->Selected().empty()});
   }
   if (e->assetsOpen) {
