@@ -479,7 +479,7 @@ foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScal
   Remove-Item Env:BDG_GRAPH_DRAW_TEST, Env:BDG_UI_SCALE
   $dlog = Get-Content "$gd/Bidulgi.log" -Raw -Encoding utf8
   Write-Host "----- graph draw ($($ui.n), exit $($p.ExitCode))"; Write-Host $dlog
-  if ($p.ExitCode -ne 0 -or $dlog -notmatch 'graph draw test: bp=1 corner=1 note=1 carry=1 undo=1 rename=1 resize=1 watch=1 live=1 chips=1 colors=1 why=1 cont=1 fit=1') { $errors += "graph editor live drawing test (GX-1b) failed ($($ui.n))" }
+  if ($p.ExitCode -ne 0 -or $dlog -notmatch 'graph draw test: bp=1 corner=1 note=1 carry=1 undo=1 rename=1 resize=1 watch=1 live=1 chips=1 colors=1 why=1 cont=1 fit=1 clash=0') { $errors += "graph editor live drawing test (GX-1b) failed ($($ui.n))" }
 }
 # GX-2: a wire let go on the empty canvas lists only the nodes that can join that pin (a dashed ghost shows the hot one),
 # "값 직접 쓰기" / "새 변수로 만들기" are in it (the variable is one undo step), Korean words find nodes, the node list
