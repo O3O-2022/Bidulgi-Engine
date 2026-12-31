@@ -92,7 +92,14 @@ public:
       std::string target;
       if (!agent || !Place(scene_, node, board, to, target)) return End(o, bt::Result::Failure);
       if (agent->order == NavAgent::Order::None) {
-        if (agent->status == NavStatus::Arrived) return End(o, bt::Result::Success);
+        if (agent->status == NavStatus::Arrived) {
+          // a followed object may have walked on since the path was made: there is only there when it is near now
+          const glm::vec3 me(scene_.WorldMatrix(self_)[3]);
+          if (target.empty() || glm::length(glm::vec2(to.x - me.x, to.z - me.z)) <= std::max(agent->stoppingDistance, 1.5f) + 0.5f)
+            return End(o, bt::Result::Success);
+          agent->Follow(target);
+          return bt::Result::Running;
+        }
         if (agent->status == NavStatus::Failed) return End(o, bt::Result::Failure);
         if (target.empty() && glm::distance(to, state_.goal) > 0.3f) { // the place in the blackboard has moved
           state_.goal = to;

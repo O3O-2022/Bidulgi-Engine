@@ -76,6 +76,7 @@ public:
   const NavWorld& Nav() const { return nav_; } // AI-1: agents and the baked mesh
   const BtWorld& Trees() const { return trees_; } // AI-2: behavior trees
   const SenseWorld& Senses() const { return senses_; } // AI-3
+  float AiMs() const { return aiMs_; } // navigation, trees and senses of the last frame, their script events included
   struct PhysicsCounts { uint64_t collisionEnter = 0, collisionExit = 0, triggerEnter = 0, triggerExit = 0; };
   const PhysicsCounts& PhysicsEvents() const { return physicsCounts_; } // since Start
 
@@ -107,6 +108,7 @@ private:
   NavWorld nav_;            // AI-1
   BtWorld trees_;           // AI-2
   SenseWorld senses_;       // AI-3
+  float aiMs_ = 0;
   AudioRunner audio_;       // AudioSource / AudioListener (6-3)
   AnimationSystem anim_;    // 7-1
   NotifyRunner notify_;     // lane C: notify sounds, effects, script calls
