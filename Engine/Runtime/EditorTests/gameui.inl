@@ -3,6 +3,7 @@
 #include "GameUI/GameUI.h"
 #include "GameUI/GameUIComponents.h"
 #include "GameUI/UIStyle.h"
+#include "GameUI/UIParts.h"
 #include "GameUI/HostInput.h"
 #include <yyjson.h>
 #include "GameUI/UIRuntime.h"
@@ -1157,3 +1158,198 @@ void InjectUIView3DTest(bdg_engine* e, int frame, float) {
 }
 void ReportUIView3DTest(bdg_engine*) { bdg::LogInfo("uiview3d test: {}", uiview3dtest::line); }
 BDG_EDITOR_TEST("BDG_UIVIEW3D_TEST", InjectUIView3DTest, ReportUIView3DTest)
+
+// BDG_UIPARTS_TEST=1 (GUI-4): every finished part dropped from the palette and worked to its end by the pointer and by
+// the pad: title, pause (Back opens and closes it, the game stands still), settings (volume, quality, key: the player's
+// settings change), inventory, dialogue, result; nothing cut at 1280x720, 1920x1080 and portrait.
+// BDG_UIPARTS_DUMP=<folder>: a picture of each.
+namespace uipartstest {
+std::string line = "(not run)";
+}
+void InjectUIPartsTest(bdg_engine* e, int frame, float) {
+  using namespace gameuitest;
+  if (frame != 3 || !e->model) return;
+  bdg::EditorModel* m = e->model.get();
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "bdg-uiparts-test";
+  std::filesystem::create_directories(dir);
+  _putenv_s("BDG_SETTINGS_DIR", bdg::PathToU8(dir).c_str()); // not the user's settings
+  bdg::GameSettings& gs = bdg::GameSettings::Instance();
+  gs.Reset();
+  bdg::InputSystem::Instance().UseDefaults();
+  m->NewScene(bdg::SceneTemplate::Empty);
+  Stage st;
+  st.Open(e, 1280, 720, {});
+  st.ui.fixedDt = 1.f; // every motion over at once
+  bdg::UIRuntime runtime;
+  const bdg::GameUI::Rect view{0, 0, 1280, 720};
+  auto clear = [&] {
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) gfxtest::Run(m, "del", id, "{}");
+    runtime.End();
+    st.ui.ResetInput();
+    st.ui.SetNavFocus({});
+  };
+  auto add = [&](const char* part) { e->uiDesigner.AddElement(*m, part, 0, 0); };
+  auto find = [&](const char* name) -> bdg::SceneObject* {
+    std::vector<std::string> stack(m->scene.Roots().begin(), m->scene.Roots().end());
+    while (!stack.empty()) {
+      bdg::SceneObject* o = m->scene.Find(stack.back());
+      stack.pop_back();
+      if (!o) continue;
+      if (o->name == name) return o;
+      stack.insert(stack.end(), o->children.begin(), o->children.end());
+    }
+    return nullptr;
+  };
+  auto element = [&](const char* name) -> bdg::UIElement& {
+    static bdg::UIElement none;
+    bdg::SceneObject* o = find(name);
+    bdg::Component* c = o ? o->Find("UIElement") : nullptr;
+    return c ? *static_cast<bdg::UIElement*>(c->data) : none;
+  };
+  auto shown = [&](const char* canvas) {
+    bdg::SceneObject* o = find(canvas);
+    bdg::Component* c = o ? o->Find("UICanvas") : nullptr;
+    return c && static_cast<bdg::UICanvas*>(c->data)->visible;
+  };
+  auto step = [&] { // a frame: the picture, then what the clicks do
+    (void)st.Draw();
+    runtime.Frame(m->scene, m->bus, 1.0 / 60);
+  };
+  auto at = [&](float x, float y, bool down) { st.ui.Input(m->scene, view, x, y, down); };
+  auto click = [&](const char* name, float fx = 0.5f, float fy = 0.5f) {
+    step();
+    bdg::SceneObject* o = find(name);
+    bdg::GameUI::Rect r{};
+    st.ui.Layout(m->scene, view);
+    if (!o || !st.ui.ElementRect(o->id, r)) return false;
+    const float x = r.x + r.w * fx, y = r.y + r.h * fy;
+    at(x, y, false), at(x, y, true), at(x, y, false);
+    step();
+    return true;
+  };
+  auto pad = [&](int x, int y, bool activate = false, bool back = false) {
+    bdg::GameUI::Pointer p;
+    p.x = p.y = -100;
+    p.navX = x, p.navY = y, p.activate = activate, p.back = back;
+    st.ui.Input(m->scene, view, p);
+    step();
+  };
+  auto focusName = [&] {
+    bdg::SceneObject* o = m->scene.Find(st.ui.NavFocus());
+    return o ? o->name : std::string();
+  };
+  std::string out;
+  auto check = [&](const char* name, bool ok) { out += std::format(" {}={}", name, ok ? 1 : 0); };
+
+  clear();
+  add("HealthBar"), add("BossBar"), add("Combo");
+  step();
+  element("health").value = 0.4f;
+  step();
+  check("hud", find("health") && find("bossHealth") && find("combo") && find("boss"));
+
+  clear();
+  add("TitleScreen"), add("SettingsScreen");
+  step();
+  const bool focus = (pad(0, 1), !focusName().empty());
+  pad(0, 0, true); // the first control: the start button
+  const bool padStarted = !shown("TitleScreen");
+  clear();
+  add("TitleScreen"), add("SettingsScreen");
+  const bool toSettings = click("optionsButton") && shown("SettingsScreen");
+  const bool doneOk = click("settingsDone") && !shown("SettingsScreen"), startOk = click("startButton") && !shown("TitleScreen");
+  bdg::LogInfo("uiparts title: focus {} pad {} settings {} done {} start {}", focus, padStarted, toSettings, doneOk, startOk);
+  check("title", focus && padStarted && toSettings && doneOk && startOk);
+
+  clear();
+  add("PauseMenu"), add("HealthBar");
+  bdg::SceneObject* hud = m->scene.Find(m->scene.Roots().back()); // the health bar made its own HUD canvas
+  if (bdg::Component* cc = hud ? hud->Find("UICanvas") : nullptr) static_cast<bdg::UICanvas*>(cc->data)->backOpens = "PauseMenu";
+  step();
+  const bool before = !shown("PauseMenu") && !bdg::UIRuntime::PausesGame(m->scene);
+  pad(0, 0, false, true); // Back
+  const bool paused = shown("PauseMenu") && bdg::UIRuntime::PausesGame(m->scene);
+  const bool resumed = click("resumeButton") && !shown("PauseMenu");
+  pad(0, 0, false, true);
+  pad(0, 0, false, true); // and Back again closes it
+  bdg::LogInfo("uiparts pause: before {} paused {} resumed {} closed {}", before, paused, resumed, !shown("PauseMenu"));
+  check("pause", before && paused && resumed && !shown("PauseMenu"));
+
+  clear();
+  add("SettingsScreen");
+  if (bdg::Component* cc = m->scene.Find(m->scene.Roots().front())->Find("UICanvas")) static_cast<bdg::UICanvas*>(cc->data)->visible = true;
+  step();
+  click("masterVolume", 0.25f);
+  const bool volume = std::fabs(gs.Num("audio.master") - 0.25) < 0.03;
+  click("settingsTabs", 0.5f, 0.05f); // the second tab
+  click("quality", 0.9f);
+  const bool quality = gs.Str("graphics.quality") == "Potato";
+  click("settingsTabs", 0.83f, 0.05f);
+  bdg::InputSystem& in = bdg::InputSystem::Instance();
+  click("bjump");
+  bdg::InputEvent down{bdg::InputEvent::Type::KeyDown};
+  down.key = bdg::Key::J;
+  in.Feed(down);
+  at(-10, -10, false);
+  step();
+  const bool key = gs.Bindings("Jump") == std::vector<std::string>{"J"};
+  gs.ResetBindings("Jump");
+  st.ui.SetNavFocus({});
+  for (int k = 0; k < 12 && focusName() != "settingsDone"; ++k) pad(0, 1);
+  pad(0, 0, true);
+  bdg::LogInfo("uiparts settings: volume {} {} quality {} {} key {} closed {} file {}", volume, gs.Num("audio.master"), quality, gs.Str("graphics.quality"), key, !shown("SettingsScreen"), std::filesystem::exists(dir / "settings.json"));
+  check("settings", volume && quality && key && !shown("SettingsScreen") && std::filesystem::exists(dir / "settings.json"));
+
+  clear();
+  add("Inventory");
+  if (bdg::Component* cc = m->scene.Find(m->scene.Roots().front())->Find("UICanvas")) static_cast<bdg::UICanvas*>(cc->data)->visible = true;
+  const bool picked = click("items", 0.4f, 0.2f) && element("items").value == 1;
+  check("inventory", picked && click("inventoryClose") && !shown("Inventory"));
+
+  clear();
+  add("Dialogue");
+  if (bdg::Component* cc = m->scene.Find(m->scene.Roots().front())->Find("UICanvas")) static_cast<bdg::UICanvas*>(cc->data)->visible = true;
+  step();
+  const std::string first = element("line").text;
+  click("line");
+  const bool second = element("line").text != first;
+  click("line");
+  st.ui.SetNavFocus({});
+  pad(0, 1);
+  pad(0, 0, true); // the last line said: the pad closes it
+  check("dialogue", second && !shown("Dialogue"));
+
+  clear();
+  add("Result"), add("TitleScreen");
+  if (bdg::Component* cc = find("Result")->Find("UICanvas")) static_cast<bdg::UICanvas*>(cc->data)->visible = true;
+  if (bdg::Component* cc = find("TitleScreen")->Find("UICanvas")) static_cast<bdg::UICanvas*>(cc->data)->visible = false;
+  check("result", click("homeButton") && !shown("Result") && shown("TitleScreen"));
+
+  // nothing cut at the three sizes, and a picture of each
+  const char* dump = std::getenv("BDG_UIPARTS_DUMP");
+  std::string cuts;
+  st.Close();
+  for (const auto& [w, h, tag] : {std::tuple{1280, 720, ""}, std::tuple{1920, 1080, "-1080"}, std::tuple{720, 1280, "-portrait"}}) {
+    for (const bdg::UIPart& part : bdg::UIParts()) {
+      Stage shot;
+      shot.Open(e, w, h, {});
+      shot.ui.fixedDt = 5.f;
+      for (const std::string& id : std::vector<std::string>(m->scene.Roots())) gfxtest::Run(m, "del", id, "{}");
+      add(part.name);
+      for (const std::string& id : std::vector<std::string>(m->scene.Roots()))
+        if (bdg::Component* cc = m->scene.Find(id)->Find("UICanvas")) static_cast<bdg::UICanvas*>(cc->data)->visible = true;
+      (void)shot.Draw({0.22f, 0.3f, 0.36f, 1});
+      const Picture pic = shot.Draw({0.22f, 0.3f, 0.36f, 1});
+      for (const std::string& c : shot.ui.Cut({0, 0, (float)w, (float)h})) cuts += std::format(" {}:{}:{}", part.name, tag, c);
+      if (dump && (std::string(tag) != "-1080")) pic.Save(std::string(dump) + "/" + part.name + tag + ".png");
+      shot.Close();
+    }
+  }
+  if (!cuts.empty()) bdg::LogInfo("uiparts cut:{}", cuts);
+  check("uncut", cuts.empty());
+  runtime.End();
+  _putenv_s("BDG_SETTINGS_DIR", "");
+  uipartstest::line = out.substr(1);
+}
+void ReportUIPartsTest(bdg_engine*) { bdg::LogInfo("uiparts test: {}", uipartstest::line); }
+BDG_EDITOR_TEST("BDG_UIPARTS_TEST", InjectUIPartsTest, ReportUIPartsTest)
