@@ -27,6 +27,7 @@
 #include <functional>
 #include "RHI/RHI.h"
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -40,10 +41,22 @@ class GraphTrace;
 class Theme;
 class UIContext;
 struct GraphTraceFrame;
+struct DockState;
 struct Widget;
 
 class GraphEditor {
 public:
+  // The workspace around the canvas (GraphEditorDetails.cpp)
+  static std::shared_ptr<DockState> MakeLayout(const DockState& level);
+  void InstallPanel(Widget& dock);                                                    // the "graph.details" panel
+  void Tick(EditorModel& model, UIContext& ui, DockState& dock, bool active);         // keeps Details on what is picked
+  std::string AddVariable(EditorModel& model);                                        // "var", a float, and picks it
+  bool SetVariable(EditorModel& model, const std::string& name, const std::string& type, const std::string& defaultJson); // one undo step
+  bool DeleteVariable(EditorModel& model, const std::string& name);                   // false while nodes use it
+  std::vector<std::string> VariableUsers(const std::string& name) const;
+  std::string AddVariableNode(EditorModel& model, const std::string& name, bool set, float gx, float gy); // Get / Set
+  const std::string& SelectedVariable() const { return selectedVar_; }
+
   float zoom = 1;
   float panX = 0, panY = 0; // graph origin in the view (UI units)
 
@@ -94,7 +107,7 @@ public:
   // GX-3: the sentence view and the overview use these
   void SelectNode(const std::string& id) { selected_ = {id}; }
   bool ChangeOp(EditorModel& model, const std::string& id, const std::string& op); // a comparison / arithmetic node becomes another kind (one undo step)
-  int listMode = 0;                                                                 // 0 노드, 1 개요 (the left panel's tab)
+  int listMode = 1;                                                                 // 0 노드 목록, 1 내 그래프 (the left panel's tab)
   bool MinimapRect(float& x, float& y, float& w, float& h) const; // the small map's place (UI units); false = not shown
   int MinimapNodes() const { return mmNodes_; }                   // nodes drawn in it in the last Draw
   bool MinimapClickPoint(const std::string& node, float& x, float& y) const; // where that node is inside the map (test hook)
@@ -145,6 +158,8 @@ public:
   std::vector<std::pair<std::string, std::string>> WatchTargets(EditorModel& model) const; // id, name: objects that use this graph
 
   // Test hooks (UI units, the last Draw)
+  int Clashes(const UIContext& ui) const; // texts and boxes of one row that overlap on the drawn nodes (0; test hook)
+  float DrawMs() const { return drawMs_; } // the last Draw's CPU time
   bool NodeRect(const std::string& id, float& x, float& y, float& w, float& h) const;
   // kind: "in" (value in), "out" (value out), "exec-in", "exec-out" (pin = "then" / "true" / ...)
   bool PinPos(const std::string& id, const std::string& pin, const std::string& kind, float& x, float& y) const;
@@ -178,6 +193,8 @@ private:
     bool execIn = false, plus = false, compact = false; // compact: an operator node (small, the symbol in the middle)
     std::string symbol;
     float extraW = 0; // the node is this much wider (graph units): its pin names are longer than the name column holds
+    float nameW = 56; // the column of input names, before the value boxes
+    float outW = 0;   // the part of the right side kept for output pins and their names (the value boxes end before it)
     std::vector<std::string> execOut, in, out;
     std::vector<std::string> inType, outType; // per pin: "number", "bool", ... (colours)
   };
@@ -220,6 +237,8 @@ private:
   void RebuildRoutes();
   bool PinGraph(const GraphNode& n, const Spec& s, PartKind kind, const std::string& pin, float& x, float& y) const; // graph units
   float NodeHeight(const Spec& s, const GraphNode& n) const;                                                         // graph units
+  static float NodeWidth(const Spec& s);                                                                             // graph units
+  static void FieldSpan(const Spec& s, float& left, float& right); // a value box, from the node's left side (graph units)
   bool PinIsBool(const std::string& node, const std::string& pin);
   bool Moving(const std::string& id) const { return drag_ == Drag::Nodes && (selected_.count(id) || carried_.count(id)); }
   std::string PinType(const GraphNode& n, const std::string& pin, bool input) const;
@@ -258,6 +277,14 @@ private:
   void DrawMinimap(Batch2D& b, UIContext& ui, const Theme& t);
   void MinimapPan(float mx, float my);
   void BuildOverviewRows();
+  void OpenEventMenu(UIContext& ui, EditorModel& model, float x, float y); // "+" beside the events of 내 그래프
+  void OpenVariableMenu(UIContext& ui, EditorModel& model, const std::string& name, float x, float y); // a variable dropped on the canvas
+  void OpenFindMenu(UIContext& ui, EditorModel& model, float x, float y);
+  void OpenMoreMenu(UIContext& ui, EditorModel& model, float x, float y);
+  void BuildDetails(EditorModel& model);
+  Widget* details_ = nullptr;
+  float drawMs_ = 0;
+  std::string detailsKey_, shownNode_, selectedVar_, varDrag_;
   float listScroll_ = 0, listX_ = 0, listY_ = 0, listW_ = 0, listH_ = 0;
   int listPress_ = -1;                          // the row a press started on
   bool listDrag_ = false;
