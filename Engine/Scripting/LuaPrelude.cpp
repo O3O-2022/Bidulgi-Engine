@@ -206,6 +206,15 @@ function Nav.Path(from, to)
   return out, r.length
 end
 
+-- AI-2: the blackboard of a behavior tree, and the end of a "Script" task
+BT = {}
+function BT.Finish(go, success) call("bt.finish", { target = go.id, success = success ~= false }) end
+function BT.Set(go, key, value)
+  if type(value) == "table" and value.id then value = value.id end
+  call("bt.set", { target = go.id, key = key, value = value })
+end
+function BT.Get(go, key) return tovec(call("bt.get", { target = go.id, key = key }).value) end
+
 Physics = {}
 function Physics.Raycast(origin, direction, maxDistance, ...)
   local ignore = {}

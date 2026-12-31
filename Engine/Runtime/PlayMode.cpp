@@ -52,6 +52,7 @@ bool PlayMode::Start(EditorModel& m) {
   physicsCounts_ = {};
   physicsAcc_ = 0;
   nav_.Begin(m.scene, m.assets);                       // navigation mesh (AI-1), before the scripts' Start
+  trees_.Begin(m.assets);                              // behavior trees (AI-2)
   scripts_.beforeFixedStep = [this, &m](double step) { StepPhysics(m, step); };
   GameTasks::Get().Begin(); // 4-6b: waits, events, posted worker results
   graphs_.Begin(m.scene, m.bus, m.assets);
@@ -110,6 +111,7 @@ bool PlayMode::Stop(EditorModel& m) {
   NetWorld::SetGame(nullptr, {});
   physics_.End();
   nav_.End();
+  trees_.End();
   audio_.End();
   sequences_.End(m.scene);
   anim_.End();
@@ -229,7 +231,6 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     NativeModules::Instance().Update(dt);
     changed = true;
   }
-  TickNav(m, (float)dt); // AI-1: agents walk after the scripts gave their orders, before physics
   TickSpriteAnimators(m.scene, (float)dt); // 2D-3: sheet clips (after the scripts that call Play, before the picture)
   uiRt_.Frame(m.scene, m.bus, dt); // bindings, subtitles, then clicks / changes since the last frame
   if (debug_.Armed()) { // the break condition (7-3b): the game pauses on the frame it turns true
@@ -253,6 +254,8 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     if (physicsAcc_ >= scripts_.fixedStep) physicsAcc_ = 0; // too slow: drop the rest instead of spiralling
     changed = changed || steps > 0;
   }
+  TickNav(m, (float)dt); // AI-1 / AI-2: after every script has started and given its orders (a character body moves next step)
+  changed = changed || nav_.Agents() > 0;
   { // animation (7-1): after the scripts, so their calls apply this frame; events go straight back to them
     std::vector<AnimationSystem::Event> events;
     anim_.Tick(m.scene, (float)dt, events, &physics_); // physics: foot IK raycasts, ragdolls (7-1b)
@@ -358,6 +361,8 @@ void PlayMode::StepPhysics(EditorModel& m, double step) {
 
 void PlayMode::TickNav(EditorModel& m, float dt) {
   if (net_.IsClient()) return; // the server walks the agents; their transforms arrive
+  trees_.send = [this](const std::string& object, const std::string& method, const std::string& json) { uiRt_.sendEvent(object, method, json); };
+  trees_.Update(m.scene, dt); // AI-2: the trees decide, the agents then walk
   std::vector<NavWorld::Event> events;
   nav_.Update(m.scene, dt, events);
   for (const NavWorld::Event& e : events) {

@@ -16,8 +16,8 @@
 ## 레퍼런스
 
 - [api/cli.md](api/cli.md): `bdg` 명령 20개
-- [api/components.md](api/components.md): 장면 컴포넌트 51개와 필드·타입·기본값
-- [api/csharp.md](api/csharp.md): C# 공개 API 403개
+- [api/components.md](api/components.md): 장면 컴포넌트 52개와 필드·타입·기본값
+- [api/csharp.md](api/csharp.md): C# 공개 API 416개
 - [QUEUE.md](QUEUE.md): 작업 큐, 빌드 방법, 자동 검사 환경 변수(`BDG_*_TEST`), 코드 지도
 
 ## 기능 문서
@@ -26,6 +26,7 @@
 - [AI 에이전트 연동](features/agent-integration.md): > **한눈에 보기** — AI가 적은 토큰으로 엔진을 다루고 결과를 스스로 확인하게 하는 것이 목표입니다. `bdg` CLI(모든 명령 `--json`)와 MCP 서버가 에디터와 같은 명령 버스를 씁니다.
 - [애니메이션](features/animation.md): > **한눈에 보기** — Animation 작업 공간에서 클립 위에 덮어쓰는 **관절 키 레이어**, **몽타주·Notify·Notify State**, 상태 머신과 포즈 그래프로 된 **Anim Graph**를 언리얼식으로 편집합니다.
 - [오디오 (6-3)](features/audio.md): 작성 2026-11-25. [miniaudio](https://miniaud.io) 0.11.26(퍼블릭 도메인 / MIT-0, `ThirdParty/miniaudio`)로 소리를 냅니다. 엔진 API에는 miniaudio 형식이 드러나지 않습니다(`Engine/Audio/Audi…
+- [행동 트리 (AI-2): `.btree`와 BehaviorTree](features/behavior-tree.md): > **한눈에 보기**: 적이 무엇을 할지 나무 모양으로 적습니다. 위에서부터 고르고(선택), 차례로 하고(순서대로), 조건이 바뀌면 하던 일을 끊습니다. 작업은 Lua·C#으로도 만듭니다. Graph 화면에서 편집하고, Play 중에는 실행 중인 가지가 테두리로 표시됩니다.
 - [게임 빌드·패키징 (7-4, 7-4b)](features/build-and-packaging.md): 작성 2026-11-25. 에디터에서 만든 게임을 **남에게 줄 수 있는 폴더(와 zip)**로 만듭니다. 설계 배경은 [libraries-and-packaging §4](../architecture/libraries-and-packaging.md#4-게임-빌드-패키징-배포-파일-…
 - [언어별 코드 문법 예제](features/code-syntax.md): 작성 2026-11-21. 문법 시안입니다. API 이름은 확정 전입니다.
 - [C# 스크립트 디버깅 (4-5)](features/csharp-debugging.md): 작성 2026-11-25. 에디터(`BidulgiEditor.exe`)는 .NET 런타임을 자기 프로세스 안에 띄웁니다(hostfxr, [4-1](../QUEUE.md)). 그래서 C# 스크립트를 디버깅하려면 **실행 중인 에디터 프로세스에 .NET 디버거를 붙입니다**(attac…

@@ -6,6 +6,7 @@
 // playing (set commands still done at Stop) are offered afterwards: KeepPending() applies them to the edited
 // world through commands, as one undo step; DiscardPending() forgets them. What the game itself changes
 // (behaviours such as Rotator) is never kept.
+#include "AI/BtWorld.h"
 #include "AI/NavWorld.h"
 #include "Anim/AnimationSystem.h"
 #include "Anim/NotifyRunner.h"
@@ -72,6 +73,7 @@ public:
   const NetWorld& Net() const { return net_; }
   const PhysicsWorld& Physics() const { return physics_; }
   const NavWorld& Nav() const { return nav_; } // AI-1: agents and the baked mesh
+  const BtWorld& Trees() const { return trees_; } // AI-2: behavior trees
   struct PhysicsCounts { uint64_t collisionEnter = 0, collisionExit = 0, triggerEnter = 0, triggerExit = 0; };
   const PhysicsCounts& PhysicsEvents() const { return physicsCounts_; } // since Start
 
@@ -101,6 +103,7 @@ private:
   void StepPhysics(EditorModel& m, double step);
   void TickNav(EditorModel& m, float dt);
   NavWorld nav_;            // AI-1
+  BtWorld trees_;           // AI-2
   AudioRunner audio_;       // AudioSource / AudioListener (6-3)
   AnimationSystem anim_;    // 7-1
   NotifyRunner notify_;     // lane C: notify sounds, effects, script calls

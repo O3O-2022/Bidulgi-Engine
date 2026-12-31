@@ -29,6 +29,14 @@ New-Item -ItemType Directory -Force "$nv/Assets" | Out-Null
 $log = Invoke-Editor 'Release' @{ BDG_NAV_TEST = '1'; BDG_ASSETS = "$nv/Assets" } 2500
 if ($log -notmatch 'nav test: view=1 around=1 arrived=1 failed=1 reopened=1 physics=1 follow=1 csharp=1 lua_errors=0') { $errors += 'navigation test failed' }
 if ($log -match '(nav test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# AI-2 behavior trees: the .btree in the graph editor (no errors, add + undo), patrol -> target interrupts -> Lua Attack
+# task -> lost = patrol again, the running branch marked, a C# task
+$bt = Join-Path $env:RUNNER_TEMP 'bdg-btree'
+Remove-Item -Recurse -Force $bt -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$bt/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_BTREE_TEST = '1'; BDG_ASSETS = "$bt/Assets" } 1500
+if ($log -notmatch 'btree test: view=1 patrol=1 interrupt=1 attack=1 marked=1 back=1 csharp=1 lua_errors=0') { $errors += 'behavior tree test failed' }
+if ($log -match '(btree test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 # Packages: Package Manager panel adds a package folder, its prefab shows in Project (read-only), Embed makes it editable
 foreach ($pkScale in @('1', $narrowScale)) {
   $pk = Join-Path $env:RUNNER_TEMP 'bdg-pkg'

@@ -297,7 +297,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 ## ★ 적 AI (2026-12-31, 레인 D) — [engine-gaps-2026-12](planning/engine-gaps-2026-12.md) 2묶음
 
 - [x] **AI-1. 길찾기** — 직접 만든 격자 내비메시(경사·계단·키·너비, 여러 층), 경로 찾기와 부드럽게 만들기, `NavAgent`(서로 비켜 감), `NavObstacle`(다시 굽지 않고 막고 열기), 씬 뷰 표시, Lua·C#·그래프 `Nav.*`와 도착·실패 알림. 검사 `Tests/NavTests.cpp`, `BDG_NAV_TEST`. [features/navigation.md](features/navigation.md)
-- [ ] **AI-2. 행동 트리**
+- [x] **AI-2. 행동 트리** — `.btree`(JSONL), `BehaviorTree` 컴포넌트와 블랙보드, Selector·Sequence, 데코레이터(조건·abort·Loop·Cooldown·TimeLimit), 서비스, 이동·기다리기·애니메이션·바라보기, Lua·C# 작업, Graph 화면 편집과 실행 중 표시. 검사 `Tests/BehaviorTreeTests.cpp`, `BDG_BTREE_TEST`. [features/behavior-tree.md](features/behavior-tree.md)
 - [ ] **AI-3. 감지(AIPerception)**
 
 ## 완료된 것 (요약)

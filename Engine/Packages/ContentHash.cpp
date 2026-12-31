@@ -21,7 +21,7 @@ bool IsTextFile(const std::string& rel) {
   if (dot == std::string::npos || rel.find('/', dot) != std::string::npos) return false;
   std::string ext = rel.substr(dot);
   for (char& c : ext) c = (char)std::tolower((unsigned char)c);
-  static const char* kText[] = {".json", ".jsonl", ".md", ".txt", ".lua", ".luau", ".cs", ".csproj", ".graph", ".animgraph", ".prefab",
+  static const char* kText[] = {".json", ".jsonl", ".md", ".txt", ".lua", ".luau", ".cs", ".csproj", ".graph", ".animgraph", ".btree", ".prefab",
                                 ".scene", ".material", ".matinst", ".ui", ".anim", ".vfx", ".csv", ".table", ".sequence", ".glsl",
                                 ".h", ".cpp", ".yml", ".yaml", ".xml", ".meta", ".gitignore", ".widget", ".py"};
   for (const char* t : kText)

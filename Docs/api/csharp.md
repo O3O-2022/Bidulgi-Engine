@@ -34,6 +34,24 @@ A playing sound. Stop() any time; Playing turns false when it ends.
 - `public static float GroupVolume(string group)`
 - `public static void StopAll()`
 
+## BT.cs
+
+
+### `public static class BT`
+
+- `public static void Finish(GameObject who, bool success = true)`
+- `public static void Set(GameObject who, string key, bool value)`
+- `public static void Set(GameObject who, string key, float value)`
+- `public static void Set(GameObject who, string key, string value)`
+- `public static void Set(GameObject who, string key, Vector3 value)`
+- `public static void Set(GameObject who, string key, GameObject value)`
+- `public static void Clear(GameObject who, string key)`
+- `public static JsonNode? Get(GameObject who, string key)` — <summary>The value as JSON (null: not set); the typed getters below are usually what you want.</summary>
+- `public static float GetFloat(GameObject who, string key)`
+- `public static bool GetBool(GameObject who, string key)`
+- `public static string GetString(GameObject who, string key)` — <summary>Text, or the id of an object value.</summary>
+- `public static Vector3 GetVector3(GameObject who, string key)`
+
 ## Behaviour.cs
 
 
