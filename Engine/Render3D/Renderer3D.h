@@ -295,6 +295,7 @@ struct RenderStats {
 
 class DynamicGI;
 class RtReflect;
+class GpuShadowCull;
 namespace rt {
 class VulkanRT;
 }
@@ -473,6 +474,7 @@ private:
   std::unordered_map<uint32_t, RtState> rtShadows_; // GFX-13: the sun by ray, full size
   BufferHandle rtUbo_;
   std::shared_ptr<RtReflect> rtReflect_;
+  std::shared_ptr<GpuShadowCull> gpuShadowCull_; // GFX-15: the shadow casters of each cascade picked on the GPU
   int32_t shadowSize_ = 0, shadowTiles_ = 0;
   glm::mat4 shadowTileVP_[4];     // the matrix each cascade tile was last drawn with (the far tiles are redrawn every 2nd and 3rd frame)
   int shadowTileAge_[4] = {};

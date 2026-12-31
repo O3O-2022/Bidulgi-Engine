@@ -1,6 +1,7 @@
 #include <meshoptimizer.h>
 #include "Render3D/Renderer3D.h"
 #include "Render3D/RtReflect.h"
+#include "Render3D/GpuShadowCull.h"
 #ifndef __EMSCRIPTEN__
 #include "RT/RtDraws.h"
 #endif
@@ -2844,6 +2845,8 @@ bool Renderer3D::Init(RHI& rhi) {
   rtBlur_ = rhi.CreatePipeline(pp);
   rtUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(float) * (16 * 2 + 4 * 4), true);
   if (rhi.SupportsCompute()) { // GPU culling (GFX-15)
+    gpuShadowCull_ = std::make_shared<GpuShadowCull>();
+    if (!gpuShadowCull_->Create(rhi)) gpuShadowCull_.reset();
     gpuCull_ = rhi.CreateComputePipeline(kGpuCullCS, "cull.camera");
     gpuCullUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, 256, true);
   }
@@ -3039,6 +3042,8 @@ void Renderer3D::Shutdown() {
   rhi_->DestroyBuffer(clusterBuffer_);
   for (PipelineHandle p : {prepass_, prepassTwo_, ssao_, aoBlur_, occReduce_, rtAccum_, rtBlur_}) rhi_->DestroyPipeline(p);
   rhi_->DestroyBuffer(rtUbo_);
+  if (gpuShadowCull_) gpuShadowCull_->Destroy(*rhi_);
+  gpuShadowCull_.reset();
   for (PipelineHandle p : {decalA_, decalN_, gpuCull_}) rhi_->DestroyPipeline(p);
   for (BufferHandle b : {gpuCam_.bounds, gpuCam_.commands, gpuCam_.ids, gpuCam_.table, gpuCam_.state, gpuCullUbo_}) rhi_->DestroyBuffer(b);
   rhi_->DestroyTexture(gpuCam_.occTex);
@@ -4455,6 +4460,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   // shadow pass: opaque and masked objects inside the light's frustum
   std::vector<Run> shadowRuns[4];
   size_t shadowCulled = 0;
+  const bool gpuShadow = gpuMode && f.shadow[0] > 0.5f && gpuShadowCull_ && gpuShadowCull_->Ready(); // GFX-15: the cascades' casters are picked on the GPU
+  bool gpuSweep = false;
+  float gpuMinY = 0.f;
+  glm::vec4 gpuCamPlanes[6] = {};
   glm::vec3 sliceLo[4], sliceHi[4]; // the camera frustum slice each cascade receives shadows on (world box)
   std::vector<glm::vec3> sweptLo, sweptHi;
   std::vector<uint8_t> shadowReaches; // GFX-7: can the caster's shadow fall on anything the camera sees? (swept down to the lowest ground)
@@ -4464,11 +4473,16 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       float minY = 1e30f;
       for (size_t i = 0; i < items.size(); ++i)
         if (drawable[i] && items[i].mesh->boundsMin != items[i].mesh->boundsMax) minY = std::min(minY, worldLo[i].y);
-      shadowReaches.assign(items.size(), 1);
-      sweptLo.assign(items.size(), glm::vec3(0.f));
-      sweptHi.assign(items.size(), glm::vec3(0.f));
+      if (!gpuShadow) {
+        shadowReaches.assign(items.size(), 1);
+        sweptLo.assign(items.size(), glm::vec3(0.f));
+        sweptHi.assign(items.size(), glm::vec3(0.f));
+      }
+      gpuSweep = true;
+      gpuMinY = minY;
       const glm::mat4 invVP = glm::inverse(vp0); // without the TAA jitter: the casters kept must not change from frame to frame (the shadow cache)
       const Frustum camFrustum0 = Frustum::FromMatrix(vp0);
+      for (int k = 0; k < 6; ++k) gpuCamPlanes[k] = camFrustum0.planes[k];
       const glm::vec3 fwd = glm::normalize(cam.target - cam.position);
       for (int c = 0; c < cascades; ++c) { // slice c: view depth from the last split (0 for the first) to this one
         const float d0 = c == 0 ? 0.f : f.cascadeSplit[c - 1], d1 = f.cascadeSplit[c];
@@ -4488,7 +4502,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         sliceLo[c] -= glm::vec3(1.f);
         sliceHi[c] += glm::vec3(1.f);
       }
-      for (size_t i = 0; i < items.size(); ++i) {
+      for (size_t i = 0; i < items.size() && !gpuShadow; ++i) {
         if (!drawable[i] || items[i].mesh->boundsMin == items[i].mesh->boundsMax) continue;
         const float len = std::clamp((worldHi[i].y - minY) / L.y, 0.f, 150.f);
         const glm::vec3 off = -L * len;
@@ -4498,9 +4512,36 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       }
     }
   }
+  if (gpuShadow) { // GFX-15: the caster groups once (while the list keeps its layout), the world boxes when something moved, the picking every frame
+    GpuShadowCull& gs = *gpuShadowCull_;
+    if (gs.LayoutHash() != gg.layoutHash || gs.Items() != items.size()) {
+      std::vector<size_t> casters, groupFirst;
+      for (size_t i = 0; i < items.size(); ++i)
+        if (drawable[i] && items[i].material.alpha != Material3D::Alpha::Blend) casters.push_back(i);
+      std::stable_sort(casters.begin(), casters.end(), [&](size_t x, size_t y) { return shadowKey(x) < shadowKey(y); });
+      for (size_t k = 0; k < casters.size(); ++k)
+        if (k == 0 || !(shadowKey(casters[k]) == shadowKey(casters[k - 1]))) groupFirst.push_back(k);
+      gs.Build(*rhi_, items, casters, groupFirst, worldLo, worldHi, gg.layoutHash);
+    }
+    if (gs.DataHash() != gg.dataHash) gs.Upload(*rhi_, items, worldLo, worldHi, gg.dataHash);
+  }
   if (f.shadow[0] > 0.5f) {
     for (int c = 0; c < cascades; ++c) {
       if (tileReuse[c]) { shadowRuns[c].clear(); continue; } // this tile keeps its last picture
+      if (gpuShadow) {
+        GpuShadowCull::Params gp;
+        const Frustum lf = Frustum::FromMatrix(cascadeVP_[c]);
+        for (int k = 0; k < 6; ++k) { gp.planes[k] = lf.planes[k]; gp.camPlanes[k] = gpuCamPlanes[k]; }
+        gp.culling = q.culling;
+        gp.smallFactor = q.shadowSmallCull ? f.cascadeInfo[c][2] : 0.f;
+        gp.sweep = gpuSweep;
+        gp.toLight = glm::normalize(light.toLight);
+        gp.minY = gpuMinY;
+        gp.sliceLo = sliceLo[c];
+        gp.sliceHi = sliceHi[c];
+        gpuShadowCull_->Cull(*rhi_, c, gp);
+        continue;
+      }
       const Frustum lightFrustum = Frustum::FromMatrix(cascadeVP_[c]);
       std::vector<size_t> casters;
       for (size_t i = 0; i < items.size(); ++i) {
@@ -4515,6 +4556,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       shadowRuns[c] = buildRuns(casters, shadowKey, true);
     }
   }
+  if (gpuShadow) rhi_->ComputeBarrier();
   gPhases.Mark("cascade culling, runs");
   // point / spot shadow tiles (3-4b): opaque and masked objects inside each tile's frustum (cone or cube face)
   std::vector<std::vector<Run>> localRuns(tileVP.size());
@@ -4747,6 +4789,15 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     const uint64_t keyCascades = key;
     fold(&q.shadowMapSize, sizeof(q.shadowMapSize));
     fold(&skinSerial_, sizeof(skinSerial_));
+    if (gpuShadow) { // the casters are picked on the GPU: the key is what the picking depends on
+      fold(&gg.layoutHash, sizeof(gg.layoutHash));
+      fold(&gg.dataHash, sizeof(gg.dataHash));
+      fold(&gpuMinY, sizeof(gpuMinY));
+      fold(&gpuSweep, sizeof(gpuSweep));
+      fold(gpuCamPlanes, sizeof(gpuCamPlanes));
+      fold(&light.toLight, sizeof(light.toLight));
+      for (const GpuShadowCull::Run& r : gpuShadowCull_->Runs()) fold(&items[r.item].mesh->contentHash, sizeof(items[r.item].mesh->contentHash));
+    }
     for (int c = 0; c < cascades; ++c)
       for (const Run& r : shadowRuns[c]) {
         fold(&r.count, sizeof(r.count));
@@ -4785,6 +4836,16 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rhi_->SetViewport(c * q.shadowMapSize, 0, q.shadowMapSize, q.shadowMapSize);
       rhi_->UpdateBuffer(shadowPassUbo_, glm::value_ptr(cascadeVP_[c]), sizeof(float) * 16);
       rhi_->BindUniformBuffer(2, shadowPassUbo_);
+      if (gpuShadow) {
+        const std::vector<GpuShadowCull::Run>& gr = gpuShadowCull_->Runs();
+        for (size_t r = 0; r < gr.size(); ++r) {
+          const Mesh3D& mesh = *items[gr[r].item].mesh;
+          const Material3D& m = items[gr[r].item].material;
+          rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_);
+          rhi_->DrawIndexedIndirect(shadowPipe_, mesh.vertices, mesh.indices, gpuShadowCull_->Ids(c), gpuShadowCull_->Commands(c), (uint32_t)r);
+          ++draws_;
+        }
+      } else
       for (const Run& r : shadowRuns[c]) { // alike casters in one draw too
         const Material3D& m = items[r.item].material;
         if (const GraphPipes* g = graphOf(m); g && m.alpha == Material3D::Alpha::Mask) { bindGraphTex(m); drawRun(g->shadow, r); }
