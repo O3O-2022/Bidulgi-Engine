@@ -24,10 +24,10 @@ struct SpatialFx {
 };
 void SpatialFxProcess(ma_node* node, const float** in, ma_uint32* inCount, float** out, ma_uint32* outCount) {
   SpatialFx* fx = static_cast<SpatialFx*>(node);
-  const ma_uint32 n = std::min(*inCount, outCount[0]);
+  const ma_uint32 n = std::min(*inCount, *outCount);
   fx->filter.Process(in[0], out[0], out[1], n);
   *inCount = n;
-  outCount[0] = outCount[1] = n;
+  *outCount = n; // one count for all output buses (not an array like the inputs')
 }
 // The shared room: every spatial sound sends into it, its output joins the Master group.
 struct ReverbFx {
@@ -67,12 +67,30 @@ struct AudioSystem::Impl {
     std::unique_ptr<ma_sound> s;
     bool pausedByUs = false;
     std::unique_ptr<SpatialFx> fx; // spatial sounds only
+    std::string group;             // its mixer group (the reverb send follows the group volumes)
   };
   static void ReleaseSound(Sound& snd) { // the sound first (it feeds the filter), then the filter node
     if (snd.s) ma_sound_uninit(snd.s.get());
     snd.s.reset();
     if (snd.fx) ma_node_uninit(&snd.fx->base, nullptr);
     snd.fx.reset();
+  }
+  // The reverb send of every spatial sound = the volumes of its group and the groups above it (Master applies after the room
+  // joins it). The filter node smooths the change, so a volume move never clicks.
+  void RefreshSends() {
+    for (auto& [id, snd] : sounds) {
+      if (!snd.fx) continue;
+      float v = 1.f;
+      for (std::string name = snd.group; !name.empty() && name != "Master";) {
+        const Group* found = nullptr;
+        for (const Group& g : groups)
+          if (g.name == name) { found = &g; break; }
+        if (!found) break;
+        v *= ma_sound_group_get_volume(found->g.get());
+        name = found->parent;
+      }
+      snd.fx->filter.SetSendGain(v);
+    }
   }
   std::unique_ptr<ReverbFx> reverbFx;
   float reverbRoom = 0.f, reverbWet = 0.f, reverbDamp = 0.5f;
@@ -323,10 +341,10 @@ uint32_t AudioSystem::Play(const AudioPlay& p, std::string* error) {
     } else fx.reset();
   }
   if (impl_->paused) {
-    impl_->sounds[impl_->next] = {std::move(s), true, std::move(fx)};
+    impl_->sounds[impl_->next] = {std::move(s), true, std::move(fx), p.group};
   } else {
     ma_sound_start(s.get());
-    impl_->sounds[impl_->next] = {std::move(s), false, std::move(fx)};
+    impl_->sounds[impl_->next] = {std::move(s), false, std::move(fx), p.group};
   }
   ++impl_->stats.started;
   return impl_->next++;
@@ -411,6 +429,7 @@ void AudioSystem::SetListener(const Vec3& position, const Vec3& forward, const V
 
 void AudioSystem::Update() {
   if (!impl_) return;
+  impl_->RefreshSends();
   for (auto it = impl_->sounds.begin(); it != impl_->sounds.end();) {
     ma_sound* s = it->second.s.get();
     if (!it->second.pausedByUs && !ma_sound_is_looping(s) && ma_sound_at_end(s)) {
@@ -452,12 +471,14 @@ void MixNoDevice(ma_engine& engine, int rate, double seconds, AudioStats& stats,
 
 void AudioSystem::Pump(double seconds) {
   if (!impl_ || impl_->device || seconds <= 0) return;
+  impl_->RefreshSends();
   MixNoDevice(impl_->engine, impl_->rate, seconds, impl_->stats, nullptr);
 }
 
 bool AudioSystem::Render(double seconds, std::vector<float>& samples) {
   samples.clear();
   if (!impl_ || impl_->device || seconds <= 0) return false;
+  impl_->RefreshSends();
   MixNoDevice(impl_->engine, impl_->rate, seconds, impl_->stats, &samples);
   return true;
 }

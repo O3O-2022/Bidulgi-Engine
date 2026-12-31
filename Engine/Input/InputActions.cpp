@@ -245,7 +245,7 @@ void InputSystem::Feed(const InputEvent& ev) {
       if (ev.key == Key::Down) uiKeys_.navY = 1;
       if (ev.key == Key::Tab) uiKeys_.navY = ev.shift ? -1 : 1;
       if (ev.key == Key::Enter || ev.key == Key::Space) uiKeys_.activate = true;
-      if (ev.key == Key::Escape) uiKeys_.back = true;
+      if (ev.key == Key::Escape) uiKeys_.cancel = true;
       break;
     case T::Text: uiKeys_.text += ev.text; break;
     case T::KeyUp: keys_.erase(ev.key); break;
@@ -353,7 +353,8 @@ void InputSystem::Update(double dt, const GamepadState* padIn) {
     if (edges & bit(PadButton::DPadLeft)) uiKeys_.navX = -1;
     if (edges & bit(PadButton::DPadRight)) uiKeys_.navX = 1;
     if (edges & bit(PadButton::South)) uiKeys_.activate = true;
-    if (edges & bit(PadButton::East)) uiKeys_.back = true;
+    if (edges & bit(PadButton::East)) uiKeys_.cancel = true;
+    if (edges & bit(PadButton::Back)) uiKeys_.back = true;
     if (capturing_ && edges)
       for (uint32_t b = 0; b < (uint32_t)PadButton::Count; ++b)
         if (edges & (1u << b)) {
@@ -368,6 +369,7 @@ void InputSystem::Update(double dt, const GamepadState* padIn) {
     stickPrevX_ = sx;
     stickPrevY_ = sy;
   }
+  const Held kept = guard ? guard(lastMouse_, mouse_[1] || mouse_[2] || mouse_[3]) : Held{};
   // after the menu's edges: an on-screen stick plays, it does not move the focus
   if (virtualStick_[0] != glm::vec2(0)) pad.leftX = virtualStick_[0].x, pad.leftY = virtualStick_[0].y;
   if (virtualStick_[1] != glm::vec2(0)) pad.rightX = virtualStick_[1].x, pad.rightY = virtualStick_[1].y;
@@ -383,6 +385,7 @@ void InputSystem::Update(double dt, const GamepadState* padIn) {
       const InputBinding& b = c->bindings[i];
       if (consumed.count(b.key)) continue;
       mine.insert(b.key);
+      if (b.key.rfind("Mouse.", 0) == 0 ? kept.pointer : b.key.rfind("Gamepad.", 0) == 0 ? kept.pad : kept.keyboard) continue; // the UI's
       auto def = std::find_if(actions_.begin(), actions_.end(), [&](const InputActionDef& a) { return a.name == b.action; });
       if (def == actions_.end()) continue;
       const bool vectorAction = def->type == ActionType::Vec2 || def->type == ActionType::Vec3;

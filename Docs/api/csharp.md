@@ -100,7 +100,7 @@ Inspector attributes (4-3), Unity style. [Edit] shows a field in the Inspector a
 - `public static float fixedDeltaTime` — inside FixedUpdate: the fixed step
 - `public static float time` — game seconds since Play
 - `public static int frameCount`
-- `public Action<Behaviour>? Awake, OnEnable, Start, Update, FixedUpdate, LateUpdate, OnDisable, OnDestroy`
+- `public Action<Behaviour>? Awake, OnEnable, Start, Update, FixedUpdate, LateUpdate, OnDisable, OnDestroy, OnGUI`
 - `public int Place` — NetPlace: [ServerOnly] / [ClientOnly] (N-5)
 - `public required Behaviour B`
 - `public required Events E`
@@ -338,6 +338,31 @@ Entry points the engine calls (UnmanagedCallersOnly: plain C function pointers).
 ### `public static int Send<T>(T value) where T : class`
 
 - `public static int Count(string name)`
+
+## GUI.cs
+
+
+### `public static class GUI`
+
+
+### `public readonly record struct Rect(float X, float Y, float Width, float Height)`
+
+- `public static void Window(string key, string title, float x, float y, Action body, float width = 260, float height = 0, bool debug = false)` — <summary>A window that can be dragged by its title and collapsed; x, y: where it first appears.</summary>
+- `public static void Horizontal(Action body)`
+- `public static void Vertical(Action body)`
+- `public static void Scroll(string key, float height, Action body)`
+- `public static void Space(float pixels = 8)`
+- `public static void Label(string text, Rect? at = null)`
+- `public static bool Button(string label, string? key = null, Rect? at = null)`
+- `public static bool RepeatButton(string label, string? key = null, Rect? at = null)` — <summary>True on every frame the button is held.</summary>
+- `public static bool Toggle(string label, bool value, string? key = null, Rect? at = null)`
+- `public static float Slider(string label, float value, float min, float max, string? key = null, Rect? at = null)`
+- `public static string TextField(string key, string text, Rect? at = null)`
+- `public static string TextArea(string key, string text, int lines = 3, Rect? at = null)`
+- `public static int Toolbar(string key, int selected, string[] items, Rect? at = null)` — <summary>The chosen index, from 0.</summary>
+- `public static int SelectionGrid(string key, int selected, string[] items, int columns, Rect? at = null)`
+- `public static void ProgressBar(float fraction, string label = "", Rect? at = null)`
+- `public static void Image(string asset, float width, float height, Rect? at = null)`
 
 ## Input.cs
 
