@@ -162,7 +162,7 @@ if ($log -notmatch 'viewmode test: .* all=1') { $errors += 'view mode test faile
 Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
 
 # 25) Stress (queue 3-9): 10,000 instanced cubes + 16 4K BC7 textures; the same picture without instancing
-$log = Invoke-Editor 'Release' @{ BDG_SCREEN = 'render-stress'; BDG_STRESS_TEST = '1' } 22
+$log = Invoke-Editor 'Release' @{ BDG_SCREEN = 'render-stress'; BDG_STRESS_TEST = '1'; BDG_QUALITY_SET = 'gpucull=0' } 22 # the CPU's culling and its counters; on the GPU: the gpucull test above
 if ($log -notmatch 'stress test: draws_instanced=\d{1,2} draws_single=100\d\d same_picture=1') { $errors += 'stress / instancing test failed' }
 if ($log -notmatch 'stress: objects=\d+ .*textures=16x4096 vram_mb=') { $errors += 'stress numbers missing' }
 # culling (queue 3-10): close-up camera, most cubes culled, the same picture as drawing everything

@@ -115,9 +115,13 @@ void Run(bdg::RHI& rhi) {
   { // speed: 1000 small decals over the floor in view
     auto perFrame = [&]() {
       s.Shot(3, bdg::DebugView::Lit);
-      const auto t0 = std::chrono::steady_clock::now();
-      for (int i = 0; i < 20; ++i) s.Shot(1, bdg::DebugView::Lit); // one read back a frame: the GPU has finished when the clock stops
-      return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 20.0;
+      double best = 1e9; // the quickest frame: another program on the same PC only ever makes a frame slower
+      for (int i = 0; i < 20; ++i) {
+        const auto t0 = std::chrono::steady_clock::now();
+        s.Shot(1, bdg::DebugView::Lit); // one read back a frame: the GPU has finished when the clock stops
+        best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+      }
+      return best;
     };
     s.light.decals.clear();
     out.baseMs = perFrame();
