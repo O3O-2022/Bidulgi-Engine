@@ -99,12 +99,14 @@ public:
   bool MouseButton(int button) const { return button >= 0 && button < 4 && mouse_[button]; }
   // For the game UI's input fields and scroll views (7-3): what was typed, Backspaces, Enter, wheel notches since
   // the last call (then cleared).
-  struct UIKeys { std::string text; int backspaces = 0; bool enter = false; float wheel = 0; int navX = 0, navY = 0; bool activate = false; bool back = false; }; // nav: arrows, d-pad, stick, Tab; activate: Enter, Space, pad A; back: the pad's Back button
+  struct UIKeys { std::string text; int backspaces = 0; bool enter = false; float wheel = 0; int navX = 0, navY = 0; bool activate = false; bool back = false, cancel = false; }; // nav: arrows, d-pad, stick, Tab; activate: Enter, Space, pad A; back: the pad's Back button (OnGUI); cancel: Escape, pad B (game UI)
   // What a UI over the game keeps to itself (OnGUI, GUI-5): asked with the mouse position and whether a button is held;
   // bindings of those devices read as nothing.
   struct Held { bool pointer = false, keyboard = false, pad = false; };
   std::function<Held(glm::vec2 mouse, bool down)> guard;
   UIKeys TakeUIKeys();
+  bool UIActivateHeld() const;                 // Enter / Space / pad A is down now (game UI: hold to confirm)
+  void SetVirtualStick(int stick, glm::vec2 v); // an on-screen joystick: acts as the pad's left (0) or right (1) stick
 
 private:
   float KeyValue(const std::string& key, const GamepadState& pad) const; // a button / axis source, 0..1 (sticks: magnitude)
@@ -123,6 +125,7 @@ private:
   std::vector<InputContext> baseContexts_; // the project's bindings, before the player's overrides
   std::map<std::string, std::vector<std::string>> overrides_;
   bool capturing_ = false;
+  glm::vec2 virtualStick_[2] = {glm::vec2(0), glm::vec2(0)};
   std::string captured_;
   uint32_t padPrev_ = 0;
   int stickPrevX_ = 0, stickPrevY_ = 0;

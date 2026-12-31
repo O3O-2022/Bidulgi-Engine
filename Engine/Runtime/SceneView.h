@@ -65,6 +65,7 @@ struct EditorCamera {
 class SceneView {
 public:
   bool Init(RHI& rhi, Renderer3D& renderer);
+  MaterialLibrary* Materials() const { return materials_; }
   void SetMaterials(MaterialLibrary* lib) { materials_ = lib; } // the project's .material / .matinst assets
   void Shutdown();
   const SpriteRenderer& Sprites() const { return sprites_; }
@@ -144,6 +145,7 @@ public:
   // Scene icons (E-3): size 0 off, 1 small, 2 medium, 3 large (the "Icons" chip steps through them).
   int iconSize = 2;
   bool showGrid = true; // the editor ground grid (drawn over the finished picture)
+  std::string viewCamera; // RenderGame: the Camera of the object with this name, not the first one (UI View3D)
   ShakeOffset gameShake;  // camera shake added to the Game view camera this frame (E-9, from play mode)
   // Test hook (E-7): whether the Scene view's last render drew light shafts
   bool RenderStatsSun(const Renderer3D*) const { return lastShafts_; }
@@ -267,6 +269,7 @@ private:
     // 7-1 skinned models: per primitive the skin weights (empty = rigid), GPU source and per-joint boxes
     std::shared_ptr<const SkinnedModelData> skinned;
     std::vector<Renderer3D::SkinSource> skinSrc;
+    std::vector<std::vector<SkinVertex>> cpuSkin; // without compute shaders (the web): the skin weights per primitive, skinned on the CPU
     std::vector<std::vector<JointBox>> jointBoxes;
     std::vector<glm::mat4> restSkin; // rest pose (outside play mode)
     uint64_t gen = 0;                // import number (skinned instances made for an older import are rebuilt)
@@ -286,9 +289,12 @@ private:
     std::vector<float> weights;
     std::vector<Mesh3D> meshes;
     std::vector<Renderer3D::SkinSource> sources;
+    std::vector<std::vector<Vertex3D>> cpuBind; // CPU skinning: the morphed bind pose of a skinned primitive
   };
   std::unordered_map<std::string, MorphInst> morphInsts_;
   size_t morphUploads_ = 0;
+  bool GpuSkinning() const;
+  std::vector<Vertex3D> cpuSkinned_; // scratch of the CPU skinning
   void DestroyMorphInst(MorphInst& m);
   // 7-1: an object drawing a skinned model owns its posed meshes (one per skinned primitive) and joint buffer.
   struct SkinInst {

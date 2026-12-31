@@ -280,6 +280,7 @@ struct RenderStats {
   bool gpuCull = false;     // GFX-15: the opaque objects were picked on the GPU and drawn indirectly
   uint32_t gpuCullLag = 0;  // frames the counts (objects, triangles) of the GPU culling are late: they are read back without stalling      // GFX-14: decals painted
   bool rtGi = false;        // GFX-11: fine indirect light from rays replaced the probe light (and SSAO)
+  bool rtGiGpu = false;     // ... and the rays ran on the ray tracing GPU
   bool rtReflect = false;   // GFX-10: reflections from rays were blended in
   bool rtReflectGpu = false; // ... and the rays ran on the ray tracing GPU
   double rtReflectMs = -1;   // GPU time of a recent ray dispatch

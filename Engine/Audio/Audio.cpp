@@ -24,10 +24,10 @@ struct SpatialFx {
 };
 void SpatialFxProcess(ma_node* node, const float** in, ma_uint32* inCount, float** out, ma_uint32* outCount) {
   SpatialFx* fx = static_cast<SpatialFx*>(node);
-  const ma_uint32 n = std::min(*inCount, outCount[0]);
+  const ma_uint32 n = std::min(*inCount, *outCount);
   fx->filter.Process(in[0], out[0], out[1], n);
   *inCount = n;
-  outCount[0] = outCount[1] = n;
+  *outCount = n; // one count for all output buses (not an array like the inputs')
 }
 // The shared room: every spatial sound sends into it, its output joins the Master group.
 struct ReverbFx {

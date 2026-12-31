@@ -199,6 +199,36 @@ UI Designer 팔레트에서 끌어다 놓습니다. 모두 마우스·터치와 
 
 검사: `BDG_UIWIDGETS_TEST`.
 
+### 입력 위젯
+
+| 위젯 (`kind` / 팔레트) | 쓰는 법 |
+|---|---|
+| `SpinBox` | `value`가 숫자, `UIRange.min`·`max`·`step`. -/+를 누르고 있으면 반복, 좌우 키 |
+| `RangeSlider` | 위 끝 = `value`, 아래 끝 = `UIRange.low`. 가까운 손잡이를 끌고, A/Enter로 손잡이를 바꿔 좌우 키 |
+| `TextArea` | 여러 줄 입력(Enter = 줄 바꿈, 폭에 맞춰 넘김) |
+| `RadioGroup` | `options` 중 하나(`value`). `layout: "Horizontal"`이면 버튼 줄 |
+| `Selector` | `< 선택 >` (설정 메뉴용), 좌우 키 |
+| `RepeatButton` · `HoldButton` | Button + **UIPress**: `repeatRate`·`repeatDelay`(누르는 동안 반복), `holdTime`(길게 눌러 확인) |
+| `KeyBind` | `text` = 입력 액션 이름. 누르면 다음에 누른 키·마우스·패드 버튼으로 바꿈(Escape 취소, 저장은 게임 설정) |
+| `Joystick` | 화면 조이스틱: 패드 왼쪽 스틱처럼 동작(`options: "right"`면 오른쪽). 터치는 손가락 하나만 받음 |
+
+검사: `BDG_UIINPUT_TEST`.
+
+### 목록과 창
+
+| 위젯 (`kind` / 팔레트) | 쓰는 법 |
+|---|---|
+| `ListView` · `TileView` · `TreeView` | **UIList**.`items`(한 줄에 하나, 트리는 앞의 탭으로 단계), `itemHeight`·`tileWidth`. `value` = 고른 줄. 보이는 줄만 만들어 1만 줄도 가볍고, 휠·끌기·방향키로 굴림. 트리는 삼각형이나 좌우 키로 접음 |
+| `Menu` | 누르면 `options` 목록, 고르면 `value`·클릭 |
+| `Dialog` | `text` + `options` 버튼. 떠 있는 동안 뒤는 눌리지 않음. 고르면 `value`에 번호, Escape·패드 B는 -1, 그리고 숨음 |
+| `HintBar` (`Hints`) | `options: "A:선택|B:뒤로"` 버튼 안내 |
+| `Tooltip` | 아무 요소에 **UIHint**: `tooltip`, `delay` |
+| `BlurPanel` | `UILook.backgroundBlur`: 상자 뒤의 게임 화면을 흐리게(게임 화면만, 아래 UI는 아님) |
+| `View3D` | UI 안의 3D 모습(캐릭터 미리 보기): `text` = 카메라 오브젝트 이름. 미리 보기 카메라는 계층에서 게임 카메라 **뒤에** 두세요(첫 카메라가 게임 화면). 그 카메라가 보는 장면을 한 번 더 그리므로, 미리 볼 캐릭터는 멀리 떨어진 곳에 둡니다 |
+| 화면 쌓기 | `UICanvas.closeOnBack`: Escape·패드 B로 닫히고, 가장 위의 메뉴만 입력을 받음 |
+
+검사: `BDG_UILISTS_TEST`(1만 줄 목록의 한 프레임 입력+배치+그리기 CPU 시간을 로그 `uilists time`으로 남김).
+
 ## UI Designer 워크스페이스
 
 ```

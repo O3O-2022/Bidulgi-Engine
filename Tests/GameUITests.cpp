@@ -1,4 +1,5 @@
 // In-game UI (queue 7-3, runtime): layout of UICanvas / UIElement objects and button clicks (no GPU needed).
+#include "GameUI/UIPaint.h"
 #include "GameUI/GameUI.h"
 #include "GameUI/GameUIComponents.h"
 #include "Scene/SceneFile.h"
@@ -174,4 +175,13 @@ TEST_CASE("game ui: horizontal / vertical / grid layout groups, 9-slice parts (r
   CHECK(Near(uv[0][2], 0.25f) && Near(uv[4][0], 0.25f) && Near(uv[4][2], 0.75f) && Near(uv[8][3], 1.f));
   GameUI::NineSlice({0, 0, 30, 30}, 20, 16, 64, 64, parts, uv); // smaller than two borders: halves
   CHECK(Near(parts[0].w, 15) && Near(parts[4].w, 0));
+}
+
+TEST_CASE("game ui: letters on an accent keep a 4.5 contrast (bright fills get dark letters)") {
+  const Color white{1, 1, 1, 1};
+  const Color accents[] = {{0.95f, 0.75f, 0.25f, 1}, {1, 0.6f, 0.14f, 1}, {0.3f, 0.62f, 1, 1}, {0.35f, 0.8f, 0.4f, 1},
+                           {0.82f, 0.17f, 0.14f, 1}, {0.1f, 0.12f, 0.2f, 1}, {1, 1, 1, 1}};
+  for (const Color& a : accents) CHECK(uistyle::Contrast(uistyle::Readable(white, a), a) >= 4.5f);
+  CHECK(uistyle::Readable(white, accents[0]).r < 0.2f);  // yellow: dark letters
+  CHECK(uistyle::Readable(white, accents[5]).r == 1.f);  // navy: white stays
 }

@@ -119,7 +119,7 @@ $log = Invoke-Editor 'Release' @{ BDG_RTSHADOW_TEST = '1' } 12
 if ($log -notmatch 'rtshadow test: (ran=1 sharp=1 soft=1 skinned=1 leaf=1 ghost=1|unsupported same=1 ran=1)') { $errors += 'ray traced sun shadows test failed' }
 # GFX-11 fine indirect light (rays, off by default): the picture agrees with the mean ray sample, differs without rays, settles after the sun dims, leaves no ghost where a box was
 $log = Invoke-Editor 'Release' @{ BDG_RTGI_TEST = '1' } 12
-if ($log -notmatch 'rtgi test: ran=1 pipeline=1 teeth=1 blotch=1 ghost=1') { $errors += 'fine indirect light test failed' }
+if ($log -notmatch 'rtgi test: ran=1 pipeline=1 teeth=1 blotch=1 ghost=1 gpu=(1|unsupported)') { $errors += 'fine indirect light test failed' }
 # GFX-14 decals: paint, nothing outside, no stretch at a wall, order, normal map, off = the picture of the start
 $log = Invoke-Editor 'Release' @{ BDG_DECAL_TEST = '1' } 12
 if ($log -notmatch 'decal test: ran=1 paint=1 outside=1 edge=1 order=1 normal=1 off=1 speed=1 rough=1') { $errors += 'decal test failed' }
@@ -241,6 +241,15 @@ if ($log -notmatch 'uistyle test: kind=1 class=1 own=1 builtin=1 reload=1 three=
 # GUI-6 widgets (layout and display), worked by the pointer and the arrows
 $log = Invoke-Editor 'Release' @{ BDG_UIWIDGETS_TEST = '1' } 6
 if ($log -notmatch 'uiwidgets test: separator=1 wrap=1 overlay=1 loading=1 switcher=1 tabs=1 expander=1 split=1 scrollbar=1 dragscroll=1 sizebox=1 scalebox=1 safezone=1 mask=1 richtext=1') { $errors += 'UI widgets test failed' }
+# GUI-6 input widgets, by the pointer and by keys / pad
+$log = Invoke-Editor 'Release' @{ BDG_UIINPUT_TEST = '1' } 6
+if ($log -notmatch 'uiinput test: spinbox=1 range=1 textarea=1 radio=1 selector=1 repeat=1 hold=1 keybind=1 joystick=1') { $errors += 'UI input widgets test failed' }
+# GUI-6 lists (10,000 lines, only the visible ones), menu, dialog, tooltip, hint bar, Back on a menu screen, blurred backdrop
+$log = Invoke-Editor 'Release' @{ BDG_UILISTS_TEST = '1' } 6
+if ($log -notmatch 'uilists test: list=1 listdrag=1 fast=1 tiles=1 tree=1 menu=1 dialog=1 tooltip=1 hints=1 back=1 blur=1 ongui=1') { $errors += 'UI lists test failed' }
+# GUI-6 View3D: the scene from a named camera inside the UI
+$log = Invoke-Editor 'Release' @{ BDG_UIVIEW3D_TEST = '1' } 6
+if ($log -notmatch 'uiview3d test: views=1 picture=1') { $errors += 'UI View3D test failed' }
 # C# UI controls: UI.Toggle / Slider / Input / Dropdown / ScrollView read, set, OnChanged once per change, missing = stand-in
 $log = Invoke-Editor 'Release' @{ BDG_UICSHARP_TEST = '1'; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 24
 if ($log -notmatch 'uicsharp test: ui probe: read=1 set=1 changed=1 missing=1') { $errors += 'C# UI controls test failed' }

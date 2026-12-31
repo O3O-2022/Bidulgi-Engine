@@ -30,12 +30,19 @@ public:
   };
   // Of the last Run: history length, view depth (< 0: no ray there), s. For putting a half-size result on a full picture.
   TextureHandle Info(const View& view) const;
+  // How hard to work: the indirect light's one cosine ray is far noisier than a mirror ray.
+  struct Settings {
+    float minWeight = 0.08f; // of a new frame against a long history
+    float room = 1.f;        // times the neighbourhood's spread the history may stand off from its mean
+    int passes = 3;          // a-trous steps 1, 2, 4, ...
+  };
   // `base`: a full-screen triangle pipeline without its fragment shader.
   bool Init(RHI& rhi, PipelineDesc base);
   void Shutdown();
   void Destroy(View& view);
   // raw: w x h; geo: normal and view depth (w > 60000 = sky), any size. valid = false starts the history again.
-  TextureHandle Run(View& view, TextureHandle raw, TextureHandle geo, int32_t w, int32_t h, const Camera& cam, bool valid, BufferHandle fullscreen);
+  TextureHandle Run(View& view, TextureHandle raw, TextureHandle geo, int32_t w, int32_t h, const Camera& cam, bool valid, BufferHandle fullscreen,
+                    const Settings& settings = {});
 
 private:
   RHI* rhi_ = nullptr;

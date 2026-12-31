@@ -198,6 +198,11 @@ TEST_CASE("quality: tiers, project range, overrides and the tone curve (queue 3-
   CHECK(ApplyQualityOverrides("msaa=8,bloom=1,lights=2,exposure=1.5", q, &err));
   CHECK(q.msaa == 8 && q.bloom && q.maxLights == 2 && q.exposure == 1.5f && q.fxaa);
   CHECK(!ApplyQualityOverrides("sparkle=1", q, &err));
+  // a key nobody knows is skipped, not the end of the list
+  q.gpuCull = false;
+  q.occlusionCull = false;
+  CHECK(!ApplyQualityOverrides("occcull=1,rtreflect=1,gpucull=1", q, &err) && q.occlusionCull && q.gpuCull && err == "unknown quality key rtreflect");
+  CHECK(!ApplyQualityOverrides("tex.hair=1,rtgi=1,rtgicpu=60", q, &err) && q.rtGi == 1 && q.rtGiCpu == 60);
   // 3-5b: high and ultra get 3 shadow cascades, soft shadows and SSAO; medium and the reference stay as they were
   CHECK(high.shadowCascades == 3 && high.shadowSoftness > 0 && high.ssao);
   CHECK(medium.shadowCascades == 1 && medium.shadowSoftness == 0 && !medium.ssao);

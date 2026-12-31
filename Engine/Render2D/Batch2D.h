@@ -33,6 +33,8 @@ public:
                  Color borderColor = {0, 0, 0, 0}, float blur = 0.f);
   // The soft shadow of that box, moved by (dx, dy) and cut out where the box is, so a see-through box stays clean.
   void DropShadow(float x, float y, float w, float h, const float radii[4], float dx, float dy, float blur, Color color);
+  // The part (u0, v0)-(u1, v1) of a picture, blurred over (ru, rv) texture units, with rounded corners (frosted glass).
+  void Blurred(float x, float y, float w, float h, TextureHandle texture, float u0, float v0, float u1, float v1, float ru, float rv, float radius);
   // Ring (thickness > 0) or pie (0) sector: `start` is measured clockwise from 12 o'clock, `sweep` < 0 runs the
   // other way (radians). With an image it is cut to the sector (uv over the circle's bounding square).
   void Arc(float cx, float cy, float radius, float thickness, float start, float sweep, Color color, bool roundCaps = false);

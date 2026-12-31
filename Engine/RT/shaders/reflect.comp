@@ -20,7 +20,9 @@ layout(set = 0, binding = 2, std430) readonly buffer Frame {
   ivec4 probeCount; // w: 1 = there are probes
   uvec4 grid;    // width, height, frame
   uvec4 misc;    // y: lights
-  vec4 limits;   // y: mirror below this roughness; z: no ray above it
+  vec4 limits;   // y: mirror below this roughness; z: no ray above it; w: how far rays stand for the light (GI)
+  vec4 zenith;   // w: 1 = a sky is drawn; its colours, else sky / ground above
+  vec4 horizon, skyGround;
   Light lights[];
 } f;
 
@@ -171,7 +173,9 @@ vec3 Shade(vec3 p, vec3 n, Surface s) {
     if (atten <= 0.0 || Occluded(p + n * 0.01, dir, sqrt(d2) - 0.02)) continue;
     e += l.colorIntensity.rgb * l.colorIntensity.w * atten * ln;
   }
-  vec3 ambient = f.probeCount.w != 0 ? Irradiance(p + n * 0.05, n) : mix(f.ground.rgb, f.sky.rgb, n.y * 0.5 + 0.5);
+  vec3 ambient = f.probeCount.w != 0 ? Irradiance(p + n * 0.05, n)
+               : f.zenith.w > 0.5 ? mix(f.skyGround.rgb, 0.5 * (f.zenith.rgb + f.horizon.rgb), n.y * 0.5 + 0.5)
+                                  : mix(f.ground.rgb, f.sky.rgb, n.y * 0.5 + 0.5);
   return s.albedo.rgb * (e / kPi + ambient) + s.emissive.rgb;
 }
 
