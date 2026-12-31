@@ -1099,6 +1099,11 @@ vec4 RayIndirect() {
   if (uSsr.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // (under a coat the march is the coat's) // screen-space reflection where the ray finds the picture; the probe elsewhere
     if (uRt.x > 0.5 && rough < 0.1) gSsrJitter = 0.0; // the march's noise would speckle the sharp reflection the rays laid under it
     vec4 ssr = TraceSSR(vWorld, ng, R, rough);
+    if (uRt.x > 0.5 && view == 0) { // a march that "hit" something behind an object shows a colour the rays know is not there
+      vec4 rtr = textureLod(uRtRefl, gl_FragCoord.xy * uScreen.zw, 0.0);
+      float seen = dot(ssr.rgb, vec3(0.2126, 0.7152, 0.0722)), known = dot(rtr.rgb, vec3(0.2126, 0.7152, 0.0722));
+      ssr.a *= 1.0 - rtr.a * smoothstep(0.35, 0.7, abs(seen - known) / (max(seen, known) + 0.01)) * (1.0 - smoothstep(0.15, 0.4, rough));
+    }
     env = mix(env, ssr.rgb, ssr.a);
   }
   vec2 ab = EnvBRDFApprox(NoV, rough);
