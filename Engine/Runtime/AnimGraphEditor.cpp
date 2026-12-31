@@ -1,4 +1,5 @@
 #include "Runtime/AnimGraphEditor.h"
+#include "Runtime/AnimEditor.h"
 #include "Anim/AnimAssets.h"
 #include "Anim/AnimationSystem.h"
 #include "Assets/AssetDatabase.h"
@@ -338,8 +339,96 @@ bool AnimGraphEditor::RemoveParam(EditorModel& model, const std::string& name) {
   return Write(model, d, "Remove parameter"); // refused (and said why) while a rule or a node still uses it
 }
 
+std::map<std::string, float> AnimGraphEditor::PreviewVars() const {
+  std::map<std::string, float> out;
+  if (auto d = Doc())
+    for (const AnimGraphDef::Var& v : d->vars) {
+      auto it = preview.find(v.name);
+      out[v.name] = it == preview.end() ? 0.f : it->second;
+    }
+  return out;
+}
+
+std::string AnimGraphEditor::AddParamNamed(EditorModel& model, AnimGraphDef::VarType type) {
+  auto d0 = Doc();
+  if (!d0) return {};
+  const std::string base = type == AnimGraphDef::VarType::Bool ? "Bool" : type == AnimGraphDef::VarType::Int ? "Int" : type == AnimGraphDef::VarType::Trigger ? "Trigger" : "Float";
+  std::string name = base;
+  for (int k = 2; d0->FindVar(name); ++k) name = base + std::to_string(k);
+  if (!AddParam(model, name, type)) return {};
+  sel = Sel::Var;
+  varName = name;
+  index = -1;
+  return name;
+}
+
+namespace {
+// `from` as a whole word inside `text` (identifier characters only), replaced by `to`
+bool ReplaceWord(std::string& text, const std::string& from, const std::string& to) {
+  auto word = [](char c) { return std::isalnum((unsigned char)c) || c == '_'; };
+  bool any = false;
+  for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
+    const bool left = at == 0 || !word(text[at - 1]), right = at + from.size() >= text.size() || !word(text[at + from.size()]);
+    if (!left || !right) continue;
+    text.replace(at, from.size(), to);
+    any = true;
+  }
+  return any;
+}
+} // namespace
+
+bool AnimGraphEditor::RenameParam(EditorModel& model, const std::string& from, const std::string& to) {
+  auto d0 = Doc();
+  if (!d0 || from == to || to.empty() || !d0->FindVar(from) || d0->FindVar(to)) return false;
+  for (char c : to)
+    if (!std::isalnum((unsigned char)c) && c != '_') {
+      status = "이름에는 글자, 숫자, _ 만 쓸 수 있습니다";
+      statusTime_ = 3;
+      return false;
+    }
+  AnimGraphDef d = *d0;
+  for (AnimGraphDef::Var& v : d.vars)
+    if (v.name == from) v.name = to;
+  for (AnimGraphDef::Machine& m : d.machines) {
+    for (AnimGraphDef::Transition& t : m.transitions) ReplaceWord(t.when, from, to);
+    for (AnimGraphDef::State& st : m.states) {
+      if (st.blendX == from) st.blendX = to;
+      if (st.blendY == from) st.blendY = to;
+    }
+  }
+  for (AnimGraphDef::PoseNode& n : d.pose) {
+    if (n.var == from) n.var = to;
+    if (n.weightVar == from) n.weightVar = to;
+  }
+  for (AnimGraphDef::Layer& l : d.layers)
+    if (l.weightVar == from) l.weightVar = to;
+  if (!Write(model, d, "Rename parameter")) return false;
+  if (auto it = preview.find(from); it != preview.end()) {
+    preview[to] = it->second;
+    preview.erase(from);
+  }
+  if (varName == from) varName = to;
+  return true;
+}
+
+int AnimGraphEditor::AddMachine(EditorModel& model) {
+  auto d0 = Doc();
+  if (!d0) return -1;
+  const int at = AddNode(model, Op::Machine, 40.f + 30.f * (float)d0->pose.size(), 40.f + 60.f * (float)d0->pose.size(), "Machine");
+  if (at < 0) return -1;
+  auto d = Doc();
+  if (d && !d->machines.empty()) OpenMachine((int)d->machines.size() - 1);
+  return at;
+}
+
 bool AnimGraphEditor::RemoveSelected(EditorModel& model) {
   auto d0 = Doc();
+  if (d0 && sel == Sel::Var && d0->FindVar(varName)) {
+    const std::string gone = varName;
+    sel = Sel::None;
+    varName.clear();
+    return RemoveParam(model, gone);
+  }
   if (!d0 || index < 0) return false;
   AnimGraphDef d = *d0;
   if (sel == Sel::Node && (size_t)index < d.pose.size() && d.pose[index].op != Op::Output) {
@@ -368,6 +457,7 @@ bool AnimGraphEditor::RemoveSelected(EditorModel& model) {
 // ---- debug ----
 std::string AnimGraphEditor::DebugState() const {
   const AnimationSystem* sys = AnimationSystem::Active();
+  if (!sys && host) sys = host->PreviewSystem(); // the Graph mode's preview
   auto d = Doc();
   if (!sys || !d || machine < 0 || !debugObject_) return {};
   const int layer = d->OutputNode() >= 0 ? machine : machine == 0 ? 0 : -1;
@@ -384,10 +474,157 @@ void AnimGraphEditor::InstallPanel(Widget& dock, std::function<EditorModel*()> m
 }
 bool AnimGraphEditor::Shown() const { return panel_ && !panel_->hidden && panel_->w > 10; }
 
+// ---- "내 그래프": AnimGraph, state machines, variables ----
+void AnimGraphEditor::InstallMyGraph(Widget& dock) {
+  auto& p = dock.Add(MakeBox(Axis::Column, 6));
+  p.id = "anim.mygraph";
+  p.padL = 6, p.padR = 6, p.padT = 6;
+  auto& list = p.Add(MakeCustom("anim.mine.list", [this](Widget& w, UIContext& ui) { DrawMine(w, ui); }));
+  list.height = Length::Fill();
+}
+
+void AnimGraphEditor::DrawMine(Widget& w, UIContext& ui) {
+  const Theme& t = ui.Tokens();
+  Batch2D& b = ui.Batch();
+  mgX_ = w.x, mgY_ = w.y, mgW_ = w.w, mgH_ = w.h;
+  const float fs = t.FontSize("caption", 12), rowH = 22;
+  mineRows_.clear();
+  minePlus_.clear();
+  auto d = Doc();
+  if (!d) {
+    ui.Text(w.x + 4, w.y + 6, fs, t.C("fg-faint"), ui.FitText(fs, "열린 애님 그래프가 없습니다", w.w - 8));
+    return;
+  }
+  const AnimationSystem* sys = live_ ? AnimationSystem::Active() : nullptr;
+  std::map<std::string, float> shown = PreviewVars();
+  if (sys && debugObject_)
+    if (const AnimatorRuntime* r = sys->RuntimeOf(debugObject_(), 0))
+      for (const auto& [n, v] : r->ParamsMap()) shown[n] = v;
+  float y = w.y - mgScroll_, total = 0;
+  auto row = [&](int kind, const std::string& text, int index, bool header) {
+    mineRows_.push_back({kind, text, index, y, header});
+    y += rowH, total += rowH;
+  };
+  row(0, "AnimGraph", -1, true);
+  for (size_t i = 0; i < d->pose.size(); ++i) {
+    const AnimGraphDef::PoseNode& n = d->pose[i];
+    row(0, n.op == Op::Machine ? std::format("{} · {}", OpTitle(n.op), n.machine) : n.op == Op::Slot ? std::format("{} · {}", OpTitle(n.op), n.slot) : OpTitle(n.op), (int)i, false);
+  }
+  y += 4, total += 4;
+  row(1, std::format("상태 머신 ({})", d->machines.size()), -1, true);
+  for (size_t i = 0; i < d->machines.size(); ++i) row(1, d->machines[i].name, (int)i, false);
+  y += 4, total += 4;
+  row(2, std::format("변수 ({})", d->vars.size()), -1, true);
+  for (size_t i = 0; i < d->vars.size(); ++i) row(2, d->vars[i].name, (int)i, false);
+  mgScroll_ = std::clamp(mgScroll_, 0.f, std::max(0.f, total - w.h));
+  b.PushClip(w.x, w.y, w.w, w.h);
+  for (const MineRow& r : mineRows_) {
+    if (r.y + rowH < w.y || r.y > w.y + w.h) continue;
+    if (r.header) {
+      const bool on = r.kind == 0 && machine < 0 && sel != Sel::Var;
+      if (on) b.Rect(w.x, r.y, w.w, rowH, t.C("selection"), 3);
+      b.Rect(w.x, r.y + rowH - 1, w.w, 1, Alpha(t.C("line"), 0.7f));
+      ui.Text(w.x + 6, r.y + (rowH - fs) * 0.5f - 1, fs, t.C(on ? "fg" : "fg-dim"), r.text);
+      const bool can = !live_;
+      const float bx = w.x + w.w - 26, by = r.y + 1;
+      b.Rect(bx, by, 20, rowH - 3, t.C("raise"), 4);
+      ui.Text(bx + 6, by + (rowH - 3 - fs) * 0.5f - 1, fs, can ? t.C("fg") : t.C("fg-faint"), "+");
+      minePlus_.push_back({r.kind, bx, by, 20, rowH - 3});
+      continue;
+    }
+    bool on = false;
+    if (r.kind == 0) on = machine < 0 && sel == Sel::Node && index == r.index;
+    else if (r.kind == 1) on = machine == r.index && sel != Sel::Var;
+    else on = sel == Sel::Var && varName == r.text;
+    if (on) b.Rect(w.x, r.y, w.w, rowH, t.C("selection"), 3);
+    if (r.kind == 2) {
+      const AnimGraphDef::Var& v = d->vars[r.index];
+      const float value = shown.count(v.name) ? shown[v.name] : 0.f;
+      const std::string val = v.type == AnimGraphDef::VarType::Float ? std::format("{:.2f}", value) : v.type == AnimGraphDef::VarType::Int ? std::format("{}", (int)value)
+                                                                    : v.type == AnimGraphDef::VarType::Bool ? (value != 0 ? "켜짐" : "꺼짐") : (value != 0 ? "켜짐" : "");
+      const float vw = ui.Measure(fs, val) + 4, tw = ui.Measure(fs, TypeValue(v.type));
+      ui.Text(w.x + 12, r.y + (rowH - fs) * 0.5f - 1, fs, t.C("fg"), ui.FitText(fs, r.text, std::max(w.w - 24 - vw - tw - 16, 30.f)));
+      ui.Text(w.x + w.w - 8 - vw, r.y + (rowH - fs) * 0.5f - 1, fs, t.C("fg-dim"), val);
+      ui.Text(w.x + w.w - 8 - vw - tw - 10, r.y + (rowH - fs) * 0.5f - 1, fs, t.C("fg-faint"), TypeValue(v.type));
+    } else {
+      ui.Text(w.x + 12, r.y + (rowH - fs) * 0.5f - 1, fs, t.C("fg"), ui.FitText(fs, r.text, w.w - 20));
+    }
+  }
+  b.PopClip();
+}
+
+bool AnimGraphEditor::MineCenter(const std::string& what, float& x, float& y, bool visibleOnly) const {
+  auto seen = [&](float ry) { return !visibleOnly || (ry >= mgY_ && ry + 22 <= mgY_ + mgH_); }; // scrolled out of the panel: not there to click
+  for (const MinePlus& p : minePlus_)
+    if (((what == "+node" && p.kind == 0) || (what == "+machine" && p.kind == 1) || (what == "+var" && p.kind == 2)) && seen(p.y)) {
+      x = p.x + p.w * 0.5f, y = p.y + p.h * 0.5f;
+      return true;
+    }
+  for (const MineRow& r : mineRows_)
+    if (r.text == what && !r.header && seen(r.y)) {
+      x = mgX_ + mgW_ * 0.5f, y = r.y + 11;
+      return true;
+    }
+  return false;
+}
+
+bool AnimGraphEditor::HandleMine(const InputEvent& ev, EditorModel& model, UIContext& ui) {
+  using T = InputEvent::Type;
+  if (mgW_ <= 0 || model.playing) return false;
+  const bool inside = ev.x >= mgX_ && ev.y >= mgY_ && ev.x < mgX_ + mgW_ && ev.y < mgY_ + mgH_;
+  if (!inside) return false;
+  if (ev.type == T::Wheel) {
+    mgScroll_ = std::max(0.f, mgScroll_ - ev.wheel * 22.f * 3);
+    return true;
+  }
+  if (ev.type == T::MouseUp) return true;
+  if (ev.type != T::MouseDown) return false;
+  auto d = Doc();
+  if (!d) return true;
+  EditorModel* m = &model;
+  if (ev.button == 1)
+    for (const MinePlus& p : minePlus_)
+      if (ev.x >= p.x && ev.y >= p.y && ev.x < p.x + p.w && ev.y < p.y + p.h) {
+        if (p.kind == 0) { // the node menu on the AnimGraph (the canvas's centre, like "+ 노드")
+          OpenMachine(-1);
+          OpenCanvasMenu(model, ui, vx_ + vw_ * 0.5f, vy_ + vh_ * 0.4f);
+        } else if (p.kind == 1) AddMachine(model);
+        else {
+          std::vector<UIContext::MenuItem> items;
+          for (auto [label, type] : {std::pair{"참거짓 (Bool)", AnimGraphDef::VarType::Bool}, {"정수 (Int)", AnimGraphDef::VarType::Int},
+                                     {"실수 (Float)", AnimGraphDef::VarType::Float}, {"트리거 (Trigger)", AnimGraphDef::VarType::Trigger}}) {
+            const AnimGraphDef::VarType ty = type;
+            items.push_back({label, [this, m, ty] { AddParamNamed(*m, ty); }});
+          }
+          ui.OpenMenu(p.x, p.y + p.h, std::move(items));
+        }
+        return true;
+      }
+  for (const MineRow& r : mineRows_) {
+    if (ev.y < r.y || ev.y >= r.y + 22) continue;
+    if (ev.button == 3 && !r.header && r.kind == 2) {
+      const std::string nm = r.text;
+      sel = Sel::Var, varName = nm, index = -1;
+      ui.OpenGroupedMenu(ev.x, ev.y, {{"삭제", [this, m, nm] { RemoveParam(*m, nm); }}}, {"삭제"});
+      return true;
+    }
+    if (ev.button != 1) return true;
+    if (r.kind == 0) {
+      OpenMachine(-1);
+      if (!r.header) sel = Sel::Node, index = r.index;
+    } else if (r.kind == 1) {
+      if (!r.header) OpenMachine(r.index);
+    } else if (!r.header) sel = Sel::Var, varName = r.text, index = -1;
+    return true;
+  }
+  return true;
+}
+
 void AnimGraphEditor::Tick(EditorModel& model, UIContext& ui, double dt) {
   clock_ += dt;
   statusTime_ = std::max(statusTime_ - (float)dt, 0.f);
   live_ = model.playing && Shown();
+  if (!Shown()) mgW_ = 0; // the "내 그래프" panel is only in the Graph layout
   if (Shown()) BuildDetails(model, ui);
   else detailsKey_.clear();
 }
@@ -610,6 +847,7 @@ bool AnimGraphEditor::HandleMouse(const InputEvent& ev, EditorModel& model, UICo
   if (ev.type == T::MouseUp) return true;
   if (ev.type != T::MouseDown) return false;
   downX_ = ev.x, downY_ = ev.y, mouseX_ = ev.x, mouseY_ = ev.y, moved_ = false;
+  if (ev.button == 1 && host && host->PressModeBar(ev.x, ev.y, model, ui)) return true;
   for (const Control& c : controls_)
     if (ev.x >= c.x && ev.y >= c.y && ev.x < c.x + c.w && ev.y < c.y + c.h) {
       if (ev.button == 1) Press(c.name, model, ui);
@@ -691,6 +929,7 @@ void AnimGraphEditor::HandleEvents(std::vector<InputEvent>& events, EditorModel&
         return true;
       }
     }
+    if (drag_ == Drag::None && HandleMine(ev, model, ui)) return true;
     return HandleMouse(ev, model, ui);
   });
 }
@@ -738,12 +977,13 @@ void AnimGraphEditor::Draw(Widget& w, UIContext& ui) {
     items.push_back({"add", add, machine >= 0 ? "상태 추가 (오른쪽 클릭도 됨)" : "노드 추가 (오른쪽 클릭도 됨)", ui.Measure(fs, add) + 30, 1});
     items.push_back({"fit", "맞춤", "화면에 맞추기 (F)", ui.Measure(fs, "맞춤") + 16, 3});
   }
-  float total = 6;
+  float x = w.x + 6;
+  const float y = w.y + 4, h = barH_ - 8;
+  if (host) x += host->DrawModeBar(ui, x, y, h, std::max(w.w - 12 - 36, 60.f)) + 8; // the mode switch comes first
+  float total = x - w.x;
   for (const Item& it : items) total += it.w + 4;
   const float limit = w.x + w.w - 6 - (total > w.w - 6 ? 32 : 0);
   overflow_.clear();
-  float x = w.x + 6;
-  const float y = w.y + 4, h = barH_ - 8;
   for (const Item& it : items) {
     if (!overflow_.empty() || x + it.w > limit) {
       overflow_.push_back(it.name);
@@ -791,7 +1031,7 @@ void AnimGraphEditor::DrawMachine(UIContext& ui, const AnimGraphDef& d) {
   boxes_.clear();
   arrows_.clear();
   // live state from the running animator
-  const AnimationSystem* sys = live_ ? AnimationSystem::Active() : nullptr;
+  const AnimationSystem* sys = live_ ? AnimationSystem::Active() : host ? host->PreviewSystem() : nullptr; // Play, else the preview
   const int layer = d.OutputNode() >= 0 ? machine : machine == 0 ? 0 : -1;
   const AnimatorRuntime* rt = sys && debugObject_ && layer >= 0 ? sys->RuntimeOf(debugObject_(), (size_t)layer) : nullptr;
   if (rt && !rt->Graph()) rt = nullptr;
@@ -884,7 +1124,7 @@ void AnimGraphEditor::DrawPose(UIContext& ui, const AnimGraphDef& d) {
   const float fs = t.FontSize("caption", 12); // text stays readable at any zoom; boxes keep a minimum size
   boxes_.clear();
   arrows_.clear();
-  const AnimationSystem* sys = live_ ? AnimationSystem::Active() : nullptr;
+  const AnimationSystem* sys = live_ ? AnimationSystem::Active() : host ? host->PreviewSystem() : nullptr;
   const std::string obj = debugObject_ ? debugObject_() : std::string();
   if (d.pose.empty()) {
     ui.Text(vx_ + 14, vy_ + barH_ + 14, fs, t.C("fg-dim"), ui.FitText(fs, "이 그래프는 첫 상태 머신 + 레이어로 섞입니다 · 오른쪽 클릭으로 노드를 추가하면 포즈 그래프가 됩니다", vw_ - 28));
@@ -970,7 +1210,7 @@ void AnimGraphEditor::BuildDetails(EditorModel& model, UIContext& ui) {
   if (sys && debugObject_)
     if (const AnimatorRuntime* r = sys->RuntimeOf(debugObject_(), 0))
       for (const auto& [n, v] : r->ParamsMap()) liveKey += std::format("{}={:.2f};", n, v);
-  const std::string key = std::format("{}|{}|{}|{}|{}|{}", path, machine, (int)sel, index, AnimAssets::Instance().Revision(), liveKey);
+  const std::string key = std::format("{}|{}|{}|{}|{}|{}|{}", path, machine, (int)sel, index, AnimAssets::Instance().Revision(), liveKey, varName);
   if (key == detailsKey_) return;
   detailsKey_ = key;
   details_->children.clear();
@@ -1145,48 +1385,36 @@ void AnimGraphEditor::BuildDetails(EditorModel& model, UIContext& ui) {
     if (n.op != Op::Output) button("삭제", [this, m] { RemoveSelected(*m); });
     return;
   }
-  // nothing selected: the parameters (live values while playing)
-  title("Parameters", "파라미터: C# SetFloat / SetBool / SetInteger / SetTrigger, Lua, 그래프에서 설정");
-  std::map<std::string, float> live;
-  if (sys && debugObject_)
-    if (const AnimatorRuntime* r = sys->RuntimeOf(debugObject_(), 0)) live.insert(r->ParamsMap().begin(), r->ParamsMap().end());
-  for (const AnimGraphDef::Var& v : d->vars) {
-    auto& row = details_->Add(MakeBox(Axis::Row, 6));
-    row.crossAlign = Align::Center;
-    auto& l = row.Add(MakeLabel(v.name));
-    l.width = Length::Fill();
-    auto& ty = row.Add(MakeLabel(TypeValue(v.type)));
-    ty.variant = 1;
-    if (auto it = live.find(v.name); it != live.end()) {
-      auto& val = row.Add(MakeBadge(v.type == AnimGraphDef::VarType::Float ? std::format("{:.2f}", it->second) : it->second != 0 ? "켜짐" : "꺼짐", 1));
-      (void)val;
+  if (sel == Sel::Var && d->FindVar(varName)) { // a variable (picked in "내 그래프"): its name, and the value the preview runs with
+    const AnimGraphDef::Var v = *d->FindVar(varName);
+    const std::string nm = v.name;
+    title("Variable", "변수: C# SetFloat / SetBool / SetInteger / SetTrigger, Lua, 전환 규칙에서 읽습니다");
+    field("vname", "Name", v.name, "이름 (규칙과 노드의 이름도 함께 바뀝니다)", [this, m, nm](const std::string& val) { RenameParam(*m, nm, val); });
+    note(std::format("종류: {}", TypeValue(v.type)));
+    const float cur = preview.count(nm) ? preview[nm] : 0.f;
+    if (v.type == AnimGraphDef::VarType::Trigger) {
+      button("미리보기에서 발동", [this, nm] { fire.push_back(nm); });
+    } else if (v.type == AnimGraphDef::VarType::Bool) {
+      toggle("pv", "Preview", cur != 0, "미리보기 캐릭터에 줄 값", [this, nm](bool on) { preview[nm] = on ? 1.f : 0.f; });
     } else {
-      const std::string nm = v.name;
-      auto& del = row.Add(MakeButton("ag.d.del." + nm, "삭제"));
-      del.onClick = [this, m, nm](Widget&) { RemoveParam(*m, nm); };
-    }
-  }
-  if (!live_) {
-    auto& add = details_->Add(MakeField("ag.d.newparam", "+ Parameter", ""));
-    add.placeholder = "이름 입력 후 Enter";
-    add.tooltip = "새 파라미터 (실수). 종류는 아래에서";
-    add.onCommit = [this, m](Widget& w) {
-      if (!w.text2.empty()) AddParam(*m, w.text2, AnimGraphDef::VarType::Float);
-    };
-    auto& kinds = details_->Add(MakeBox(Axis::Row, 6));
-    for (auto [label, type] : {std::pair{"+ 참거짓", AnimGraphDef::VarType::Bool}, {"+ 정수", AnimGraphDef::VarType::Int}, {"+ 트리거", AnimGraphDef::VarType::Trigger}}) {
-      auto& bt = kinds.Add(MakeButton(std::string("ag.d.add.") + label, label));
-      const AnimGraphDef::VarType ty = type;
-      bt.onClick = [this, m, ty, &ui](Widget&) {
-        const Widget* f = ui.Find("ag.d.newparam");
-        if (f && !f->text2.empty()) AddParam(*m, f->text2, ty);
-        else {
-          status = "이름을 먼저 입력하세요";
-          statusTime_ = 3;
-        }
+      auto& f = details_->Add(MakeField("ag.d.pv", "Preview", v.type == AnimGraphDef::VarType::Int ? std::to_string((int)cur) : secs(cur)));
+      f.tooltip = "미리보기 캐릭터에 줄 값 (왼쪽 위 화면에서 바로 보입니다)";
+      f.slider = true;
+      f.sliderMin = 0, f.sliderMax = v.type == AnimGraphDef::VarType::Int ? 8.f : 6.f;
+      const bool isInt = v.type == AnimGraphDef::VarType::Int;
+      f.onCommit = [this, nm, isInt](Widget& w) {
+        const float val = Num(w.text2, 0.f);
+        preview[nm] = isInt ? std::round(val) : val;
       };
     }
+    note("이 값은 미리보기에만 쓰이고 저장되지 않습니다");
+    button("삭제", [this, m] { RemoveSelected(*m); });
+    return;
   }
-  note(std::format("상태 머신 {}개 · {}", d->machines.size(), d->pose.empty() ? "포즈 그래프 없음 (첫 머신 + 레이어)" : std::format("포즈 노드 {}개", d->pose.size())));
+  // nothing selected: what the graph is (the variables live in "내 그래프")
+  title(Stem(path), "애님 그래프");
+  note(std::format("상태 머신 {}개 · {} · 변수 {}개", d->machines.size(), d->pose.empty() ? "포즈 그래프 없음 (첫 머신 + 레이어)" : std::format("포즈 노드 {}개", d->pose.size()), d->vars.size()));
+  note("그래프에서 노드·상태·전환을 고르면 그 설정이 여기 나옵니다");
+  note("변수는 왼쪽 아래 \"내 그래프\"에서 고르거나 + 로 만듭니다");
 }
 }

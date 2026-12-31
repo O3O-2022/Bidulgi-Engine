@@ -192,6 +192,7 @@ void InjectAnimEditTest(bdg_engine* e, int frame, float scale) {
         run("add", "", R"({"id":"knob","name":"Knob"})");
         run("addcomp", ed.object, R"({"type":"AnimatorIK","value":{"handIK":true,"leftHandle":"knob"}})");
         run("addcomp", ed.object, R"({"type":"Ragdoll"})");
+        ed.showIK = ed.showBodies = true; // the 표시 menu's switches (off by default)
         rigWait = frame;
       }
       next();

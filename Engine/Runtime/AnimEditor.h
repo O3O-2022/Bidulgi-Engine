@@ -1,16 +1,20 @@
 #pragma once
-// The Animation editor (lane C, Docs/features/animation.md "애니메이션 편집"), laid out like Unreal's animation /
-// montage editor. Choosing the "Animation" workspace tab swaps the dock to its own layout (MakeLayout):
-//   Skeleton (left, full height): the bone tree with a search box
-//   Scene (centre, large): the 3D view with the skeleton over the model, a rotate / move gizmo on the selected bone,
-//                          and one compact toolbar row (asset dropdown, step / play / step, time, key, delete key,
-//                          gizmo mode, layer dropdown with weight / mute / bake); what does not fit goes into "»"
-//   Timeline (bottom, tabbed with Project / Console): ruler (drag to scrub, Ctrl+wheel zooms, Shift+wheel pans),
-//                          the montage's Section strip, the selected bone's keys, named Notify tracks ("+ 트랙"):
-//                          right-click a track to add a notify or a notify state, drag to move, drag an edge to
-//                          resize; overlapping states stack in sub-rows
-//   Details (right): what is selected — a notify, a section, a track, the bone (layer weight, mute, keys, bake), or
-//                          the montage's settings — as fields that write through the command bus
+// The Animation editor (lane C, Docs/features/animation.md "애니메이션 편집"), laid out like Unreal's animation tools: one
+// workspace with four modes, each showing only the panels it needs (MakeLayout builds one dock layout per mode; the Engine
+// swaps them, the level layout and the user's saved layout stay untouched):
+//   스켈레톤    bones | view | Details (the bone: ragdoll body, IK roles, rest pose)
+//   애니메이션  bones | view over Timeline | Details over Assets (clips, montages, graphs; search, a click opens one)
+//   몽타주      the same panels, the Timeline with the montage's Section strip
+//   애님 그래프 preview over "내 그래프" | the graph canvas (AnimGraphEditor) | Details (no timeline)
+// Opening a clip, a montage or an anim graph from Assets (or a file of that kind) switches to the mode that edits it.
+// The view's one toolbar row holds the mode switch, the "표시" menu (bones, ragdoll bodies, IK, angles, stats; by default only
+// the selected bone and the gizmo show) and the rotate / move tools. The Timeline has its own header: step / play / step,
+// time, key, delete key, the key layer, "+ 트랙"; its rows are folded into groups (Section, Key, Notify) that open and close.
+//   Timeline: ruler (drag to scrub, Ctrl+wheel zooms, Shift+wheel pans), the montage's Section strip, the selected bone's
+//             keys per layer, named Notify tracks: right-click a track to add a notify or a notify state, drag to move, drag
+//             an edge to resize; overlapping states stack in sub-rows
+//   Details:  what is selected — a notify, a section, a track, the bone (layer weight, mute, keys, bake), or the montage's
+//             settings — as fields that write through the command bus
 // Leaving the tab puts the level layout back. The previewed object is the selected one with an Animator and a skinned
 // MeshRenderer (else the first such object). Keys go into an additive layer over the clip (`.animedit`); every change
 // is one "animasset" command, so Ctrl+Z / Ctrl+Y undo and redo it. Nothing here runs while playing.
@@ -19,12 +23,15 @@
 #include "Platform/Window.h"
 #include "Runtime/Gizmo.h"
 #include <functional>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace bdg {
 class EditorModel;
+class Scene;
 class SceneView;
 class UIContext;
 struct DockState;
@@ -38,13 +45,22 @@ public:
   std::string montage; // a .montage open on the timeline ("" = the clip)
   float time = 0;      // seconds on the timeline (clip time, or montage time)
   bool playing = false, loop = true;
-  bool showRig = true; // 리그: the IK chains and targets and the ragdoll's bodies over the model (Docs/features/animation.md)
+  // 표시 menu: off by default, so the view shows the selected bone and the gizmo
+  bool showBones = false;   // every bone as a line and a dot
+  bool showIK = false;      // the IK chains and targets (Docs/features/animation.md)
+  bool showBodies = false;  // the ragdoll's bodies
+  bool showAngles = false;  // the elbow / knee limit written at a joint
+  bool showStats = false;   // the Scene view's Draw / Tris / ms chip
   int bone = -1;       // selected joint
   int layer = 0;       // the key layer keys go into
   int notify = -1;     // selected notify (of the clip's .animedit or the montage)
   int section = -1;    // selected montage section
   int track = -1;      // selected notify track
   Sel sel = Sel::None; // what the Details panel shows
+  enum class Mode { Skeleton, Animation, Montage, Graph };
+  Mode workMode = Mode::Animation; // the Engine swaps the dock to this mode's layout on the next frame
+  static const char* ModeName(Mode m);
+  void SetMode(Mode m);            // montage / clip / graph are opened to match (an open one is kept)
   GizmoMode mode = GizmoMode::Rotate;
   std::string status;  // last action (shown briefly in the viewport)
 
@@ -55,14 +71,18 @@ public:
   std::function<void()> newGraph;
   bool graphDetails = false; // the Anim Graph tab is showing: it owns the Details panel
   Widget* DetailsPanel() const { return details_; }
-  static std::shared_ptr<DockState> MakeLayout(const DockState& level);
+  static std::shared_ptr<DockState> MakeLayout(const DockState& level, Mode mode);
+  static bool IsLayout(const DockState& d);  // a dock layout of this editor (any mode)
+  // The mode switch (chips, or one dropdown when narrow): the view's toolbar and the graph canvas's toolbar both draw it.
+  float DrawModeBar(UIContext& ui, float x, float y, float h, float avail); // the width used
+  bool PressModeBar(float x, float y, EditorModel& model, UIContext& ui);   // a click on it
 
   void Tick(EditorModel& model, UIContext& ui, double dt); // picks the object, plays, preview pose, Details
   void Deactivate();                                      // the workspace was left: rest poses again
   // Mouse / keys for the viewport, the Skeleton list and the Timeline (events over them are taken out).
   void HandleEvents(std::vector<InputEvent>& events, const Widget& view, EditorModel& model, UIContext& ui);
   void DrawViewport(Widget& view, UIContext& ui, EditorModel& model, SceneView& sv); // after the 3D view drew
-  bool Animating() const { return playing || drag_ != Drag::None || (!hoverName_.empty() && hoverTime_ < 0.6f) || statusTime_ > 0; }
+  bool Animating() const { return playing || graphLive_ || drag_ != Drag::None || (!hoverName_.empty() && hoverTime_ < 0.6f) || statusTime_ > 0; }
 
   // What the controls do (toolbar, menus, Details; tests call them too)
   bool SelectBone(const std::string& name);
@@ -101,9 +121,19 @@ public:
   std::shared_ptr<const AnimClipEdit> Edit() const;
   std::shared_ptr<const MontageDef> MontageDoc() const;
   bool ControlCenter(const std::string& name, float& x, float& y) const; // toolbar / timeline control centre
+  bool AssetCenter(const std::string& text, int kind, float& x, float& y) const; // a row of Assets (kind 0 clip, 1 montage, 2 graph)
   bool JointScreen(int joint, float& x, float& y) const;                 // where a joint is drawn
   bool GizmoPoint(GizmoHandle h, float& x, float& y) const;              // a point on the bone gizmo's handle
-  bool InViewport(float x, float y) const { return x > vx_ + 4 && x < vx_ + vw_ - 4 && y > vy_ + barH_ + 4 && y < vy_ + vh_ - 4; } // below the toolbar
+  bool GraphPreview() const { return workMode == Mode::Graph; }
+  float ChromeTop() const { return workMode == Mode::Graph ? 8.f : barH_ + 8.f; } // where the Scene view's stats chip goes
+  float Bar() const { return workMode == Mode::Graph ? 0.f : barH_; }            // the view's toolbar height (none in Graph mode)
+  std::function<std::string()> currentGraph; // the open .animgraph (for the Assets list and the Graph mode's preview)
+  // Graph mode: the preview runs the open graph on a private copy of the character (its own AnimationSystem, never the
+  // Active() one), with the variable values the graph editor holds for it; a trigger is fired once.
+  std::function<std::map<std::string, float>()> graphVars;
+  std::function<std::vector<std::string>()> graphTriggers; // taken: the list is emptied by the call
+  const AnimationSystem* PreviewSystem() const { return graphLive_ ? &graphSys_ : nullptr; }
+  bool InViewport(float x, float y) const { return x > vx_ + 4 && x < vx_ + vw_ - 4 && y > vy_ + Bar() + 4 && y < vy_ + vh_ - 4; } // below the toolbar
   bool TrackPoint(int trackIndex, float t, float& x, float& y) const;     // inside a notify track at time t
   bool NotifyCenter(int index, float& x, float& y) const;
   int SubRowOf(int index) const;               // the stacked sub-row a notify got (-1: not drawn)
@@ -115,7 +145,7 @@ public:
 
 private:
   enum class Drag { None, Gizmo, Scrub, NotifyMove, NotifyStart, NotifyEnd };
-  struct Control { std::string name, tip; float x, y, w, h; };
+  struct Control { std::string name, tip; float x, y, w, h; bool tl = false; }; // tl: the timeline header's
   struct NotifyBox { int index; float x0, x1, y, h; bool state; };
   std::function<EditorModel*()> modelOf_;
   Widget* details_ = nullptr;
@@ -139,7 +169,11 @@ private:
   float dragTime_ = 0, dragGrab_ = 0;
   // viewport toolbar
   std::vector<Control> controls_;      // toolbar + timeline buttons (hit areas)
-  std::vector<std::string> overflow_;  // toolbar items in "»"
+  std::vector<std::string> overflow_;  // view toolbar items in "»"
+  std::vector<std::string> tlOverflow_; // timeline header items in "»"
+  struct ModeHit { std::string name; float x, y, w, h; };
+  std::vector<ModeHit> modeHits_;      // the mode switch (chips, or "modes")
+  float modeBox_[2] = {0, 0};          // x range it was drawn in
   float vx_ = 0, vy_ = 0, vw_ = 0, vh_ = 0, barH_ = 32;
   std::string hoverName_;
   float hoverTime_ = 0, mouseX_ = -1, mouseY_ = -1, statusTime_ = 0;
@@ -148,6 +182,17 @@ private:
   std::vector<int> skRows_;            // joint per visible row
   // timeline
   float tlX_ = 0, tlY_ = 0, tlW_ = 0, tlH_ = 0; // the panel
+  float bodyTop_ = 0;                           // where the rows (below the header and the ruler) start
+  std::set<std::string> folded_;                // closed groups of the timeline ("key", "notify")
+  struct LayerRow { int layer; float y; };
+  std::vector<LayerRow> layerRows_;             // the key layers' rows (when the Key group is open)
+  float notifyHeadY_ = -1, keyHeadY_ = -1;
+  // assets list (right, below Details)
+  struct AssetRow { int kind; std::string text, path; float y; bool header; }; // kind 0 clip, 1 montage, 2 graph
+  std::vector<AssetRow> assetRows_;
+  float asX_ = 0, asY_ = 0, asW_ = 0, asH_ = 0, asScroll_ = 0;
+  struct Plus { int kind; float x, y, w, h; };
+  std::vector<Plus> assetPlus_;
   float trX_ = 0, trW_ = 1;                     // track area (right of the labels)
   float viewStart_ = 0, viewLen_ = 0;           // visible time range (0 = all)
   float tlScroll_ = 0;
@@ -157,6 +202,12 @@ private:
   std::vector<NotifyBox> notifyBoxes_;
   std::vector<int> subRow_;                     // per notify
   void Pick(EditorModel& model);
+  void TickGraphPreview(EditorModel& model, double dt);
+  AnimationSystem graphSys_;
+  std::shared_ptr<Scene> graphScene_;
+  std::string graphKey_, graphTried_;
+  std::map<std::string, float> graphPushed_;
+  bool graphLive_ = false;
   void Publish();
   bool CurrentPose(LocalPose& pose) const;      // the shown local pose (with the gizmo pose)
   bool BoneWorld(int j, glm::mat4& m) const;
@@ -172,6 +223,11 @@ private:
   void OpenTrackMenu(EditorModel& model, UIContext& ui, float x, float y, int trackIndex, float t, int onNotify);
   void LayoutStacks();                          // sub-rows of overlapping states, per track
   void DrawSkeleton(Widget& w, UIContext& ui);
+  void DrawAssets(Widget& w, UIContext& ui);
+  bool HandleAssets(const InputEvent& ev, EditorModel& model, UIContext& ui);
+  void OpenDisplayMenu(UIContext& ui, float x, float y);
+  void OpenModeMenu(UIContext& ui, float x, float y);
+  void DrawBoneInfo(EditorModel& model); // Details: ragdoll / IK / rest pose of the selected bone (Skeleton mode)
   void DrawRig(Batch2D& b, UIContext& ui, const Theme& t, EditorModel& model); // IK chains / targets, ragdoll bodies
   int rigIK_ = 0, rigTargets_ = 0, rigBodies_ = 0; // drawn in the last frame (tests)
   void DrawTimeline(Widget& w, UIContext& ui);

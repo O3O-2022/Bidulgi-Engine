@@ -135,6 +135,17 @@ void AnimationSystem::Begin(const AssetDatabase* assets) {
   g_active = this;
 }
 
+void AnimationSystem::BeginPreview(const AssetDatabase* assets) {
+  assets_ = assets;
+  notifies_.clear();
+  montageEvents_.clear();
+  notifiesSent_ = 0;
+  insts_.clear();
+  graphs_.clear();
+  running_ = true;
+  eventsSent_ = 0;
+}
+
 void AnimationSystem::End() {
   if (running_ && (insts_.size() || eventsSent_)) LogInfo("animation: stopped ({} animators, {} events)", insts_.size(), eventsSent_);
   insts_.clear();
