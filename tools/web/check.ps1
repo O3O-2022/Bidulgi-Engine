@@ -11,7 +11,8 @@ param(
   [int]$Port = 8793,
   [double]$Max2dDiff = 5.0,
   [string]$Game = '',     # 'webrunner': check Templates/webrunner instead (bdg new, web build, keys + touch + coins + saved best score); 'pixelhop': Templates/pixelhop (2D sprites and tilemap: the browser picture against the packaged desktop game's)
-  [string]$Shot = ''      # webrunner / pixelhop: where to write a picture of the canvas (PNG)
+  [string]$Shot = '',     # webrunner / pixelhop / skin: where to write a picture of the canvas (PNG)
+  [switch]$Heavy          # skin: the crowd is 20 characters of 10,000 vertices and 52 joints (made by code) instead of the light one
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
@@ -47,10 +48,12 @@ if ($Game -eq 'skin') {
   try {
     $gen = Join-Path $work 'walker.gltf'
     & $python "$PSScriptRoot/gen_skin_gltf.py" $gen | Out-Null
-    function New-SkinProject($name, [string[]]$objects) {
+    $heavyGen = Join-Path $work 'walker-heavy.gltf'
+    if ($Heavy) { $env:SKIN_COLS = '100'; $env:SKIN_ROWS = '100'; $env:SKIN_JOINTS = '52'; & $python "$PSScriptRoot/gen_skin_gltf.py" $heavyGen | Out-Null; Remove-Item Env:SKIN_COLS, Env:SKIN_ROWS, Env:SKIN_JOINTS }
+    function New-SkinProject($name, [string[]]$objects, $model = $gen) {
       $d = Join-Path $work $name
       & $Bdg new $d --template basic3d --name $name | Out-Null
-      Copy-Item $gen (Join-Path $d 'Assets/walker.gltf')
+      Copy-Item $model (Join-Path $d 'Assets/walker.gltf')
       $head = @(
         '{"v":1,"defaults":"1.0","scene":"Skin","mode":"3d"}',
         '{"id":"sky","name":"Sky","Sky":{"zenith":[0.2,0.52,0.95,1],"horizon":[0.2,0.52,0.95,1],"ground":[0.2,0.52,0.95,1],"sunSize":0}}',
@@ -62,7 +65,7 @@ if ($Game -eq 'skin') {
       (0..2 | ForEach-Object { '{"id":"w' + $_ + '","name":"w' + $_ + '","pos":[' + (($_ - 1) * 1.6) + ',0,0],"MeshRenderer":{"mesh":"walker.gltf"},"Animator":{"clip":"Sway","speed":0}}' }))
     $crowdObjects = @('{"id":"cam","name":"Main Camera","pos":[3,2,10],"Camera":{"orthographic":true,"orthographicSize":4.6}}')
     foreach ($k in 0..19) { $crowdObjects += '{"id":"c' + $k + '","name":"c' + $k + '","pos":[' + (($k % 5) * 1.3 - 0.6) + ',' + ([math]::Floor($k / 5) * 2.3 - 2.3) + ',0],"MeshRenderer":{"mesh":"walker.gltf"},"Animator":{"clip":"Sway","speed":1}}' }
-    $crowd = New-SkinProject 'SkinCrowd' $crowdObjects
+    $crowd = New-SkinProject 'SkinCrowd' $crowdObjects $(if ($Heavy) { $heavyGen } else { $gen })
     $code = 0
     $poseWeb = if ($Shot) { $Shot } else { Join-Path $work 'skin-web.png' }
     $ch = Start-Process $Chrome -ArgumentList ($gpu + @('--remote-debugging-port=9333', "--user-data-dir=$(Join-Path $work 'chrome')", 'about:blank')) -PassThru

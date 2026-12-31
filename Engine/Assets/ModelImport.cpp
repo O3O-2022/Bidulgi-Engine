@@ -135,6 +135,39 @@ void BuildFbxSkeleton(const ufbx_scene* scene, std::map<const ufbx_node*, int>& 
 
 // 7-1: every animation stack sampled at 30 frames per second (ufbx evaluates layers, curves and constraints); a value
 // that never changes keeps one key.
+// ANIM-8: normal deltas of a blend shape that has none. Every triangle's face normal is taken before and after the shape at weight 1;
+// that change is given to its three corners, then each corner averages it with the corners of the same mesh vertex whose base normal
+// points about the same way (so a hard edge keeps its two sides apart, a smooth surface turns as one).
+void DeriveMorphNormals(const MeshData& md, const std::vector<uint32_t>& cornerVert, MorphTarget& t) {
+  const size_t n = md.vertices.size();
+  std::vector<glm::vec3> change(n, glm::vec3(0.f));
+  auto pos = [&](size_t i, bool morphed) {
+    glm::vec3 p(md.vertices[i].px, md.vertices[i].py, md.vertices[i].pz);
+    return morphed && i < t.dPos.size() ? p + t.dPos[i] : p;
+  };
+  auto face = [&](size_t a, size_t b, size_t c, bool morphed) {
+    const glm::vec3 f = glm::cross(pos(b, morphed) - pos(a, morphed), pos(c, morphed) - pos(a, morphed));
+    const float l = glm::length(f);
+    return l > 1e-12f ? f / l : glm::vec3(0.f);
+  };
+  for (size_t i = 0; i + 2 < n; i += 3) { // the corners of one triangle are consecutive until the optimiser runs
+    const glm::vec3 d = face(i, i + 1, i + 2, true) - face(i, i + 1, i + 2, false);
+    for (size_t k = 0; k < 3; ++k) change[i + k] = d;
+  }
+  std::map<uint32_t, std::vector<size_t>> byVertex;
+  for (size_t i = 0; i < n && i < cornerVert.size(); ++i) byVertex[cornerVert[i]].push_back(i);
+  t.dNormal.assign(n, glm::vec3(0.f));
+  for (const auto& [vert, corners] : byVertex)
+    for (size_t i : corners) {
+      const glm::vec3 ni(md.vertices[i].nx, md.vertices[i].ny, md.vertices[i].nz);
+      glm::vec3 sum(0.f);
+      int count = 0;
+      for (size_t j : corners)
+        if (glm::dot(ni, glm::vec3(md.vertices[j].nx, md.vertices[j].ny, md.vertices[j].nz)) > 0.9f) { sum += change[j]; ++count; }
+      t.dNormal[i] = count ? sum / (float)count : glm::vec3(0.f);
+    }
+}
+
 void ReadFbxClips(const ufbx_scene* scene, const std::map<const ufbx_node*, int>& nodeJoint, const std::map<const ufbx_blend_channel*, int>& morphIndex,
                   std::vector<AnimClip>& clips) {
   constexpr double kRate = 30.0;
@@ -341,6 +374,7 @@ bool ImportFbxObj(const fs::path& path, ImportedModel& out, std::string* error, 
       for (const ufbx_blend_deformer* bd : mesh->blend_deformers)
         for (const ufbx_blend_channel* ch : bd->channels)
           if (morphIndex.count(ch)) channels.push_back(ch);
+      std::vector<uint32_t> cornerVert; // the mesh vertex of each corner (for the normal deltas)
       ip.morphs.resize(channels.size());
       for (size_t k = 0; k < channels.size(); ++k) ip.morphs[k].index = morphIndex[channels[k]];
       for (size_t fi = 0; fi < part.face_indices.count; ++fi) {
@@ -362,9 +396,16 @@ bool ImportFbxObj(const fs::path& path, ImportedModel& out, std::string* error, 
           }
           md.indices.push_back((uint32_t)md.vertices.size());
           md.vertices.push_back(v);
-          for (size_t k = 0; k < channels.size(); ++k) { // the offset of this vertex in each blend shape
-            const ufbx_vec3 d = ufbx_get_blend_shape_vertex_offset(channels[k]->target_shape, mesh->vertex_indices.data[ix]);
-            ip.morphs[k].dPos.push_back({(float)d.x, (float)d.y, (float)d.z});
+          cornerVert.push_back(mesh->vertex_indices.data[ix]);
+          for (size_t ch = 0; ch < channels.size(); ++ch) { // the offset of this vertex in each blend shape
+            const ufbx_blend_shape* shape = channels[ch]->target_shape;
+            const ufbx_vec3 d = ufbx_get_blend_shape_vertex_offset(shape, mesh->vertex_indices.data[ix]);
+            ip.morphs[ch].dPos.push_back({(float)d.x, (float)d.y, (float)d.z});
+            if (shape->normal_offsets.count == shape->position_offsets.count && shape->normal_offsets.count) { // normals from the file
+              const uint32_t oi = ufbx_get_blend_shape_offset_index(shape, mesh->vertex_indices.data[ix]);
+              const ufbx_vec3 nd = oi != UFBX_NO_INDEX ? shape->normal_offsets.data[oi] : ufbx_vec3{0, 0, 0};
+              ip.morphs[ch].dNormal.push_back({(float)nd.x, (float)nd.y, (float)nd.z});
+            }
           }
           if (skinDef) {
             const uint32_t vert = mesh->vertex_indices.data[ix];
@@ -386,6 +427,8 @@ bool ImportFbxObj(const fs::path& path, ImportedModel& out, std::string* error, 
         }
       }
       if (md.indices.empty()) continue;
+      for (MorphTarget& t : ip.morphs) // no normals in the file: turn the base normals with the faces (hard edges stay)
+        if (t.dNormal.size() != md.vertices.size()) DeriveMorphNormals(md, cornerVert, t);
       out.stats.sourceVertices += md.vertices.size();
       auto [b, a] = !ip.morphs.empty() ? OptimizeMeshMorph(md, ip.skin.empty() ? nullptr : &ip.skin, ip.morphs)
                     : ip.skin.empty()  ? OptimizeMesh(md)
