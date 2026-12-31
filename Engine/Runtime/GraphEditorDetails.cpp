@@ -74,7 +74,7 @@ std::shared_ptr<DockState> GraphEditor::MakeLayout(const DockState& level) {
   for (const char* id : {"hierarchy", "buildlog", "history", "profiler", "runtimestate", "ai", "sequencer"})
     if (!d->titles.count(id)) d->titles[id] = id;
   const int det = d->AddLeaf({"graph.details", "inspector", "settings"});
-  const int centre = d->AddSplit(Axis::Column, 0.74f, view, bottom);
+  const int centre = d->AddSplit(Axis::Column, 0.68f, view, bottom);
   d->AddSplit(Axis::Row, 0.78f, centre, det);
   return d; // layoutPath stays empty: the per-user layout file keeps the level layout
 }
