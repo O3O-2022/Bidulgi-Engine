@@ -235,6 +235,37 @@ glm::vec3 DynamicGI::Sky(const Light3D& light, const glm::vec3& d) const {
   return glm::mix(V(bg.ground, bg.intensity), up, t * t * (3 - 2 * t));
 }
 
+DynamicGI::~DynamicGI() {
+  if (job_.valid()) job_.wait();
+}
+
+void DynamicGI::StartUpdate(const Light3D& light, const Settings& s) {
+  Sync();
+  if (job_.valid()) job_.get();
+  Light3D lc; // only what the rays use (the light's other lists can be big and are not needed)
+  lc.toLight = light.toLight;
+  lc.color = light.color;
+  lc.intensity = light.intensity;
+  lc.sky = light.sky;
+  lc.ground = light.ground;
+  lc.shadows = light.shadows;
+  lc.locals = light.locals;
+  lc.background = light.background;
+  job_ = std::async(std::launch::async, [this, lc = std::move(lc), s]() {
+    const auto t0 = std::chrono::steady_clock::now();
+    const int n = Update(lc, s);
+    jobUs_ = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+    return n;
+  });
+}
+
+int DynamicGI::Finish(double* wallUs) {
+  if (!job_.valid()) return 0;
+  const int n = job_.get();
+  if (wallUs) *wallUs = jobUs_;
+  return n;
+}
+
 int DynamicGI::Update(const Light3D& light, const Settings& s) {
   const size_t total = Probes();
   if (!total) return 0;
@@ -274,14 +305,25 @@ int DynamicGI::Update(const Light3D& light, const Settings& s) {
   std::vector<Out> outs((size_t)todo);
   std::vector<int> ks((size_t)todo);
   std::iota(ks.begin(), ks.end(), 0);
+  // Each probe's rays are cut into chunks that are traced as tasks of their own (a probe or two per frame is the steady state: tracing one probe's
+  // rays on one core took the whole frame); the chunks' sums are added in a fixed order, so the result does not depend on how many cores there are.
+  constexpr int kChunkRays = 32;
+  const int nChunks = std::clamp(rays / kChunkRays, 1, 16);
+  const int perChunk = (rays + nChunks - 1) / nChunks;
   // in up to 32 rounds: probes traced later in an update see the grid the earlier rounds wrote (light bounces through the
   // whole grid within one sweep, as when the probes were traced one after the other)
   const int chunk = std::max(todo / 32, std::min(todo, 8)); // at most 32 rounds, each at least 8 probes wide (a thin round does not fill the cores)
   for (int c0 = 0; c0 < todo; c0 += chunk) {
   const int c1 = std::min(todo, c0 + chunk);
-  std::for_each(BDG_PAR ks.begin() + c0, ks.begin() + c1, [&](int k) {
+  const int roundN = c1 - c0;
+  std::vector<Out> parts((size_t)roundN * (size_t)nChunks);
+  std::vector<int> tasks((size_t)roundN * (size_t)nChunks);
+  std::iota(tasks.begin(), tasks.end(), 0);
+  std::for_each(BDG_PAR tasks.begin(), tasks.end(), [&](int task) {
+    const int k = c0 + task / nChunks, part = task % nChunks;
+    const int r0 = part * perChunk, r1 = std::min(rays, r0 + perChunk);
     const size_t pi = pick[(size_t)k];
-    Out& out = outs[(size_t)k];
+    Out& out = parts[(size_t)task];
     const int x = (int)(pi % count_.x), y = (int)((pi / count_.x) % count_.y), z = (int)(pi / ((size_t)count_.x * count_.y));
     const glm::vec3 at = ProbePosition(x, y, z);
     // depth moments per texel: a sharp lobe (kept over updates) and a wide one (a probe's first update only)
@@ -293,7 +335,8 @@ int DynamicGI::Update(const Light3D& light, const Settings& s) {
     float(&wideSq)[kTexels] = out.wideSq;
     float(&wideSum)[kTexels] = out.wideSum;
     int& back = out.back;
-    for (const glm::vec3& d : dirs) {
+    for (int ri = r0; ri < r1; ++ri) {
+      const glm::vec3& d = dirs[(size_t)ri];
       glm::vec3 radiance(0.f);
       float dist = maxDist;
       glm::vec3 hitN(0.f); // the hit's plane, to move its distance onto each texel's own direction
@@ -357,17 +400,47 @@ int DynamicGI::Update(const Light3D& light, const Settings& s) {
         wsum[t] += c64;
       }
     }
-    out.mask = maskDirty_[pi] != 0;
-    if (out.mask) { // what the probe sees around it, box by box (geometry only: traced when the scene changed)
-      uint32_t(&words)[kMaskWords] = out.words;
-      for (int b = 0; b < kMaskRes * kMaskRes * kMaskRes; ++b) {
+  });
+  for (int k = c0; k < c1; ++k) { // the chunks of each probe added in order
+    Out& out = outs[(size_t)k];
+    for (int cj = 0; cj < nChunks; ++cj) {
+      const Out& piece = parts[(size_t)(k - c0) * (size_t)nChunks + (size_t)cj];
+      for (int c = 0; c < 9; ++c)
+        for (int j = 0; j < 3; ++j) out.sh[c][j] += piece.sh[c][j];
+      for (int tx = 0; tx < kTexels; ++tx) {
+        out.mean[tx] += piece.mean[tx];
+        out.sq[tx] += piece.sq[tx];
+        out.wsum[tx] += piece.wsum[tx];
+        out.wideMean[tx] += piece.wideMean[tx];
+        out.wideSq[tx] += piece.wideSq[tx];
+        out.wideSum[tx] += piece.wideSum[tx];
+      }
+      out.back += piece.back;
+    }
+    out.mask = maskDirty_[pick[(size_t)k]] != 0;
+  }
+  { // what each probe sees around it, box by box (geometry only: traced when the scene changed), 32 boxes (one word of the mask) a task
+    constexpr int kBoxes = kMaskRes * kMaskRes * kMaskRes, kMaskTasks = kBoxes / 32;
+    std::vector<int> mt;
+    for (int k = c0; k < c1; ++k)
+      if (outs[(size_t)k].mask)
+        for (int w = 0; w < kMaskTasks; ++w) mt.push_back(k * kMaskTasks + w);
+    std::for_each(BDG_PAR mt.begin(), mt.end(), [&](int id) {
+      const int k = id / kMaskTasks, w = id % kMaskTasks;
+      const size_t pi = pick[(size_t)k];
+      const int x = (int)(pi % count_.x), y = (int)((pi / count_.x) % count_.y), z = (int)(pi / ((size_t)count_.x * count_.y));
+      const glm::vec3 at = ProbePosition(x, y, z);
+      uint32_t word = 0;
+      for (int bit = 0; bit < 32; ++bit) {
+        const int b = w * 32 + bit;
         const glm::vec3 sub(b % kMaskRes, (b / kMaskRes) % kMaskRes, b / (kMaskRes * kMaskRes));
         const glm::vec3 to = ((sub + 0.5f) / (float)kMaskRes * 2.f - 1.f) * cell;
         const float len = glm::length(to);
-        if (!hasScene || !scene_.Occluded(at, to / len, len)) words[b >> 5] |= 1u << (b & 31);
+        if (!hasScene || !scene_.Occluded(at, to / len, len)) word |= 1u << bit;
       }
-    }
-  });
+      outs[(size_t)k].words[w] = word;
+    });
+  }
   for (int k = c0; k < c1; ++k) {
     const size_t pi = pick[(size_t)k];
     const Out& out = outs[(size_t)k];

@@ -366,7 +366,7 @@ public:
   void SetColorGrading(const ColorGrading3D* grading);
   int VolumeProbes() const { return volumeBaked_ ? volume_.count.x * volume_.count.y * volume_.count.z : 0; }
   // GI Tier 1 (round 6): the traced probe grid, or null before a high / ultra render with a probe volume.
-  const DynamicGI* TracedGI() const { return dynGI_.get(); }
+  const DynamicGI* TracedGI() const ;  // waits for the rays of the last frame
   // A DDS texture (Core/DDS.h): its blocks uploaded as they are when the driver has the format, else decoded to
   // RGBA8 level by level. srgb: colour data (base colour, emissive); normal and data maps are linear.
   TextureHandle UploadDDS(const DdsImage& img, bool srgb, bool repeat = true, bool nearest = false);
@@ -625,6 +625,20 @@ private:
   uint64_t skinSerial_ = 0; // counts skinning passes (a posed mesh changes its shadow without changing its address)
   float giRayUs_ = 1.f;     // microseconds one traced ray costs (smoothed), to size the quick and refining sweeps
   float giSettle_ = 0;      // work left of the refining sweeps after the quick ones, in full frames of them (a slow scene does a part per frame)
+  // The settled state's rays are traced on a worker: started at the end of Render, finished at the start of the next
+  // one's GI part (so what the frame uploads never depends on the timing). Off on the web (no threads) and with BDG_GI_SYNC.
+  bool giAsync_ =
+#ifdef __EMSCRIPTEN__
+      false;
+#else
+      std::getenv("BDG_GI_SYNC") == nullptr;
+#endif
+  int giJobProbes_ = 0;
+  float giJobHysteresis_ = 0;
+  const Light3D* giJobLight_ = nullptr; // this frame's light while a worker start is pending
+  int giJobRays_ = 0;
+  void FinishGiJob();
+  void StartGiJob();
   float giBoost_ = 0;        // work left of the quick sweeps after a sudden light change, counted the same way
   glm::vec4 giLightKey_{0}; // the light the probes were last traced with (direction, strength), to spot a sudden change
   float giLightSky_ = 0;
