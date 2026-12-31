@@ -247,6 +247,9 @@ if ($log -notmatch 'uiinput test: spinbox=1 range=1 textarea=1 radio=1 selector=
 # C# UI controls: UI.Toggle / Slider / Input / Dropdown / ScrollView read, set, OnChanged once per change, missing = stand-in
 $log = Invoke-Editor 'Release' @{ BDG_UICSHARP_TEST = '1'; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 24
 if ($log -notmatch 'uicsharp test: ui probe: read=1 set=1 changed=1 missing=1') { $errors += 'C# UI controls test failed' }
+# Settings.Set / Apply / IsSupported from C#: the ray tracing answer is the renderer's own
+$log = Invoke-Editor 'Release' @{ BDG_SETTINGSAPI_TEST = '1'; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 24
+if ($log -notmatch 'settingsapi test: settings probe: set=1 rays=(\d) other=1 unknown=0 renderer=\1') { $errors += 'C# player settings test failed' }
 # UI review B2: the menu bar with real clicks - eight menus open, Save shows its shortcut, GameObject > 3D > Cube
 # (one undo step) and Edit > Undo, Window > Open panel > Console, Component > Add (searched) > AudioSource
 $log = Invoke-Editor 'Release' @{ BDG_MENUBAR_TEST = '1' } 57

@@ -100,6 +100,8 @@ Settings.Apply()
 Settings.Save()
 ```
 
+이 PC에서 쓸 수 있는지는 `Settings.IsSupported("graphics.rayShadows")`로 읽습니다(C#·Lua·Graph 같음). 광선 추적 GPU가 없거나 웹이면 `false`이니, 설정 화면에서 그 항목을 회색으로 만드세요. 모르는 키도 `false`, 다른 설정은 `true`입니다.
+
 ## 스크립트에서 읽기
 
 ```csharp

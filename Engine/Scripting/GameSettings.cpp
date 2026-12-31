@@ -189,6 +189,12 @@ std::string GameSettings::Str(const std::string& key) const {
   return s;
 }
 
+bool GameSettings::Supported(const std::string& key) const {
+  if (!FindDef(key)) return false;
+  if (key.rfind("graphics.ray", 0) != 0) return true;
+  return rayTracing && rayTracing();
+}
+
 bool GameSettings::Load() {
   Reset();
   std::string text;

@@ -431,6 +431,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
   { // the player's settings (1.0 game basics): loaded from the user's folder and applied at start; the menu changes them live
     bdg::GameSettings& gs = bdg::GameSettings::Instance();
     gs.Load();
+    gs.rayTracing = [&] { return renderer->RayTracingAvailable(); };
     gs.hooks = [&](const bdg::GameSettings& s) {
       if (!hidden) {
         const std::string mode = s.Str("graphics.windowMode");

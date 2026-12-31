@@ -750,6 +750,7 @@ const std::vector<GraphApiInfo>& GraphApiNodes() {
       {"Api.Settings.Set", "Settings.Set", "settings.set", {{"key", "'audio.master'"}, {"value", "1"}}, false, ""},
       {"Api.Settings.Apply", "Settings.Apply", "settings.apply", {}, false, ""},
       {"Api.Settings.Save", "Settings.Save", "settings.save", {}, false, ""},
+      {"Api.Settings.IsSupported", "Settings.IsSupported", "settings.supported", {{"key", "'graphics.rayShadows'"}}, true, ""},
       {"Api.Subtitle.Show", "Subtitle.Show", "subtitle.show", {{"text", "'Hello'"}, {"seconds", "3"}}, false, ""},
       {"Api.Subtitle.Hide", "Subtitle.Hide", "subtitle.hide", {}, false, ""},
       {"Api.Game.Quit", "Game.Quit", "game.quit", {}, false, ""},

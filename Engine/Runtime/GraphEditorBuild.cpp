@@ -132,6 +132,7 @@ const ApiKo kApiKo[] = {
     {"Settings.Set", "설정 바꾸기", "옵션 set"},
     {"Settings.Apply", "설정 적용하기", "옵션 apply"},
     {"Settings.Save", "설정 저장하기", "옵션 save"},
+    {"Settings.IsSupported", "설정을 쓸 수 있는지", "지원 광선 supported"},
     {"Subtitle.Show", "자막 보이기", "대사 show"},
     {"Subtitle.Hide", "자막 숨기기", "대사 hide"},
     {"Game.Quit", "게임 끝내기", "종료 나가기 quit exit"},

@@ -1,4 +1,5 @@
 // Graph text format and VM (queue 5-1).
+#include "Scripting/GameSettings.h"
 #include "VFX/VfxWorld.h"
 #include "Graph/Graph.h"
 #include "Core/Utf8Path.h"
@@ -301,6 +302,33 @@ TEST_CASE("graph easy-API nodes: the C# / Lua names as nodes, through the script
   bool coin = false;
   for (const std::string& id : f.scene.Roots()) coin |= f.scene.Find(id)->name == "Coin";
   CHECK(coin);
+}
+
+TEST_CASE("graph Settings nodes: set, apply, and ask what this PC can show") {
+  CHECK(FindGraphApi("Api.Settings.IsSupported") && FindGraphApi("Api.Settings.IsSupported")->pure);
+  GameSettings& gs = GameSettings::Instance();
+  gs.Reset();
+  bool applied = false;
+  gs.hooks = [&](const GameSettings&) { applied = true; };
+  gs.rayTracing = [] { return false; };
+  Fixture f;
+  f.files["s.graph"] =
+      "{\"v\":1}\n"
+      R"({"id":"start","op":"Event.Start"})" "\n"
+      R"J({"id":"set","op":"Api.Settings.Set","after":"start","in":{"key":"'graphics.rayShadows'","value":"'On'"}})J" "\n"
+      R"({"id":"apply","op":"Api.Settings.Apply","after":"set"})" "\n"
+      R"J({"id":"can","op":"Api.Settings.IsSupported","in":{"key":"'graphics.rayShadows'"}})J" "\n"
+      R"({"id":"br","op":"Branch","after":"apply","in":{"cond":"can"},"true":"yes","false":"no"})" "\n"
+      R"({"id":"yes","op":"Health.Damage","in":{"amount":99}})" "\n"
+      R"({"id":"no","op":"Health.Damage","in":{"amount":1}})" "\n";
+  f.Attach("s.graph");
+  f.runner.Begin(f.scene, f.bus, nullptr);
+  f.runner.Frame(f.scene, f.bus, 0.016);
+  CHECK(gs.Str("graphics.rayShadows") == "On" && applied);
+  CHECK(f.Hp().current == 99); // not supported: the "false" branch
+  gs.hooks = {};
+  gs.rayTracing = {};
+  gs.Reset();
 }
 
 TEST_CASE("graph Vfx nodes: Vfx.Play, then Vfx.Set changes a parameter of that effect (6-VFX P-5)") {

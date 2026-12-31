@@ -590,6 +590,7 @@ A running After / Every: Cancel() stops it. Cancelled by itself when its behavio
 - `public static T Get<T>(string key, T fallback = default!)`
 - `public static void Set<T>(string key, T value)`
 - `public static void Apply()` — <summary>Makes the values count now: volumes, key bindings, window mode / size, vsync, frame limit, quality.</summary>
+- `public static bool IsSupported(string key)` — <summary>Can this PC show what the setting turns on? False for the ray traced effects (graphics.rayShadows / rayReflections / rayIndirect) without a ray tracing GPU, and for unknown keys: grey those out in a menu.</summary>
 - `public static bool Save()`
 - `public static void Reset()`
 - `public static List<string> Resolutions()`
