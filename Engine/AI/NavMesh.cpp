@@ -324,10 +324,10 @@ int NavMesh::NodeAt(const glm::vec3& p, float tolerance) const {
   return best;
 }
 
-int NavMesh::NearestNode(const glm::vec3& p, float maxDistance) const {
+int NavMesh::NearestNode(const glm::vec3& p, float maxDistance, int region) const {
   if (nodes_.empty()) return -1;
   const int here = NodeAt(p, settings_.stepHeight + 0.1f);
-  if (here >= 0 && !nodes_[here].blocked) return here;
+  if (here >= 0 && !nodes_[here].blocked && (region < 0 || region_[here] == region)) return here;
   const float cs = settings_.cellSize;
   const int cx = int(std::floor((p.x - origin_.x) / cs)), cz = int(std::floor((p.z - origin_.z) / cs));
   const int rings = int(std::ceil(maxDistance / cs));
@@ -340,7 +340,7 @@ int NavMesh::NearestNode(const glm::vec3& p, float maxDistance) const {
         if (std::max(std::abs(x - cx), std::abs(z - cz)) != r) continue;
         const size_t c = size_t(z) * nx_ + x;
         for (uint32_t i = columns_[c]; i < columns_[c + 1]; ++i) {
-          if (nodes_[i].blocked) continue;
+          if (nodes_[i].blocked || (region >= 0 && region_[i] != region)) continue;
           const glm::vec3 q = Center(int(i));
           const float flat = glm::length(glm::vec2(q.x - p.x, q.z - p.z));
           const float score = flat + std::abs(q.y - p.y);
@@ -419,10 +419,13 @@ bool NavMesh::SegmentClear(const glm::vec3& a, const glm::vec3& b) const {
 
 bool NavMesh::FindPath(const glm::vec3& from, const glm::vec3& to, std::vector<glm::vec3>& path) const {
   path.clear();
-  const float snap = std::max(1.f, settings_.agentRadius * 2.5f);
-  const int start = NearestNode(from, snap), goal = NearestNode(to, snap);
-  if (start < 0 || goal < 0) return false;
-  if (!dirty_ && region_[start] != region_[goal]) return false; // another island: no need to search
+  const int start = NearestNode(from, std::max(1.f, settings_.agentRadius * 2.5f));
+  if (start < 0) return false;
+  // The goal may be inside something that stands on the floor (a character, a lever): the nearest cell the start is
+  // connected to stands for it. So a goal on another island fails at once, without a search.
+  const float reach = std::max(1.5f, settings_.agentRadius * 4.f);
+  const int goal = NearestNode(to, reach, dirty_ ? -1 : region_[start]);
+  if (goal < 0) return false;
 
   // A* over the cells; scratch arrays per thread (paths are found on job workers)
   struct Scratch {

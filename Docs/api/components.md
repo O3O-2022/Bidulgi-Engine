@@ -4,6 +4,20 @@
 `bdg set <id> 컴포넌트.필드=값`, `bdg addcomp <id> <컴포넌트>`로 바꿉니다. 이 파일은 `tools/gen_llms.py`가 만듭니다.
 이름은 엔진 용어라 영어 그대로 쓰고, 한국어 이름은 에디터 툴팁과 같은 `design-system/project/editor.ko.json`에서 옵니다.
 
+## AIPerception
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `targets` |  | string | `Player` |
+| `sightRange` |  | float | `15` |
+| `sightAngle` |  | float | `100` |
+| `nearRange` |  | float | `2` |
+| `eyeHeight` |  | float | `0.7` |
+| `targetHeight` |  | float | `0.3` |
+| `hearingRange` |  | float | `12` |
+| `forgetTime` |  | float | `4` |
+| `interval` |  | float | `0.1` |
+
 ## Animator (애니메이터)
 
 | 필드 | 한국어 | 타입 | 기본값 |

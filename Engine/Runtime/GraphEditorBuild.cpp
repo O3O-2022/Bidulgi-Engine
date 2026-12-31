@@ -62,6 +62,9 @@ const Info kInfo[] = {
     {"Event.OnTriggerExit", "영역에서 나갈 때", "트리거 영역에서 나가는 순간 실행합니다.", "트리거 나가 trigger exit"},
     {"Event.OnNavArrived", "목적지에 도착할 때", "NavAgent가 가라고 한 곳에 도착하면 실행합니다.", "길찾기 도착 이동 nav arrived"},
     {"Event.OnNavFailed", "길이 없을 때", "NavAgent가 갈 길을 찾지 못하면 실행합니다.", "길찾기 실패 막힘 nav failed"},
+    {"Event.OnTargetSeen", "대상이 보일 때", "AIPerception이 대상을 새로 보면 실행합니다. other에 대상이 들어옵니다.", "감지 시야 발견 seen"},
+    {"Event.OnTargetLost", "대상을 잊을 때", "보이지도 들리지도 않은 지 forgetTime이 지나면 실행합니다.", "감지 놓침 lost"},
+    {"Event.OnNoiseHeard", "소리를 들을 때", "AI.MakeNoise 소리가 들리면 실행합니다.", "감지 청각 소리 noise"},
     {"Branch", "만약 (분기)", "조건이 참이면 true 쪽, 거짓이면 false 쪽으로 갑니다.", "조건 if 분기 갈림 branch"},
     {"For", "반복하기", "from부터 to 전까지 body를 반복하고, 끝나면 then으로 갑니다. index가 몇 번째인지 알려 줍니다.", "루프 반복 for loop 횟수"},
     {"Set", "변수에 넣기", "var로 이름 붙인 변수에 value를 저장합니다.", "변수 저장 대입 set variable"},
@@ -103,6 +106,9 @@ const ApiKo kApiKo[] = {
     {"Nav.Stop", "걷기 멈추기", "길찾기 정지 stop"},
     {"Nav.Status", "걷기 상태", "길찾기 도착 실패 status"},
     {"Nav.Remaining", "남은 거리", "길찾기 거리 remaining"},
+    {"AI.MakeNoise", "소리 내기", "감지 청각 noise sound"},
+    {"AI.CanSee", "보이는지", "감지 시야 see"},
+    {"AI.Target", "감지한 대상", "감지 대상 target"},
     {"BT.Get", "블랙보드 읽기", "행동 트리 blackboard get"},
     {"BT.Set", "블랙보드 쓰기", "행동 트리 blackboard set"},
     {"BT.Finish", "작업 끝내기", "행동 트리 성공 실패 finish"},
@@ -202,7 +208,7 @@ const std::vector<GraphEditor::Entry>& GraphEditor::Catalog() {
     catalog_.push_back(std::move(e));
   };
   for (const char* op : {"Event.Start", "Event.Update", "Event.FixedUpdate", "Event.OnCollisionEnter", "Event.OnCollisionExit", "Event.OnTriggerEnter", "Event.OnTriggerExit",
-                         "Event.OnNavArrived", "Event.OnNavFailed", "Branch", "For", "Set", "Log", "Expr"}) {
+                         "Event.OnNavArrived", "Event.OnNavFailed", "Event.OnTargetSeen", "Event.OnTargetLost", "Event.OnNoiseHeard", "Branch", "For", "Set", "Log", "Expr"}) {
     const Info* i = FindInfo(op);
     const std::string en = std::string(op).rfind("Event.", 0) == 0 ? std::string(op).substr(6) : op;
     add(op, std::string(i->ko) + "  " + en, i->desc, std::string(i->words) + " " + i->ko + " " + en);

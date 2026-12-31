@@ -789,7 +789,7 @@ void GraphEditor::OpenAddMenu(UIContext& ui, EditorModel& model, float x, float 
     items.push_back({"메모 상자", [this, &model, gx, gy] { selected_.clear(); AddNote(model, "메모", gx, gy); }, true, false, "C"});
   if (!boolOnly) {
     head("이벤트");
-    for (const char* op : {"Event.Start", "Event.Update", "Event.FixedUpdate", "Event.OnCollisionEnter", "Event.OnCollisionExit", "Event.OnTriggerEnter", "Event.OnTriggerExit", "Event.OnNavArrived", "Event.OnNavFailed"}) add(op, op);
+    for (const char* op : {"Event.Start", "Event.Update", "Event.FixedUpdate", "Event.OnCollisionEnter", "Event.OnCollisionExit", "Event.OnTriggerEnter", "Event.OnTriggerExit", "Event.OnNavArrived", "Event.OnNavFailed", "Event.OnTargetSeen", "Event.OnTargetLost", "Event.OnNoiseHeard"}) add(op, op);
     head("흐름");
     for (const char* op : {"Branch", "For", "Set", "Log"}) add(op, op);
   }

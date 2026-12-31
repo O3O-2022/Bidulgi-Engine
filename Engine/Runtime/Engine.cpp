@@ -61,6 +61,8 @@
 #include "Assets/MaterialFile.h"
 #include "Build/Build.h"
 #include "Project/ProjectSettings.h"
+#include "AI/AiComponents.h"
+#include "AI/BtComponents.h"
 #include "AI/NavComponents.h"
 #include "Runtime/EditorTests/Registry.h"
 #include "Runtime/ProjectSettingsPanel.h"
@@ -2377,6 +2379,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/spline.inl"   // 6-5c: spline tools
 #include "Runtime/EditorTests/nav.inl"      // AI-1: navigation
 #include "Runtime/EditorTests/btree.inl"    // AI-2: behavior trees
+#include "Runtime/EditorTests/senses.inl"   // AI-3: sight and hearing
 #include "Runtime/EditorTests/tasks.inl"    // 4-6b / 4-6c: waiting (C++, Lua, graphs), jobs, thread check
 #include "Runtime/EditorTests/packages.inl" // packages: Package Manager panel, read-only package assets, embed
 #include "Runtime/EditorTests/physanim.inl" // 7-1b: foot placement on a slope, ragdoll from Lua, spring bones

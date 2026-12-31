@@ -53,6 +53,7 @@ bool PlayMode::Start(EditorModel& m) {
   physicsAcc_ = 0;
   nav_.Begin(m.scene, m.assets);                       // navigation mesh (AI-1), before the scripts' Start
   trees_.Begin(m.assets);                              // behavior trees (AI-2)
+  senses_.Begin();                                     // sight and hearing (AI-3)
   scripts_.beforeFixedStep = [this, &m](double step) { StepPhysics(m, step); };
   GameTasks::Get().Begin(); // 4-6b: waits, events, posted worker results
   graphs_.Begin(m.scene, m.bus, m.assets);
@@ -112,6 +113,7 @@ bool PlayMode::Stop(EditorModel& m) {
   physics_.End();
   nav_.End();
   trees_.End();
+  senses_.End();
   audio_.End();
   sequences_.End(m.scene);
   anim_.End();
@@ -362,6 +364,8 @@ void PlayMode::StepPhysics(EditorModel& m, double step) {
 void PlayMode::TickNav(EditorModel& m, float dt) {
   if (net_.IsClient()) return; // the server walks the agents; their transforms arrive
   trees_.send = [this](const std::string& object, const std::string& method, const std::string& json) { uiRt_.sendEvent(object, method, json); };
+  senses_.send = trees_.send;
+  senses_.Update(m.scene, dt, &trees_); // AI-3: what is noticed goes to the blackboards first
   trees_.Update(m.scene, dt); // AI-2: the trees decide, the agents then walk
   std::vector<NavWorld::Event> events;
   nav_.Update(m.scene, dt, events);

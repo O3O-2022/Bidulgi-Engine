@@ -2,6 +2,8 @@
 #include "Scripting/ScriptApi.h"
 #include "AI/BtWorld.h"
 #include "AI/NavComponents.h"
+#include "AI/SenseWorld.h"
+#include "AI/AiComponents.h"
 #include "AI/NavWorld.h"
 #include "Spline/SplineCurve.h"
 #include "GameUI/UIRuntime.h"
@@ -261,6 +263,26 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     for (const std::string& id : world->OverlapSphere(center, (float)number("radius", 1), yyjson_get_bool(yyjson_obj_get(r, "triggers"))))
       if (scene.Find(id)) ids.push_back(id);
     return Ok(IdList(ids));
+  }
+  if (op.rfind("ai.", 0) == 0) { // AI-3: noises and what a perception knows
+    SenseWorld* senses = SenseWorld::Current();
+    if (!senses) return Fail("perception is not running (it starts with Play)");
+    if (op == "ai.noise") {
+      glm::vec3 at;
+      if (!vec3("position", at)) return Fail("ai.noise: position is [x, y, z]");
+      senses->Noise(at, (float)number("loudness", 1), Str(r, "source"));
+      return Ok();
+    }
+    SceneObject* o = scene.Find(target);
+    Component* c = o ? o->Find("AIPerception") : nullptr;
+    if (!c) return Fail(op + ": the object has no AIPerception");
+    if (op == "ai.target") return Ok(std::format(R"({{"value":{}}})", Q(static_cast<AIPerception*>(c->data)->target)));
+    if (op == "ai.cansee") {
+      bool visible = false;
+      senses->Remembers(target, Str(r, "other"), visible);
+      return Ok(std::format(R"({{"value":{}}})", visible ? "true" : "false"));
+    }
+    return Fail(std::format("unknown op \"{}\"", op));
   }
   if (op.rfind("bt.", 0) == 0) { // AI-2: the blackboard of an object's behavior tree, and the end of a script task
     BtWorld* trees = BtWorld::Current();

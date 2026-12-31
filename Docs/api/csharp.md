@@ -3,6 +3,15 @@
 게임 스크립트(`Behaviour`를 상속한 클래스)에서 쓰는 공개 API입니다. 이름은 유니티와 비슷하게 맞췄습니다.
 이 파일은 `tools/gen_llms.py`가 `Scripting/Bidulgi.Scripting/*.cs`에서 만듭니다(주석 = 설명).
 
+## AI.cs
+
+
+### `public static class AI`
+
+- `public static void MakeNoise(Vector3 position, float loudness = 1f, GameObject? source = null)`
+- `public static bool CanSee(GameObject watcher, GameObject other)` — <summary>The watcher's perception sees the object right now.</summary>
+- `public static string Target(GameObject watcher)` — <summary>Id of the watcher's current target ("" = none).</summary>
+
 ## AnimNotify.cs
 
 
