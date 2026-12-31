@@ -122,12 +122,13 @@ glm::vec3 RtReflect::GiSample(const DynamicGI& world, const Light3D& light, cons
   RayHit h;
   const glm::vec3 o = p + n * 0.01f;
   if (!scene.Intersect(o, d, 1e30f, h)) return world.Sky(light, d); // left the scene: the sky, whatever the range
-  if (h.backface) return glm::vec3(0.f);
   if (probes && h.t > range) return world.Irradiance(p + n * 0.05f, n, true); // far surfaces are the probes' business (their value is the light from all directions)
   const std::vector<glm::vec3>& normal = world.Normals();
   // The surface the ray found: what it lights directly, and one more bounce by a second ray (its own hit then has the probe's ambient), so that the
   // probes' error is damped by the albedo twice and the light that bounces twice in a room comes from rays rather than from the probe.
-  const glm::vec3 p2 = o + d * h.t, n2 = normal[h.tri], a2 = world.Albedos()[h.tri];
+  glm::vec3 n2 = normal[h.tri]; // a surface is lit on the side the ray comes from (thin and double-sided things, windings that disagree)
+  if (glm::dot(n2, d) > 0.f) n2 = -n2;
+  const glm::vec3 p2 = o + d * h.t, a2 = world.Albedos()[h.tri];
   glm::vec3 c = ShadeHit(world, light, p2, n2, a2, world.Emissives()[h.tri], false);
   const uint32_t s2 = Hash(s + 7u);
   const float v1 = U01(s2), v2 = U01(Hash(s2 + 1u)), r2 = std::sqrt(v1), ph2 = 2.f * kPi * v2;
@@ -137,9 +138,13 @@ glm::vec3 RtReflect::GiSample(const DynamicGI& world, const Light3D& light, cons
   const glm::vec3 o2 = p2 + n2 * 0.01f;
   glm::vec3 li(0.f);
   if (!scene.Intersect(o2, d2, 1e30f, h3)) li = world.Sky(light, d2);
-  else if (!h3.backface) {
+  else {
     if (probes && h3.t > range) li = world.Irradiance(p2 + n2 * 0.05f, n2, true);
-    else li = ShadeHit(world, light, o2 + d2 * h3.t, normal[h3.tri], world.Albedos()[h3.tri], world.Emissives()[h3.tri]);
+    else {
+      glm::vec3 n3 = normal[h3.tri];
+      if (glm::dot(n3, d2) > 0.f) n3 = -n3;
+      li = ShadeHit(world, light, o2 + d2 * h3.t, n3, world.Albedos()[h3.tri], world.Emissives()[h3.tri]);
+    }
   }
   return c + a2 * li;
 }
@@ -168,8 +173,10 @@ void RtReflect::TraceGi(const DynamicGI& world, const Light3D& light, const Came
     const glm::vec4 farP = cam.invViewProj * glm::vec4(ndc, 1.f, 1.f);
     const glm::vec3 d = glm::normalize(glm::vec3(farP) / farP.w - cam.pos);
     RayHit hit;
-    if (!scene.Intersect(cam.pos, d, 1e30f, hit) || hit.backface) return;
-    const glm::vec3 n = normal[hit.tri], p = cam.pos + d * hit.t;
+    if (!scene.Intersect(cam.pos, d, 1e30f, hit)) return;
+    glm::vec3 n = normal[hit.tri];
+    if (glm::dot(n, d) > 0.f) n = -n;
+    const glm::vec3 p = cam.pos + d * hit.t;
     const glm::vec3 c = GiSample(world, light, p, n, (uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u ^ frame * 83492791u, kGiRange);
     px[0] = c.x;
     px[1] = c.y;

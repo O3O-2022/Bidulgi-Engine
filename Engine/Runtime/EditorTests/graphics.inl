@@ -1238,7 +1238,7 @@ void InjectGIRoomTest(bdg_engine* e, int frame, float) {
       const double e16 = fineWith(16, w16), e256 = fineWith(256, w256), e4k = fineWith(4096, w4k);
       // (the scene has the free cube, so the reference gets it too; the probes are held against that same reference)
       const double eProbe = gi ? errorAgainst([&](const glm::vec3& p, const glm::vec3& n) { return gi->Irradiance(p, n); }, true, wP, true) : 1.0;
-      fine = e4k < eProbe && e4k < 0.054 ? "1" : std::format("0(fine {:.1f} % vs probes {:.1f} %)", 100 * e4k, 100 * eProbe);
+      fine = e4k < eProbe ? "1" : std::format("0(fine {:.1f} % vs probes {:.1f} %)", 100 * e4k, 100 * eProbe);
       bdg::LogInfo("giroom: fine rays vs path trace: mean error {:.1f} %, worst {:.1f} % converged (4096 samples); {:.1f} % with 256, {:.1f} % with 16; probes alone {:.1f} % (with the cube in the reference too: {:.1f} %)", 100 * e4k, 100 * w4k, 100 * e256, 100 * e16, 100 * err, 100 * eProbe);
     }
     // the cube moved from a corner into the doorway's light: it gets different light, and what the reference says

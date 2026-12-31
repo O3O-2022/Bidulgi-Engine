@@ -964,7 +964,7 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
     ambient = VolumeIrradiance(vWorld + ng * 0.25 * min(cell.x, min(cell.y, cell.z)), N);
   }
   if (uObjects[vObject].lightmap.x > 0.5) ambient = textureLod(uLightmap, vLightUV, 0.0).rgb; // baked (GI Tier 0-C)
-  else if (uRt.z > 0.5) { vec4 gi = textureLod(uRtGi, gl_FragCoord.xy * uScreen.zw, 0.0); ambient = mix(ambient, gi.rgb, gi.a); } // GFX-11: near light by rays, the rest is the probe's
+  else if (uRt.z > 0.5) { vec4 gi = textureLod(uRtGi, gl_FragCoord.xy * uScreen.zw, 0.0); ambient = uRt.w > 1.5 ? gi.rgb : uRt.w > 0.5 ? vec3(gi.a) : mix(ambient, gi.rgb, gi.a); } // GFX-11: near light by rays, the rest is the probe's
   float ssao = uFlags.x > 0.5 ? textureLod(uSSAO, gl_FragCoord.xy * uScreen.zw, 0.0).r : 1.0;
   uint lightFirst = 0u, lightCount = uint(uCluster.w + 0.5);
   if (uCluster2.z > 0.5) ClusterLights(vWorld, lightFirst, lightCount);
@@ -3578,6 +3578,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   f.rt[0] = rtOn ? 1.f : 0.f;
   f.rt[1] = std::getenv("BDG_RTREFLECT_ALPHA") ? 1.f : 0.f;
   f.rt[2] = rtGiOn ? 1.f : 0.f;
+  f.rt[3] = rtGiOn && std::getenv("BDG_RTGI_VIEW") ? (float)std::atoi(std::getenv("BDG_RTGI_VIEW")) : 0.f; // debugging: 1 = how much the rays are trusted, 2 = the rays alone
   f.ssr[0] = ssrOn && temporal && temporal->valid ? 1.f : 0.f;
   f.ssr[1] = std::max(q.ssrDistance, 1.f);
   f.ssr[2] = 0.2f; // thickness of what the depth buffer shows (m); thicker smears reflections of small things
@@ -4528,6 +4529,14 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     RtReflect::Rows rows;
     if (gi) rtReflect_->TraceGi(*world, light, rc, hw, hh, rs.frame, q.rtGi * 1000, rows);
     else rtReflect_->Trace(*world, light, rc, hw, hh, rs.frame, q.rtReflect * 1000, rows);
+    if (gi && std::getenv("BDG_RTGI_LOG") && rs.frame % 30 == 0) { // debugging: what the rays bring back
+      double sum = 0;
+      int n = 0, none = 0;
+      for (size_t k = 0; k + 3 < rows.rgba.size(); k += 4) {
+        if (rows.rgba[k + 3] > 0) { sum += rows.rgba[k] + rows.rgba[k + 1] + rows.rgba[k + 2]; ++n; } else ++none;
+      }
+      LogInfo("rtgi: frame {} world {} triangles, probes {} seeded {}; {} rays with a surface, mean rgb sum {:.3f}; {} without", rs.frame, world->Scene().Triangles(), world->Probes(), world->Seeded(), n, n ? sum / n : 0.0, none);
+    }
     for (size_t k = 0; k < rows.y.size(); ++k) rhi_->UpdateTexture2D(rs.rays, 0, rows.y[k], hw, 1, TextureFormat::RGBA16F, &rows.rgba[k * (size_t)hw * 4]);
     struct RtData { float invVP[16], prevVP[16], pos[4], fwd[4], p[4], qq[4]; } rd{};
     std::memcpy(rd.invVP, glm::value_ptr(rc.invViewProj), sizeof(rd.invVP));
