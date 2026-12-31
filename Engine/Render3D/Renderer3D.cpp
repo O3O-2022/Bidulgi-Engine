@@ -1490,6 +1490,84 @@ void main() {
   oColor = vec4(n, dot(vWorld - uCamPos.xyz, uCamFwd.xyz));
 }
 )";
+// GPU culling (GFX-15): one thread per item. Boxes outside the camera's frustum are dropped; the others take a slot in their run's stretch
+// of the instance stream (an atomic on the run's instance count, which the indirect draw reads).
+const char* kGpuCullCS = R"(#version 450 core
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Bounds { vec4 uBound[]; };   // per item, three vec4: lo.xyz + first run of its group (-1 = not drawn here); hi.xyz + 1 when it has a box; scale
+layout(std430, binding = 1) buffer Commands { uint uCmd[]; };           // per run: indexCount, instanceCount, firstIndex, baseVertex, baseInstance
+layout(std430, binding = 2) writeonly buffer Ids { float uIds[]; };     // the instance stream: object indices
+layout(std430, binding = 4) readonly buffer Groups { vec4 uGroup[]; };  // per run (the first of a group): levels, then the error of each (two vec4)
+layout(std430, binding = 5) buffer State { uint uState[]; };            // per item: the level of detail it had last frame (0xFFFFFFFF = none yet)
+layout(binding = 0) uniform sampler2D uOccDepth;
+layout(std140, binding = 3) uniform Cull {
+  vec4 uPlane[6];  // inside when dot(n, p) + w >= 0
+  vec4 uInfo;      // x items, y culling on
+  vec4 uCam;       // xyz camera, w near
+  vec4 uLod;       // x pixels per unit at 1 m, y pixel budget (0 = no levels of detail), z occlusion on, w occlusion margin
+  mat4 uOccVP;
+  vec4 uOccInfo;   // x, y: the depth picture's size
+};
+bool Occluded(vec3 lo, vec3 hi) { // the CPU test of the occlusion culling (GFX-7), on the newest depth picture that has arrived
+  lo -= vec3(uLod.w);
+  hi += vec3(uLod.w);
+  float nearZ = 1e30, minX = 1e30, minY = 1e30, maxX = -1e30, maxY = -1e30;
+  for (int k = 0; k < 8; ++k) {
+    vec4 c = uOccVP * vec4((k & 1) != 0 ? hi.x : lo.x, (k & 2) != 0 ? hi.y : lo.y, (k & 4) != 0 ? hi.z : lo.z, 1.0);
+    if (c.w <= 0.1) return false;
+    nearZ = min(nearZ, c.w);
+    minX = min(minX, c.x / c.w); maxX = max(maxX, c.x / c.w);
+    minY = min(minY, c.y / c.w); maxY = max(maxY, c.y / c.w);
+  }
+  if (maxX < -1.0 || minX > 1.0 || maxY < -1.0 || minY > 1.0) return false;
+  int W = int(uOccInfo.x), H = int(uOccInfo.y);
+  int x0 = clamp(int(floor((minX * 0.5 + 0.5) * float(W))) - 1, 0, W - 1), x1 = clamp(int(ceil((maxX * 0.5 + 0.5) * float(W))) + 1, 0, W - 1);
+  int y0 = clamp(int(floor((minY * 0.5 + 0.5) * float(H))) - 1, 0, H - 1), y1 = clamp(int(ceil((maxY * 0.5 + 0.5) * float(H))) + 1, 0, H - 1);
+  float farthest = 0.0;
+  for (int y = y0; y <= y1; ++y)
+    for (int x = x0; x <= x1; ++x) farthest = max(farthest, texelFetch(uOccDepth, ivec2(x, y), 0).r);
+  return nearZ > farthest * 1.03 + 0.5;
+}
+int Coarsest(uint g, float pxScale, float budget) {
+  int best = 0;
+  int n = int(uGroup[g * 2u].x);
+  for (int k = 0; k < n; ++k) {
+    float err = k < 3 ? uGroup[g * 2u].yzw[k] : uGroup[g * 2u + 1u][k - 3];
+    if (err * pxScale <= budget) best = k + 1;
+  }
+  return best;
+}
+void main() {
+  uint i = gl_GlobalInvocationID.x;
+  if (i >= uint(uInfo.x)) return;
+  vec4 a = uBound[3u * i], b = uBound[3u * i + 1u], c2 = uBound[3u * i + 2u];
+  int base = int(a.w);
+  if (base < 0) return;
+  bool box = b.w > 0.5;
+  if (box && uInfo.y > 0.5) {
+    vec3 c = (a.xyz + b.xyz) * 0.5, e = (b.xyz - a.xyz) * 0.5;
+    for (int k = 0; k < 6; ++k) {
+      float r = dot(e, abs(uPlane[k].xyz));
+      if (dot(uPlane[k].xyz, c) + uPlane[k].w < -r) return;
+    }
+    if (uLod.z > 0.5 && Occluded(a.xyz, b.xyz)) return;
+  }
+  int level = 0;
+  if (uLod.y > 0.0 && box && uGroup[uint(base) * 2u].x > 0.5) { // the coarsest level whose error stays under the pixel budget, with hysteresis
+    vec3 c = (a.xyz + b.xyz) * 0.5;
+    float dist = max(length(c - uCam.xyz) - length(b.xyz - a.xyz) * 0.5, uCam.w);
+    float pxScale = c2.x * uLod.x / dist;
+    level = Coarsest(uint(base), pxScale, uLod.y);
+    uint was = uState[i];
+    if (was != 0xFFFFFFFFu && uint(level) > was) level = int(max(was, uint(Coarsest(uint(base), pxScale, uLod.y * 0.7))));
+    level = min(level, 7);
+    uState[i] = uint(level);
+  }
+  uint run = uint(base + level);
+  uint slot = atomicAdd(uCmd[run * 5u + 1u], 1u);
+  uIds[uCmd[run * 5u + 4u] + slot] = float(i);
+}
+)";
 // Decals (GFX-14). One box per decal, 36 vertices pulled by gl_VertexID (decal = id / 36). The fragment reads the prepass (world normal,
 // view depth), puts the surface point into the decal's space and paints it when it is inside the box and not turned too far from the decal's
 // face. The albedo pass writes colour + coverage, the normal pass the tilted normal; a later decal replaces an earlier one where it paints.
@@ -2745,6 +2823,10 @@ bool Renderer3D::Init(RHI& rhi) {
   pp.debugName = "rtreflect.blur";
   rtBlur_ = rhi.CreatePipeline(pp);
   rtUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(float) * (16 * 2 + 4 * 4), true);
+  if (rhi.SupportsCompute()) { // GPU culling (GFX-15)
+    gpuCull_ = rhi.CreateComputePipeline(kGpuCullCS, "cull.camera");
+    gpuCullUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, 256, true);
+  }
   { // decals (GFX-14): boxes pulled by vertex id, no depth test (the prepass is read), written over what is there
     PipelineDesc dd;
     dd.vertexSource = kDecalVS;
@@ -2937,7 +3019,10 @@ void Renderer3D::Shutdown() {
   rhi_->DestroyBuffer(clusterBuffer_);
   for (PipelineHandle p : {prepass_, prepassTwo_, ssao_, aoBlur_, occReduce_, rtAccum_, rtBlur_}) rhi_->DestroyPipeline(p);
   rhi_->DestroyBuffer(rtUbo_);
-  for (PipelineHandle p : {decalA_, decalN_}) rhi_->DestroyPipeline(p);
+  for (PipelineHandle p : {decalA_, decalN_, gpuCull_}) rhi_->DestroyPipeline(p);
+  for (BufferHandle b : {gpuCam_.bounds, gpuCam_.commands, gpuCam_.ids, gpuCam_.table, gpuCam_.state, gpuCullUbo_}) rhi_->DestroyBuffer(b);
+  rhi_->DestroyTexture(gpuCam_.occTex);
+  gpuCam_ = {};
   for (RenderTargetHandle t : {decalAlbedo_, decalNormal_}) rhi_->DestroyRenderTarget(t);
   rhi_->DestroyBuffer(decalFrame_);
   rhi_->DestroyBuffer(decalData_);
@@ -4077,6 +4162,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   }
   uint64_t trianglesSaved = 0;
   uint32_t lodCounts[4] = {};
+  // GFX-15: the camera pass's opaque objects can be picked on the GPU (levels of detail, occlusion and motion vectors included); not with material graphs,
+  // skinned or "sharp" objects while motion vectors are made, or a debug view
+  const bool gpuWant = q.gpuCull && gpuCull_.Valid() && rhi_->SupportsCompute() && q.culling && q.instancing && view == DebugView::Lit && !(extras && extras->linearOutput) &&
+                       !(extras && extras->wireframe);
+  auto computeLods = [&]() {
   if (q.lodPixelError > 0.f) { // levels of detail: the coarsest one whose error stays under the pixel budget, with hysteresis
     const float pxPerUnit = cam.orthoSize > 0.f ? (float)h / (2.f * cam.orthoSize) : (float)h / (2.f * std::tan(glm::radians(cam.fovY) * 0.5f));
     std::unordered_map<const Mesh3D*, uint32_t> seen;
@@ -4111,6 +4201,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     }
     lodState_.swap(next);
   } else lodState_.clear();
+  };
+  if (!gpuWant) computeLods();
   auto inside = [&](const Frustum& fr, size_t i) {
     const Mesh3D* m = items[i].mesh;
     return !q.culling || m->boundsMin == m->boundsMax || fr.Intersects(worldLo[i], worldHi[i]);
@@ -4182,6 +4274,128 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       for (int x = x0; x <= x1; ++x) farthest = std::max(farthest, occ->depth[((size_t)y * occ->depthW + x) * 4]);
     return nearZ > farthest * 1.03f + 0.5f;
   };
+  bool gpuMode = gpuWant, gpuModelsSame = false; // gpuModelsSame: no object moved since last frame, nor was the list regrouped
+  GpuGroup& gg = gpuCam_;
+  const bool useOcc = gpuMode && occTest && occ && !occ->depth.empty();
+  float pxPerUnitGpu = 0.f;
+  if (gpuMode) {
+    pxPerUnitGpu = cam.orthoSize > 0.f ? (float)h / (2.f * cam.orthoSize) : (float)h / (2.f * std::tan(glm::radians(cam.fovY) * 0.5f));
+    uint64_t lh = 1469598103934665603ull, dh = lh;
+    auto mix = [](uint64_t h, uint64_t v) { return (h ^ v) * 1099511628211ull; };
+    for (size_t i = 0; i < items.size() && gpuMode; ++i) {
+      if (!drawable[i]) { lh = mix(lh, 0xdeadull); continue; }
+      const Material3D& m = items[i].material;
+      if (m.alpha == Material3D::Alpha::Blend) { lh = mix(lh, 0xb1e4dull); blendList.push_back(i); continue; }
+      if (m.graph || (velocityOn && (items[i].mesh->poseSerial || items[i].sharp))) { gpuMode = false; break; }
+      const Mesh3D* mesh = items[i].mesh;
+      lh = mix(lh, (uint64_t)(uintptr_t)mesh);
+      lh = mix(lh, (uint64_t)pipeOf(m).id | ((uint64_t)m.baseMap.id << 32));
+      lh = mix(lh, (uint64_t)m.metalRoughMap.id | ((uint64_t)m.normalMap.id << 32));
+      lh = mix(lh, (uint64_t)m.occlusionMap.id | ((uint64_t)m.emissiveMap.id << 32));
+      lh = mix(lh, (uint64_t)m.heightMap.id | ((uint64_t)(mesh->boundsMin != mesh->boundsMax) << 32) | ((uint64_t)mesh->lods.size() << 40));
+      const uint64_t* wd = (const uint64_t*)&items[i].model;
+      for (int k = 0; k < 8; ++k) dh = mix(dh, wd[k]);
+    }
+    if (!gpuMode) {
+      blendList.clear();
+      computeLods(); // the CPU lists after all
+    } else {
+      const bool regroup = lh != gg.layoutHash || items.size() != gg.items;
+      gpuModelsSame = !regroup && dh == gg.dataHash;
+      if (regroup) { // the sort the CPU path does every frame, once; every group gets a run for each level of detail its mesh has
+        std::vector<size_t> list;
+        for (size_t i = 0; i < items.size(); ++i)
+          if (drawable[i] && items[i].material.alpha != Material3D::Alpha::Blend) list.push_back(i);
+        std::stable_sort(list.begin(), list.end(), [&](size_t x, size_t y) { return runKey(x) < runKey(y); });
+        gg.runs.clear();
+        gg.runOf.assign(items.size(), -1);
+        std::vector<std::pair<size_t, int>> bases; // (first run, levels)
+        uint32_t slot = 0;
+        for (size_t k = 0; k < list.size();) {
+          size_t e = k + 1;
+          while (e < list.size() && runKey(list[e]) == runKey(list[k])) ++e;
+          const Mesh3D* gm = items[list[k]].mesh;
+          const int levels = (int)std::min<size_t>(gm->lods.size(), 7);
+          const int32_t base = (int32_t)gg.runs.size();
+          for (size_t j = k; j < e; ++j) gg.runOf[list[j]] = base;
+          bases.push_back({(size_t)base, levels});
+          for (int l = 0; l <= levels; ++l) {
+            gg.runs.push_back({(uint32_t)list[k], slot, (uint32_t)(e - k), (uint32_t)l});
+            slot += (uint32_t)(e - k);
+          }
+          k = e;
+        }
+        gg.slots = slot;
+        gg.layoutHash = lh;
+        gg.items = items.size();
+        std::vector<float> table(std::max<size_t>(gg.runs.size(), 1) * 8, 0.f);
+        for (const auto& [base, levels] : bases) {
+          const Mesh3D* gm = items[gg.runs[base].item].mesh;
+          table[base * 8] = (float)levels;
+          for (int l = 0; l < levels; ++l) table[base * 8 + 1 + (size_t)l] = gm->lods[(size_t)l].error;
+        }
+        if (table.size() * sizeof(float) > gg.tableCap) {
+          rhi_->DestroyBuffer(gg.table);
+          gg.tableCap = table.size() * sizeof(float) * 2;
+          gg.table = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, gg.tableCap, true);
+        }
+        rhi_->UpdateBuffer(gg.table, table.data(), table.size() * sizeof(float));
+        if (items.size() * 4 > gg.stateCap) {
+          rhi_->DestroyBuffer(gg.state);
+          gg.stateCap = std::max<size_t>(items.size(), 256) * 4 * 2;
+          gg.state = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, gg.stateCap, true);
+        }
+        const std::vector<uint32_t> none(items.size(), 0xFFFFFFFFu);
+        if (!none.empty()) rhi_->UpdateBuffer(gg.state, none.data(), none.size() * 4);
+      }
+      if (regroup || dh != gg.dataHash) { // run ids, world boxes and scales to the GPU
+        std::vector<float> bd(items.size() * 12, 0.f);
+        for (size_t i = 0; i < items.size(); ++i) {
+          float* o = &bd[i * 12];
+          if (!drawable[i]) { o[3] = -1.f; continue; }
+          o[0] = worldLo[i].x; o[1] = worldLo[i].y; o[2] = worldLo[i].z; o[3] = (float)gg.runOf[i];
+          o[4] = worldHi[i].x; o[5] = worldHi[i].y; o[6] = worldHi[i].z;
+          o[7] = items[i].mesh->boundsMin != items[i].mesh->boundsMax ? 1.f : 0.f;
+          o[8] = std::max({glm::length(glm::vec3(items[i].model[0])), glm::length(glm::vec3(items[i].model[1])), glm::length(glm::vec3(items[i].model[2]))});
+        }
+        if (bd.size() * sizeof(float) > gg.boundsCap) {
+          rhi_->DestroyBuffer(gg.bounds);
+          gg.boundsCap = bd.size() * sizeof(float) * 2;
+          gg.bounds = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, gg.boundsCap, true);
+        }
+        if (!bd.empty()) rhi_->UpdateBuffer(gg.bounds, bd.data(), bd.size() * sizeof(float));
+        gg.dataHash = dh;
+      }
+      if (gg.commandsCap < gg.runs.size() * 20) {
+        rhi_->DestroyBuffer(gg.commands);
+        gg.commandsCap = std::max<size_t>(gg.runs.size(), 64) * 20 * 2;
+        gg.commands = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, gg.commandsCap, true);
+      }
+      if (gg.idsCap < gg.slots * 4) {
+        rhi_->DestroyBuffer(gg.ids);
+        gg.idsCap = std::max<size_t>(gg.slots, 256) * 4 * 2;
+        gg.ids = rhi_->CreateBuffer(BufferUsage::Vertex, nullptr, gg.idsCap, true);
+      }
+      if (useOcc) { // the depth picture the occlusion test reads
+        if (!gg.occTex.Valid() || gg.occW != occ->depthW || gg.occH != occ->depthH) {
+          rhi_->DestroyTexture(gg.occTex);
+          TextureDesc td;
+          td.w = occ->depthW;
+          td.h = occ->depthH;
+          td.format = TextureFormat::RGBA16F;
+          td.nearest = true;
+          gg.occTex = rhi_->CreateTexture(td, occ->depth.data());
+          gg.occW = occ->depthW;
+          gg.occH = occ->depthH;
+          gg.occFrame = occ->depthFrame;
+        } else if (gg.occFrame != occ->depthFrame) {
+          rhi_->UpdateTexture2D(gg.occTex, 0, 0, occ->depthW, occ->depthH, TextureFormat::RGBA16F, occ->depth.data());
+          gg.occFrame = occ->depthFrame;
+        }
+      }
+    }
+  }
+  if (!gpuMode)
   for (size_t i = 0; i < items.size(); ++i) {
     if (!drawable[i]) continue;
     if (!inside(camFrustum, i)) { ++culled; continue; }
@@ -4192,8 +4406,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   auto dist = [&](size_t i) { return glm::distance(glm::vec3(items[i].model[3]), cam.position); };
   std::sort(blendList.begin(), blendList.end(), [&](size_t x, size_t y) { return dist(x) > dist(y); });
   std::vector<Run> runs = buildRuns(opaqueList, runKey, true);
+  if (gpuMode) // the whole runs (the visible stretch of each is worked out on the GPU)
+    for (const GpuGroup::GRun& r : gg.runs) runs.push_back({r.first, r.count, r.item});
   const size_t opaqueRuns = runs.size();
   for (const Run& r : buildRuns(blendList, runKey, false)) runs.push_back(r);
+  gPhases.Mark("camera culling, sort, runs");
   // shadow pass: opaque and masked objects inside the light's frustum
   std::vector<Run> shadowRuns[4];
   size_t shadowCulled = 0;
@@ -4257,6 +4474,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       shadowRuns[c] = buildRuns(casters, shadowKey, true);
     }
   }
+  gPhases.Mark("cascade culling, runs");
   // point / spot shadow tiles (3-4b): opaque and masked objects inside each tile's frustum (cone or cube face)
   std::vector<std::vector<Run>> localRuns(tileVP.size());
   for (size_t t = 0; t < tileVP.size(); ++t) {
@@ -4283,6 +4501,42 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     instanceIds_ = rhi_->CreateBuffer(BufferUsage::Vertex, nullptr, indexCapacity_ * sizeof(float), true);
   }
   if (!indexStream.empty()) rhi_->UpdateBuffer(instanceIds_, indexStream.data(), indexStream.size() * sizeof(float));
+  if (gpuMode && !gg.runs.empty()) { // GFX-15: clear the counts, pick the visible objects, then the draws read the counts
+    std::vector<uint32_t> cmd(gg.runs.size() * 5, 0u);
+    for (size_t r = 0; r < gg.runs.size(); ++r) {
+      const Mesh3D& rm = *items[gg.runs[r].item].mesh;
+      const uint32_t lv = gg.runs[r].lod;
+      cmd[r * 5] = lv ? rm.lods[lv - 1].indexCount : rm.indexCount;
+      cmd[r * 5 + 4] = gg.runs[r].first;
+    }
+    rhi_->UpdateBuffer(gg.commands, cmd.data(), cmd.size() * sizeof(uint32_t));
+    struct CullData { float plane[6][4]; float info[4]; float cam[4]; float lod[4]; float occVP[16]; float occInfo[4]; } cd{};
+    for (int k = 0; k < 6; ++k) std::memcpy(cd.plane[k], &camFrustum.planes[k], 16);
+    cd.info[0] = (float)items.size();
+    cd.info[1] = q.culling ? 1.f : 0.f;
+    Put(cd.cam, cam.position);
+    cd.cam[3] = cam.nearZ;
+    cd.lod[0] = pxPerUnitGpu;
+    cd.lod[1] = q.lodPixelError;
+    cd.lod[2] = useOcc ? 1.f : 0.f;
+    cd.lod[3] = occGrow;
+    if (useOcc) {
+      std::memcpy(cd.occVP, glm::value_ptr(occ->depthVP), 64);
+      cd.occInfo[0] = (float)occ->depthW;
+      cd.occInfo[1] = (float)occ->depthH;
+    }
+    rhi_->UpdateBuffer(gpuCullUbo_, &cd, sizeof(cd));
+    rhi_->BindStorageBuffer(0, gg.bounds);
+    rhi_->BindStorageBuffer(1, gg.commands);
+    rhi_->BindStorageBuffer(2, gg.ids);
+    rhi_->BindStorageBuffer(4, gg.table);
+    rhi_->BindStorageBuffer(5, gg.state);
+    rhi_->BindUniformBuffer(3, gpuCullUbo_);
+    rhi_->BindTexture(0, useOcc ? gg.occTex : white_);
+    rhi_->Dispatch(gpuCull_, (uint32_t)((items.size() + 63) / 64));
+    rhi_->ComputeBarrier();
+  }
+  stats_.gpuCull = gpuMode;
   gPhases.Mark("culling, runs");
   std::vector<ObjectData> objects(items.size());
   std::vector<float> matBlock(4, 0.f); // graph materials' parameters (storage buffer 12): per object [time, parameters...] in vec4 slots
@@ -4328,6 +4582,12 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   }
   rhi_->UpdateBuffer(matParamBuffer_, matBlock.data(), matBlock.size() * sizeof(float));
   rhi_->BindStorageBuffer(12, matParamBuffer_);
+  auto drawIndirect = [&](PipelineHandle p, size_t r) { // GFX-15: run r of the camera pass, as many instances as the culling found
+    const Mesh3D& mesh = *items[runs[r].item].mesh;
+    const uint32_t lv = gg.runs[r].lod;
+    rhi_->DrawIndexedIndirect(p, mesh.vertices, lv ? mesh.lods[lv - 1].indices : mesh.indices, gg.ids, gg.commands, (uint32_t)r);
+    ++draws_;
+  };
   auto drawRun = [&](PipelineHandle p, const Run& r) {
     const Mesh3D& mesh = *items[r.item].mesh;
     const uint8_t lv = lodOf[r.item];
@@ -4339,7 +4599,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   // the list from frame to frame), for the motion vectors; this frame's placements are kept for the next one.
   std::vector<glm::mat4> prevModels;
   std::unordered_map<uint64_t, glm::mat4> nextModels;
+  bool prevSkip = false; // GFX-15: nothing moved for two frames: last frame's placements are this frame's, in the buffer and in the map already
   if (temporal && velocityOn) {
+    prevSkip = gpuMode && gpuModelsSame && gg.prevIsCurrent;
+    if (!prevSkip) {
     prevModels.resize(std::max<size_t>(items.size(), 1), glm::mat4(1.f));
     std::unordered_map<const Mesh3D*, uint32_t> seen;
     for (size_t i = 0; i < items.size(); ++i) {
@@ -4355,6 +4618,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       prevModelBuffer_ = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, prevModelCapacity_, true);
     }
     rhi_->UpdateBuffer(prevModelBuffer_, prevModels.data(), prevModels.size() * sizeof(glm::mat4));
+    if (gpuMode) gg.prevIsCurrent = gpuModelsSame;
+    }
     TemporalData td{};
     std::memcpy(td.curVP, glm::value_ptr(vp0), sizeof(td.curVP));
     std::memcpy(td.prevVP, glm::value_ptr(temporal->valid ? temporal->prevVP : vp0), sizeof(td.prevVP));
@@ -4516,6 +4781,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
                        q.toneMap, q.fxaa, q.bloom, view, stats_.passes};
   stats_.graphMaterials = graphCount;
   stats_.graphPending = graphWaiting;
+  stats_.gpuCull = gpuMode;
   stats_.occluded = occludedCount;
   stats_.trianglesSaved = trianglesSaved;
   std::memcpy(stats_.lodCounts, lodCounts, sizeof(lodCounts));
@@ -4575,7 +4841,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       const Material3D& m = items[runs[r].item].material;
       if (const GraphPipes* g = graphOf(m); g && m.alpha == Material3D::Alpha::Mask) { bindGraphTex(m); drawRun(m.doubleSided ? g->prepassTwo : g->prepass, runs[r]); continue; }
       rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_);
-      drawRun(m.doubleSided ? prepassTwo_ : prepass_, runs[r]);
+      if (gpuMode) drawIndirect(m.doubleSided ? prepassTwo_ : prepass_, r);
+      else drawRun(m.doubleSided ? prepassTwo_ : prepass_, runs[r]);
     }
     rhi_->EndRenderTarget();
     ++draws_;
@@ -4975,9 +5242,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     if (r == runs.size()) break;
     const Material3D& m = items[runs[r].item].material;
     bindMaps(m);
-    drawRun(pipeOf(m), runs[r]);
+    if (gpuMode && r < opaqueRuns) drawIndirect(pipeOf(m), r);
+    else drawRun(pipeOf(m), runs[r]);
     ++sceneDraws;
-    triangles_ += (uint64_t)((lodOf[runs[r].item] ? items[runs[r].item].mesh->lods[lodOf[runs[r].item] - 1].indexCount : items[runs[r].item].mesh->indexCount) / 3) * runs[r].count;
+    if (!(gpuMode && r < opaqueRuns)) triangles_ += (uint64_t)((lodOf[runs[r].item] ? items[runs[r].item].mesh->lods[lodOf[runs[r].item] - 1].indexCount : items[runs[r].item].mesh->indexCount) / 3) * runs[r].count;
   }
   stats_.sceneDraws = sceneDraws;
   stats_.objects = opaqueList.size() + blendList.size();
@@ -4995,6 +5263,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->BeginRenderTarget(temporal->velocity, {0, 0, 0, 0});
     rhi_->CopyDepth(hdrRT_, temporal->velocity);
     std::unordered_map<const Mesh3D*, uint64_t> poses;
+    if (gpuMode) { // GFX-15: every object the culling kept, when anything moved (nothing moved: nothing to draw, as in the CPU path)
+      if (!gpuModelsSame)
+        for (size_t r = 0; r < opaqueRuns; ++r) drawIndirect(velocity_, r);
+    } else
     for (size_t r = 0; r < opaqueRuns; ++r) {
       // a skinned mesh whose pose changed since this view last drew it moves by its joints too (GFX-5)
       const Mesh3D* m = items[runs[r].item].mesh;
@@ -5058,7 +5330,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rhi_->BindUniformBuffer(9, temporalUbo_);
       rhi_->Draw(motionViz_, fullscreen_, 3);
       rhi_->EndRenderTarget();
-      temporal->prevModels = std::move(nextModels);
+      if (!prevSkip) temporal->prevModels = std::move(nextModels);
     }
     ++draws_;
     hdr = rhi_->RenderTargetColor(debugRT_);
@@ -5140,7 +5412,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     draws_ += 2;
     hdr = rhi_->RenderTargetColor(t.out);
     t.cur = next;
-    t.prevModels = std::move(nextModels);
+    if (!prevSkip) t.prevModels = std::move(nextModels);
     ++t.jitterIndex;
     if (timing) Mark(timer, "taa");
   } else if (ssrOn) { // keep this frame's picture for the next frame's reflections
@@ -5178,7 +5450,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     pass(2, blurNeighbor_, rhi_->RenderTargetColor(blurRT_[1]), white_, white_);
     pass(3, blurGather_, hdr, rhi_->RenderTargetColor(blurRT_[0]), rhi_->RenderTargetColor(blurRT_[2]));
     hdr = rhi_->RenderTargetColor(blurRT_[3]);
-    if (!taaOn) temporal->prevModels = std::move(nextModels);
+    if (!taaOn && !prevSkip) temporal->prevModels = std::move(nextModels);
     if (timing) Mark(timer, "motionblur");
   }
   if (temporal) {

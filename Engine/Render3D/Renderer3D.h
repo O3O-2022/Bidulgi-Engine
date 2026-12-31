@@ -274,7 +274,8 @@ struct RenderStats {
   int localShadowSkipped = 0; // shadow-casting lights over the tier's limit (or off screen): lit without shadows
   bool taa = false;         // temporal anti-aliasing ran (round 6)
   bool taaHistory = false;  // ... and blended with an earlier frame (false right after a camera cut)
-  uint32_t decals = 0;      // GFX-14: decals painted
+  uint32_t decals = 0;
+  bool gpuCull = false;     // GFX-15: the opaque objects were picked on the GPU and drawn indirectly      // GFX-14: decals painted
   bool rtGi = false;        // GFX-11: fine indirect light from rays replaced the probe light (and SSAO)
   bool rtReflect = false;   // GFX-10: reflections from rays were blended in
   bool rtReflectGpu = false; // ... and the rays ran on the ray tracing GPU
@@ -433,9 +434,31 @@ private:
     uint32_t buildFrames = 0; // while the traced scene is still being built a few meshes per frame
     double buildWorst = 0;    // the longest such step (CPU ms)
   };
+<<<<<<< HEAD
   bool GpuRays(); // ray tracing beside OpenGL (GFX-9), made at the first use; false when this machine cannot
   std::shared_ptr<rt::VulkanRT> vk_;
   bool vkTried_ = false;
+=======
+  // GFX-15: the camera pass's opaque objects picked by a compute shader and drawn by indirect draws. The grouping (which objects share a
+  // draw: mesh, pipeline, maps) and the world boxes are kept from frame to frame while their hashes stay the same.
+  struct GpuGroup {
+    uint64_t layoutHash = 0, dataHash = 0;
+    size_t items = 0, slots = 0;
+    struct GRun { uint32_t item, first, count, lod; }; // a stretch of the instance stream for the objects of one group drawn at one level of detail
+    std::vector<GRun> runs;
+    std::vector<int32_t> runOf; // per item: the first run of its group, -1 = not in the camera's opaque list
+    BufferHandle bounds, commands, ids, table, state; // table: per group the number of levels and their errors; state: the level each object had last frame
+    size_t boundsCap = 0, commandsCap = 0, idsCap = 0, tableCap = 0, stateCap = 0;
+    TextureHandle occTex; // the newest depth picture for the occlusion test
+    int32_t occW = 0, occH = 0;
+    uint64_t occFrame = 0;
+    bool prevIsCurrent = false; // the buffer of last frame's placements holds this frame's too (nothing moved for two frames): it is not written again
+  };
+  GpuGroup gpuCam_, gpuShadow_;
+  uint64_t objectsHash_ = 0; // the object constants in the GPU buffer were made from items with this hash (GFX-15: not made again while it stays)
+  PipelineHandle gpuCull_;
+  BufferHandle gpuCullUbo_;
+>>>>>>> lane-a-3d
   PipelineHandle decalA_, decalN_;     // GFX-14: albedo and normal passes of the decal boxes (vertex pulling, no depth test: the prepass depth is read)
   RenderTargetHandle decalAlbedo_, decalNormal_;
   int32_t decalW_ = 0, decalH_ = 0;

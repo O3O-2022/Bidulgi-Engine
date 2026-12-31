@@ -2416,6 +2416,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/rtreflect.inl"  // GFX-10: reflections from rays
 #include "Runtime/EditorTests/rtshadow.inl"   // GFX-13: sun shadows by ray
 #include "Runtime/EditorTests/decal.inl"      // GFX-14: decals
+#include "Runtime/EditorTests/gpucull.inl"   // GFX-15: GPU culling
 #include "Runtime/EditorTests/parallax.inl"  // GFX-6: parallax surfaces
 #include "Runtime/EditorTests/motionblur.inl"  // GFX-5: motion blur
 #include "Runtime/EditorTests/upscale.inl"     // GFX-8: temporal upscaling
