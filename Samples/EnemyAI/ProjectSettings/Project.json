@@ -1,0 +1,16 @@
+{
+  "description": {
+    "name": "Enemy AI Sample",
+    "version": "0.1.0",
+    "description": "Patrol, search, chase, attack and return: navigation, behavior trees and perception",
+    "company": "My Studio",
+    "identifier": "com.mystudio.enemyai"
+  },
+  "maps": {
+    "gameStartScene": "Scenes/Main.scene"
+  },
+  "display": {
+    "width": 1280,
+    "height": 720
+  }
+}

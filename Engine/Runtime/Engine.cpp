@@ -2380,6 +2380,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/nav.inl"      // AI-1: navigation
 #include "Runtime/EditorTests/btree.inl"    // AI-2: behavior trees
 #include "Runtime/EditorTests/senses.inl"   // AI-3: sight and hearing
+#include "Runtime/EditorTests/enemyai.inl"  // AI: the sample game, 50 enemies
 #include "Runtime/EditorTests/tasks.inl"    // 4-6b / 4-6c: waiting (C++, Lua, graphs), jobs, thread check
 #include "Runtime/EditorTests/packages.inl" // packages: Package Manager panel, read-only package assets, embed
 #include "Runtime/EditorTests/physanim.inl" // 7-1b: foot placement on a slope, ragdoll from Lua, spring bones

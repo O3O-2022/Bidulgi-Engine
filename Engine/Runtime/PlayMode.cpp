@@ -363,6 +363,7 @@ void PlayMode::StepPhysics(EditorModel& m, double step) {
 
 void PlayMode::TickNav(EditorModel& m, float dt) {
   if (net_.IsClient()) return; // the server walks the agents; their transforms arrive
+  const auto aiStart = std::chrono::steady_clock::now();
   trees_.send = [this](const std::string& object, const std::string& method, const std::string& json) { uiRt_.sendEvent(object, method, json); };
   senses_.send = trees_.send;
   senses_.Update(m.scene, dt, &trees_); // AI-3: what is noticed goes to the blackboards first
@@ -374,6 +375,7 @@ void PlayMode::TickNav(EditorModel& m, float dt) {
     const std::string json = std::format(R"({{"x":{},"y":{},"z":{}}})", e.point.x, e.point.y, e.point.z);
     uiRt_.sendEvent(e.object, method, json); // every script language on the object
   }
+  aiMs_ = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - aiStart).count();
 }
 
 // A shake by name: built-in ("bdg:Heavy") or a .camshake asset by path, file name or name without extension.

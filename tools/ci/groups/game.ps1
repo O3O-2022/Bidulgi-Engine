@@ -44,6 +44,20 @@ New-Item -ItemType Directory -Force "$sn/Assets" | Out-Null
 $log = Invoke-Editor 'Release' @{ BDG_SENSE_TEST = '1'; BDG_ASSETS = "$sn/Assets" } 1500
 if ($log -notmatch 'sense test: wall=1 angle=1 seen=1 chase=1 lost=1 heard=1 search=1 csharp=1 lua_errors=0') { $errors += 'perception test failed' }
 if ($log -match '(sense test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# The enemy AI together: the sample (Samples/EnemyAI) plays patrol -> chase -> attack -> lost -> patrol again;
+# fifty enemies with paths, trees and senses take under 2 ms a frame
+$ea = Join-Path $env:RUNNER_TEMP 'bdg-enemyai'
+Remove-Item -Recurse -Force $ea -ErrorAction SilentlyContinue
+Copy-Item -Recurse "$PWD/Samples/EnemyAI" $ea
+$log = Invoke-Editor 'Release' @{ BDG_ENEMYAI_TEST = '1'; BDG_ASSETS = "$ea/Assets" } 4000
+if ($log -notmatch 'enemy ai test: patrol=1 chase=1 attack=1 lost=1 back=1 frames=\d+ lua_errors=0') { $errors += 'enemy AI sample test failed' }
+if ($log -match '(enemy ai test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+$ap = Join-Path $env:RUNNER_TEMP 'bdg-aiperf'
+Remove-Item -Recurse -Force $ap -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$ap/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_AIPERF_TEST = '1'; BDG_ASSETS = "$ap/Assets" } 1300
+if ($log -notmatch 'ai perf test: enemies=50 [^\r\n]* under2ms=1') { $errors += '50 enemy AI time test failed' }
+if ($log -match '(ai perf test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 # Packages: Package Manager panel adds a package folder, its prefab shows in Project (read-only), Embed makes it editable
 foreach ($pkScale in @('1', $narrowScale)) {
   $pk = Join-Path $env:RUNNER_TEMP 'bdg-pkg'
