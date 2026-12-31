@@ -42,14 +42,20 @@ const std::vector<UIPart>& UIParts() {
 {"id":"effects","parent":"p1","name":"effectsVolume","UIElement":{"anchor":"TopLeft","position":[300,210],"size":[480,60],"kind":"Slider","value":1.0,"bind":"settings:audio.effects"}}
 {"id":"voicel","parent":"p1","name":"voiceVolumeLabel","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,300],"size":[250,60],"text":"목소리","fontSize":30,"align":"Left"}}
 {"id":"voice","parent":"p1","name":"voiceVolume","UIElement":{"anchor":"TopLeft","position":[300,300],"size":[480,60],"kind":"Slider","value":1.0,"bind":"settings:audio.voice"}}
-{"id":"qualityl","parent":"p2","name":"qualityLabel","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,30],"size":[250,60],"text":"화질","fontSize":30,"align":"Left"}}
-{"id":"quality","parent":"p2","name":"quality","UIElement":{"anchor":"TopLeft","position":[300,30],"size":[480,60],"kind":"Selector","options":"Auto|Potato|Low|Medium|High|Ultra","fontSize":30,"bind":"settings:graphics.quality"}}
-{"id":"winmodel","parent":"p2","name":"windowModeLabel","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,120],"size":[250,60],"text":"창 모드","fontSize":30,"align":"Left"}}
-{"id":"winmode","parent":"p2","name":"windowMode","UIElement":{"anchor":"TopLeft","position":[300,120],"size":[480,60],"kind":"Selector","options":"Windowed|Borderless|Fullscreen","fontSize":30,"bind":"settings:graphics.windowMode"}}
-{"id":"vsyncl","parent":"p2","name":"vsyncLabel","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,210],"size":[250,60],"text":"수직 동기","fontSize":30,"align":"Left"}}
-{"id":"vsync","parent":"p2","name":"vsync","UIElement":{"anchor":"TopLeft","position":[300,210],"size":[480,60],"kind":"Toggle","text":"","bind":"settings:graphics.vsync"}}
-{"id":"uiscalel","parent":"p2","name":"uiScaleLabel","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,300],"size":[250,60],"text":"UI 크기","fontSize":30,"align":"Left"}}
-{"id":"uiscale","parent":"p2","name":"uiScale","UIElement":{"anchor":"TopLeft","position":[300,300],"size":[480,60],"kind":"SpinBox","value":1.0,"fontSize":30,"bind":"settings:access.uiScale"},"UIRange":{"min":0.75,"max":2,"step":0.25}}
+{"id":"qualityl","parent":"p2","name":"qualityLabel","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,6],"size":[250,54],"text":"화질","fontSize":30,"align":"Left"}}
+{"id":"quality","parent":"p2","name":"quality","UIElement":{"anchor":"TopLeft","position":[300,6],"size":[480,54],"kind":"Selector","options":"Auto|Potato|Low|Medium|High|Ultra","fontSize":30,"bind":"settings:graphics.quality"}}
+{"id":"winmodel","parent":"p2","name":"windowModeLabel","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,66],"size":[250,54],"text":"창 모드","fontSize":30,"align":"Left"}}
+{"id":"winmode","parent":"p2","name":"windowMode","UIElement":{"anchor":"TopLeft","position":[300,66],"size":[480,54],"kind":"Selector","options":"Windowed|Borderless|Fullscreen","fontSize":30,"bind":"settings:graphics.windowMode"}}
+{"id":"vsyncl","parent":"p2","name":"vsyncLabel","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,126],"size":[250,54],"text":"수직 동기","fontSize":30,"align":"Left"}}
+{"id":"vsync","parent":"p2","name":"vsync","UIElement":{"anchor":"TopLeft","position":[300,126],"size":[480,54],"kind":"Toggle","text":"","bind":"settings:graphics.vsync"}}
+{"id":"uiscalel","parent":"p2","name":"uiScaleLabel","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,186],"size":[250,54],"text":"UI 크기","fontSize":30,"align":"Left"}}
+{"id":"uiscale","parent":"p2","name":"uiScale","UIElement":{"anchor":"TopLeft","position":[300,186],"size":[480,54],"kind":"SpinBox","value":1.0,"fontSize":30,"bind":"settings:access.uiScale"},"UIRange":{"min":0.75,"max":2,"step":0.25}}
+{"id":"rayshadowsl","parent":"p2","name":"rayshadowsLabel","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,246],"size":[250,54],"text":"광선 그림자","fontSize":30,"align":"Left"}}
+{"id":"rayshadows","parent":"p2","name":"rayshadows","UIElement":{"anchor":"TopLeft","position":[300,246],"size":[480,54],"kind":"Selector","options":"Default|On|Off","fontSize":30,"bind":"settings:graphics.rayShadows"}}
+{"id":"rayreflectl","parent":"p2","name":"rayreflectLabel","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,306],"size":[250,54],"text":"광선 반사","fontSize":30,"align":"Left"}}
+{"id":"rayreflect","parent":"p2","name":"rayreflect","UIElement":{"anchor":"TopLeft","position":[300,306],"size":[480,54],"kind":"Selector","options":"Default|On|Off","fontSize":30,"bind":"settings:graphics.rayReflections"}}
+{"id":"rayindirectl","parent":"p2","name":"rayindirectLabel","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,366],"size":[250,54],"text":"광선 간접광","fontSize":30,"align":"Left"}}
+{"id":"rayindirect","parent":"p2","name":"rayindirect","UIElement":{"anchor":"TopLeft","position":[300,366],"size":[480,54],"kind":"Selector","options":"Default|On|Off","fontSize":30,"bind":"settings:graphics.rayIndirect"}}
 {"id":"bjumpl","parent":"p3","name":"bjumpLabel","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,30],"size":[250,60],"text":"점프","fontSize":30,"align":"Left"}}
 {"id":"bjump","parent":"p3","name":"bjump","UIElement":{"anchor":"TopLeft","position":[300,30],"size":[480,60],"kind":"KeyBind","text":"Jump","fontSize":30}}
 {"id":"battackl","parent":"p3","name":"battackLabel","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,120],"size":[250,60],"text":"공격","fontSize":30,"align":"Left"}}

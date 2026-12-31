@@ -2371,7 +2371,7 @@ void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, cons
 
 TextureHandle SceneView::GameColor() const { return gameCamera_ && gameRT_.Valid() ? rhi_->RenderTargetColor(gameRT_) : TextureHandle{}; }
 
-void SceneView::DrawGame(Widget& w, UIContext& ui, double playTime) {
+void SceneView::DrawGame(Widget& w, UIContext& ui) {
   const Theme& t = ui.Tokens();
   Batch2D& b = ui.Batch();
   if (!gameCamera_ || !gameRT_.Valid()) {
@@ -2397,11 +2397,6 @@ void SceneView::DrawGame(Widget& w, UIContext& ui, double playTime) {
     }
   } else
   b.Image(w.x, w.y, w.w, w.h, rhi_->RenderTargetColor(gameRT_), 0, 1, 1, 0);
-  if (hideGameOverlays) return; // a capture of the picture alone
-  const std::string badge = playTime >= 0 ? std::format("▶ Playing  {:.1f} s", playTime) : std::string("Game view (press Play)");
-  const float bw = ui.Measure(t.FontSize("overlay", 11), badge) + 18;
-  b.Rect(w.x + 10, w.y + 8, bw, 22, WithAlpha(playTime >= 0 ? t.C("accent") : t.C("win"), 0.85f), t.N("radius-pill", 12), 1, t.C("line"));
-  ui.Text(w.x + 19, w.y + 12, t.FontSize("overlay", 11), playTime >= 0 ? t.C("on-accent") : t.C("fg-dim"), badge);
 }
 
 void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {

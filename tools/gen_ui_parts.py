@@ -71,8 +71,9 @@ parts["PauseMenu"] = [
     button("quit", "panel", "pauseQuit", "타이틀로", 400, "hide:PauseMenu;show:TitleScreen", 0.15, cls="danger"),
 ]
 def row(id, parent, name, label, y, widget):
-    return [text(id + "l", parent, name + "Label", label, [40, y], [250, 60], 30, anchor="TopLeft", align="Left"),
-            E(id, parent, name, dict({"anchor": "TopLeft", "position": [300, y], "size": [480, 60]}, **widget[0]), **widget[1])]
+    h = 54 if parent == "p2" else 60
+    return [text(id + "l", parent, name + "Label", label, [40, y], [250, h], 30, anchor="TopLeft", align="Left"),
+            E(id, parent, name, dict({"anchor": "TopLeft", "position": [300, y], "size": [480, h]}, **widget[0]), **widget[1])]
 settings = [
     canvas("root", "SettingsScreen", order=30, pause=True, visible=False),
     shade("root"),
@@ -85,10 +86,12 @@ settings = [
 ]
 for k, (n, label, key) in enumerate((("master", "전체", "audio.master"), ("music", "음악", "audio.music"), ("effects", "효과음", "audio.effects"), ("voice", "목소리", "audio.voice"))):
     settings += row(n, "p1", n + "Volume", label, 30 + k * 90, ({"kind": "Slider", "value": 1.0, "bind": "settings:" + key}, {}))
-settings += row("quality", "p2", "quality", "화질", 30, ({"kind": "Selector", "options": "Auto|Potato|Low|Medium|High|Ultra", "fontSize": 30, "bind": "settings:graphics.quality"}, {}))
-settings += row("winmode", "p2", "windowMode", "창 모드", 120, ({"kind": "Selector", "options": "Windowed|Borderless|Fullscreen", "fontSize": 30, "bind": "settings:graphics.windowMode"}, {}))
-settings += row("vsync", "p2", "vsync", "수직 동기", 210, ({"kind": "Toggle", "text": "", "bind": "settings:graphics.vsync"}, {}))
-settings += row("uiscale", "p2", "uiScale", "UI 크기", 300, ({"kind": "SpinBox", "value": 1.0, "fontSize": 30, "bind": "settings:access.uiScale"}, {"UIRange": {"min": 0.75, "max": 2, "step": 0.25}}))
+settings += row("quality", "p2", "quality", "화질", 6, ({"kind": "Selector", "options": "Auto|Potato|Low|Medium|High|Ultra", "fontSize": 30, "bind": "settings:graphics.quality"}, {}))
+settings += row("winmode", "p2", "windowMode", "창 모드", 66, ({"kind": "Selector", "options": "Windowed|Borderless|Fullscreen", "fontSize": 30, "bind": "settings:graphics.windowMode"}, {}))
+settings += row("vsync", "p2", "vsync", "수직 동기", 126, ({"kind": "Toggle", "text": "", "bind": "settings:graphics.vsync"}, {}))
+settings += row("uiscale", "p2", "uiScale", "UI 크기", 186, ({"kind": "SpinBox", "value": 1.0, "fontSize": 30, "bind": "settings:access.uiScale"}, {"UIRange": {"min": 0.75, "max": 2, "step": 0.25}}))
+for k, (n, label, key) in enumerate((("rayshadows", "광선 그림자", "rayShadows"), ("rayreflect", "광선 반사", "rayReflections"), ("rayindirect", "광선 간접광", "rayIndirect"))):
+    settings += row(n, "p2", n, label, 246 + k * 60, ({"kind": "Selector", "options": "Default|On|Off", "fontSize": 30, "bind": "settings:graphics." + key}, {}))
 for k, (n, label, action) in enumerate((("bjump", "점프", "Jump"), ("battack", "공격", "Fire"), ("binteract", "상호작용", "Interact"))):
     settings += row(n, "p3", n, label, 30 + k * 90, ({"kind": "KeyBind", "text": action, "fontSize": 30}, {}))
 settings.append(button("done", "panel", "settingsDone", "확인", 650, "hide:SettingsScreen", w=360))

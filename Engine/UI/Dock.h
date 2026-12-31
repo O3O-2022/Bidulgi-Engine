@@ -32,6 +32,7 @@ struct DockState {
   int root = -1;
   std::unordered_set<int> iconLeaves;                  // leaves whose tabs have room for their icons (last layout)
   std::unordered_map<std::string, std::string> titles; // panel id -> tab label
+  std::unordered_map<std::string, std::string> notes;  // panel id -> a short state shown at the right of its tab bar ("Playing")
   // Panels opened only from a menu (Package Manager): Load keeps them when the saved layout has them, but never adds
   // them to a layout saved without them (other known panels missing from a saved layout are added to its first leaf).
   std::unordered_set<std::string> menuOnly;

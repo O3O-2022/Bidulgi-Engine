@@ -19,9 +19,10 @@
 {"id":"coin8","name":"coin8","pos":[24.5,3.7,0],"scale":[0.5,0.5,0.5],"MeshRenderer":{"mesh":"Sphere","material":"Gold"}}
 {"id":"coin9","name":"coin9","pos":[28,1.2,0],"scale":[0.5,0.5,0.5],"MeshRenderer":{"mesh":"Sphere","material":"Gold"}}
 {"id":"coin10","name":"coin10","pos":[30,1.2,0],"scale":[0.5,0.5,0.5],"MeshRenderer":{"mesh":"Sphere","material":"Gold"}}
-{"id":"hud","name":"HUD","UICanvas":{}}
-{"id":"ui_score","name":"score","parent":"hud","UIElement":{"kind":"Text","anchor":"TopLeft","position":[40,28],"size":[360,70],"text":"점수 0","fontSize":46,"align":"Left","color":[0,0,0,0.35],"cornerRadius":12}}
-{"id":"ui_best","name":"best","parent":"hud","UIElement":{"kind":"Text","anchor":"TopRight","position":[-40,28],"size":[360,70],"text":"최고 0","fontSize":46,"align":"Right","color":[0,0,0,0.35],"cornerRadius":12}}
-{"id":"ui_left","name":"btnLeft","parent":"hud","UIElement":{"onClick":"Hero:OnLeft","kind":"Button","anchor":"BottomLeft","position":[40,-40],"size":[150,110],"text":"◀","fontSize":56}}
-{"id":"ui_right","name":"btnRight","parent":"hud","UIElement":{"onClick":"Hero:OnRight","kind":"Button","anchor":"BottomLeft","position":[210,-40],"size":[150,110],"text":"▶","fontSize":56}}
-{"id":"ui_jump","name":"btnJump","parent":"hud","UIElement":{"onClick":"Hero:OnJump","kind":"Button","anchor":"BottomRight","position":[-40,-40],"size":[220,110],"text":"점프","fontSize":48}}
+{"id":"hud","name":"HUD","UICanvas":{"matchHeight":0.5},"UILook":{"style":"clean"}}
+{"id":"ui_safe","name":"safeArea","parent":"hud","UIElement":{"kind":"Spacer","anchor":"Stretch","position":[0,0],"size":[0,0]},"UIFit":{"safeArea":true}}
+{"id":"ui_score","name":"score","parent":"ui_safe","UIElement":{"kind":"Panel","anchor":"TopLeft","position":[40,28],"size":[360,70],"text":"점수 0","fontSize":46,"align":"Left"}}
+{"id":"ui_best","name":"best","parent":"ui_safe","UIElement":{"kind":"Panel","anchor":"TopRight","position":[-40,28],"size":[360,70],"text":"최고 0","fontSize":46,"align":"Right"}}
+{"id":"ui_left","name":"btnLeft","parent":"ui_safe","UIElement":{"onClick":"Hero:OnLeft","kind":"Button","anchor":"BottomLeft","position":[40,-40],"size":[150,110],"text":"◀","fontSize":56}}
+{"id":"ui_right","name":"btnRight","parent":"ui_safe","UIElement":{"onClick":"Hero:OnRight","kind":"Button","anchor":"BottomLeft","position":[210,-40],"size":[150,110],"text":"▶","fontSize":56}}
+{"id":"ui_jump","name":"btnJump","parent":"ui_safe","UIElement":{"onClick":"Hero:OnJump","kind":"Button","anchor":"BottomRight","position":[-40,-40],"size":[220,110],"text":"점프","fontSize":48}}

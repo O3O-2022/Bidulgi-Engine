@@ -221,3 +221,21 @@ TEST_CASE("subtitles: a line for its time, at the player's subtitle size; driven
   GameSettings::Instance().Reset();
   rt.End();
 }
+
+TEST_CASE("ui settings: a control bound to a setting this PC cannot show is greyed out (ray traced effects)") {
+  const auto rays = GameSettings::Instance().rayTracing;
+  GameSettings::Instance().rayTracing = [] { return false; };
+  Scene s;
+  CHECK(ReadSceneText(s, R"({"v":1,"scene":"S"}
+{"id":"c","name":"c","UICanvas":{}}
+{"id":"ray","name":"ray","parent":"c","UIElement":{"kind":"Selector","options":"Default|On|Off","bind":"settings:graphics.rayShadows"}}
+{"id":"sync","name":"sync","parent":"c","UIElement":{"kind":"Toggle","bind":"settings:graphics.vsync"}}
+)", nullptr, nullptr, nullptr));
+  CommandBus bus(s);
+  UIRuntime rt;
+  rt.Begin(s, bus);
+  rt.Frame(s, bus);
+  CHECK(!El(s, "ray").interactable && El(s, "sync").interactable);
+  rt.End();
+  GameSettings::Instance().rayTracing = rays;
+}

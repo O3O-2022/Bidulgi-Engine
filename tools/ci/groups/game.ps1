@@ -356,7 +356,7 @@ $p = Start-Process "$fps/Builds/Windows-Development/Range Test.exe" -ArgumentLis
 Remove-Item Env:BDG_PLAYER_CACHE, Env:BDG_PLAYER_QUIET, Env:BDG_AUDIO_NULL
 $fplog = Get-Content "$fps/Builds/Windows-Development/Bidulgi.log" -Raw -Encoding utf8
 Write-Host "----- built fps game (exit $($p.ExitCode))"; Write-Host $fplog
-if ($fpsBuild -ne 0 -or $p.ExitCode -ne 0 -or $fplog -notmatch 'player: 120 frames, 2.00 s of game time, 20 C# behaviours, camera yes, ui elements 6' -or $fplog -notmatch 'physics: jolt 31 bodies') { $errors += 'fps template build / player failed' }
+if ($fpsBuild -ne 0 -or $p.ExitCode -ne 0 -or $fplog -notmatch 'player: 120 frames, 2.00 s of game time, 20 C# behaviours, camera yes, ui elements 7' -or $fplog -notmatch 'physics: jolt 31 bodies') { $errors += 'fps template build / player failed' }
 if ($fplog -notmatch 'best score: 1') { $errors += 'fps template: the built game did not load the best score the editor run saved' }
 Remove-Item -Recurse -Force "$env:APPDATA/My Studio/Range Test" -ErrorAction SilentlyContinue
 # 2D platformer template: Box2D hero runs right through two coins, jumps, the camera follows, a click on the HUD's
@@ -380,7 +380,7 @@ $p = Start-Process "$plat/Builds/Windows-Development/Coin Run.exe" -ArgumentList
 Remove-Item Env:BDG_PLAYER_CACHE, Env:BDG_PLAYER_QUIET, Env:BDG_AUDIO_NULL
 $pplog = Get-Content "$plat/Builds/Windows-Development/Bidulgi.log" -Raw -Encoding utf8
 Write-Host "----- built platformer (exit $($p.ExitCode))"; Write-Host $pplog
-if ($platBuild -ne 0 -or $p.ExitCode -ne 0 -or $pplog -notmatch 'player: 90 frames, 1.50 s of game time, 13 C# behaviours, camera yes, ui elements 3' -or $pplog -notmatch 'box2d 20 bodies') { $errors += 'platformer template build / player failed' }
+if ($platBuild -ne 0 -or $p.ExitCode -ne 0 -or $pplog -notmatch 'player: 90 frames, 1.50 s of game time, 13 C# behaviours, camera yes, ui elements 4' -or $pplog -notmatch 'box2d 20 bodies') { $errors += 'platformer template build / player failed' }
 # Third-person template (7-1b): generated humanoid with blend spaces and foot IK, follow camera; the editor plays it
 # with injected keys (walk, jump, run up the stairs, the camera stops at a wall, mouse look, K = death ragdoll), then the built game
 $tp = Join-Path $env:RUNNER_TEMP 'bdg-thirdperson'
@@ -403,7 +403,7 @@ $p = Start-Process "$tp/Builds/Windows-Development/Hero Test.exe" -ArgumentList 
 Remove-Item Env:BDG_PLAYER_CACHE, Env:BDG_PLAYER_QUIET, Env:BDG_AUDIO_NULL
 $tplog = Get-Content "$tp/Builds/Windows-Development/Bidulgi.log" -Raw -Encoding utf8
 Write-Host "----- built thirdperson game (exit $($p.ExitCode))"; Write-Host $tplog
-if ($tpBuild -ne 0 -or $p.ExitCode -ne 0 -or $tplog -notmatch 'player: 120 frames, 2.00 s of game time, 2 C# behaviours, camera yes, ui elements 3' -or $tplog -notmatch 'animation: stopped \(1 animators') { $errors += 'thirdperson template build / player failed' }
+if ($tpBuild -ne 0 -or $p.ExitCode -ne 0 -or $tplog -notmatch 'player: 120 frames, 2.00 s of game time, 2 C# behaviours, camera yes, ui elements 4' -or $tplog -notmatch 'animation: stopped \(1 animators') { $errors += 'thirdperson template build / player failed' }
 
 # Round 7 multiplayer arena template: bdg new --template arena -> bdg build -> the built game as a dedicated server
 # (--server, no window) and two clients (--connect, 5 % loss): both join, get their players, and the server's

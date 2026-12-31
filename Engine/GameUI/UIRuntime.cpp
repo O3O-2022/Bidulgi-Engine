@@ -315,6 +315,7 @@ void UIRuntime::HideSubtitle(Scene& scene) {
 void UIRuntime::BindSetting(UIElement& e, const std::string& key, State& st) {
   GameSettings& gs = GameSettings::Instance();
   if (gs.GetJson(key).empty()) return;
+  if (!gs.Supported(key)) e.interactable = false; // e.g. the ray traced effects without such a GPU: shown, greyed out
   const bool choice = e.kind == UIKind::Selector || e.kind == UIKind::Dropdown || e.kind == UIKind::RadioGroup || e.kind == UIKind::Tabs;
   if (st.setting && e.value != st.set) { // the player moved it
     std::string json;
