@@ -20,6 +20,9 @@ struct RtDenoiseSettings {
   float minWeight = 0.08f; // of a new frame against a long history
   float room = 1.f;        // times the neighbourhood's spread the history may stand off from its mean
   int passes = 3;          // a-trous steps 1, 2, 4, ...
+  // Sun shadows: s is the penumbra's half width in pixels / 16 (0 where the ray got through). Neighbours are mixed
+  // only where a penumbra is wide, and no further than a quarter of it: hard and thin shadows stay as the rays found them.
+  bool penumbra = false;
 };
 
 class RtDenoise {

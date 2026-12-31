@@ -161,6 +161,9 @@ void RHI::SignalSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint
 }
 
 void RHI::Flush() { glFlush(); }
+void RHI::CopyTexture(TextureHandle from, TextureHandle to, int32_t w, int32_t h) {
+  if (from.Valid() && to.Valid()) glCopyImageSubData(from.id, GL_TEXTURE_2D, 0, 0, 0, 0, to.id, GL_TEXTURE_2D, 0, 0, 0, 0, w, h, 1);
+}
 void RHI::WaitSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count) {
   if (!s.Valid() || !Gl().ok || count > 16) return;
   GLuint ids[16];
@@ -199,6 +202,7 @@ BufferHandle RHI::ImportBuffer(void*, uint64_t) { return {}; }
 void RHI::ReleaseImportedBuffer(uint32_t) {}
 void RHI::WaitSemaphore(SemaphoreHandle, const TextureHandle*, uint32_t) {}
 void RHI::Flush() {}
+void RHI::CopyTexture(TextureHandle, TextureHandle, int32_t, int32_t) {}
 bool RHI::ReadTexture(TextureHandle, int32_t, int32_t, std::vector<float>&, int32_t) { return false; }
 bool RHI::TextureSize(TextureHandle, int32_t&, int32_t&, int32_t) const { return false; }
 #endif

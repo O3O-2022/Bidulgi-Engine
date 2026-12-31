@@ -15,18 +15,19 @@ struct Params {
   glm::vec4 camPos, sunDir, sunColor, sky, ground, boxMin, boxMax;
   glm::ivec4 probeCount;
   glm::uvec4 grid, misc;
-  glm::vec4 limits, zenith, horizon, skyGround;
+  glm::vec4 limits, zenith, horizon, skyGround, camFwd;
 };
-static_assert(sizeof(Params) == 64 + 7 * 16 + 7 * 16 && sizeof(RtLight) == 64);
+static_assert(sizeof(Params) == 64 + 7 * 16 + 8 * 16 && sizeof(RtLight) == 64);
 } // namespace
 
 bool VulkanRT::Impl::InitReflect() {
-  VkDescriptorSetLayoutBinding bindings[7];
-  for (uint32_t i = 0; i < 7; ++i) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+  VkDescriptorSetLayoutBinding bindings[8]; // 7: the prepass surfaces (shadow.comp)
+  for (uint32_t i = 0; i < 8; ++i) bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
   bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
   bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+  bindings[7].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
   VkDescriptorSetLayoutCreateInfo si{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  si.bindingCount = 7;
+  si.bindingCount = 8;
   si.pBindings = bindings;
   if (!Ok(vkCreateDescriptorSetLayout(device, &si, nullptr, &reflectSetLayout), "reflect set layout")) return false;
   VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -50,7 +51,7 @@ bool VulkanRT::Impl::InitReflect() {
       !make(kSpirv_gi, sizeof(kSpirv_gi), giPipeline))
     return false;
   const VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kFrames},
-                                         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kFrames},
+                                         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2 * kFrames},
                                          {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 * kFrames}};
   VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   di.maxSets = kFrames;
@@ -74,6 +75,9 @@ bool VulkanRT::Impl::InitReflect() {
 bool VulkanRT::Impl::Reflect(const SharedImage& image, const RtReflectFrame& frame) {
   const auto found = images.find(image.id);
   if (lost || !hasScene || found == images.end()) return false;
+  const auto surface = images.find(frame.surface.id);
+  const bool fromSurface = frame.pass == RtReflectFrame::Pass::SunShadows;
+  if (fromSurface && surface == images.end()) return false;
   VkCommandBuffer c = Begin(); // from here the slot's buffers are free
   if (!c) return false;
   Mirror& m = mirror[slot];
@@ -110,11 +114,12 @@ bool VulkanRT::Impl::Reflect(const SharedImage& image, const RtReflectFrame& fra
   p.boxMax = glm::vec4(frame.boxMax, 0);
   p.probeCount = glm::ivec4(frame.probeCount, probes ? 1 : 0);
   p.grid = glm::uvec4(image.w, image.h, frame.frame, 0);
-  p.misc = glm::uvec4(0, (uint32_t)frame.lights.size(), 0, 0);
+  p.misc = glm::uvec4(frame.sunRays, (uint32_t)frame.lights.size(), 0, 0);
   p.limits = glm::vec4(frame.sunRadius, frame.mirrorBelow, frame.offAbove, frame.giRange);
   p.zenith = glm::vec4(frame.zenith, frame.skyDrawn ? 1.f : 0.f);
   p.horizon = glm::vec4(frame.horizon, 0);
   p.skyGround = glm::vec4(frame.skyGround, 0);
+  p.camFwd = glm::vec4(frame.camFwd, 0);
   std::memcpy(m.params.mapped, &p, sizeof(p));
   if (lightBytes) std::memcpy(static_cast<uint8_t*>(m.params.mapped) + sizeof(p), frame.lights.data(), lightBytes);
 
@@ -138,6 +143,16 @@ bool VulkanRT::Impl::Reflect(const SharedImage& image, const RtReflectFrame& fra
   writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
   writes[1].pImageInfo = &target;
   vkUpdateDescriptorSets(device, 7, writes, 0, nullptr);
+  if (fromSurface) {
+    const VkDescriptorImageInfo from{VK_NULL_HANDLE, surface->second.view, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    w.dstSet = m.set;
+    w.dstBinding = 7;
+    w.descriptorCount = 1;
+    w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    w.pImageInfo = &from;
+    vkUpdateDescriptorSets(device, 1, &w, 0, nullptr);
+  }
 
   // taken over from OpenGL, written, and given back (the layout stays general)
   VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -148,6 +163,12 @@ bool VulkanRT::Impl::Reflect(const SharedImage& image, const RtReflectFrame& fra
   b.subresourceRange = kColor;
   b.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
   vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+  if (fromSurface) {
+    VkImageMemoryBarrier in = b;
+    in.image = surface->second.image;
+    in.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &in);
+  }
   vkCmdResetQueryPool(c, m.query, 0, 2);
   vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m.query, 0);
   vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, frame.pass == RtReflectFrame::Pass::SunShadows ? shadowPipeline
@@ -160,11 +181,12 @@ bool VulkanRT::Impl::Reflect(const SharedImage& image, const RtReflectFrame& fra
   b.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
   b.dstAccessMask = 0;
   vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-  rhi->SignalSemaphore(glDoneGL, &image.texture, 1);
+  const TextureHandle handed[2] = {image.texture, fromSurface ? frame.surface.texture : TextureHandle{}};
+  rhi->SignalSemaphore(glDoneGL, handed, fromSurface ? 2 : 1);
   rhi->Flush(); // Vulkan waits for this signal
   if (!Submit(c, true)) return false;
   m.timed = true;
-  rhi->WaitSemaphore(vkDoneGL, &image.texture, 1);
+  rhi->WaitSemaphore(vkDoneGL, handed, fromSurface ? 2 : 1);
   rhi->Flush(); // without it the driver holds the wait until the frame ends
   return true;
 }
