@@ -211,6 +211,7 @@ void RHI::CopyBuffer(BufferHandle from, BufferHandle to, size_t size) {
 void RHI::DestroyBuffer(BufferHandle b) {
   if (!b.Valid()) return;
   if (auto it = bufferBytes_.find(b.id); it != bufferBytes_.end()) { mem_.buffers -= it->second; bufferBytes_.erase(it); }
+  ReleaseImportedBuffer(b.id);
 #ifdef BDG_GLES
   if (auto it = storage_.find(b.id); it != storage_.end()) {
     if (it->second.tex) glDeleteTextures(1, &it->second.tex);

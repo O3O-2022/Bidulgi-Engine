@@ -63,7 +63,6 @@ void RtReflect::Trace(const DynamicGI& world, const Light3D& light, const Camera
   out.rgba.clear();
   if (w <= 0 || h <= 0) return;
   const RayScene& scene = world.Scene();
-  const float stamp = Stamp(frame);
   const int perFrame = std::clamp((rays + w - 1) / std::max(w, 1), 1, h);
   // rows in a stride that is coprime with the height, so what one frame traces is spread over the picture
   int stride = 7;
@@ -79,7 +78,6 @@ void RtReflect::Trace(const DynamicGI& world, const Light3D& light, const Camera
   std::iota(ids.begin(), ids.end(), 0);
   std::for_each(BDG_PAR ids.begin(), ids.end(), [&](int k) {
     float* px = &out.rgba[(size_t)k * 4];
-    px[3] = -stamp;
     if (!have) return;
     const int x = k % w, y = out.y[(size_t)(k / w)];
     const glm::vec2 ndc = (glm::vec2(x + 0.5f, y + 0.5f) / glm::vec2((float)w, (float)h)) * 2.f - 1.f;
@@ -92,14 +90,15 @@ void RtReflect::Trace(const DynamicGI& world, const Light3D& light, const Camera
     const glm::vec3 n = normal[hit.tri], p = cam.pos + d * hit.t;
     glm::vec3 R = glm::reflect(d, n);
     if (r > kMirrorBelow) { // inside the lobe: a microfacet normal by GGX, a different one every frame (the accumulation averages them)
-      const uint32_t s = Hash((uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u ^ frame * 83492791u);
-      const float a2 = r * r * r * r, u1 = U01(s), u2 = U01(Hash(s + 1u));
+      const uint32_t s = Hash((uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u); // a low-discrepancy step per frame from a per-pixel start
+      const float a2 = r * r * r * r, u1 = glm::fract(U01(s) + (float)(frame % 1024) * 0.7548776662f), u2 = glm::fract(U01(Hash(s + 1u)) + (float)(frame % 1024) * 0.5698402909f);
       const float cosT = std::sqrt((1.f - u1) / (1.f + (a2 - 1.f) * u1)), sinT = std::sqrt(std::max(1.f - cosT * cosT, 0.f)), phi = 2.f * kPi * u2;
       const glm::vec3 t = glm::normalize(std::fabs(n.x) > 0.5f ? glm::cross(n, glm::vec3(0, 1, 0)) : glm::cross(n, glm::vec3(1, 0, 0))), b = glm::cross(n, t);
       const glm::vec3 H = t * (sinT * std::cos(phi)) + b * (sinT * std::sin(phi)) + n * cosT;
       const glm::vec3 R2 = glm::reflect(d, H);
       if (glm::dot(R2, n) > 0.f) R = R2;
     }
+    px[3] = -(1.f + r);
     RayHit h2;
     const bool got = scene.Intersect(p + n * 0.01f, R, 1e30f, h2);
     if (!got || h2.backface) return; // nothing there (the sky): the probe knows it better
@@ -108,7 +107,7 @@ void RtReflect::Trace(const DynamicGI& world, const Light3D& light, const Camera
     px[0] = c.x;
     px[1] = c.y;
     px[2] = c.z;
-    px[3] = stamp;
+    px[3] = 1.f + r;
   });
 }
 

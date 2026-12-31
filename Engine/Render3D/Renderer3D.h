@@ -3,6 +3,7 @@
 // drawn in linear light into an HDR target (RGBA16F, MSAA by tier); post-processing (bloom, ACES tone mapping,
 // FXAA, queue 3-5) writes the display-encoded result into the caller's RGBA8 target, which the UI shows as an
 // image. Editor overlays (grid, selection outline) go on top of the final picture with the scene's depth.
+#include "Render3D/RtDenoise.h"
 #include "Anim/Skeleton.h"
 #include "Render3D/MeshGen.h"
 #include "Render3D/ColorGrading.h"
@@ -24,6 +25,7 @@ struct Mesh3D {
   uint32_t indexCount = 0;
   glm::vec3 boundsMin{0}, boundsMax{0}; // local box (culling); equal = unknown, never culled
   std::shared_ptr<const MeshData> source; // CPU copy (lightmap unwrap and ray casts); null for meshes made elsewhere
+  std::shared_ptr<const MeshData> bind;   // skinned targets: the bind pose (the ray tracer takes indices and UVs from it)
   uint64_t contentHash = 0;               // of the vertex and index data (baked GI cache keys)
   // Skinned targets (GFX-5): the pose before the last Skin call, for motion vectors, and which call posed it.
   BufferHandle prevVertices;
@@ -275,6 +277,12 @@ struct RenderStats {
   uint32_t decals = 0;      // GFX-14: decals painted
   bool rtGi = false;        // GFX-11: fine indirect light from rays replaced the probe light (and SSAO)
   bool rtReflect = false;   // GFX-10: reflections from rays were blended in
+  bool rtReflectGpu = false; // ... and the rays ran on the ray tracing GPU
+  double rtReflectMs = -1;   // GPU time of a recent ray dispatch
+  double rtReflectCpuMs = 0; // CPU time of the reflection step (scene, rays, accumulation)
+  uint32_t rtPending = 0;    // meshes not in the traced scene yet (built a few per frame)
+  bool rtShadow = false;     // GFX-13: the sun's shadows came from rays
+  double rtShadowCpuMs = 0;  // CPU time of that step
   bool ssr = false;         // screen-space reflections were traced (round 6; not on the first frame after a cut)
   bool volumetricFog = false; // the froxel fog ran (round 6)
   bool dynamicGI = false;     // GI Tier 1 updated the probe volume this frame (round 6)
@@ -283,6 +291,9 @@ struct RenderStats {
 
 class DynamicGI;
 class RtReflect;
+namespace rt {
+class VulkanRT;
+}
 struct DdsImage;
 class Renderer3D {
 public:
@@ -416,13 +427,23 @@ private:
     glm::vec3 prevPos{0.f}, prevFwd{0.f, 0.f, -1.f};
     bool valid = false;
     uint32_t frame = 0, sceneAge = 0;
+    RtDenoise::View denoise; // the reflections (GFX-12)
+    TextureHandle shared; // the same image written by the ray tracing GPU (an rt::SharedImage)
+    uint32_t sharedId = 0;
+    uint32_t buildFrames = 0; // while the traced scene is still being built a few meshes per frame
+    double buildWorst = 0;    // the longest such step (CPU ms)
   };
+  bool GpuRays(); // ray tracing beside OpenGL (GFX-9), made at the first use; false when this machine cannot
+  std::shared_ptr<rt::VulkanRT> vk_;
+  bool vkTried_ = false;
   PipelineHandle decalA_, decalN_;     // GFX-14: albedo and normal passes of the decal boxes (vertex pulling, no depth test: the prepass depth is read)
   RenderTargetHandle decalAlbedo_, decalNormal_;
   int32_t decalW_ = 0, decalH_ = 0;
   BufferHandle decalFrame_, decalData_;
   std::unordered_map<uint32_t, RtState> rtRefl_, rtGi_; // the same stages for the reflections (GFX-10) and the fine indirect light (GFX-11)
   PipelineHandle rtAccum_, rtBlur_;
+  RtDenoise rtDenoise_;
+  std::unordered_map<uint32_t, RtState> rtShadows_; // GFX-13: the sun by ray, full size
   BufferHandle rtUbo_;
   std::shared_ptr<RtReflect> rtReflect_;
   int32_t shadowSize_ = 0, shadowTiles_ = 0;

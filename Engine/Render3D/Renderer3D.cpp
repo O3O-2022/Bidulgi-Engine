@@ -1,6 +1,9 @@
 #include <meshoptimizer.h>
 #include "Render3D/Renderer3D.h"
 #include "Render3D/RtReflect.h"
+#ifndef __EMSCRIPTEN__
+#include "RT/RtDraws.h"
+#endif
 #include "Render3D/DynamicGI.h"
 #include "Core/DDS.h"
 #include "Assets/GltfImport.h"
@@ -15,6 +18,7 @@
 #include <unordered_set>
 #include <cmath>
 #include <cstring>
+#include <numeric>
 #include <string>
 #include <format>
 #include <functional>
@@ -45,6 +49,7 @@ const char* kFrameUBO = R"(layout(std140, binding = 1) uniform Frame3D {
   vec4 uSsr;                                     // SSR (round 6): on (previous frame there), max distance m, thickness m, steps
   vec4 uCloud; vec4 uCloud2;                     // clouds (GFX-1): wind offset x, z, coverage, steps; base, thickness, density, -
   vec4 uRt;                                      // reflections from rays (GFX-10): x = on
+  vec4 uRtSun;                                   // the sun by ray (GFX-13): x = on
   vec4 uDecal;                                   // decals (GFX-14): x = the decal images are there
 };
 )";
@@ -539,6 +544,10 @@ layout(binding = 23) uniform sampler2D uDecalA;    // GFX-14: decal albedo (rgb)
 layout(binding = 24) uniform sampler2D uDecalN;    // GFX-14: decal normal (rgb * 0.5 + 0.5) where a decal has a normal map
 layout(binding = 22) uniform sampler2D uRtGi;      // GFX-11: indirect light from rays, half size (rgb, a = how much to trust it)
 layout(binding = 21) uniform sampler2D uRtRefl;    // GFX-10: reflections from rays, half size (rgb, a = how much to trust it)
+#ifndef GL_ES
+layout(binding = 25) uniform sampler2D uRtSunLit;  // GFX-13: the sun seen by ray (a = the share that sees it)
+layout(binding = 26) uniform sampler2D uRtSunInfo; // ... and (y) the depth of the surface each ray looked at
+#endif
 #SSR_FN
 #VIEW_FN
 layout(std430, binding = 2) readonly buffer LightList3D { vec4 uLL[]; }; // per light: pos + range, colour, dir + cos outer, cos inner + spot
@@ -885,6 +894,27 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
   vec3 color = diffuse / PI * (1.0 - Fd) * irradiance + spec;
   return color * lc.rgb * window * shadow;
 }
+#ifndef GL_ES
+// GFX-13: the ray traced sun. What the rays did not look at (glass, water over the surface) keeps the shadow map.
+float RaySun(float mapped) {
+  float z = dot(vWorld - uCamPos.xyz, uCamFwd.xyz);
+  // the four texels around this pixel that looked at this surface (a result of half the size does not bleed over edges)
+  ivec2 size = textureSize(uRtSunLit, 0);
+  vec2 at = gl_FragCoord.xy * uScreen.zw * vec2(size) - 0.5;
+  ivec2 first = ivec2(floor(at));
+  vec2 f = at - vec2(first);
+  float sum = 0.0, weight = 0.0;
+  for (int k = 0; k < 4; ++k) {
+    ivec2 q = clamp(first + ivec2(k & 1, k >> 1), ivec2(0), size - 1);
+    float seen = texelFetch(uRtSunInfo, q, 0).y;
+    if (seen < 0.0 || abs(z - seen) > 0.04 * z + 0.04) continue;
+    float w = ((k & 1) != 0 ? f.x : 1.0 - f.x) * ((k >> 1) != 0 ? f.y : 1.0 - f.y) + 1e-4;
+    sum += texelFetch(uRtSunLit, q, 0).a * w;
+    weight += w;
+  }
+  return weight > 0.0 ? sum / weight * CloudShadow(vWorld) : mapped;
+}
+#endif
 )" R"(void main() {
   gKind = Kinds(uKindA.x, uKindA.y, uKindA.z, uKindC.rgb, uKindA.w, uKindB.rgb, uKindB.w, uKindC.w, uObjects[vObject].lightmap.w);
   // The surface and every derivative are taken before any branch (implicit LOD needs uniform control flow).
@@ -992,12 +1022,19 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
            : view == 8 ? (uShadow.x < 0.5 ? vec3(0.3)
                           : vec3[](vec3(1.0, 0.35, 0.3), vec3(0.35, 1.0, 0.35), vec3(0.35, 0.5, 1.0), vec3(1.0, 0.9, 0.3))[ShadowCascade(vWorld)]
                             * (0.4 + 0.6 * ShadowFactor(vWorld, ng)))                              // shadow cascades, darkened in shadow
-           : vec3(ShadowFactor(vWorld, ng));
+           :
+#ifndef GL_ES
+             uRtSun.x > 0.5 ? vec3(RaySun(ShadowFactor(vWorld, ng))) :
+#endif
+             vec3(ShadowFactor(vWorld, ng));
     oColor = vec4(pow(d, vec3(2.2)), 1.0); // data, not colour: undo the display curve applied in post
     return;
   }
   vec3 f0 = mix(vec3(0.04), base.rgb, metallic), diffuse = base.rgb * (1.0 - metallic);
   float sunlit = ShadowFactor(vWorld, ng);
+#ifndef GL_ES
+  if (uRtSun.x > 0.5) sunlit = RaySun(sunlit);
+#endif
   if (gKinds && gKind.skin > 0.0) // where skin turns away from the sun the shadow map would only cut off the wrapped light
     sunlit = mix(sunlit, 1.0, gKind.skin * (1.0 - smoothstep(-0.1, 0.35, dot(ng, L))));
   sunlit *= gParSun; // the relief shadows itself (GFX-6)
@@ -1022,7 +1059,7 @@ vec3 AreaLight(vec4 lp, vec4 lc, vec4 ld, vec4 lk, vec3 world, vec3 ng, vec3 N, 
   vec3 env = ProbeSpecular(probe, R, vWorld, rough);   // and what the surface mirrors, blurred by roughness
   if (uRt.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // GFX-10: what rays found off screen, under the SSR below (where the picture has it, SSR wins; at its fading edge both mix)
     vec4 rtr = textureLod(uRtRefl, gl_FragCoord.xy * uScreen.zw, 0.0);
-    env = mix(env, rtr.rgb, rtr.a * (1.0 - smoothstep(0.25, 0.32, rough)));
+    env = mix(env, rtr.rgb, rtr.a * (1.0 - smoothstep(0.55, 0.65, rough)));
   }
   if (uSsr.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // (under a coat the march is the coat's) // screen-space reflection where the ray finds the picture; the probe elsewhere
     vec4 ssr = TraceSSR(vWorld, ng, R, rough);
@@ -2323,6 +2360,7 @@ struct FrameData {
   float ssr[4];
   float cloud[4], cloud2[4];
   float rt[4];
+  float rtSun[4];
   float decal[4];
 };
 struct SsaoData { float ao[4], ao2[4]; };
@@ -2726,6 +2764,7 @@ bool Renderer3D::Init(RHI& rhi) {
     decalFrame_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(float) * (16 * 2 + 4 * 2), true);
     decalData_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, (size_t)kDecalBlock * 40 * sizeof(float) * (kMaxDecals / kDecalBlock), true);
   }
+  if (!rtDenoise_.Init(rhi, pp)) return false;
   if (!ssao_.Valid() || !aoBlur_.Valid() || !occReduce_.Valid() || !rtAccum_.Valid() || !rtBlur_.Valid()) return false;
   ssaoUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(SsaoData), true);
   { // temporal anti-aliasing (round 6)
@@ -2904,10 +2943,20 @@ void Renderer3D::Shutdown() {
   rhi_->DestroyBuffer(decalData_);
   for (auto* stages : {&rtRefl_, &rtGi_}) for (auto& [id, st] : *stages) {
     rhi_->DestroyTexture(st.rays);
+#ifndef __EMSCRIPTEN__
+    if (st.sharedId) {
+      rt::SharedImage old{st.shared, st.w, st.h, st.sharedId};
+      vk_->DestroyImage(old);
+    }
+#endif
     for (RenderTargetHandle t : {st.acc[0], st.acc[1], st.blur}) rhi_->DestroyRenderTarget(t);
+    rtDenoise_.Destroy(st.denoise);
   }
+  rtDenoise_.Shutdown();
   rtRefl_.clear();
   rtGi_.clear();
+  vk_.reset(); // before the RHI it shares with goes
+  vkTried_ = false;
   for (auto& [id, st] : occlusion_) {
     rhi_->DestroyRenderTarget(st.rt);
     for (uint32_t slot : st.slots) rhi_->DestroyReadback(slot);
@@ -3046,6 +3095,7 @@ void Renderer3D::DestroySkinSource(SkinSource& s) {
 
 Mesh3D Renderer3D::CreateSkinTarget(const MeshData& bind) {
   Mesh3D m = CreateMesh(bind);
+  m.bind = std::move(m.source); // (GFX-12: the ray tracer)
   m.source.reset();      // the pose changes every frame: no lightmap unwrap or baked-GI cache for it
   m.contentHash = 0;
   for (Mesh3D::Lod& l : m.lods) rhi_->DestroyBuffer(l.indices); // the bind pose's levels would not follow the pose
@@ -3383,9 +3433,13 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   const bool taaOn = q.taa && view == DebugView::Lit && !(extras && extras->linearOutput);
   // Screen-space reflections (round 6): per-pixel lighting on a camera's lit view; they read the previous frame.
   const bool ssrOn = q.ssr && q.lighting == LightingMode::Pixel && view == DebugView::Lit && !(extras && extras->linearOutput);
-  // Reflections of what is off screen (GFX-10): rays traced on the CPU for now (Render3D/RtReflect), per-pixel lighting on a camera's lit view.
-  const bool rtOn = q.rtReflect > 0 && rtAccum_.Valid() && rtBlur_.Valid() && q.lighting == LightingMode::Pixel && (view == DebugView::Lit || view == DebugView::Reflections) &&
+  // Reflections of what is off screen (GFX-10): rays on the ray tracing GPU (or, for checks, the CPU), per-pixel lighting on a camera's lit view.
+  bool rtOn = q.rtReflect > 0 && rtAccum_.Valid() && rtBlur_.Valid() && q.lighting == LightingMode::Pixel && (view == DebugView::Lit || view == DebugView::Reflections) &&
                     !(extras && extras->linearOutput);
+  if (rtOn && !q.rtReflectCpu) rtOn = GpuRays();
+  bool rtShadowOn = q.rtShadow > 0 && light.shadows && light.intensity > 0 && glm::length(light.toLight) > 1e-6f && q.lighting == LightingMode::Pixel &&
+                    (view == DebugView::Lit || view == DebugView::Shadow) && !(extras && extras->linearOutput);
+  if (rtShadowOn) rtShadowOn = GpuRays();
   // Fine indirect light (GFX-11): a ray per pixel at half size; the probes still give what is far. It replaces SSAO where it runs.
   const bool rtGiOn = q.rtGi > 0 && rtAccum_.Valid() && rtBlur_.Valid() && q.lighting == LightingMode::Pixel && (view == DebugView::Lit || view == DebugView::Indirect) && !(extras && extras->linearOutput);
   // Decals (GFX-14): painted into two full-size images before the scene pass, which reads them (per-pixel lighting, a camera's lit picture).
@@ -3672,6 +3726,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   Put(f.camFwd, glm::normalize(cam.target - cam.position));
   std::memcpy(f.prevViewProj, glm::value_ptr(temporal && temporal->valid ? temporal->prevVP : vp0), sizeof(f.prevViewProj));
   f.rt[0] = rtOn ? 1.f : 0.f;
+  f.rtSun[0] = rtShadowOn ? 1.f : 0.f;
   f.rt[1] = std::getenv("BDG_RTREFLECT_ALPHA") ? 1.f : 0.f;
   f.rt[2] = rtGiOn ? 1.f : 0.f;
   f.decal[0] = decalOn ? 1.f : 0.f;
@@ -4505,7 +4560,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   // Water (GFX-2): the full look on the Medium tier and up in a camera's lit picture, a flat tinted sheet otherwise.
   const bool waterDraw = !light.waters.empty() && view == DebugView::Lit;
   const bool waterFull = waterDraw && q.water && q.lighting == LightingMode::Pixel && !(extras && extras->linearOutput);
-  if (waterFull || blurOn || contactOn || ssaoOn || dofOn || shaftsOn || ssrOn || rtOn || rtGiOn || decalOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
+  if (waterFull || blurOn || contactOn || ssaoOn || dofOn || shaftsOn || ssrOn || rtOn || rtGiOn || rtShadowOn || decalOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
     const int aw = std::max(w / 2, 1), ah = std::max(h / 2, 1);
     if (!geoRT_.Valid() || geoW_ != w || geoH_ != h) {
       for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1]}) rhi_->DestroyRenderTarget(t);
@@ -4594,13 +4649,36 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   gPhases.Mark("local shadows, fog, geo, ssao");
   // GFX-10 (reflections) and GFX-11 (fine indirect light): rays from the CPU source into a half-size image, accumulated over frames with the surface's own motion,
   // blurred where depth and normal agree; the scene shader reads them at texture unit 21 (reflections) and 22 (indirect light; 20 is the height map)
+#ifndef __EMSCRIPTEN__
+  int traced = -1; // the traced scene is brought up to date once a frame, however many effects use it
+  auto traceScene = [&] {
+    if (traced < 0) {
+      std::vector<rt::RtInstance> scene;
+      rt::RtInstances(itemsIn, scene);
+      rt::RtShading(itemsIn, scene, [this](TextureHandle t) { return GITextureMean(t); });
+      traced = vk_->SetScene(scene, 4.0) ? 1 : 0; // new meshes a few milliseconds at a time
+    }
+    return traced == 1;
+  };
+#endif
   auto rtStage = [&](bool gi) {
     RtState& rs = (gi ? rtGi_ : rtRefl_)[rt.id];
+    const auto rtStart = std::chrono::steady_clock::now();
     const int hw = std::max(w / 2, 1), hh = std::max(h / 2, 1);
     const glm::vec3 fwdNow = glm::normalize(cam.target - cam.position);
+    const bool gpu = !q.rtReflectCpu;
     if (rs.w != hw || rs.h != hh || !rs.rays.Valid()) {
       rhi_->DestroyTexture(rs.rays);
+#ifndef __EMSCRIPTEN__
+      if (rs.sharedId) {
+        rt::SharedImage old{rs.shared, rs.w, rs.h, rs.sharedId};
+        vk_->DestroyImage(old);
+        rs.shared = {};
+        rs.sharedId = 0;
+      }
+#endif
       for (RenderTargetHandle t : {rs.acc[0], rs.acc[1], rs.blur}) rhi_->DestroyRenderTarget(t);
+      rtDenoise_.Destroy(rs.denoise);
       const std::vector<float> zero((size_t)hw * hh * 4, 0.f);
       TextureDesc td;
       td.w = hw;
@@ -4616,72 +4694,184 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     if (glm::distance(rs.prevPos, cam.position) > 2.f || glm::dot(rs.prevFwd, fwdNow) < 0.85f) rs.valid = false; // a camera cut starts again
     if (!rtReflect_) rtReflect_ = std::make_shared<RtReflect>();
     DynamicGI* world = q.dynamicGI && dynGI_ && dynGI_->Triangles() > 0 ? dynGI_.get() : nullptr;
-    if (!world) { // no GI grid tracing the scene: a scene of its own, checked every few frames
-      if (rs.sceneAge++ % 10 == 0 && !(rtOn && gi)) rtReflect_->Own().SetScene(itemsIn, [this](TextureHandle t) { return GITextureMean(t); });
-      world = &rtReflect_->Own();
-    }
-    RtReflect::Camera rc;
-    rc.pos = cam.position;
-    rc.invViewProj = glm::inverse(vp0);
-    RtReflect::Rows rows;
-    if (gi) rtReflect_->TraceGi(*world, light, rc, hw, hh, rs.frame, q.rtGi * 1000, rows);
-    else rtReflect_->Trace(*world, light, rc, hw, hh, rs.frame, q.rtReflect * 1000, rows);
-    if (gi && std::getenv("BDG_RTGI_LOG") && rs.frame % 30 == 0) { // debugging: what the rays bring back
-      double sum = 0;
-      int n = 0, none = 0;
-      for (size_t k = 0; k + 3 < rows.rgba.size(); k += 4) {
-        if (rows.rgba[k + 3] > 0) { sum += rows.rgba[k] + rows.rgba[k + 1] + rows.rgba[k + 2]; ++n; } else ++none;
+    const glm::mat4 invVP = glm::inverse(vp0);
+    if (!gi) stats_.rtReflectGpu = false;
+#ifndef __EMSCRIPTEN__
+    if (gpu && !gi) {
+      if (!rs.sharedId) {
+        const rt::SharedImage made = vk_->CreateImage(hw, hh);
+        rs.shared = made.texture;
+        rs.sharedId = made.id;
       }
-      LogInfo("rtgi: frame {} world {} triangles, probes {} seeded {}; {} rays with a surface, mean rgb sum {:.3f}; {} without", rs.frame, world->Scene().Triangles(), world->Probes(), world->Seeded(), n, n ? sum / n : 0.0, none);
+      rt::RtReflectFrame rf;
+      rf.invViewProj = invVP;
+      rf.camPos = cam.position;
+      rf.toSun = glm::length(light.toLight) > 1e-6f ? glm::normalize(light.toLight) : glm::vec3(0, 1, 0);
+      rf.sunColor = {light.color.r, light.color.g, light.color.b};
+      rf.sunIntensity = light.intensity;
+      rf.sunShadows = light.shadows;
+      rf.sky = {light.sky.r, light.sky.g, light.sky.b};
+      rf.ground = {light.ground.r, light.ground.g, light.ground.b};
+      rf.mirrorBelow = RtReflect::kMirrorBelow;
+      rf.offAbove = RtReflect::kOffAbove;
+      for (const LocalLight3D& l : light.locals) {
+        if (l.intensity <= 0 || rf.lights.size() >= 64) continue; // the first 64 reach a hit
+        rt::RtLight g;
+        g.positionRange = glm::vec4(l.position, std::max(l.range, 1e-3f));
+        g.colorIntensity = {l.color.r, l.color.g, l.color.b, l.intensity};
+        if (l.spot) {
+          g.directionSpot = glm::vec4(glm::normalize(l.direction), 1.f);
+          g.cone = {std::cos(glm::radians(std::max(l.outerAngle, 0.1f) * 0.5f)),
+                    std::cos(glm::radians(std::clamp(l.innerAngle, 0.f, l.outerAngle - 0.01f) * 0.5f)), 0.f, 0.f};
+        }
+        rf.lights.push_back(g);
+      }
+      if (world && world->Probes() > 0 && world->Seeded()) {
+        const ProbeVolume3D& v = world->Volume();
+        rf.probeSH = &world->SH();
+        rf.probeVisibility = &world->Visibility();
+        rf.boxMin = v.boxMin;
+        rf.boxMax = v.boxMax;
+        rf.probeCount = v.count;
+        rf.probeIntensity = v.intensity;
+        rf.probeVersion = world->Version();
+      }
+      rf.frame = rs.frame;
+      if (rs.sharedId && traceScene())
+        stats_.rtReflectGpu = vk_->Reflect({rs.shared, hw, hh, rs.sharedId}, rf);
+      stats_.rtReflectMs = vk_->Stats().reflectMs;
+      stats_.rtPending = vk_->Stats().pending;
+      const double step = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rtStart).count();
+      if (stats_.rtPending) ++rs.buildFrames, rs.buildWorst = std::max(rs.buildWorst, step);
+      else if (rs.buildFrames) {
+        LogInfo("ray traced scene built over {} frames, longest step {:.0f} ms", rs.buildFrames + 1, std::max(rs.buildWorst, step));
+        rs.buildFrames = 0;
+        rs.buildWorst = 0;
+      }
+    } else
+#endif
+    {
+      if (!world) { // no GI grid tracing the scene: a scene of its own, checked every few frames
+        if (rs.sceneAge++ % 10 == 0 && !(rtOn && !gpu && gi)) rtReflect_->Own().SetScene(itemsIn, [this](TextureHandle t) { return GITextureMean(t); });
+        world = &rtReflect_->Own();
+      }
+      RtReflect::Camera rc;
+      rc.pos = cam.position;
+      rc.invViewProj = invVP;
+      RtReflect::Rows rows;
+      if (gi) rtReflect_->TraceGi(*world, light, rc, hw, hh, rs.frame, q.rtGi * 1000, rows);
+      else rtReflect_->Trace(*world, light, rc, hw, hh, rs.frame, hw * hh, rows); // every texel: the denoiser counts each as a new sample
+      if (gi && std::getenv("BDG_RTGI_LOG") && rs.frame % 30 == 0) { // debugging: what the rays bring back
+        double sum = 0;
+        int n = 0, none = 0;
+        for (size_t k = 0; k + 3 < rows.rgba.size(); k += 4) {
+          if (rows.rgba[k + 3] > 0) { sum += rows.rgba[k] + rows.rgba[k + 1] + rows.rgba[k + 2]; ++n; } else ++none;
+        }
+        LogInfo("rtgi: frame {} world {} triangles, probes {} seeded {}; {} rays with a surface, mean rgb sum {:.3f}; {} without", rs.frame, world->Scene().Triangles(), world->Probes(), world->Seeded(), n, n ? sum / n : 0.0, none);
+      }
+      for (size_t k = 0; k < rows.y.size(); ++k) rhi_->UpdateTexture2D(rs.rays, 0, rows.y[k], hw, 1, TextureFormat::RGBA16F, &rows.rgba[k * (size_t)hw * 4]);
     }
-    for (size_t k = 0; k < rows.y.size(); ++k) rhi_->UpdateTexture2D(rs.rays, 0, rows.y[k], hw, 1, TextureFormat::RGBA16F, &rows.rgba[k * (size_t)hw * 4]);
-    struct RtData { float invVP[16], prevVP[16], pos[4], fwd[4], p[4], qq[4]; } rd{};
-    std::memcpy(rd.invVP, glm::value_ptr(rc.invViewProj), sizeof(rd.invVP));
-    std::memcpy(rd.prevVP, glm::value_ptr(rs.valid ? rs.prevVP : vp0), sizeof(rd.prevVP));
-    Put(rd.pos, cam.position);
-    Put(rd.fwd, fwdNow);
-    rd.p[0] = (float)hw;
-    rd.p[1] = (float)hh;
-    rd.p[2] = gi ? 0.08f : 0.3f; // weight of a new sample against the history (the light is one noisy ray a frame: it averages longer)
-    rd.p[3] = RtReflect::Stamp(rs.frame);
-    rd.qq[0] = rs.valid ? 1.f : 0.f;
-    rhi_->UpdateBuffer(rtUbo_, &rd, sizeof(rd));
-    rhi_->BindUniformBuffer(8, rtUbo_);
+    TextureHandle denoised{};
+    if (!gi) // GFX-12: the shared denoiser (history of the surface point, clamped to the neighbourhood, then a-trous)
+      denoised = rtDenoise_.Run(rs.denoise, gpu && rs.sharedId ? rs.shared : rs.rays, rhi_->RenderTargetColor(geoRT_), hw, hh,
+                                {invVP, rs.valid ? rs.prevVP : vp0, cam.position, fwdNow, rs.prevPos, rs.prevFwd}, rs.valid, fullscreen_);
     const int prev = rs.cur, next = 1 - rs.cur;
-    rhi_->BeginRenderTarget(rs.acc[next], {0, 0, 0, 0});
-    rhi_->BindTexture(0, rs.rays);
-    rhi_->BindTexture(1, rhi_->RenderTargetColor(rs.acc[prev]));
-    rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
-    rhi_->Draw(rtAccum_, fullscreen_, 3);
-    rhi_->EndRenderTarget();
-    rhi_->BeginRenderTarget(rs.blur, {0, 0, 0, 0});
-    rhi_->BindTexture(0, rhi_->RenderTargetColor(rs.acc[next]));
-    rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
-    rhi_->Draw(rtBlur_, fullscreen_, 3);
-    rhi_->EndRenderTarget();
-    RenderTargetHandle result = rs.blur;
-    if (gi) { // a second pass, into the target the next frame writes its accumulation to
-      rhi_->BeginRenderTarget(rs.acc[prev], {0, 0, 0, 0});
-      rhi_->BindTexture(0, rhi_->RenderTargetColor(rs.blur));
+    if (gi) {
+      struct RtData { float invVP[16], prevVP[16], pos[4], fwd[4], p[4], qq[4]; } rd{};
+      std::memcpy(rd.invVP, glm::value_ptr(invVP), sizeof(rd.invVP));
+      std::memcpy(rd.prevVP, glm::value_ptr(rs.valid ? rs.prevVP : vp0), sizeof(rd.prevVP));
+      Put(rd.pos, cam.position);
+      Put(rd.fwd, fwdNow);
+      rd.p[0] = (float)hw;
+      rd.p[1] = (float)hh;
+      rd.p[2] = gi ? 0.08f : 0.3f; // weight of a new sample against the history (the light is one noisy ray a frame: it averages longer)
+      rd.p[3] = RtReflect::Stamp(rs.frame);
+      rd.qq[0] = rs.valid ? 1.f : 0.f;
+      rhi_->UpdateBuffer(rtUbo_, &rd, sizeof(rd));
+      rhi_->BindUniformBuffer(8, rtUbo_);
+      rhi_->BeginRenderTarget(rs.acc[next], {0, 0, 0, 0});
+      rhi_->BindTexture(0, gpu && rs.sharedId ? rs.shared : rs.rays);
+      rhi_->BindTexture(1, rhi_->RenderTargetColor(rs.acc[prev]));
+      rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
+      rhi_->Draw(rtAccum_, fullscreen_, 3);
+      rhi_->EndRenderTarget();
+      rhi_->BeginRenderTarget(rs.blur, {0, 0, 0, 0});
+      rhi_->BindTexture(0, rhi_->RenderTargetColor(rs.acc[next]));
       rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
       rhi_->Draw(rtBlur_, fullscreen_, 3);
       rhi_->EndRenderTarget();
-      result = rs.acc[prev];
-      ++draws_;
-    }
-    draws_ += 2;
+      { // a second pass, into the target the next frame writes its accumulation to
+        rhi_->BeginRenderTarget(rs.acc[prev], {0, 0, 0, 0});
+        rhi_->BindTexture(0, rhi_->RenderTargetColor(rs.blur));
+        rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
+        rhi_->Draw(rtBlur_, fullscreen_, 3);
+        rhi_->EndRenderTarget();
+        denoised = rhi_->RenderTargetColor(rs.acc[prev]);
+        ++draws_;
+      }
+      draws_ += 2;
+    } else draws_ += 5;
     rs.cur = next;
     rs.prevVP = vp0;
     rs.prevPos = cam.position;
     rs.prevFwd = fwdNow;
     rs.valid = true;
     ++rs.frame;
-    rhi_->BindTexture(gi ? 22 : 21, rhi_->RenderTargetColor(result));
+    rhi_->BindTexture(gi ? 22 : 21, denoised);
+    if (!gi) {
+      stats_.rtReflectCpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rtStart).count();
+      if (timing) Mark(timer, "rt reflections");
+    }
   };
   stats_.rtReflect = rtOn && geoDrawn_;
   stats_.rtGi = rtGiOn && geoDrawn_;
   if (stats_.rtReflect) rtStage(false);
   if (stats_.rtGi) rtStage(true);
+  stats_.rtShadow = false;
+#ifndef __EMSCRIPTEN__
+  if (rtShadowOn && geoDrawn_) { // GFX-13: a ray to the sun per pixel, denoised; the scene pass reads it at texture units 25 (with 26: the depth it looked at)
+    const auto start = std::chrono::steady_clock::now();
+    RtState& rs = rtShadows_[rt.id];
+    const glm::vec3 fwdNow = glm::normalize(cam.target - cam.position);
+    const int sw = q.rtShadow >= 2 ? w : std::max(w / 2, 1), sh = q.rtShadow >= 2 ? h : std::max(h / 2, 1);
+    if (rs.w != sw || rs.h != sh || !rs.sharedId) {
+      if (rs.sharedId) {
+        rt::SharedImage old{rs.shared, rs.w, rs.h, rs.sharedId};
+        vk_->DestroyImage(old);
+      }
+      const rt::SharedImage made = vk_->CreateImage(sw, sh);
+      rs.shared = made.texture;
+      rs.sharedId = made.id;
+      rs.w = sw;
+      rs.h = sh;
+      rs.valid = false;
+    }
+    if (glm::distance(rs.prevPos, cam.position) > 2.f || glm::dot(rs.prevFwd, fwdNow) < 0.85f) rs.valid = false;
+    rt::RtReflectFrame rf;
+    rf.shadows = true;
+    rf.invViewProj = glm::inverse(vp0);
+    rf.camPos = cam.position;
+    rf.toSun = glm::normalize(light.toLight);
+    rf.sunRadius = glm::radians(q.rtSunSize);
+    rf.frame = rs.frame;
+    if (rs.sharedId && traceScene() && vk_->Reflect({rs.shared, sw, sh, rs.sharedId}, rf)) {
+      const glm::mat4 invVP = rf.invViewProj;
+      const TextureHandle lit = rtDenoise_.Run(rs.denoise, rs.shared, rhi_->RenderTargetColor(geoRT_), sw, sh,
+                                               {invVP, rs.valid ? rs.prevVP : vp0, cam.position, fwdNow, rs.prevPos, rs.prevFwd}, rs.valid, fullscreen_);
+      rhi_->BindTexture(25, lit);
+      rhi_->BindTexture(26, rtDenoise_.Info(rs.denoise));
+      stats_.rtShadow = true;
+      draws_ += 5;
+    }
+    rs.prevVP = vp0;
+    rs.prevPos = cam.position;
+    rs.prevFwd = fwdNow;
+    rs.valid = stats_.rtShadow;
+    ++rs.frame;
+    stats_.rtShadowCpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (timing) Mark(timer, "rt shadows");
+  }
+#endif
   stats_.decals = 0;
   if (decalOn && geoDrawn_) { // GFX-14
     if (!decalAlbedo_.Valid() || decalW_ != w || decalH_ != h) {
@@ -5454,6 +5644,20 @@ bool Renderer3D::LightmapAt(const glm::vec3& p, const glm::vec3& n, glm::vec3& v
     if (d2 < best) { best = d2; value = lmTexelValue_[i]; }
   }
   return best < 1e30f;
+}
+
+bool Renderer3D::GpuRays() {
+#ifndef __EMSCRIPTEN__
+  if (!vkTried_) {
+    vkTried_ = true;
+    std::string why;
+    vk_ = rt::VulkanRT::Create(*rhi_, why);
+    if (!vk_) LogInfo("ray traced reflections are off: {}", why);
+  }
+  return vk_ && !vk_->Lost();
+#else
+  return false;
+#endif
 }
 
 glm::vec3 Renderer3D::GITextureMean(TextureHandle t) { // a texture's mean linear colour, read once from its smallest mip
