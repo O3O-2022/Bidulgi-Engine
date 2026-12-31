@@ -557,3 +557,60 @@ TEST_CASE("graph load safety: Repair fixes links to nothing, duplicate ids and c
   docs.Close("x");
   fs::remove_all(dir);
 }
+
+namespace {
+const char* kFn =
+    R"({"v":1,"vars":{"total":{"type":"float","default":0},"got":{"type":"float","default":0}},"functions":{"Add":{"in":{"amount":{"type":"float","default":1}},"out":{"sum":{"type":"float","default":0}}}}})"
+    "\n"
+    R"({"id":"go","op":"Event.Start"})" "\n"
+    R"({"id":"a","op":"Call.Add","after":"go","in":{"amount":5}})" "\n"
+    R"({"id":"keep","op":"Set","after":"a","in":{"var":"got","value":"a.sum"}})" "\n"
+    R"({"id":"b","op":"Call.Add","after":"keep"})" "\n"
+    R"({"id":"keep2","op":"Set","after":"b","in":{"var":"got","value":"got*100+b.sum"}})" "\n"
+    R"({"id":"in","op":"Fn.Entry","fn":"Add"})" "\n"
+    R"({"id":"add","op":"Set","fn":"Add","after":"in","in":{"var":"total","value":"total+amount"}})" "\n"
+    R"({"id":"ret","op":"Fn.Return","fn":"Add","after":"add","in":{"sum":"total"}})" "\n";
+}
+
+TEST_CASE("graph functions: the file keeps them; a graph without any is written as before") {
+  const auto g = Graph::Parse(kFn);
+  CHECK(g->problems.empty());
+  CHECK(g->functions.size() == 1 && g->functions[0].name == "Add" && g->functions[0].in.size() == 1 && g->functions[0].out.size() == 1);
+  CHECK(g->Find("add")->fn == "Add");
+  CHECK(Graph::Parse(g->Write())->Write() == g->Write()); // stable
+  CHECK(g->HeaderLine().find("\"functions\"") != std::string::npos);
+  const std::string plain = R"({"v":1})" "\n" R"({"id":"go","op":"Event.Start"})" "\n" R"({"id":"l","op":"Log","after":"go","in":{"text":"'hi'"}})" "\n";
+  CHECK(Graph::Parse(plain)->Write() == plain);
+}
+
+TEST_CASE("graph functions: a function that reaches itself is refused; lines do not cross functions") {
+  const auto g = Graph::Parse(
+      R"({"v":1,"functions":{"A":{"in":{},"out":{}},"B":{"in":{},"out":{}}}})" "\n"
+      R"({"id":"go","op":"Event.Start"})" "\n"
+      R"({"id":"c","op":"Call.A","after":"go"})" "\n"
+      R"({"id":"ea","op":"Fn.Entry","fn":"A"})" "\n"
+      R"({"id":"ab","op":"Call.B","fn":"A","after":"ea"})" "\n"
+      R"({"id":"eb","op":"Fn.Entry","fn":"B"})" "\n"
+      R"({"id":"ba","op":"Call.A","fn":"B","after":"eb"})" "\n"
+      R"({"id":"cross","op":"Log","fn":"B","after":"go","in":{"text":"'x'"}})" "\n");
+  CHECK(!g->Find("ab")->error.empty());
+  CHECK(!g->Find("ba")->error.empty());
+  CHECK(!g->Find("cross")->error.empty());
+  CHECK(g->Find("c")->error.empty());
+  CHECK(g->Expanded()->nodes.size() < 30); // the refused calls are not opened up
+}
+
+TEST_CASE("graph functions: calls nested too deep stop with a message instead of growing without end") {
+  std::string header = R"({"v":1,"functions":{)", body;
+  for (int i = 0; i < 40; ++i) {
+    header += std::format("{}\"F{}\":{{\"in\":{{}},\"out\":{{}}}}", i ? "," : "", i);
+    body += std::format("{{\"id\":\"e{}\",\"op\":\"Fn.Entry\",\"fn\":\"F{}\"}}\n", i, i);
+    if (i + 1 < 40) body += std::format("{{\"id\":\"c{}\",\"op\":\"Call.F{}\",\"fn\":\"F{}\",\"after\":\"e{}\"}}\n", i, i + 1, i, i);
+  }
+  const auto g = Graph::Parse(header + "}}\n" + R"({"id":"go","op":"Event.Start"})" "\n" R"({"id":"m","op":"Call.F0","after":"go"})" "\n" + body);
+  CHECK(g->problems.empty());
+  const auto x = g->Expanded();
+  int tooDeep = 0;
+  for (const GraphNode& n : x->nodes) tooDeep += n.error == "calls nested too deep" ? 1 : 0;
+  CHECK(tooDeep == 1);
+}
