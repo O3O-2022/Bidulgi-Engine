@@ -83,6 +83,8 @@ export type Camera = {
   fov: number,
   nearClip: number,
   farClip: number,
+  orthographic: boolean,
+  orthographicSize: number,
   [string]: any,
 }
 
@@ -390,6 +392,29 @@ export type SpringBones = {
   chains: any,
   colliders: any,
   weight: number,
+  [string]: any,
+}
+
+export type Sprite = {
+  image: string,
+  color: any,
+  flipX: boolean,
+  flipY: boolean,
+  pixelsPerUnit: number,
+  pivot: Vector3,
+  layer: number,
+  order: number,
+  columns: number,
+  rows: number,
+  frame: number,
+  [string]: any,
+}
+
+export type SpriteAnimator = {
+  clips: any,
+  clip: string,
+  playOnStart: boolean,
+  speed: number,
   [string]: any,
 }
 

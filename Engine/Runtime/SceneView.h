@@ -1,4 +1,5 @@
 #pragma once
+#include "Render2D/SpriteRenderer.h"
 // Scene view (queue 3-2): the open scene drawn in 3D inside the Scene panel. The view renders into its own
 // target (Renderer3D) and the panel shows it as an image with overlays (camera chips, stats, light/camera icons,
 // axis widget). Editor camera: Alt + left drag orbits, middle drag pans, wheel zooms, right drag looks around
@@ -52,6 +53,7 @@ struct EditorCamera {
   float yaw = 35.f, pitch = -24.f; // degrees; yaw 0 looks along -Z, positive pitch looks up (Core/Space.h)
   float distance = 11.f;
   float fovY = 50.f;
+  bool twoD = false; // 2D view: orthographic, looking along -Z at the XY plane; pan and zoom only (queue 2D-2)
   glm::vec3 Forward() const;
   glm::vec3 Position() const { return pivot - Forward() * distance; }
   Camera3D ToCamera() const;
@@ -62,6 +64,8 @@ public:
   bool Init(RHI& rhi, Renderer3D& renderer);
   void SetMaterials(MaterialLibrary* lib) { materials_ = lib; } // the project's .material / .matinst assets
   void Shutdown();
+  const SpriteRenderer& Sprites() const { return sprites_; }
+  void ReloadSprites() { sprites_.ReloadImages(); }
 
   // Takes the events that belong to the view out of `events` (UI units). dt: seconds since the last frame.
   void HandleEvents(std::vector<InputEvent>& events, const Widget& view, EditorModel& model, double dt, bool textFocused);
@@ -209,6 +213,8 @@ public:
   // A model dropped on the view: a new object with a MeshRenderer at the surface (or ground) under the UI point,
   // one undo step. Returns its id.
   std::string PlaceModel(EditorModel& model, const std::string& meshPath, float x, float y);
+  // An image dropped on the view: an object with a Sprite where the cursor ray meets the z = 0 plane (the view's pivot when it misses).
+  std::string PlaceSprite(EditorModel& model, const std::string& imagePath, float x, float y);
   // 6-1: a .prefab from the Project panel dropped on the view: an instance where the mouse is (surface, else ground).
   std::string PlacePrefab(EditorModel& model, const std::string& prefabPath);
   std::string PlacePrefabAt(EditorModel& model, const std::string& prefabPath, float x, float y);
@@ -333,6 +339,7 @@ private:
   std::vector<Icon> icons_;
   int gizmoLines_ = 0; // segments of the selected objects' shapes drawn last frame (test hook)
   void DrawSelectionShapes(Batch2D& b, const Theme& t, const EditorModel& model);
+  void DrawGrid2D(Batch2D& b, const Theme& t);
   void DrawQuickBar(Batch2D& b, const Theme& t, UIContext& ui, const Widget& w, const EditorModel& model, float topLimit); // UX-1
   bool LowestAlong(const EditorModel& model, const std::string& id, const glm::vec3& dir, float& out) const; // min dot(vertex, dir)
   LegendRect quickRect_{0, 0, 0, 0};
@@ -403,5 +410,6 @@ private:
   float panDepth_ = 0;         // distance to the surface under the cursor when a pan starts (0 = the pivot's)
   glm::vec3 frameFromPivot_{0}, frameToPivot_{0};
   float frameFromDist_ = 0, frameToDist_ = 0, frameT_ = 1.f;
+  SpriteRenderer sprites_; // 2D sprites (queue 2D-1): collected with the scene, drawn in the transparent pass
 };
 }

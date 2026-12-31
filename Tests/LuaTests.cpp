@@ -3,6 +3,7 @@
 #include <filesystem>
 #include "VFX/VfxWorld.h"
 #include "Scene/Components.h"
+#include "GameUI/GameUIComponents.h"
 #include "Scene/SampleComponents.h"
 #include "Scripting/LuaComponents.h"
 #include "Scripting/LuaRunner.h"
@@ -223,4 +224,24 @@ TEST_CASE("lua Vfx: Play returns an effect whose parameters Set changes; an obje
   }
   vfx.End();
   std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("lua UI.Button: clicked is true once per click, down follows the press, a function is never truthy by accident (queue Lua UI button)") {
+  LuaFixture f;
+  f.scene.Create("ok", "Ok", "");
+  auto* el = static_cast<UIElement*>(f.scene.AddComponent("ok", UIElement::StaticType()));
+  f.lua.Begin(f.scene, f.bus, nullptr);
+  CHECK(RunOk(f.lua, "return tostring(UI.Button('Ok').clicked)") == "false");
+  CHECK(RunOk(f.lua, "return type(UI.Button('Ok').clicked)") == "boolean");
+  el->clicks = 1;
+  CHECK(RunOk(f.lua, "return tostring(UI.Button('Ok').clicked)") == "true");
+  CHECK(RunOk(f.lua, "return tostring(UI.Button('Ok').clicked)") == "false"); // taken
+  el->clicks = 3;
+  CHECK(RunOk(f.lua, "return tostring(UI.Button('Ok').clicked)") == "true");
+  CHECK(RunOk(f.lua, "return tostring(UI.Button('Ok').down) .. tostring(UI.Button('Ok').held)") == "falsefalse");
+  el->pressed = true;
+  CHECK(RunOk(f.lua, "return tostring(UI.Button('Ok').down) .. tostring(UI.Button('Ok').held)") == "truetrue");
+  CHECK(RunOk(f.lua, "UI.Button('Ok').interactable = false return tostring(UI.Button('Ok').interactable)") == "false");
+  CHECK(!el->interactable);
+  f.lua.End();
 }

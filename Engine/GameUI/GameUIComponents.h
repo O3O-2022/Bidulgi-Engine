@@ -68,7 +68,8 @@ public:
   BPROPERTY(Edit, Tooltip = "Runs on a click: Object.Component.Function (a function of that component) or Object:Method (an event to its C#, Lua and Graph behaviours)") std::string onClick;
   BPROPERTY(Edit, Tooltip = "Runs when the player changes the control; gets the new value: Object.Component.Function or Object:Method") std::string onChanged;
   BPROPERTY(Edit, Tooltip = "Arrow keys and the gamepad can move the focus here; Enter / Space / A presses it") bool navigable = true;
-  bool hovered = false, pressed = false; // not saved: the button's state this frame
+  BPROPERTY(Transient, ReadOnly, Tooltip = "The pointer is over the control now (Lua: UI.Button(n).hovered)") bool hovered = false;
+  BPROPERTY(Transient, ReadOnly, Tooltip = "The control is held down now (Lua: UI.Button(n).down)") bool pressed = false;
   bool focused = false, open = false;    // not saved: input field has the keyboard, dropdown list is open
 };
 

@@ -1356,6 +1356,7 @@ bool OpenProject(bdg_engine* e, const std::string& assetsDir) {
   }, e);
   if (e->model) { // previews (E-1): thumbnails on Project tiles, the Inspector's preview
     e->model->thumbnailFor = [e](const bdg::AssetRecord& r) { return e->previewsReady ? e->previews.Thumbnail(r) : bdg::TextureHandle{}; };
+    e->model->textureImportChanged = [e] { if (e->sceneView) e->sceneView->ReloadSprites(); };
     e->model->drawPreview = [e](bdg::Widget& w, bdg::UIContext& ui, const std::string&) { DrawAssetPreview(e, w, ui); };
     if (bdg::Widget* project = e->editor ? e->editor->Find("project") : nullptr) e->model->AttachProject(*project, &e->assets);
     // asset rules (2-5d): <project>/ProjectSettings/AssetRules.json
@@ -2378,6 +2379,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/physanim.inl" // 7-1b: foot placement on a slope, ragdoll from Lua, spring bones
 #include "Runtime/EditorTests/cppreload.inl" // 4-6: a game C++ module edited, broken and fixed while playing
 #include "Runtime/EditorTests/netproject.inl" // N-5: a "멀티플레이 기본" project plays with two players
+#include "Runtime/EditorTests/sprites.inl"    // 2D-1: sprites (draw, pick, bounds, drop)
 #include "Runtime/EditorTests/problems.inl"   // UX-2: the Problems tab
 #include "Runtime/EditorTests/ai.inl"         // 6-6: the AI panel (fake agent)
 #include "Runtime/EditorTests/drawer.inl"     // UX-3: asset drawer, Details views
@@ -2713,6 +2715,10 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
             e->dropGuide.Place(*e->sceneView, *e->model, prefab, e->sceneView->HoverX(), e->sceneView->HoverY());
             if (e->editor->DropShift()) e->dropGuide.placing = prefab; // Shift: keep placing with every click
             else e->dropGuide.End();
+          }
+          else if (e->model && dropped.id.starts_with("p.item.") && (dropped.id.ends_with(".png") || dropped.id.ends_with(".jpg") || dropped.id.ends_with(".jpeg"))) {
+            const std::string id = e->sceneView->PlaceSprite(*e->model, dropped.id.substr(7), e->sceneView->HoverX(), e->sceneView->HoverY()); // 2D-1: a Sprite
+            bdg::LogInfo("drop: sprite {} for {}", id, dropped.id.substr(7));
           }
           else if (e->model && dropped.id.starts_with("p.item.") && (dropped.id.ends_with(".lua") || dropped.id.ends_with(".cs"))) {
             const std::string target = e->sceneView->PickAtHover(*e->model); // a script dropped on an object in the Scene view
@@ -3214,6 +3220,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       static double gpuOn = 0, cpuOn = 0;
       auto gpu = [&] { double ms = 0; for (const auto& p : e->r3d->Stats().passes) ms += p.ms; return ms; };
       int32_t rw, rh;
+      if (frames == 1) e->boardQuality.occlusionCull = false; // every cube is drawn: this counts draws, BDG_OCCLUSION_TEST checks hiding
       if (frames == 6) {
         e->rhi.ReadRenderTarget(e->viewRT, rw, rh, instanced);
         drawsOn = e->r3d->Stats().sceneDraws;

@@ -264,11 +264,17 @@ void Pictures(bdg::RHI& rhi) {
     out.tiers = Different(sheet, bare) > 100000 && Different(sheet, full) > 100000;
     s.q.water = true;
     s.Time(out.lakeMs, out.lakeAll);
+    s.q.dynamicGI = false; // it refines by measured time, so the same water would not give the same picture on a busy PC
+    s.light.waters[0].time = 2.3f;
+    const std::vector<uint8_t> first = s.Shot();
     s.light.waters[0].time = 2.9f;
     const std::vector<uint8_t> later = s.Shot();
     s.light.waters[0].time = 2.3f;
     const std::vector<uint8_t> again = s.Shot();
-    out.waves = Different(later, full) > 20000 && Different(again, full) < 2000;
+    s.q.dynamicGI = true;
+    const size_t moved = Different(later, first), same = Different(again, first);
+    out.waves = moved > 20000 && same < 2000;
+    if (!out.waves) bdg::LogInfo("water test: waves moved {} pixels, the same time again differs in {}", moved, same);
   }
   {
     Stage s(rhi);

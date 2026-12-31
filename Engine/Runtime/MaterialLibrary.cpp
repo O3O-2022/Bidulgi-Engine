@@ -21,7 +21,8 @@ TextureGroup GroupOf(TexturePreset p) {
     case TexturePreset::Normal: return TextureGroup::Normal;
     case TexturePreset::Masks: return TextureGroup::Masks;
     case TexturePreset::Grayscale: return TextureGroup::Grayscale;
-    case TexturePreset::UI: return TextureGroup::UI;
+    case TexturePreset::UI:
+    case TexturePreset::Pixel: return TextureGroup::UI;
   }
   return TextureGroup::World;
 }

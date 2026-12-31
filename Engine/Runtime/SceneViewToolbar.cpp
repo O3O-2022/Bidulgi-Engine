@@ -52,7 +52,7 @@ void SceneView::SetSpeedScalar(float s) {
 }
 
 std::string SceneView::ToolbarTooltip(const std::string& name) const {
-  if (name == "persp") return "보기 방향: 원근 / 위 / 앞 / 옆";
+  if (name == "persp") return "보기 방향: 원근 / 위 / 앞 / 옆 / 2D";
   if (name == "tier") return "품질 단계 (에디터 미리보기)";
   if (name == "view") return "뷰 모드 (Alt+4 Lit · Alt+3 Unlit · Alt+2 Wireframe)";
   if (name == "show") return "표시: 와이어프레임, 경계 상자, 통계, 아이콘, 예산, 격자";
@@ -155,11 +155,12 @@ void SceneView::OpenChipMenu(const Chip& chip, EditorModel& model) {
     }
   } else if (chip.name == "persp") {
     static const struct { const char* name; float yaw, pitch; } views[] = {
-        {"Perspective", 35, -24}, {"Top", 0, -89.5f}, {"Bottom", 0, 89.5f}, {"Front", 0, 0}, {"Back", 180, 0}, {"Left", 90, 0}, {"Right", -90, 0}};
+        {"Perspective", 35, -24}, {"Top", 0, -89.5f}, {"Bottom", 0, 89.5f}, {"Front", 0, 0}, {"Back", 180, 0}, {"Left", 90, 0}, {"Right", -90, 0}, {"2D", 0, 0}};
     for (auto& v : views)
       items.push_back({v.name, [this, v] {
                          camera.yaw = v.yaw;
                          camera.pitch = v.pitch;
+                         camera.twoD = std::string_view(v.name) == "2D"; // orthographic, XY plane, pan and zoom only (queue 2D-2)
                          viewPreset_ = v.name;
                        }, true, viewPreset_ == v.name});
   } else if (chip.name == "show") {
@@ -276,10 +277,10 @@ void SceneView::DrawToolbar(Batch2D& b, const Theme& t, UIContext& ui, const Wid
   toolModel_ = model;
   if (viewPreset_ != "Perspective") { // orbiting away from a preset is a free perspective view again
     static const struct { const char* name; float yaw, pitch; } views[] = {
-        {"Top", 0, -89.5f}, {"Bottom", 0, 89.5f}, {"Front", 0, 0}, {"Back", 180, 0}, {"Left", 90, 0}, {"Right", -90, 0}};
+        {"Top", 0, -89.5f}, {"Bottom", 0, 89.5f}, {"Front", 0, 0}, {"Back", 180, 0}, {"Left", 90, 0}, {"Right", -90, 0}, {"2D", 0, 0}};
     bool same = false;
     for (auto& v : views)
-      if (viewPreset_ == v.name) same = std::fabs(camera.yaw - v.yaw) < 0.01f && std::fabs(camera.pitch - v.pitch) < 0.01f;
+      if (viewPreset_ == v.name) same = std::fabs(camera.yaw - v.yaw) < 0.01f && std::fabs(camera.pitch - v.pitch) < 0.01f && (camera.twoD == (viewPreset_ == "2D"));
     if (!same) viewPreset_ = "Perspective";
   }
   const bool several = model && model->Selection().size() >= 2;
