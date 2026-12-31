@@ -489,10 +489,11 @@ foreach ($meScale in '1', $narrowScale) {
   $melog = Get-Content "$me/Bidulgi.log" -Raw -Encoding utf8
   if ($p.ExitCode -ne 0 -or $melog -notmatch 'matedit test: opened=1 red=1 node=1 link=1 saved=1 undo=1 error=1' -or $melog -notmatch 'matedit test: preview=1 details=1 follow=1' -or $melog -notmatch 'matedit test: param=1' -or $melog -notmatch 'matedit test: node=1' -or $melog -notmatch 'matedit test: selmesh=true' -or $melog -notmatch 'matedit test: ball=true') { $errors += "material graph editor test failed (scale $meScale)" }
 }
-# 2D sprites (queue 2D-1): a project with two pictures (a 16 px coin named *_px = pixel art, a smooth card) and sprites; the Scene view draws them,
+# 2D sprites (queue 2D-1, sheets 2D-3): a project with two pictures (a 16 px coin named *_px = pixel art, a smooth card) and sprites; the Scene view draws them,
 # picks the one on top, gives a selected sprite its box, makes one from a dropped image (one undo removes it) and flips u with flipX
 Add-Type -AssemblyName System.Drawing
-foreach ($spScale in '1', $narrowScale) {
+foreach ($spCfg in @(@('1', ''), @($narrowScale, ''), @('1', '853x480'))) { # UI scales, and the small window with a display scale of 1
+  $spScale = $spCfg[0]; $spSize = $spCfg[1]
   $sp = Join-Path $env:RUNNER_TEMP 'bdg-sprites'
   Remove-Item -Recurse -Force $sp -ErrorAction SilentlyContinue
   & build/Release/bdg.exe new $sp --name 'SP' | Out-Null
@@ -502,16 +503,21 @@ foreach ($spScale in '1', $narrowScale) {
   $card = New-Object System.Drawing.Bitmap 64, 64
   for ($y = 0; $y -lt 64; $y++) { for ($x = 0; $x -lt 64; $x++) { $card.SetPixel($x, $y, [System.Drawing.Color]::FromArgb(255, 40 + $y * 3, 120, 255 - $y * 3)) } }
   $card.Save("$sp/Assets/card.png", [System.Drawing.Imaging.ImageFormat]::Png); $card.Dispose()
+  $sheet = New-Object System.Drawing.Bitmap 64, 32 # 4 x 2 cells of 16 px, each its own colour
+  for ($y = 0; $y -lt 32; $y++) { for ($x = 0; $x -lt 64; $x++) { $cell = [math]::Floor($x / 16) + 4 * [math]::Floor($y / 16); $sheet.SetPixel($x, $y, [System.Drawing.Color]::FromArgb(255, 30 * $cell, 255 - 30 * $cell, 128)) } }
+  $sheet.Save("$sp/Assets/sheet.png", [System.Drawing.Imaging.ImageFormat]::Png); $sheet.Dispose()
   $scene = @(Get-Content "$sp/Scenes/Main.scene" -Encoding utf8)
   $scene += '{"id":"back","name":"back","pos":[0,0,0],"Sprite":{"image":"card.png","pixelsPerUnit":50,"order":0}}'
   $scene += '{"id":"front","name":"front","pos":[0.2,0.1,0],"Sprite":{"image":"coin_px.png","pixelsPerUnit":16,"order":3}}'
   $scene += '{"id":"lone","name":"lone","pos":[2.5,0,0],"Sprite":{"image":"coin_px.png","pixelsPerUnit":8}}'
   $scene += '{"id":"deep","name":"deep","pos":[2.5,1.2,-4],"Sprite":{"image":"coin_px.png","pixelsPerUnit":8}}'
+  $scene += '{"id":"sheet","name":"sheet","pos":[4,0,0],"Sprite":{"image":"sheet.png","pixelsPerUnit":16,"columns":4,"rows":2,"frame":5}}'
   $scene += '{"id":"flipper","name":"flipper","pos":[-2.5,0,0],"Sprite":{"image":"card.png","pixelsPerUnit":64,"flipX":true}}'
   [System.IO.File]::WriteAllLines("$sp/Scenes/Main.scene", $scene, (New-Object System.Text.UTF8Encoding $false))
   $env:BDG_SPRITE_TEST = '1'; $env:BDG_UI_SCALE = $spScale
-  $p = Start-Process 'build/Release/BidulgiEditor.exe' -ArgumentList '--frames', 30 -WorkingDirectory $sp -PassThru -Wait
-  Remove-Item Env:BDG_SPRITE_TEST, Env:BDG_UI_SCALE
+  $spArgs = @('--frames', 30); if ($spSize) { $spArgs += @('--size', $spSize); $env:BDG_DISPLAY_SCALE = '1' }
+  $p = Start-Process 'build/Release/BidulgiEditor.exe' -ArgumentList $spArgs -WorkingDirectory $sp -PassThru -Wait
+  Remove-Item Env:BDG_SPRITE_TEST, Env:BDG_UI_SCALE, Env:BDG_DISPLAY_SCALE -ErrorAction SilentlyContinue
   $splog = Get-Content "$sp/Bidulgi.log" -Raw -Encoding utf8
-  if ($p.ExitCode -ne 0 -or $splog -notmatch 'sprite test: drawn=1 pick=1 bounds=1 drop=1 flip=1 ortho=1 persp=1') { $errors += "sprite test failed at UI scale ${spScale}: $($splog -split '\r?\n' | Where-Object { $_ -match 'sprite test' })" }
+  if ($p.ExitCode -ne 0 -or $splog -notmatch 'sprite test: drawn=1 pick=1 bounds=1 drop=1 flip=1 ortho=1 persp=1 sheet=1') { $errors += "sprite test failed at UI scale ${spScale}: $($splog -split '\r?\n' | Where-Object { $_ -match 'sprite test' })" }
 }

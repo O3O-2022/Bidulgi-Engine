@@ -3,6 +3,7 @@
 #include "Graph/GraphTrace.h"
 #include "Spline/SplineCurve.h"
 #include "Core/Log.h"
+#include "Scene/SpriteAnimation.h"
 #include "Runtime/EditorModel.h"
 #include "Debug/DebugDraw.h"
 #include "Scripting/NativeModule.h"
@@ -226,6 +227,7 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     NativeModules::Instance().Update(dt);
     changed = true;
   }
+  TickSpriteAnimators(m.scene, (float)dt); // 2D-3: sheet clips (after the scripts that call Play, before the picture)
   uiRt_.Frame(m.scene, m.bus, dt); // bindings, subtitles, then clicks / changes since the last frame
   if (debug_.Armed()) { // the break condition (7-3b): the game pauses on the frame it turns true
     std::string why;

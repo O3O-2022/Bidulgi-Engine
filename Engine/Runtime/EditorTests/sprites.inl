@@ -7,7 +7,7 @@
 //   flip    flipX turns the quad's u range round
 //   ortho   in the 2D view a sprite 4 units further away is drawn as wide as "lone"; in the perspective view it is narrower
 namespace edtest_sprite {
-std::string drawn = "?", pick = "?", bounds = "?", drop = "?", flip = "?", ortho = "?", persp = "?";
+std::string drawn = "?", pick = "?", bounds = "?", drop = "?", flip = "?", ortho = "?", persp = "?", sheet = "?";
 }
 void InjectSpriteTest(bdg_engine* e, int frame, float) {
   using namespace edtest_sprite;
@@ -56,6 +56,13 @@ void InjectSpriteTest(bdg_engine* e, int frame, float) {
       m->bus.Undo();
       drop = made && m->scene.ObjectCount() == before ? "1" : std::format("0(made {} count {} before {})", made, m->scene.ObjectCount(), before);
     }
+    sheet = "0"; // a 4 x 2 sheet showing cell 5 (column 1, row 1): the quad is one cell wide and the uv is that cell
+    for (const auto& q : sv->Sprites().Quads())
+      if (q.owner == "sheet") {
+        const bool uv = std::fabs(q.uv.x - 0.25f) < 1e-4f && std::fabs(q.uv.z - 0.5f) < 1e-4f && std::fabs(q.uv.y - 0.5f) < 1e-4f && std::fabs(q.uv.w - 1.f) < 1e-4f;
+        const bool size = std::fabs(glm::length(q.ex) - 16.f / 16.f) < 1e-3f && std::fabs(glm::length(q.ey) - 16.f / 16.f) < 1e-3f; // 64 x 32 px image, cells 16 x 16, 16 px per unit
+        sheet = uv && size ? "1" : std::format("0(uv {:.2f} {:.2f} {:.2f} {:.2f} ex {:.2f})", q.uv.x, q.uv.y, q.uv.z, q.uv.w, glm::length(q.ex));
+      }
     if (const bdg::SceneObject* fo = m->scene.Find("flipper")) {
       const auto* sp = static_cast<const bdg::Sprite*>(const_cast<bdg::SceneObject*>(fo)->Find("Sprite")->data);
       flip = "0";
@@ -82,6 +89,6 @@ void InjectSpriteTest(bdg_engine* e, int frame, float) {
 }
 void ReportSpriteTest(bdg_engine*) {
   using namespace edtest_sprite;
-  bdg::LogInfo("sprite test: drawn={} pick={} bounds={} drop={} flip={} ortho={} persp={}", drawn, pick, bounds, drop, flip, ortho, persp);
+  bdg::LogInfo("sprite test: drawn={} pick={} bounds={} drop={} flip={} ortho={} persp={} sheet={}", drawn, pick, bounds, drop, flip, ortho, persp, sheet);
 }
 BDG_EDITOR_TEST("BDG_SPRITE_TEST", InjectSpriteTest, ReportSpriteTest)
