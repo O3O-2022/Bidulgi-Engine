@@ -679,6 +679,11 @@ def _(i):
     i.rect(1, 1, 14, 8, half(UI), r=1).rect(3, 4, 5, 2, UI).poly([(8, 5), (8, 15), (10.5, 12.5), (15, 12.5)], UI)
 
 
+@icon("comp-ui-look")
+def _(i):
+    i.rect(1, 3, 14, 10, half(UI, 0.38), r=3).rect(1, 3, 14, 3, UI, r=1).ellipse(11.5, 10, 2, UI).ellipse(6, 10, 2, half(UI, 0.75))
+
+
 @icon("comp-ui-screen")
 def _(i):
     i.rect(1, 1, 14, 10, half(UI, 0.38), r=1).rect(3, 3, 10, 6, UI).rect(7, 11, 2, 2, UI).rect(4, 13, 8, 2, UI)
