@@ -3214,6 +3214,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
       static double gpuOn = 0, cpuOn = 0;
       auto gpu = [&] { double ms = 0; for (const auto& p : e->r3d->Stats().passes) ms += p.ms; return ms; };
       int32_t rw, rh;
+      if (frames == 1) e->boardQuality.occlusionCull = false; // every cube is drawn: this counts draws, BDG_OCCLUSION_TEST checks hiding
       if (frames == 6) {
         e->rhi.ReadRenderTarget(e->viewRT, rw, rh, instanced);
         drawsOn = e->r3d->Stats().sceneDraws;

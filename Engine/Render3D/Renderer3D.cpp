@@ -2842,7 +2842,7 @@ void Renderer3D::Shutdown() {
   rhi_ = nullptr;
 }
 
-Mesh3D Renderer3D::CreateMesh(const MeshData& d) {
+Mesh3D Renderer3D::CreateMesh(const MeshData& d, bool autoLods) {
   Mesh3D m;
   m.vertices = rhi_->CreateBuffer(BufferUsage::Vertex, d.vertices.data(), d.vertices.size() * sizeof(Vertex3D));
   m.indices = rhi_->CreateBuffer(BufferUsage::Index, d.indices.data(), d.indices.size() * sizeof(uint32_t));
@@ -2862,7 +2862,7 @@ Mesh3D Renderer3D::CreateMesh(const MeshData& d) {
   }
   // Levels of detail (GFX-7): the full mesh's indices thinned to about 1/2, 1/4 and 1/10 (meshoptimizer, normals and UVs kept as
   // attributes so seams hold). Same vertex buffer. Small meshes have none.
-  if (d.indices.size() >= 3 * 400 && d.vertices.size() > 0) {
+  if (autoLods && d.indices.size() >= 3 * 400 && d.vertices.size() > 0) {
     const float scale = meshopt_simplifyScale(&d.vertices[0].px, d.vertices.size(), sizeof(Vertex3D));
     const float weights[5] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f}; // normal xyz, uv
     size_t lastCount = d.indices.size();
@@ -3922,7 +3922,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       if (!drawable[i]) continue;
       const uint64_t nth = items[i].key ? items[i].key : (uint64_t)seen[m]++;
       const uint64_t key = ((uint64_t)(uintptr_t)m * 1099511628211ull) ^ (nth * 0x9E3779B97F4A7C15ull);
-      if (m->lods.empty() || m->boundsMin == m->boundsMax || items[i].material.graph) { ++lodCounts[0]; continue; } // graphs may move vertices: full mesh
+      if (m->lods.empty() || m->boundsMin == m->boundsMax) { ++lodCounts[0]; continue; } // a material graph is a surface only (same vertices), so it takes part too
       const glm::vec3 centre = (worldLo[i] + worldHi[i]) * 0.5f;
       const float dist = std::max(glm::distance(centre, cam.position) - glm::length(worldHi[i] - worldLo[i]) * 0.5f, cam.nearZ);
       const float scaleM = std::max({glm::length(glm::vec3(items[i].model[0])), glm::length(glm::vec3(items[i].model[1])), glm::length(glm::vec3(items[i].model[2]))});

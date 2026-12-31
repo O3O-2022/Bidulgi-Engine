@@ -282,7 +282,7 @@ public:
 
   bool Init(RHI& rhi);
   void Shutdown();
-  Mesh3D CreateMesh(const MeshData& data);
+  Mesh3D CreateMesh(const MeshData& data, bool autoLods = true); // autoLods false: the caller has its own levels (terrain chunks)
   void DestroyMesh(Mesh3D& mesh);
   Model3D UploadModel(const ImportedModel& model);
   void DestroyModel(Model3D& model);

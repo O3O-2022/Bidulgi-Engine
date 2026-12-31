@@ -366,7 +366,7 @@ void TerrainView::Append(const Scene& scene, const std::string& assetsRoot, RHI&
           r.DestroyMesh(cm.mesh);
           MeshData md;
           BuildChunkMesh(*t, cx, cz, lod, skirt, md);
-          cm.mesh = r.CreateMesh(md);
+          cm.mesh = r.CreateMesh(md, false); // a chunk is a level already; simplifying it again would open its edges
           cm.revision = e.chunkRev[ci];
           cm.triangles = (int)md.indices.size() / 3;
         }
