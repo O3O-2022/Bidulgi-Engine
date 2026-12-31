@@ -1,4 +1,5 @@
 #include "Physics/PhysicsWorld.h"
+#include "Tilemap/TilemapData.h"
 #include "Core/Utf8Path.h"
 #include "Assets/AssetDatabase.h"
 #include "Assets/GltfImport.h"
@@ -150,8 +151,27 @@ void PhysicsWorld::Begin(Scene& scene, const Settings& settings, const AssetData
     if (o->Find("Rigidbody2D") || o->Find("Collider2D")) MakeBody(scene, o->id, true);
     if (o->Find("Terrain")) MakeTerrainBody(scene, o->id); // round 6: height field
     if (o->Find("SplineMesh") && o->Find("Spline")) MakeSplineBody(scene, o->id); // 6-5c: a road / pipe / fence mesh
+    if (o->Find("Tilemap")) MakeTilemapBody(scene, o->id); // 2D-4
   }
   LogInfo("physics: {}", Describe());
+}
+
+std::vector<PhysicsWorld::StaticShape> PhysicsWorld::StaticShapes(Scene& scene, const AssetDatabase* assets, bool (*skip)(SceneObject&)) {
+  std::vector<StaticShape> out;
+  PhysicsWorld w;
+  w.assets_ = assets;
+  w.collect_ = &out;
+  std::vector<std::string> stack(scene.Roots().rbegin(), scene.Roots().rend());
+  while (!stack.empty()) {
+    SceneObject* o = scene.Find(stack.back());
+    stack.pop_back();
+    if (!o || (skip && skip(*o))) continue;
+    stack.insert(stack.end(), o->children.rbegin(), o->children.rend());
+    if (o->Find("Rigidbody") || o->Find("Collider")) w.MakeBody(scene, o->id, false);
+    if (o->Find("Terrain")) w.MakeTerrainBody(scene, o->id);
+    if (o->Find("SplineMesh") && o->Find("Spline")) w.MakeSplineBody(scene, o->id);
+  }
+  return out;
 }
 
 bool PhysicsWorld::MakeBody(Scene& scene, const std::string& id, bool is2D) {
@@ -257,6 +277,10 @@ bool PhysicsWorld::MakeBody(Scene& scene, const std::string& id, bool is2D) {
         s.halfExtents = 0.5f * scale;
         method = "box (nothing drawn)";
       }
+    }
+    if (collect_) {
+      if (d.motion == phys::Motion::Static && !d.trigger) collect_->push_back({std::move(d.shape), d.position, d.rotation, id});
+      return true;
     }
     b.id = jolt_->Add(d, &error);
   } else {
@@ -606,7 +630,7 @@ bool PhysicsWorld::MakeSplineBody(Scene& scene, const std::string& id) {
   SceneObject* o = scene.Find(id);
   const SplineMesh* sm = Comp<SplineMesh>(o, "SplineMesh");
   const Spline* sp = Comp<Spline>(o, "Spline");
-  if (!sm || !sp || !sm->collider || !jolt_) return false;
+  if (!sm || !sp || !sm->collider || (!jolt_ && !collect_)) return false;
   const SplineCurve curve = SplineCurve::Of(*sp);
   Drawn source;
   if (sm->shape == SplineMeshShape::Mesh) source = DrawnMesh(sm->mesh, assets_);
@@ -636,6 +660,10 @@ bool PhysicsWorld::MakeSplineBody(Scene& scene, const std::string& id) {
   for (const Vertex3D& v : mesh.vertices) d.shape.points.push_back(glm::vec3(v.px, v.py, v.pz) * scale);
   d.shape.indices = mesh.indices;
   std::string err;
+  if (collect_) {
+    collect_->push_back({std::move(d.shape), d.position, d.rotation, id});
+    return true;
+  }
   b.id = jolt_->Add(d, &err);
   bodies_.push_back(b);
   if (b.id == phys::kNoBody) {
@@ -644,5 +672,47 @@ bool PhysicsWorld::MakeSplineBody(Scene& scene, const std::string& id) {
   }
   LogInfo("physics: spline {} \"{}\": mesh collider, {} triangles, {:.1f} m", id, o->name, mesh.indices.size() / 3, curve.Length());
   return true;
+}
+int PhysicsWorld::MakeTilemapBody(Scene& scene, const std::string& id) {
+  SceneObject* o = scene.Find(id);
+  const Tilemap* tm = Comp<Tilemap>(o, "Tilemap");
+  if (!tm || !tm->collider || !box2d_) return 0;
+  const std::vector<TileRect> rects = MergeSolidTiles(*tm);
+  glm::vec3 pos, scale;
+  glm::quat rot;
+  Decompose(scene.WorldMatrix(id), pos, rot, scale);
+  rot = glm::angleAxis(glm::radians(space::QuatToEulerDegrees(rot).z), glm::vec3(0, 0, 1)); // 2D: a turn about z only, in the plane
+  pos.z = 0;
+  const float ts = std::max(tm->tileSize, 1e-3f);
+  int made = 0;
+  for (const TileRect& r : rects) {
+    Body b;
+    b.object = id;
+    b.is2D = true;
+    b.motion = phys::Motion::Static;
+    b.lastPos = pos;
+    b.lastRot = rot;
+    b.scale = scale;
+    phys::BodyDesc d;
+    d.user = bodies_.size() + 1;
+    d.motion = phys::Motion::Static;
+    d.position = pos;
+    d.rotation = rot;
+    d.friction = 0.8f;
+    if (const PhysicsMaterial* pm = Comp<PhysicsMaterial>(o, "PhysicsMaterial")) {
+      d.friction = pm->friction;
+      d.restitution = pm->bounciness;
+    }
+    d.shape.kind = phys::ShapeKind::Box2D;
+    d.shape.halfExtents = {(float)r.w * ts * scale.x * 0.5f, (float)r.h * ts * scale.y * 0.5f, 0};
+    d.shape.offset = {((float)r.x + (float)r.w * 0.5f) * ts * scale.x, ((float)r.y + (float)r.h * 0.5f) * ts * scale.y, 0};
+    std::string err;
+    b.id = box2d_->Add(d, &err);
+    bodies_.push_back(b);
+    if (b.id == phys::kNoBody) LogWarn("physics: {} ({}): no tile collider: {}", o->name, id, err);
+    else ++made;
+  }
+  LogInfo("physics: tilemap {} \"{}\": {} collider box(es) for the solid tiles", id, o->name, made);
+  return made;
 }
 } // namespace bdg

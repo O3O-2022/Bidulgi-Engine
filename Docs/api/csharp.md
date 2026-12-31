@@ -3,6 +3,15 @@
 게임 스크립트(`Behaviour`를 상속한 클래스)에서 쓰는 공개 API입니다. 이름은 유니티와 비슷하게 맞췄습니다.
 이 파일은 `tools/gen_llms.py`가 `Scripting/Bidulgi.Scripting/*.cs`에서 만듭니다(주석 = 설명).
 
+## AI.cs
+
+
+### `public static class AI`
+
+- `public static void MakeNoise(Vector3 position, float loudness = 1f, GameObject? source = null)`
+- `public static bool CanSee(GameObject watcher, GameObject other)` — <summary>The watcher's perception sees the object right now.</summary>
+- `public static string Target(GameObject watcher)` — <summary>Id of the watcher's current target ("" = none).</summary>
+
 ## AnimNotify.cs
 
 
@@ -33,6 +42,24 @@ A playing sound. Stop() any time; Playing turns false when it ends.
 - `public static void SetGroupVolume(string group, float volume)`
 - `public static float GroupVolume(string group)`
 - `public static void StopAll()`
+
+## BT.cs
+
+
+### `public static class BT`
+
+- `public static void Finish(GameObject who, bool success = true)`
+- `public static void Set(GameObject who, string key, bool value)`
+- `public static void Set(GameObject who, string key, float value)`
+- `public static void Set(GameObject who, string key, string value)`
+- `public static void Set(GameObject who, string key, Vector3 value)`
+- `public static void Set(GameObject who, string key, GameObject value)`
+- `public static void Clear(GameObject who, string key)`
+- `public static JsonNode? Get(GameObject who, string key)` — <summary>The value as JSON (null: not set); the typed getters below are usually what you want.</summary>
+- `public static float GetFloat(GameObject who, string key)`
+- `public static bool GetBool(GameObject who, string key)`
+- `public static string GetString(GameObject who, string key)` — <summary>Text, or the id of an object value.</summary>
+- `public static Vector3 GetVector3(GameObject who, string key)`
 
 ## Behaviour.cs
 
@@ -73,7 +100,7 @@ Inspector attributes (4-3), Unity style. [Edit] shows a field in the Inspector a
 - `public static float fixedDeltaTime` — inside FixedUpdate: the fixed step
 - `public static float time` — game seconds since Play
 - `public static int frameCount`
-- `public Action<Behaviour>? Awake, OnEnable, Start, Update, FixedUpdate, LateUpdate, OnDisable, OnDestroy`
+- `public Action<Behaviour>? Awake, OnEnable, Start, Update, FixedUpdate, LateUpdate, OnDisable, OnDestroy, OnGUI`
 - `public int Place` — NetPlace: [ServerOnly] / [ClientOnly] (N-5)
 - `public required Behaviour B`
 - `public required Events E`
@@ -312,6 +339,31 @@ Entry points the engine calls (UnmanagedCallersOnly: plain C function pointers).
 
 - `public static int Count(string name)`
 
+## GUI.cs
+
+
+### `public static class GUI`
+
+
+### `public readonly record struct Rect(float X, float Y, float Width, float Height)`
+
+- `public static void Window(string key, string title, float x, float y, Action body, float width = 260, float height = 0, bool debug = false)` — <summary>A window that can be dragged by its title and collapsed; x, y: where it first appears.</summary>
+- `public static void Horizontal(Action body)`
+- `public static void Vertical(Action body)`
+- `public static void Scroll(string key, float height, Action body)`
+- `public static void Space(float pixels = 8)`
+- `public static void Label(string text, Rect? at = null)`
+- `public static bool Button(string label, string? key = null, Rect? at = null)`
+- `public static bool RepeatButton(string label, string? key = null, Rect? at = null)` — <summary>True on every frame the button is held.</summary>
+- `public static bool Toggle(string label, bool value, string? key = null, Rect? at = null)`
+- `public static float Slider(string label, float value, float min, float max, string? key = null, Rect? at = null)`
+- `public static string TextField(string key, string text, Rect? at = null)`
+- `public static string TextArea(string key, string text, int lines = 3, Rect? at = null)`
+- `public static int Toolbar(string key, int selected, string[] items, Rect? at = null)` — <summary>The chosen index, from 0.</summary>
+- `public static int SelectionGrid(string key, int selected, string[] items, int columns, Rect? at = null)`
+- `public static void ProgressBar(float fraction, string label = "", Rect? at = null)`
+- `public static void Image(string asset, float width, float height, Rect? at = null)`
+
 ## Input.cs
 
 
@@ -351,6 +403,18 @@ A job started with Jobs.Run: pass it as `after` to start another job when it is 
 - `public static void ParallelFor(int count, Action<int> body)`
 - `public static JobHandle Run(Action work, params JobHandle[] after)`
 - `public static void Wait(JobHandle job)` — Blocks until the job is done; rethrows what it threw.
+
+## Nav.cs
+
+
+### `public static class Nav`
+
+- `public static void MoveTo(GameObject who, Vector3 position)`
+- `public static void Follow(GameObject who, GameObject other)`
+- `public static void Stop(GameObject who)`
+- `public static string Status(GameObject who)` — <summary>"Idle", "Moving", "Arrived" or "Failed".</summary>
+- `public static float Remaining(GameObject who)` — <summary>Metres left along the path.</summary>
+- `public static bool TryPath(Vector3 from, Vector3 to, out List<Vector3> points)`
 
 ## Net.cs
 

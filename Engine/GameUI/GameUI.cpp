@@ -1,29 +1,29 @@
 #include "GameUI/GameUI.h"
 #include "GameUI/GameUIComponents.h"
+#include "GameUI/UIPaint.h"
 #include "GameUI/UIRuntime.h"
-#include "Core/Image.h"
+#include "GameUI/UIStyle.h"
 #include "Core/Log.h"
-#include "Core/Utf8Path.h"
 #include "Render2D/Batch2D.h"
 #include "Scene/Scene.h"
 #include "Text/Font.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <string_view>
 
 namespace bdg {
+using uistyle::Shade;
+using uistyle::kAccent;
+using uistyle::kBarFill;
+using uistyle::kButtonFill;
+using uistyle::kFieldFill;
 namespace {
-Color Shade(Color c, float k) { // k > 1 lighter, < 1 darker
-  return {std::clamp(c.r * k, 0.f, 1.f), std::clamp(c.g * k, 0.f, 1.f), std::clamp(c.b * k, 0.f, 1.f), c.a};
-}
-const Color kButtonFill{0.16f, 0.19f, 0.26f, 0.88f};
-const Color kBarFill{0.08f, 0.09f, 0.12f, 0.75f};
-const Color kFieldFill{0.05f, 0.06f, 0.08f, 0.85f};
-const Color kAccent{0.35f, 0.62f, 1.f, 1.f};
 bool Inside(const GameUI::Rect& r, float x, float y) { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; }
 bool IsControl(UIKind k) {
-  return k == UIKind::Button || k == UIKind::Toggle || k == UIKind::Slider || k == UIKind::InputField || k == UIKind::Dropdown;
+  return k == UIKind::Button || k == UIKind::Toggle || k == UIKind::Slider || k == UIKind::InputField || k == UIKind::Dropdown ||
+         k == UIKind::Tabs || k == UIKind::Expander || k == UIKind::Split || k == UIKind::ScrollBar;
 }
 void PopUtf8(std::string& s) { // removes the last UTF-8 character
   if (s.empty()) return;
@@ -31,39 +31,195 @@ void PopUtf8(std::string& s) { // removes the last UTF-8 character
   while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) --n;
   s.erase(n);
 }
+float Ease(UIEase e, float x) {
+  x = std::clamp(x, 0.f, 1.f);
+  switch (e) {
+    case UIEase::InOut: return x * x * (3 - 2 * x);
+    case UIEase::Back: { // overshoots, then settles
+      const float c = 1.70158f, u = x - 1;
+      return 1 + (c + 1) * u * u * u + c * u * u;
+    }
+    case UIEase::Linear: return x;
+    default: return 1 - (1 - x) * (1 - x) * (1 - x);
+  }
+}
+GameUI::Rect Scaled(const GameUI::Rect& r, float k) { // about its centre
+  return {r.x + r.w * (1 - k) * 0.5f, r.y + r.h * (1 - k) * 0.5f, r.w * k, r.h * k};
+}
+void Toward(float& v, bool on, float step) { v = on ? std::min(v + step, 1.f) : std::max(v - step, 0.f); }
 } // namespace
+
+float GameUI::Anim::Presence(const UIMotion& m) const {
+  const float d = std::max(m.duration, 1e-4f);
+  if (hiding) return std::clamp(from - out / d, 0.f, 1.f);
+  if (m.appear == UIAnim::None) return 1.f;
+  return std::clamp((t - m.delay) / d, 0.f, 1.f);
+}
+
+// The element's motion state, moved on by this Draw's time. null: hidden and gone.
+GameUI::Anim* GameUI::Move(const std::string& id, const UIElement& e, const UIMotion& m) {
+  auto it = anims_.find(id);
+  if (it != anims_.end() && it->second.seen + 1 < frame_) { // it was not on screen: from the start again
+    anims_.erase(it);
+    it = anims_.end();
+  }
+  if (it == anims_.end()) {
+    if (!e.visible) return nullptr;
+    it = anims_.emplace(id, Anim{}).first;
+  }
+  Anim& a = it->second;
+  const float value = std::clamp(e.value, 0.f, 1.f);
+  if (!a.started) {
+    a.started = true;
+    a.shown = a.start = a.target = a.ghost = a.ghostFrom = value;
+  }
+  const bool fresh = a.seen != frame_; // one step per Draw
+  const float dt = stepping_ && fresh ? dt_ * (m.unscaledTime ? 1.f : std::max(gameSpeed, 0.f)) : 0.f;
+  if (stepping_) a.seen = frame_;
+  else if (a.seen == 0) a.seen = frame_ - 1; // first met by Input: still new for the next Draw
+  if (!e.visible) {
+    if (m.disappear == UIAnim::None) {
+      anims_.erase(it);
+      return nullptr;
+    }
+    if (!a.hiding) {
+      a.from = a.Presence(m);
+      a.hiding = true;
+      a.out = 0;
+    } else {
+      a.out += dt;
+    }
+    if (a.Presence(m) <= 0) {
+      anims_.erase(it);
+      return nullptr;
+    }
+  } else if (a.hiding) { // shown again on the way out: from where it is
+    a.t = m.delay + a.Presence(m) * m.duration;
+    a.hiding = false;
+  } else {
+    a.t += dt;
+  }
+  const float step = m.stateTime > 0 ? dt / m.stateTime : 1.f;
+  if (dt > 0 || m.stateTime <= 0) {
+    Toward(a.hover, e.hovered, step);
+    Toward(a.press, e.pressed, step);
+    Toward(a.select, id == navFocus_ || id == focused_ || id == openList_, step);
+    Toward(a.off, !e.interactable, step);
+  }
+  if (value != a.target) { // a new value: the bar heads there; a loss restarts the ghost's wait
+    if (value < a.target) {
+      a.ghostFrom = a.ghost;
+      a.wait = m.ghostDelay;
+      a.ghostT = 0;
+    }
+    a.start = a.shown;
+    a.target = value;
+    a.valueT = 0;
+  }
+  a.valueT += dt;
+  a.shown = m.valueTime > 0 ? a.start + (a.target - a.start) * Ease(UIEase::Out, a.valueT / m.valueTime) : a.target;
+  if (!m.ghost || a.target >= a.ghost) {
+    a.ghost = a.ghostFrom = a.target;
+    a.wait = 0;
+  } else {
+    float left = dt - a.wait; // the part of this step after the wait ran out
+    a.wait = std::max(a.wait - dt, 0.f);
+    if (left > 0) a.ghostT += left;
+    const float k = m.ghostTime > 0 ? std::clamp(a.ghostT / m.ghostTime, 0.f, 1.f) : (a.wait > 0 ? 0.f : 1.f);
+    a.ghost = a.ghostFrom + (a.target - a.ghostFrom) * k;
+  }
+  return &a;
+}
+
+GameUI::GameUI() : styles_(std::make_unique<UIStyles>()), paint_(std::make_unique<UIPaint>()) {}
+GameUI::~GameUI() = default;
+int GameUI::StyleLoads() const { return styles_->Loads(); }
 
 void GameUI::Layout(Scene& scene, const Rect& view) {
   layout_.clear();
+  styled_.clear();
+  styledLooks_.clear();
+  styledMotions_.clear();
   struct Canvas { std::vector<Item> items; int order; size_t index; };
   std::vector<Canvas> canvases;
   std::string canvasId;
   // children of a canvas (or of an element), placed inside `parent`; inside scroll views they are shifted by its
   // scroll and clipped to it
-  auto place = [&](auto&& self, const SceneObject& o, const Rect& parent, float s, bool clipped, const Rect& clip, std::vector<Item>& out) -> float {
+  struct Fade { float alpha = 1; bool leaving = false; const std::string* style = nullptr; const UIElement* group = nullptr; float clipRadius = 0; }; // style: the nearest UILook.style above
+  auto place = [&](auto&& self, const SceneObject& o, const Rect& parent, float s, bool clipped, const Rect& clip, Fade fade, std::vector<Item>& out) -> float {
     float bottom = 0; // the lowest child edge below the parent's top (reference pixels): a scroll view's content height
-    const Component* oc = const_cast<SceneObject&>(o).Find("UIElement"); // (Find is not const)
-    const UIElement* group = oc ? static_cast<const UIElement*>(oc->data) : nullptr;
+    const UIElement* group = fade.group; // the element whose children these are, as styled
     const UILayout layout = group ? group->layout : UILayout::None;
     float cursor = 0; // layout: where the next child goes (reference pixels from the padded edge)
     int slot = 0;     // grid: the next cell
+    int nth = -1;     // which element child this is (switcher pages, split sides)
+    float wrapY = 0, rowH = 0; // wrap: the row's top and height
     for (const std::string& id : o.children) {
       SceneObject* c = scene.Find(id);
       if (!c) continue;
       Component* comp = c->Find("UIElement");
-      if (!comp) { bottom = std::max(bottom, self(self, *c, parent, s, clipped, clip, out)); continue; } // a plain grouping object
+      if (!comp) { // a plain grouping object: no layout of its own
+        Fade plain = fade;
+        plain.group = nullptr;
+        bottom = std::max(bottom, self(self, *c, parent, s, clipped, clip, plain, out));
+        continue;
+      }
       auto* e = static_cast<UIElement*>(comp->data);
-      if (!e->visible) continue; // hidden with its children
+      const Component* lc = c->Find("UILook");
+      const UILook* look = lc ? static_cast<const UILook*>(lc->data) : &PlainLook();
+      const Component* mc = c->Find("UIMotion");
+      const UIMotion* motion = mc ? static_cast<const UIMotion*>(mc->data) : nullptr;
+      UIElement* v = e;
+      Fade below = fade;
+      if (!look->style.empty()) below.style = &look->style;
+      if (below.style) { // a style: copies that take its values where the element says nothing
+        UIElement copy = *e;
+        UILook l = *look;
+        UIMotion m = motion ? *motion : UIMotion{};
+        const int took = styles_->Apply(*below.style, look->styleClass, assets, copy, l, m);
+        if (took & 1) v = &styled_.emplace_back(std::move(copy));
+        if (took & 2) look = &styledLooks_.emplace_back(std::move(l));
+        if (took & 4) motion = &styledMotions_.emplace_back(std::move(m));
+      }
+      if (!animate) motion = nullptr;
+      const Anim* anim = motion ? Move(c->id, *e, *motion) : nullptr;
+      if (!e->visible && !anim) continue; // hidden with its children
+      ++nth;
+      const UIKind holder = group ? group->kind : UIKind::Panel;
+      if ((holder == UIKind::Switcher || holder == UIKind::Tabs) && nth != (int)std::lround(group->value)) continue; // one page at a time
+      if (holder == UIKind::Split && nth > 1) continue;
       Rect r;
       const bool laidOut = layout != UILayout::None;
-      if (laidOut) { // the parent's layout group places it
+      if (holder == UIKind::Split) { // two sides, `value` of the space to the first; a gap for the divider
+        const float gap = 10 * s, cut = std::clamp(group->value, 0.05f, 0.95f);
+        if (layout == UILayout::Vertical) {
+          const float top = (parent.h - gap) * cut;
+          r = nth == 0 ? Rect{parent.x, parent.y, parent.w, top} : Rect{parent.x, parent.y + top + gap, parent.w, parent.h - top - gap};
+        } else {
+          const float left = (parent.w - gap) * cut;
+          r = nth == 0 ? Rect{parent.x, parent.y, left, parent.h} : Rect{parent.x + left + gap, parent.y, parent.w - left - gap, parent.h};
+        }
+      } else if (layout == UILayout::Overlay) { // every child over the whole of it
+        const float pad = group->padding * s;
+        r = {parent.x + pad, parent.y + pad, parent.w - 2 * pad, parent.h - 2 * pad};
+      } else if (layout == UILayout::Wrap) { // a row, then the next when it is full
+        const float pad = group->padding, gap = group->spacing, inner = parent.w / std::max(s, 1e-6f) - 2 * pad;
+        if (cursor > 0 && cursor + v->size.x > inner + 0.5f) {
+          wrapY += rowH + gap;
+          cursor = rowH = 0;
+        }
+        r = {parent.x + (pad + cursor) * s, parent.y + (pad + wrapY) * s, v->size.x * s, v->size.y * s};
+        cursor += v->size.x + gap;
+        rowH = std::max(rowH, v->size.y);
+      } else if (laidOut) { // the parent's layout group places it
         const float pad = group->padding, gap = group->spacing;
         if (layout == UILayout::Horizontal) {
-          r = {parent.x + (pad + cursor) * s, parent.y + pad * s, e->size.x * s, e->size.y * s};
-          cursor += e->size.x + gap;
+          r = {parent.x + (pad + cursor) * s, parent.y + pad * s, v->size.x * s, v->size.y * s};
+          cursor += v->size.x + gap;
         } else if (layout == UILayout::Vertical) {
-          r = {parent.x + pad * s, parent.y + (pad + cursor) * s, e->size.x * s, e->size.y * s};
-          cursor += e->size.y + gap;
+          const float h = v->kind == UIKind::Expander && v->value < 0.5f ? v->fontSize * 1.8f : v->size.y; // shut: its header
+          r = {parent.x + pad * s, parent.y + (pad + cursor) * s, v->size.x * s, h * s};
+          cursor += h + gap;
         } else { // grid: as many cells across as fit
           const Vec2 cell{std::max(group->cellSize.x, 1.f), std::max(group->cellSize.y, 1.f)};
           const int cols = std::max(1, (int)std::floor((parent.w / std::max(s, 1e-6f) - 2 * pad + gap) / (cell.x + gap)));
@@ -71,33 +227,110 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
           r = {parent.x + (pad + col * (cell.x + gap)) * s, parent.y + (pad + row * (cell.y + gap)) * s, cell.x * s, cell.y * s};
           ++slot;
         }
-      } else if (e->anchor == UIAnchor::Stretch) {
-        r = {parent.x + e->position.x * s, parent.y + e->position.y * s, parent.w - (e->position.x + e->size.x) * s,
-             parent.h - (e->position.y + e->size.y) * s};
+      } else if (v->anchor == UIAnchor::Stretch) {
+        r = {parent.x + v->position.x * s, parent.y + v->position.y * s, parent.w - (v->position.x + v->size.x) * s,
+             parent.h - (v->position.y + v->size.y) * s};
       } else {
-        const int a = (int)e->anchor;
+        const int a = (int)v->anchor;
         const float ax = (a % 3) * 0.5f, ay = (a / 3) * 0.5f;
-        r.w = e->size.x * s;
-        r.h = e->size.y * s;
-        r.x = parent.x + ax * parent.w + e->position.x * s - ax * r.w;
-        r.y = parent.y + ay * parent.h + e->position.y * s - ay * r.h;
+        r.w = v->size.x * s;
+        r.h = v->size.y * s;
+        r.x = parent.x + ax * parent.w + v->position.x * s - ax * r.w;
+        r.y = parent.y + ay * parent.h + v->position.y * s - ay * r.h;
+      }
+      const Component* fc = c->Find("UIFit");
+      const UIFit* fit = fc ? static_cast<const UIFit*>(fc->data) : nullptr;
+      const Component* rc = c->Find("UIRange");
+      const UIRange* range = rc ? static_cast<const UIRange*>(rc->data) : nullptr;
+      if (fit) {
+        if (fit->safeArea) {
+          const float x0 = std::max(r.x, view.x + safeInset[0]), y0 = std::max(r.y, view.y + safeInset[1]);
+          const float x1 = std::min(r.x + r.w, view.x + view.w - safeInset[2]), y1 = std::min(r.y + r.h, view.y + view.h - safeInset[3]);
+          r = {x0, y0, std::max(x1 - x0, 0.f), std::max(y1 - y0, 0.f)};
+        }
+        if (fit->aspect > 0 && r.h > 0) { // the largest of that ratio inside, centred
+          const float w = std::min(r.w, r.h * fit->aspect), h = w / fit->aspect;
+          r = {r.x + (r.w - w) * 0.5f, r.y + (r.h - h) * 0.5f, w, h};
+        }
+        float w = r.w, h = r.h;
+        if (fit->minSize.x > 0) w = std::max(w, fit->minSize.x * s);
+        if (fit->minSize.y > 0) h = std::max(h, fit->minSize.y * s);
+        if (fit->maxSize.x > 0) w = std::min(w, fit->maxSize.x * s);
+        if (fit->maxSize.y > 0) h = std::min(h, fit->maxSize.y * s);
+        r = {r.x + (r.w - w) * 0.5f, r.y + (r.h - h) * 0.5f, w, h};
       }
       bottom = std::max(bottom, (r.y + r.h - parent.y) / std::max(s, 1e-6f));
-      out.push_back({c->id, e, r, s, 0, o.id, canvasId, parent, clipped, clip, 0, laidOut});
+      Fade mine = below;
+      Rect hit = r;
+      float k = 1;
+      if (anim) {
+        const UIMotion& m = *motion;
+        const float p = anim->Presence(m);
+        if (p < 1) {
+          const UIAnim kind = anim->hiding ? m.disappear : m.appear;
+          const float at = Ease(m.ease, p), away = (1 - at) * m.distance * s;
+          if (kind != UIAnim::None) mine.alpha *= std::clamp(at, 0.f, 1.f);
+          if (kind == UIAnim::FromLeft) r.x -= away;
+          if (kind == UIAnim::FromRight) r.x += away;
+          if (kind == UIAnim::FromTop) r.y -= away;
+          if (kind == UIAnim::FromBottom) r.y += away;
+          if (kind == UIAnim::Pop) {
+            k = 0.6f + 0.4f * Ease(UIEase::Back, p);
+            r = Scaled(r, k);
+          }
+          hit = r;
+        }
+        if (anim->hiding) mine.leaving = true;
+        float size = 1 + (m.hoverScale - 1) * anim->hover;
+        size += (m.selectedScale - size) * anim->select;
+        size += (m.pressedScale - size) * anim->press;
+        r = Scaled(r, size);
+        k *= size;
+      }
+      out.push_back({c->id, e, v, look, r, s * k, 0, o.id, canvasId, parent, clipped, clip, 0, laidOut,
+                     hit, mine.alpha, mine.leaving, motion, anim, fit, range, fade.clipRadius, r});
       const size_t self_ = out.size() - 1;
-      if (e->kind == UIKind::ScrollView) { // the content moves up by the scroll and is cut at the view's edges
-        Rect inner = r;
-        inner.x -= e->scroll.x * s;
-        inner.y -= e->scroll.y * s;
-        Rect cl = r;
+      mine.group = v;
+      float cs = s * k; // what the children are laid out with
+      Rect area = r;    // and where
+      if (v->kind == UIKind::Tabs || v->kind == UIKind::Expander) { // a header on top, the content below
+        const float head = std::min(v->fontSize * 1.8f * cs, r.h);
+        out[self_].head = {r.x, r.y, r.w, head};
+        out[self_].hit = hit;
+        area = {r.x, r.y + head, r.w, r.h - head};
+        if (v->kind == UIKind::Expander && v->value < 0.5f) continue;
+      }
+      const Vec2 design = !fit || !fit->scaleContent ? Vec2{0, 0} : fit->designSize.x > 0 && fit->designSize.y > 0 ? fit->designSize : v->size;
+      if (design.x > 0 && design.y > 0) { // laid out in the design size, scaled into its place
+        const float to = std::min(area.w / (design.x * cs), area.h / (design.y * cs));
+        const float w = design.x * cs * to, h = design.y * cs * to;
+        area = {area.x + (area.w - w) * 0.5f, area.y + (area.h - h) * 0.5f, w, h};
+        cs *= to;
+      }
+      bool inClip = clipped;
+      Rect cut = clip;
+      if (fit && fit->mask) { // children cut to its shape
+        cut = area;
+        if (clipped) {
+          const float x0 = std::max(cut.x, clip.x), y0 = std::max(cut.y, clip.y), x1 = std::min(cut.x + cut.w, clip.x + clip.w), y1 = std::min(cut.y + cut.h, clip.y + clip.h);
+          cut = {x0, y0, std::max(x1 - x0, 0.f), std::max(y1 - y0, 0.f)};
+        }
+        inClip = true;
+        mine.clipRadius = std::min(v->cornerRadius * cs, std::min(cut.w, cut.h) * 0.5f);
+      }
+      if (v->kind == UIKind::ScrollView) { // the content moves up by the scroll and is cut at the view's edges
+        Rect inner = area;
+        inner.x -= e->scroll.x * cs;
+        inner.y -= e->scroll.y * cs;
+        Rect cl = area;
         if (clipped) { // inside another scroll view: both
           const float x0 = std::max(cl.x, clip.x), y0 = std::max(cl.y, clip.y), x1 = std::min(cl.x + cl.w, clip.x + clip.w), y1 = std::min(cl.y + cl.h, clip.y + clip.h);
           cl = {x0, y0, std::max(x1 - x0, 0.f), std::max(y1 - y0, 0.f)};
         }
-        const float h = self(self, *c, inner, s, true, cl, out);
+        const float h = self(self, *c, inner, cs, true, cl, mine, out);
         out[self_].contentH = h;
       } else {
-        self(self, *c, r, s, clipped, clip, out);
+        self(self, *c, area, cs, inClip, cut, mine, out);
       }
     }
     return bottom;
@@ -114,7 +347,9 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
       const float m = std::clamp(cv->matchHeight, 0.f, 1.f), s = sx + (sy - sx) * m;
       Canvas c{{}, cv->order, canvases.size()};
       canvasId = o->id;
-      place(place, *o, view, s, false, Rect{}, c.items);
+      Fade top;
+      if (const Component* lc = o->Find("UILook"); lc && !static_cast<const UILook*>(lc->data)->style.empty()) top.style = &static_cast<const UILook*>(lc->data)->style;
+      place(place, *o, view, s, false, Rect{}, top, c.items);
       canvases.push_back(std::move(c));
       continue; // a canvas inside a canvas is not supported: its children belong to it
     }
@@ -139,7 +374,7 @@ std::vector<std::string> GameUI::Options(const UIElement& e) const {
 const GameUI::Item* GameUI::Hit(float x, float y, bool controlsOnly) const {
   const Item* top = nullptr; // the last drawn (topmost) under the point
   for (const Item& i : layout_)
-    if (Inside(i.r, x, y) && (!i.clipped || Inside(i.clip, x, y)) && (!controlsOnly || (IsControl(i.e->kind) && i.e->interactable))) top = &i;
+    if (!i.leaving && i.alpha > 0 && Inside(i.hit, x, y) && (!i.clipped || Inside(i.clip, x, y)) && (!controlsOnly || (IsControl(i.e->kind) && i.e->interactable))) top = &i;
   return top;
 }
 
@@ -196,16 +431,43 @@ void GameUI::Input(Scene& scene, const Rect& view, const Pointer& p) {
   if (pressed) {
     pressedOn_ = top ? top->object : std::string();
     if (focused_ != pressedOn_) focused_.clear(); // a press elsewhere ends typing
-    if (top && top->e->kind == UIKind::Slider) sliding_ = top->object;
+    if (top && (top->e->kind == UIKind::Slider || WidgetPress(*top, p))) sliding_ = top->object;
+    // a press inside a scroll view can become a drag of its content (touch), or takes its bar
+    scrolling_.clear();
+    scrollMoved_ = barDrag_ = false;
+    for (const Item& i : layout_)
+      if (i.e->kind == UIKind::ScrollView && !i.leaving && Inside(i.r, p.x, p.y) && i.contentH * i.scale > i.r.h + 0.5f && sliding_.empty()) {
+        scrolling_ = i.object;
+        dragFrom_ = p.y;
+        scrollFrom_ = i.e->scroll.y;
+        barDrag_ = p.x >= i.r.x + i.r.w - 16 * i.scale;
+      }
   }
+  if (!scrolling_.empty() && p.down) {
+    for (const Item& i : layout_)
+      if (i.object == scrolling_) {
+        if (std::fabs(p.y - dragFrom_) > 8 * i.scale || barDrag_) scrollMoved_ = true;
+        if (scrollMoved_) {
+          const float viewH = i.r.h / i.scale, most = std::max(i.contentH - viewH, 0.f);
+          const float moved = (p.y - dragFrom_) / i.scale;
+          i.e->scroll.y = std::clamp(scrollFrom_ + (barDrag_ ? moved * i.contentH / std::max(viewH, 1.f) : -moved), 0.f, most);
+          pressedOn_.clear(); // no longer a click
+        }
+      }
+  }
+  if (!p.down) scrolling_.clear();
   if (p.down && top && top->object == pressedOn_) top->e->pressed = true;
   if (!sliding_.empty()) { // the slider follows the pointer while held
     for (const Item& i : layout_)
-      if (i.object == sliding_ && i.r.w > 0) i.e->value = std::clamp((p.x - i.r.x) / i.r.w, 0.f, 1.f);
+      if (i.object == sliding_ && i.r.w > 0) {
+        if (i.e->kind == UIKind::Slider) i.e->value = std::clamp((p.x - i.r.x) / i.r.w, 0.f, 1.f);
+        else WidgetDrag(i, p);
+      }
     if (!p.down) sliding_.clear();
   }
   if (released) {
     if (top && top->object == pressedOn_) { // released on the control it was pressed on: a click
+      WidgetClick(*top, p);
       UIElement& e = *top->e;
       switch (e.kind) {
         case UIKind::Toggle: e.value = e.value >= 0.5f ? 0.f : 1.f; break;
@@ -249,8 +511,8 @@ void GameUI::Input(Scene& scene, const Rect& view, const Pointer& p) {
 void GameUI::Navigate(Scene& scene, const Pointer& p) {
   auto focusable = [](const Item& i) {
     const UIElement& e = *i.e;
-    const bool control = e.kind == UIKind::Button || e.kind == UIKind::Toggle || e.kind == UIKind::Slider || e.kind == UIKind::InputField || e.kind == UIKind::Dropdown;
-    return control && e.visible && e.interactable && e.navigable && i.r.w > 0 && i.r.h > 0;
+    const bool control = IsControl(e.kind);
+    return control && !i.leaving && e.visible && e.interactable && e.navigable && i.r.w > 0 && i.r.h > 0;
   };
   const Item* cur = nullptr;
   for (const Item& i : layout_)
@@ -267,6 +529,7 @@ void GameUI::Navigate(Scene& scene, const Pointer& p) {
       case UIKind::Toggle: e.value = e.value >= 0.5f ? 0.f : 1.f; break;
       case UIKind::InputField: focused_ = cur->object; break;
       case UIKind::Dropdown: openList_ = cur->object; break;
+      case UIKind::Expander: e.value = e.value >= 0.5f ? 0.f : 1.f; break;
       default: break;
     }
     ++e.clicks;
@@ -274,6 +537,7 @@ void GameUI::Navigate(Scene& scene, const Pointer& p) {
     LogInfo("ui: {} pressed", scene.Find(cur->object) ? scene.Find(cur->object)->name : cur->object);
     return;
   }
+  if (WidgetNav(*cur, p)) return;
   if (e.kind == UIKind::Slider && p.navX != 0) {
     e.value = std::clamp(e.value + (float)p.navX * 0.05f, 0.f, 1.f);
     return;
@@ -293,120 +557,220 @@ void GameUI::Navigate(Scene& scene, const Pointer& p) {
 }
 
 void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& view, const std::string& assetsDir) {
+  ++frame_;
+  const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  dt_ = fixedDt >= 0 ? fixedDt : lastClock_ > 0 ? (float)std::min(now - lastClock_, 0.1) : 0.f;
+  lastClock_ = now;
+  time_ += dt_ * (animate ? 1.f : 0.f);
+  if (!animate) anims_.clear();
+  assets = assetsDir;
+  UIStyles::SetAssetsDir(assetsDir);
+  stepping_ = true;
   Layout(scene, view);
+  stepping_ = false;
   if (layout_.empty()) return;
   b.PushClip(view.x, view.y, view.w, view.h);
-  auto textIn = [&](const Item& i, const Rect& r, const std::string& s, UITextAlign align, Color col) {
-    if (!font || s.empty()) return;
-    const float size = i.e->fontSize * i.scale, lh = font->LineHeight(size);
-    std::vector<std::string_view> lines;
-    for (size_t a = 0; a <= s.size();) {
-      size_t n = s.find('\n', a);
-      if (n == std::string::npos) n = s.size();
-      lines.emplace_back(s.data() + a, n - a);
-      a = n + 1;
-    }
-    float y = r.y + (r.h - lh * (float)lines.size()) * 0.5f;
-    const float pad = align == UITextAlign::Center ? 0 : std::min(12 * i.scale, r.w * 0.1f);
-    for (std::string_view l : lines) {
-      const float w = font->Measure(size, l);
-      const float x = align == UITextAlign::Left ? r.x + pad : align == UITextAlign::Right ? r.x + r.w - pad - w : r.x + (r.w - w) * 0.5f;
-      font->DrawText(b, x, y, size, col, l);
-      y += lh;
-    }
+  UIPaint& paint = *paint_;
+  paint.Begin(b, font, rhi, assetsDir);
+  auto radii = [](const Item& i, float radius, float out[4]) { UIPaint::Radii(*i.look, radius, i.scale, out); };
+  auto box = [&](const Item& i, const Rect& r, Color fill, float radius, float border = 0.f, Color borderColor = {0, 0, 0, 0}, float shade = 1.f) {
+    paint.Box(*i.look, i.scale, {r.x, r.y, r.w, r.h}, fill, radius, border, borderColor, shade);
+  };
+  auto picture = [&](const Item& i, const std::string& path, const Rect& r, Color tint) {
+    return paint.Picture(path, {r.x, r.y, r.w, r.h}, i.e->slice, i.scale, tint);
+  };
+  auto textIn = [&](const Item& i, const Rect& r, const std::string& str, UITextAlign align, Color col) {
+    paint.Text(*i.look, i.scale, i.e->fontSize, {r.x, r.y, r.w, r.h}, str, align, col);
   };
   auto text = [&](const Item& i, const std::string& s, UITextAlign align) { textIn(i, i.r, s, align, i.e->textColor); };
-  const Item* openDropdown = nullptr;
-  for (const Item& i : layout_) {
+
+  auto progress = [&](const Item& i, float rad) {
+    const UIElement& e = *i.e;
+    const UILook& L = *i.look;
+    const float s = i.scale, v = std::clamp(e.value, 0.f, 1.f);
+    const float inset = L.fillPadding < 0 ? std::min(3 * s, i.r.h * 0.2f) : L.fillPadding * s;
+    const Color back = e.color.a > 0 ? e.color : kBarFill;
+    const Color white{1, 1, 1, 1};
+    if (L.fillShape == UIFillShape::Radial) {
+      const float cx = i.r.x + i.r.w * 0.5f, cy = i.r.y + i.r.h * 0.5f;
+      float radius = std::min(i.r.w, i.r.h) * 0.5f, th = std::min(L.thickness * s, radius);
+      const float start = L.arcStart * 0.01745329252f, sweep = L.arcSweep * 0.01745329252f;
+      if (L.shadowColor.a > 0)
+        b.Arc(cx + L.shadowOffset.x * s, cy + L.shadowOffset.y * s, radius, th, start, sweep, L.shadowColor, L.roundCaps);
+      if (e.image.empty() || !picture(i, e.image, i.r, e.color.a > 0 ? e.color : white)) {
+        if (L.outlineWidth > 0) {
+          const float ow = th > 0 ? std::min(L.outlineWidth * s, th * 0.15f) : L.outlineWidth * s; // thin rings keep their colour
+          b.Arc(cx, cy, radius, th, start, sweep, L.outlineColor, L.roundCaps);
+          radius -= ow;
+          if (th > 0) th = std::max(th - 2 * ow, 1.f);
+        }
+        if (L.gradient) b.Ramp(i.r.x, i.r.y, i.r.w, i.r.h, L.gradientColor, L.gradientAngle);
+        b.Arc(cx, cy, radius, th, start, sweep, back, L.roundCaps);
+        b.EndRamp();
+      }
+      const float gap = th > 0 ? std::min(inset, th * 0.18f) : inset;
+      const float fr = radius - gap, ft = th > 0 ? std::max(th - 2 * gap, 1.f) : 0.f;
+      if (i.anim && i.motion->ghost && i.anim->ghost > v) b.Arc(cx, cy, fr, ft, start, sweep * i.anim->ghost, i.motion->ghostColor, L.roundCaps);
+      if (L.fillGradient) b.Ramp(i.r.x, i.r.y, i.r.w, i.r.h, L.fillGradientColor, L.fillGradientAngle);
+      const UIPaint::Image& img = paint.ImageFor(L.fillImage);
+      if (img.t.Valid()) b.ArcImage(cx, cy, fr, ft, start, sweep * v, img.t, white);
+      else b.Arc(cx, cy, fr, ft, start, sweep * v, e.fillColor, L.roundCaps);
+      b.EndRamp();
+      return;
+    }
+    if (e.image.empty() || !picture(i, e.image, i.r, e.color.a > 0 ? e.color : white)) box(i, i.r, back, rad);
+    const float ghost = i.anim && i.motion->ghost ? i.anim->ghost : 0.f;
+    const Rect in{i.r.x + inset, i.r.y + inset, i.r.w - 2 * inset, i.r.h - 2 * inset};
+    auto portion = [&](float of) {
+      Rect part = in;
+      switch (L.fillShape) {
+        case UIFillShape::Left: part.x += in.w * (1 - of), part.w = in.w * of; break;
+        case UIFillShape::Up: part.y += in.h * (1 - of), part.h = in.h * of; break;
+        case UIFillShape::Down: part.h = in.h * of; break;
+        default: part.w = in.w * of; break;
+      }
+      return part;
+    };
+    if (ghost > v) { // what was just lost, behind the fill
+      const Rect g = portion(ghost);
+      b.Rect(g.x, g.y, g.w, g.h, i.motion->ghostColor, std::max(rad - inset, 0.f));
+    }
+    if (v <= 0) return;
+    const Rect part = portion(v);
+    if (L.fillGradient) b.Ramp(in.x, in.y, in.w, in.h, L.fillGradientColor, L.fillGradientAngle); // revealed, not squeezed
+    if (!L.fillImage.empty() && paint.ImageFor(L.fillImage).t.Valid()) {
+      b.PushClip(part.x, part.y, part.w, part.h);
+      picture(i, L.fillImage, in, white);
+      b.PopClip();
+    } else if (&L == &PlainLook()) {
+      b.Rect(part.x, part.y, part.w, part.h, e.fillColor, std::max(rad - inset, 0.f));
+    } else {
+      float rr[4];
+      radii(i, rad, rr);
+      for (float& k : rr) k = std::max(k - inset, 0.f);
+      b.RoundRect(part.x, part.y, part.w, part.h, rr, e.fillColor);
+    }
+    b.EndRamp();
+  };
+
+  Item openDropdown;
+  bool anyOpen = false;
+  UIElement posed, openElement; // an element as its motion shows it this frame
+  for (const Item& placed : layout_) {
+    Item i = placed;
+    i.e = i.v;
+    if (const Anim* a = i.anim) {
+      const UIMotion& m = *i.motion;
+      posed = *i.v;
+      posed.hovered = placed.e->hovered, posed.pressed = placed.e->pressed;
+      if (posed.kind == UIKind::ProgressBar) posed.value = a->shown;
+      const Color base = posed.color.a > 0 ? posed.color : posed.kind == UIKind::Button || posed.kind == UIKind::Dropdown ? kButtonFill : Color{1, 1, 1, posed.kind == UIKind::Image ? 1.f : 0.f};
+      Color c = base;
+      bool own = false;
+      auto state = [&](const Color& to, float w) {
+        if (to.a <= 0 || w <= 0) return;
+        c = {c.r + (to.r - c.r) * w, c.g + (to.g - c.g) * w, c.b + (to.b - c.b) * w, c.a + (to.a - c.a) * w};
+        own = true;
+      };
+      state(m.hoverColor, a->hover);
+      state(m.selectedColor, a->select);
+      state(m.pressedColor, a->press);
+      state(m.disabledColor, a->off);
+      if (own) posed.color = c;
+      if (m.hoverColor.a > 0) posed.hovered = false; // its own colour: not the built-in lighter / darker
+      if (m.pressedColor.a > 0) posed.pressed = false;
+      if (m.disabledColor.a > 0) posed.interactable = true;
+      i.e = &posed;
+    }
+    b.Opacity(i.alpha);
     const UIElement& e = *i.e;
     const float rad = e.cornerRadius * i.scale, s = i.scale;
     if (i.clipped) b.PushClip(i.clip.x, i.clip.y, i.clip.w, i.clip.h);
+    if (i.clipRadius > 0) b.Mask(i.clip.x, i.clip.y, i.clip.w, i.clip.h, i.clipRadius);
     switch (e.kind) {
       case UIKind::Panel:
       case UIKind::Text:
-        if (e.color.a > 0) b.Rect(i.r.x, i.r.y, i.r.w, i.r.h, e.color, rad);
+        box(i, i.r, e.color, rad);
+        if (e.kind == UIKind::Panel && !e.image.empty()) picture(i, e.image, i.r, {1, 1, 1, 1});
         text(i, e.text, e.align);
         break;
       case UIKind::Image: {
-        auto it = images_.find(e.image);
-        if (it == images_.end()) {
-          Image t{};
-          int32_t w = 0, h = 0;
-          std::vector<uint8_t> rgba;
-          const std::filesystem::path p = PathU8(assetsDir) / PathU8(e.image);
-          if (!e.image.empty() && LoadImageRGBA(p, w, h, rgba)) {
-            TextureDesc d;
-            d.w = w;
-            d.h = h;
-            d.mipmaps = true;
-            t = {rhi.CreateTexture(d, rgba.data()), w, h};
-          } else if (!e.image.empty()) {
-            LogWarn("ui: image {} not found under {}", e.image, assetsDir);
-          }
-          it = images_.emplace(e.image, t).first;
-        }
         const Color tint = e.color.a > 0 ? e.color : Color{1, 1, 1, 1};
-        if (it->second.t.Valid() && e.slice > 0) { // 9-slice: corners keep their size
-          Rect parts[9];
-          float uv[9][4];
-          NineSlice(i.r, e.slice * s, e.slice, it->second.w, it->second.h, parts, uv);
-          for (int k = 0; k < 9; ++k)
-            if (parts[k].w > 0 && parts[k].h > 0) b.Image(parts[k].x, parts[k].y, parts[k].w, parts[k].h, it->second.t, uv[k][0], uv[k][1], uv[k][2], uv[k][3], tint);
-        } else if (it->second.t.Valid()) {
-          b.Image(i.r.x, i.r.y, i.r.w, i.r.h, it->second.t, 0, 0, 1, 1, tint);
-        } else if (e.color.a > 0) {
-          b.Rect(i.r.x, i.r.y, i.r.w, i.r.h, e.color, rad);
+        const UILook& L = *i.look;
+        const bool loaded = paint.ImageFor(e.image).t.Valid();
+        if (!loaded) {
+          box(i, i.r, e.color, rad);
+          break;
         }
+        float rr[4];
+        radii(i, rad, rr);
+        if (L.shadowColor.a > 0)
+          b.DropShadow(i.r.x, i.r.y, i.r.w, i.r.h, rr, L.shadowOffset.x * s, L.shadowOffset.y * s, L.shadowBlur * s, L.shadowColor);
+        if (L.gradient) b.Ramp(i.r.x, i.r.y, i.r.w, i.r.h, L.gradientColor, L.gradientAngle);
+        picture(i, e.image, i.r, tint);
+        b.EndRamp();
+        if (L.outlineWidth > 0)
+          b.RoundRect(i.r.x, i.r.y, i.r.w, i.r.h, rr, {L.outlineColor.r, L.outlineColor.g, L.outlineColor.b, 0}, L.outlineWidth * s, L.outlineColor);
         break;
       }
       case UIKind::Button: {
         Color c = e.color.a > 0 ? e.color : kButtonFill;
+        float shade = 1.f;
         if (!e.interactable) c.a *= 0.5f;
-        else if (e.pressed) c = Shade(c, 0.75f);
-        else if (e.hovered) c = Shade(c, 1.35f);
-        b.Rect(i.r.x, i.r.y, i.r.w, i.r.h, c, rad, e.hovered ? 2 * s : 0, Color{1, 1, 1, 0.5f});
+        else if (e.pressed) shade = 0.75f;
+        else if (e.hovered) shade = 1.35f;
+        c = Shade(c, shade);
+        const float line = e.hovered ? 2 * s : 0;
+        if (e.image.empty() || !picture(i, e.image, i.r, Shade(Color{1, 1, 1, 1}, shade))) box(i, i.r, c, rad, line, {1, 1, 1, 0.5f}, shade);
         text(i, e.text, UITextAlign::Center);
         break;
       }
-      case UIKind::ProgressBar: {
-        b.Rect(i.r.x, i.r.y, i.r.w, i.r.h, e.color.a > 0 ? e.color : kBarFill, rad);
-        const float v = std::clamp(e.value, 0.f, 1.f), inset = std::min(3 * s, i.r.h * 0.2f);
-        if (v > 0) b.Rect(i.r.x + inset, i.r.y + inset, (i.r.w - 2 * inset) * v, i.r.h - 2 * inset, e.fillColor, std::max(rad - inset, 0.f));
+      case UIKind::ProgressBar:
+        progress(i, rad);
         text(i, e.text, UITextAlign::Center);
         break;
-      }
       case UIKind::Toggle: { // a box (ticked when on) and the label beside it
-        if (e.color.a > 0) b.Rect(i.r.x, i.r.y, i.r.w, i.r.h, e.color, rad);
-        const float box = std::min(i.r.h - 8 * s, 40 * s), bx = i.r.x + 4 * s, by = i.r.y + (i.r.h - box) * 0.5f;
+        box(i, i.r, e.color, rad);
+        const float side = std::min(i.r.h - 8 * s, 40 * s), bx = i.r.x + 4 * s, by = i.r.y + (i.r.h - side) * 0.5f;
         const bool on = e.value >= 0.5f;
-        b.Rect(bx, by, box, box, on ? e.fillColor : kFieldFill, 4 * s, (e.hovered ? 2.5f : 1.5f) * s, Color{1, 1, 1, e.hovered ? 0.8f : 0.5f});
+        const UILook& L = *i.look;
+        const Color off = L.knobColor.a > 0 ? L.knobColor : kFieldFill;
+        const float corner = L.knobCorner < 0 ? 4 * s : L.knobCorner * s;
+        if (L.knobOutlineWidth < 0) b.Rect(bx, by, side, side, on ? e.fillColor : off, corner, (e.hovered ? 2.5f : 1.5f) * s, Color{1, 1, 1, e.hovered ? 0.8f : 0.5f});
+        else b.Rect(bx, by, side, side, on ? e.fillColor : off, corner, (L.knobOutlineWidth + (e.hovered ? 1.f : 0.f)) * s, L.knobOutlineColor);
         if (on) {
-          b.Line(bx + box * 0.22f, by + box * 0.52f, bx + box * 0.42f, by + box * 0.72f, 3 * s, Color{1, 1, 1, 1});
-          b.Line(bx + box * 0.42f, by + box * 0.72f, bx + box * 0.78f, by + box * 0.3f, 3 * s, Color{1, 1, 1, 1});
+          b.Line(bx + side * 0.22f, by + side * 0.52f, bx + side * 0.42f, by + side * 0.72f, 3 * s, Color{1, 1, 1, 1});
+          b.Line(bx + side * 0.42f, by + side * 0.72f, bx + side * 0.78f, by + side * 0.3f, 3 * s, Color{1, 1, 1, 1});
         }
-        textIn(i, {bx + box + 10 * s, i.r.y, i.r.w - box - 14 * s, i.r.h}, e.text, UITextAlign::Left, e.textColor);
+        textIn(i, {bx + side + 10 * s, i.r.y, i.r.w - side - 14 * s, i.r.h}, e.text, UITextAlign::Left, e.textColor);
         break;
       }
       case UIKind::Slider: { // a track, its filled part and the knob
+        const UILook& L = *i.look;
         const float v = std::clamp(e.value, 0.f, 1.f), th = std::max(6 * s, i.r.h * 0.2f), ty = i.r.y + (i.r.h - th) * 0.5f;
         const float knob = std::min(i.r.h, 34 * s), kx = i.r.x + knob * 0.5f + (i.r.w - knob) * v;
-        b.Rect(i.r.x, ty, i.r.w, th, e.color.a > 0 ? e.color : kBarFill, th * 0.5f);
-        b.Rect(i.r.x, ty, kx - i.r.x, th, e.fillColor, th * 0.5f);
-        b.Rect(kx - knob * 0.5f, i.r.y + (i.r.h - knob) * 0.5f, knob, knob, e.pressed ? Shade(Color{1, 1, 1, 1}, 0.8f) : Color{1, 1, 1, 1}, knob * 0.5f,
-               e.hovered ? 2 * s : 0, kAccent);
+        const float track = L.knobCorner < 0 ? th * 0.5f : std::min(L.knobCorner * s, th * 0.5f);
+        box(i, {i.r.x, ty, i.r.w, th}, e.color.a > 0 ? e.color : kBarFill, track);
+        if (L.fillGradient) b.Ramp(i.r.x, ty, i.r.w, th, L.fillGradientColor, L.fillGradientAngle);
+        b.Rect(i.r.x, ty, kx - i.r.x, th, e.fillColor, track);
+        b.EndRamp();
+        const Color face = L.knobColor.a > 0 ? L.knobColor : Color{1, 1, 1, 1};
+        const bool usual = L.knobOutlineWidth < 0;
+        b.Rect(kx - knob * 0.5f, i.r.y + (i.r.h - knob) * 0.5f, knob, knob, e.pressed ? Shade(face, 0.8f) : face,
+               L.knobCorner < 0 ? knob * 0.5f : std::min(L.knobCorner * s, knob * 0.5f),
+               usual ? (e.hovered ? 2 * s : 0) : (L.knobOutlineWidth + (e.hovered ? 1.f : 0.f)) * s, usual ? kAccent : L.knobOutlineColor);
         break;
       }
       case UIKind::InputField: { // a field, its text (or the placeholder) and a caret while focused
-        b.Rect(i.r.x, i.r.y, i.r.w, i.r.h, e.color.a > 0 ? e.color : kFieldFill, rad, (e.focused ? 2.f : 1.f) * s,
-               e.focused ? kAccent : Color{1, 1, 1, e.hovered ? 0.6f : 0.3f});
+        box(i, i.r, e.color.a > 0 ? e.color : kFieldFill, rad, (e.focused ? 2.f : 1.f) * s, e.focused ? kAccent : Color{1, 1, 1, e.hovered ? 0.6f : 0.3f});
         const bool empty = e.text.empty();
         Color dim = e.textColor;
         dim.a *= 0.45f;
         b.PushClip(i.r.x + 4 * s, i.r.y, i.r.w - 8 * s, i.r.h);
         textIn(i, i.r, empty ? e.placeholder : e.text, e.align, empty ? dim : e.textColor);
-        if (e.focused && font) {
+        if (Font* f = paint.FontFor(i.look->font); e.focused && f) {
           const float size = e.fontSize * s, pad = std::min(12 * s, i.r.w * 0.1f);
-          const float tw = empty ? 0.f : font->Measure(size, e.text);
+          const float tw = empty ? 0.f : f->Measure(size, e.text);
           const float cx = e.align == UITextAlign::Left ? i.r.x + pad + tw : e.align == UITextAlign::Right ? i.r.x + i.r.w - pad : i.r.x + (i.r.w + tw) * 0.5f;
           b.Rect(cx + 1 * s, i.r.y + i.r.h * 0.22f, 2 * s, i.r.h * 0.56f, e.textColor);
         }
@@ -414,7 +778,7 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
         break;
       }
       case UIKind::ScrollView: { // its background, and a bar when the content is taller than it
-        if (e.color.a > 0) b.Rect(i.r.x, i.r.y, i.r.w, i.r.h, e.color, rad);
+        box(i, i.r, e.color, rad);
         const float viewH = i.r.h / std::max(s, 1e-6f);
         if (i.contentH > viewH + 0.5f) {
           const float frac = viewH / i.contentH, bh = std::max(i.r.h * frac, 20 * s);
@@ -425,22 +789,25 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
       }
       case UIKind::Dropdown: { // the chosen option and a chevron; the list is drawn last, on top
         Color c = e.color.a > 0 ? e.color : kButtonFill;
-        if (e.hovered || e.open) c = Shade(c, 1.25f);
-        b.Rect(i.r.x, i.r.y, i.r.w, i.r.h, c, rad, e.open ? 2 * s : 0, kAccent);
+        const float shade = e.hovered || e.open ? 1.25f : 1.f;
+        box(i, i.r, Shade(c, shade), rad, e.open ? 2 * s : 0, kAccent, shade);
         const std::vector<std::string> opts = Options(e);
         const int at = (int)std::lround(e.value);
         textIn(i, {i.r.x, i.r.y, i.r.w - 24 * s, i.r.h}, at >= 0 && at < (int)opts.size() ? opts[(size_t)at] : std::string(), UITextAlign::Left, e.textColor);
         const float cx = i.r.x + i.r.w - 18 * s, cy = i.r.y + i.r.h * 0.5f;
         const float tri[4][2] = {{cx - 6 * s, cy - 3 * s}, {cx + 6 * s, cy - 3 * s}, {cx, cy + 4 * s}, {cx, cy + 4 * s}};
         b.Quad(tri, e.textColor);
-        if (e.open && i.object == openList_) openDropdown = &i;
+        if (e.open && i.object == openList_) openDropdown = i, openElement = e, openDropdown.e = &openElement, anyOpen = true;
         break;
       }
+      default: DrawWidget(i); break;
     }
+    if (i.clipRadius > 0) b.EndMask();
     if (i.clipped) b.PopClip();
+    b.Opacity(1);
   }
-  if (openDropdown) { // the open list over everything
-    const Item& i = *openDropdown;
+  if (anyOpen) { // the open list over everything
+    const Item& i = openDropdown;
     const std::vector<std::string> opts = Options(*i.e);
     const int at = (int)std::lround(i.e->value);
     for (int k = 0; k < (int)opts.size(); ++k) {
@@ -452,15 +819,12 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
   }
   if (!navFocus_.empty()) // where keyboard / gamepad navigation is
     for (const Item& i : layout_)
-      if (i.object == navFocus_ && i.r.w > 0 && i.e->visible) b.Rect(i.r.x - 4 * i.scale, i.r.y - 4 * i.scale, i.r.w + 8 * i.scale, i.r.h + 8 * i.scale, {0, 0, 0, 0}, (i.e->cornerRadius + 4) * i.scale, 2 * i.scale, Color{1.f, 0.8f, 0.25f, 1.f});
+      if (const Rect r = i.e->kind == UIKind::Tabs || i.e->kind == UIKind::Expander ? i.head : i.r; i.object == navFocus_ && r.w > 0 && i.e->visible && !i.leaving && i.alpha > 0.5f) b.Rect(r.x - 4 * i.scale, r.y - 4 * i.scale, r.w + 8 * i.scale, r.h + 8 * i.scale, {0, 0, 0, 0}, (i.v->cornerRadius + 4) * i.scale, 2 * i.scale, Color{1.f, 0.8f, 0.25f, 1.f});
   b.PopClip();
 }
 
-void GameUI::Shutdown(RHI& rhi) {
-  for (auto& [path, t] : images_)
-    if (t.t.Valid()) rhi.DestroyTexture(t.t);
-  images_.clear();
-}
+void GameUI::Shutdown(RHI& rhi) { paint_->Shutdown(rhi); }
+uint64_t GameUI::ImageBytes() const { return paint_->ImageBytes(); }
 
 void GameUI::NineSlice(const Rect& r, float border, float slicePx, int texW, int texH, Rect out[9], float uv[9][4]) {
   const float bx = std::clamp(border, 0.f, r.w * 0.5f), by = std::clamp(border, 0.f, r.h * 0.5f);

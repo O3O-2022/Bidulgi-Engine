@@ -12,6 +12,7 @@
 #include <format>
 
 namespace bdg {
+static constexpr float kTabIcon = 20.f; // a tab's icon and its gap
 // ---- Tree editing ----------------------------------------------------------------------------
 int DockState::AddLeaf(std::vector<std::string> tabs, int sel) {
   DockNode n;
@@ -331,6 +332,16 @@ void UIContext::ArrangeDock(Widget& w) {
       widths.push_back(Measure(fs, it != d.titles.end() ? it->second : t) + s6 * 2);
       total += widths.back();
     }
+    // an icon before each title while all tabs still fit with it
+    d.iconLeaves.erase(ni);
+    float withIcons = 0;
+    for (auto& t : n.tabs) withIcons += PanelIconName(t) && HasIcon(PanelIconName(t)) ? kTabIcon : 0.f;
+    if (withIcons > 0 && total + withIcons <= n.rect.w - 2 - 28) {
+      d.iconLeaves.insert(ni);
+      for (size_t k = 0; k < n.tabs.size(); ++k)
+        if (PanelIconName(n.tabs[k])) widths[k] += kTabIcon;
+      total += withIcons;
+    }
     // tabs that do not fit are not shown: a "»" button lists them (the selected tab always stays visible)
     const float room = n.rect.w - 2, btnW = 28;
     size_t first = 0, last = n.tabs.size(); // shown: [first, last)
@@ -421,7 +432,9 @@ void UIContext::DrawDock(Widget& w) {
       bool on = k == n.sel;
       if (on) b.Rect(tr.x, tr.y, tr.w, tr.h, t.C("panel")); // the active tab is a panel-coloured surface, no coloured line
       auto title = d.titles.find(n.tabs[k]);
-      Text(tr.x + s6, tr.y + (tr.h - fs) * 0.5f - 1, fs, on ? t.C("fg") : t.C("fg-dim"),
+      float tx = tr.x + s6;
+      if (const char* icon = PanelIconName(n.tabs[k]); icon && d.iconLeaves.count(i) && Icon(icon, tx - 2, tr.y + (tr.h - 16) * 0.5f, 16, on ? t.C("fg") : t.C("fg-dim"))) tx += kTabIcon;
+      Text(tx, tr.y + (tr.h - fs) * 0.5f - 1, fs, on ? t.C("fg") : t.C("fg-dim"),
            title != d.titles.end() ? title->second : n.tabs[k]);
     }
   }

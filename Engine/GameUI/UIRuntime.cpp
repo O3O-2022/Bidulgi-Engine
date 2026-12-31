@@ -2,6 +2,7 @@
 #include "Core/Log.h"
 #include "Core/Reflection.h"
 #include "GameUI/GameUIComponents.h"
+#include "GameUI/UIStyle.h"
 #include "Scripting/GameSettings.h"
 #include "Scene/Prefab.h"
 #include "Scene/Scene.h"
@@ -16,6 +17,18 @@ namespace {
 std::map<std::string, std::string>& Opened() { // screen name (lower case, no extension) -> root object id
   static std::map<std::string, std::string> m;
   return m;
+}
+struct Leaving { std::string object; float left; }; // closed screens playing their way out
+std::vector<Leaving>& Closing() {
+  static std::vector<Leaving> v;
+  return v;
+}
+bool Delete(CommandBus& bus, const std::string& id) {
+  Command c;
+  c.name = "del";
+  c.target = id;
+  c.source = "script";
+  return bus.Execute(c, nullptr);
 }
 std::string Key(std::string name) {
   for (char& c : name) c = (char)std::tolower((unsigned char)c);
@@ -90,11 +103,39 @@ bool UIRuntime::Close(Scene& scene, CommandBus& bus, const std::string& name) {
   const std::string id = it->second;
   Opened().erase(it);
   if (!scene.Find(id)) return false;
-  Command c;
-  c.name = "del";
-  c.target = id;
-  c.source = "script";
-  return bus.Execute(c, nullptr);
+  // elements that have a way out (UIMotion.disappear) play it; the screen goes when the longest one is done
+  float longest = 0;
+  static UIStyles styles; // the way out may come from a style (the element's or one above it)
+  std::vector<std::pair<std::string, std::string>> stack{{id, {}}};
+  while (!stack.empty()) {
+    const std::string object = stack.back().first;
+    std::string style = stack.back().second;
+    stack.pop_back();
+    SceneObject* o = scene.Find(object);
+    if (!o) continue;
+    Component* lc = o->Find("UILook");
+    UILook look = lc ? *static_cast<const UILook*>(lc->data) : UILook{};
+    const std::string styleClass = look.styleClass;
+    if (!look.style.empty()) style = look.style;
+    for (const std::string& child : o->children) stack.push_back({child, style});
+    Component* e = o->Find("UIElement");
+    if (!e) continue;
+    UIElement& element = *static_cast<UIElement*>(e->data);
+    Component* m = o->Find("UIMotion");
+    UIMotion motion = m ? *static_cast<const UIMotion*>(m->data) : UIMotion{};
+    if (!style.empty()) {
+      UIElement copy = element;
+      styles.Apply(style, styleClass, UIStyles::AssetsDir(), copy, look, motion);
+    }
+    if (motion.disappear == UIAnim::None || motion.duration <= 0 || !element.visible) continue;
+    element.visible = false;
+    longest = std::max(longest, motion.duration);
+  }
+  if (longest > 0) {
+    Closing().push_back({id, longest});
+    return true;
+  }
+  return Delete(bus, id);
 }
 
 bool UIRuntime::IsOpen(const Scene& scene, const std::string& name) {
@@ -125,6 +166,7 @@ void UIRuntime::Begin(Scene& scene, CommandBus& bus) {
 
 void UIRuntime::End() {
   Opened().clear();
+  Closing().clear();
   states_.clear();
   byName_.clear();
   knownObjects_ = 0;
@@ -188,6 +230,16 @@ void UIRuntime::HideSubtitle(Scene& scene) {
 }
 
 void UIRuntime::Frame(Scene& scene, CommandBus& bus, double dt) {
+  for (size_t k = 0; k < Closing().size();) {
+    Leaving& l = Closing()[k];
+    l.left -= (float)dt;
+    if (l.left > 0 && scene.Find(l.object)) {
+      ++k;
+      continue;
+    }
+    if (scene.Find(l.object)) Delete(bus, l.object);
+    Closing().erase(Closing().begin() + (std::ptrdiff_t)k);
+  }
   struct Ev { std::string target, value; };
   const double subSize = GameSettings::Instance().Num("access.subtitleSize");
   std::vector<Ev> events;
@@ -233,7 +285,8 @@ void UIRuntime::Frame(Scene& scene, CommandBus& bus, double dt) {
             if (Number(json, v)) {
               std::string mj;
               if (!e.bindMax.empty() && ReadBinding(scene, e.bindMax, mj)) Number(mj, mx);
-              const float nv = e.kind == UIKind::Toggle || e.kind == UIKind::Dropdown ? (float)v : (float)std::clamp(mx > 0 ? v / mx : 0.0, 0.0, 1.0);
+              const bool index = e.kind == UIKind::Toggle || e.kind == UIKind::Dropdown || e.kind == UIKind::Switcher || e.kind == UIKind::Tabs || e.kind == UIKind::Expander;
+              const float nv = index ? (float)v : (float)std::clamp(mx > 0 ? v / mx : 0.0, 0.0, 1.0);
               if (e.value != nv) e.value = nv;
             }
           }

@@ -267,10 +267,10 @@ add_library(BidulgiEngine STATIC
   Engine/Core/Reflection.h Engine/Core/Reflection.cpp
   Engine/Core/Command.h    Engine/Core/Command.cpp
   Engine/Scene/Scene.h     Engine/Scene/Scene.cpp
-  Engine/Scene/SceneFile.h Engine/Scene/SceneFile.cpp Engine/Scene/Prefab.h Engine/Scene/Prefab.cpp Engine/Render3D/PostVolume.h Engine/Render3D/PostVolume.cpp Engine/Render3D/Water.h Engine/Render3D/Water.cpp Engine/Tools/Cli.h Engine/Tools/Cli.cpp Engine/Tools/WebServe.h Engine/Tools/WebServe.cpp Engine/Tools/Mcp.h Engine/Tools/Mcp.cpp Engine/Tools/LiveLink.h Engine/Tools/LiveLink.cpp Engine/Core/Expr.h Engine/Core/Expr.cpp Engine/Core/Utf8Path.h Engine/Core/Utf8Path.cpp Engine/Scene/DefaultScene.h Engine/Scene/DefaultScene.cpp Engine/Scene/GraphLibrary.h Engine/Scene/GraphLibrary.cpp Engine/Scene/CameraShake.h Engine/Scene/CameraShake.cpp Engine/Scene/SpriteAnimation.h Engine/Scene/SpriteAnimation.cpp
+  Engine/Scene/SceneFile.h Engine/Scene/SceneFile.cpp Engine/Scene/Prefab.h Engine/Scene/Prefab.cpp Engine/Render3D/PostVolume.h Engine/Render3D/PostVolume.cpp Engine/Render3D/Water.h Engine/Render3D/Water.cpp Engine/Tools/Cli.h Engine/Tools/Cli.cpp Engine/Tools/WebServe.h Engine/Tools/WebServe.cpp Engine/Tools/Mcp.h Engine/Tools/Mcp.cpp Engine/Tools/LiveLink.h Engine/Tools/LiveLink.cpp Engine/Core/Expr.h Engine/Core/Expr.cpp Engine/Core/Utf8Path.h Engine/Core/Utf8Path.cpp Engine/Scene/DefaultScene.h Engine/Scene/DefaultScene.cpp Engine/Scene/GraphLibrary.h Engine/Scene/GraphLibrary.cpp Engine/Scene/CameraShake.h Engine/Scene/CameraShake.cpp Engine/Scene/SpriteAnimation.h Engine/Scene/SpriteAnimation.cpp Engine/Anim/Morph.h Engine/Anim/Morph.cpp Engine/Tilemap/TilemapData.h Engine/Tilemap/TilemapData.cpp Engine/Tilemap/TileTool.h Engine/Tilemap/TileTool.cpp
   Engine/Scripting/DotNetHost.h Engine/Scripting/DotNetHost.cpp Engine/Scripting/ScriptApi.h Engine/Scripting/ScriptApi.cpp Engine/Scripting/CSharpBindings.h Engine/Scripting/CSharpBindings.cpp Engine/Scripting/BehaviourRunner.h Engine/Scripting/BehaviourRunner.cpp Engine/Scripting/DataTable.h Engine/Scripting/DataTable.cpp Engine/Scripting/SaveGame.h Engine/Scripting/SaveGame.cpp
-  Engine/Audio/Audio.h Engine/Audio/Audio.cpp Engine/Audio/AudioComponents.h Engine/Audio/AudioRunner.h Engine/Audio/AudioRunner.cpp
-  Engine/GameUI/GameUI.h Engine/GameUI/GameUI.cpp Engine/GameUI/GameUIComponents.h Engine/GameUI/UIRuntime.h Engine/GameUI/UIRuntime.cpp
+  Engine/Audio/Audio.h Engine/Audio/Audio.cpp Engine/Audio/AudioDsp.h Engine/Audio/AudioDsp.cpp Engine/Audio/AudioComponents.h Engine/Audio/AudioRunner.h Engine/Audio/AudioRunner.cpp
+  Engine/GameUI/GameUI.h Engine/GameUI/GameUI.cpp Engine/GameUI/GameUIComponents.h Engine/GameUI/UIRuntime.h Engine/GameUI/UIRuntime.cpp Engine/GameUI/UIStyle.h Engine/GameUI/UIStyle.cpp Engine/GameUI/UIPaint.h Engine/GameUI/UIPaint.cpp Engine/GameUI/UIWidgets.cpp
   Engine/Graph/Graph.h Engine/Graph/Graph.cpp Engine/Graph/GraphRunner.h Engine/Graph/GraphRunner.cpp Engine/Graph/GraphTrace.h Engine/Graph/GraphTrace.cpp Engine/Graph/GraphText.h Engine/Graph/GraphText.cpp Engine/Debug/DebugDraw.h Engine/Debug/DebugDraw.cpp Engine/Runtime/RuntimeDebug.h Engine/Runtime/RuntimeDebug.cpp Engine/Runtime/RuntimeStatePanel.h Engine/Runtime/PackagesPanel.h Engine/Runtime/PackagesPanel.cpp Engine/Runtime/RuntimeStatePanel.cpp Engine/Runtime/ProfilerStats.h Engine/Runtime/ProfilerStats.cpp Engine/Scripting/GameSettings.h Engine/Scripting/GameSettings.cpp Engine/Scripting/LuaRunner.h Engine/Scripting/LuaRunner.cpp Engine/Scripting/LuaPrelude.cpp Engine/Scripting/LuaComponents.h Engine/Scripting/NativeModule.h Engine/Scripting/NativeModule.cpp Engine/Scripting/NativeBuild.h Engine/Scripting/NativeBuild.cpp Engine/include/bdg/bdg_module.h Engine/include/bdg/game.h
   Engine/Graph/GraphComponents.h Engine/Graph/GraphDoc.h Engine/Graph/GraphDoc.cpp Engine/Graph/GraphRoute.h Engine/Graph/GraphRoute.cpp
   Engine/Net/Transport.h Engine/Net/Transport.cpp Engine/Net/NetCodec.h Engine/Net/NetCodec.cpp Engine/Net/NetWorld.h Engine/Net/NetWorld.cpp Engine/Net/NetComponents.h Engine/Net/PlaySession.h Engine/Net/PlaySession.cpp
@@ -291,7 +291,7 @@ add_library(BidulgiEngine STATIC
   Engine/Platform/Window.h Engine/Platform/Window.cpp
   Engine/Platform/Accessibility.h Engine/Platform/Accessibility_Win.cpp
   Engine/RHI/RHI.h         Engine/RHI/RHI_GL.cpp Engine/RHI/RHI_GL_Interop.cpp Engine/RHI/GlslEs.cpp Engine/RHI/GlslEs.h
-  Engine/RT/VulkanRT.h     Engine/RT/VulkanRT.cpp Engine/RT/VulkanRTImpl.h Engine/RT/VulkanRTScene.cpp
+  Engine/RT/VulkanRT.h     Engine/RT/VulkanRT.cpp Engine/RT/VulkanRTImpl.h Engine/RT/VulkanRTScene.cpp Engine/RT/VulkanRTReflect.cpp
   Engine/Render2D/Batch2D.h Engine/Render2D/Batch2D.cpp
   Engine/Render2D/SpriteRenderer.h Engine/Render2D/SpriteRenderer.cpp
   Engine/Render3D/MeshGen.h Engine/Render3D/MeshGen.cpp
@@ -300,7 +300,7 @@ add_library(BidulgiEngine STATIC
   Engine/Render3D/Culling.h Engine/Render3D/Culling.cpp
   Engine/Render3D/Benchmark.h Engine/Render3D/Benchmark.cpp
   Engine/Render3D/ReferenceBoard.h Engine/Render3D/ReferenceBoard.cpp
-  Engine/Render3D/RayScene.h Engine/Render3D/RayScene.cpp Engine/Render3D/DynamicGI.h Engine/Render3D/DynamicGI.cpp Engine/Render3D/RtReflect.h Engine/Render3D/RtReflect.cpp
+  Engine/Render3D/RayScene.h Engine/Render3D/RayScene.cpp Engine/Render3D/DynamicGI.h Engine/Render3D/DynamicGI.cpp Engine/Render3D/RtReflect.h Engine/Render3D/RtReflect.cpp Engine/Render3D/RtDenoise.h Engine/Render3D/RtDenoise.cpp
   Engine/Render3D/ColorGrading.h Engine/Render3D/ColorGrading.cpp
   Engine/Render3D/Lightmap.h Engine/Render3D/Lightmap.cpp Engine/Render3D/GICache.cpp
   Engine/Text/Font.h       Engine/Text/Font.cpp
@@ -323,13 +323,17 @@ add_library(BidulgiEngine STATIC
   Engine/Input/InputActions.h Engine/Input/InputActions.cpp Engine/Input/GameInput.h Engine/Input/GameInput.cpp Engine/Platform/Gamepad.h Engine/Platform/Gamepad.cpp
   Engine/Physics/Physics.h Engine/Physics/PhysicsJolt.cpp Engine/Physics/PhysicsBox2D.cpp Engine/Physics/PhysicsWorld.h Engine/Physics/PhysicsWorld.cpp
   Engine/Runtime/HubScreen.h Engine/Runtime/HubScreen.cpp Engine/Runtime/Tutorial.h Engine/Runtime/Tutorial.cpp Engine/Runtime/Problems.h Engine/Runtime/Problems.cpp Engine/Runtime/AiPanel.h Engine/Runtime/AiPanel.cpp Engine/Runtime/ProblemsPanel.h Engine/Runtime/ProblemsPanel.cpp Engine/Runtime/PyTools.h Engine/Runtime/PyTools.cpp Engine/Runtime/GuidePanel.h Engine/Runtime/GuidePanel.cpp Engine/Runtime/GraphHistoryPanel.h Engine/Runtime/GraphHistoryPanel.cpp
+  Engine/AI/NavMesh.h Engine/AI/NavMesh.cpp Engine/AI/NavCrowd.h Engine/AI/NavCrowd.cpp Engine/AI/NavComponents.h Engine/AI/NavWorld.h Engine/AI/NavWorld.cpp Engine/AI/NavView.h Engine/AI/NavView.cpp
+  Engine/AI/BehaviorTree.h Engine/AI/BehaviorTree.cpp Engine/AI/BtComponents.h Engine/AI/BtWorld.h Engine/AI/BtWorld.cpp Engine/AI/BtGraphDoc.h Engine/AI/BtGraphDoc.cpp
+  Engine/AI/Perception.h Engine/AI/Perception.cpp Engine/AI/AiComponents.h Engine/AI/SenseWorld.h Engine/AI/SenseWorld.cpp
+  Engine/GameUI/OnGui.h Engine/GameUI/OnGui.cpp
   Engine/Runtime/Engine.cpp)
 if(EMSCRIPTEN)
   # Web player: what is Windows-only or editor-only stays out; the stand-ins are in Platform/WebStubs.cpp (docs: Docs/architecture/web-export.md)
   get_target_property(_srcs BidulgiEngine SOURCES)
   set(_web_skip Core/Guard.cpp Core/Crash.cpp Core/FreezeWatchdog.cpp Tools/Cli.cpp Tools/WebServe.cpp Tools/LiveLink.cpp Runtime/PackagesPanel.cpp
       Scripting/NativeModule.cpp Scripting/NativeBuild.cpp Platform/Accessibility_Win.cpp Runtime/ProjectPanel.cpp Runtime/Engine.cpp
-      Assets/Thumbnails.cpp Project/EngineVersions.cpp Build/Build.cpp RT/VulkanRT.cpp RT/VulkanRTScene.cpp) # no Vulkan on the web
+      Assets/Thumbnails.cpp Project/EngineVersions.cpp Build/Build.cpp RT/VulkanRT.cpp RT/VulkanRTScene.cpp RT/VulkanRTReflect.cpp) # no Vulkan on the web
   list(TRANSFORM _web_skip PREPEND "Engine/")
   foreach(f ${_web_skip})
     list(REMOVE_ITEM _srcs ${f})
@@ -341,7 +345,7 @@ target_include_directories(BidulgiEngine PUBLIC Engine/include PRIVATE Engine ${
 if(NOT EMSCRIPTEN) # ray tracing (GFX-9): Vulkan's headers only, from SDL's sources; vulkan-1.dll is loaded at run time
   target_include_directories(BidulgiEngine SYSTEM PRIVATE ${sdl3_SOURCE_DIR}/src/video/khronos)
 endif()
-bdg_reflect(BidulgiEngine Engine/Scene/Components.h Engine/Scene/SampleComponents.h Engine/Project/ProjectSettings.h Engine/Audio/AudioComponents.h Engine/GameUI/GameUIComponents.h Engine/VFX/VfxComponents.h Engine/Terrain/TerrainComponents.h Engine/Net/NetComponents.h Engine/Graph/GraphComponents.h Engine/Sequencer/SequenceComponents.h Engine/Scripting/LuaComponents.h Engine/Spline/SplineComponents.h)
+bdg_reflect(BidulgiEngine Engine/Scene/Components.h Engine/Scene/SampleComponents.h Engine/Project/ProjectSettings.h Engine/Audio/AudioComponents.h Engine/GameUI/GameUIComponents.h Engine/VFX/VfxComponents.h Engine/Terrain/TerrainComponents.h Engine/Net/NetComponents.h Engine/Graph/GraphComponents.h Engine/Sequencer/SequenceComponents.h Engine/Scripting/LuaComponents.h Engine/Spline/SplineComponents.h Engine/AI/NavComponents.h Engine/AI/BtComponents.h Engine/AI/AiComponents.h)
 target_link_libraries(BidulgiEngine PRIVATE libzstd_static miniaudio SDL3::SDL3-static glad stb cgltf meshoptimizer bc7enc xatlas ufbx Jolt box2d enet glm::glm freetype yyjson Luau.VM Luau.Compiler $<$<NOT:$<BOOL:${EMSCRIPTEN}>>:OpenGL::GL> $<$<PLATFORM_ID:Windows>:psapi> $<$<PLATFORM_ID:Windows>:dbghelp> $<$<PLATFORM_ID:Windows>:uiautomationcore> $<$<PLATFORM_ID:Windows>:comctl32> $<$<PLATFORM_ID:Windows>:mfplat> $<$<PLATFORM_ID:Windows>:mfreadwrite> $<$<PLATFORM_ID:Windows>:mfuuid>)
 target_compile_definitions(BidulgiEngine PRIVATE $<$<CONFIG:Debug>:BDG_DEBUG=1> $<$<C_COMPILER_ID:MSVC>:_CRT_SECURE_NO_WARNINGS>)
 
@@ -350,7 +354,7 @@ if(EMSCRIPTEN)
   target_compile_definitions(BidulgiEngine PUBLIC BDG_GLES=1 BDG_WEB=1)
   add_executable(bidulgi_player Player/main.cpp)
   target_link_libraries(bidulgi_player PRIVATE BidulgiEngine)
-  target_link_options(bidulgi_player PRIVATE -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=128MB
+  target_link_options(bidulgi_player PRIVATE -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=128MB
     -lidbfs.js -sEXIT_RUNTIME=0 -sASSERTIONS=1 -sFORCE_FILESYSTEM=1 -sSTACK_SIZE=1MB -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=262144)
   # the game UI font, where Player.cpp looks for it (Fonts/ next to the exe; the browser's exe dir is /)
   target_link_options(bidulgi_player PRIVATE "SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/Assets/Fonts/Pretendard-Regular.otf@/Fonts/Pretendard-Regular.otf")
@@ -461,6 +465,10 @@ add_executable(BidulgiTests # one file per line: branches that add tests then me
   Tests/TestMain.cpp
   Tests/ProjectHubTests.cpp
   Tests/SplineTests.cpp
+  Tests/NavTests.cpp
+  Tests/BehaviorTreeTests.cpp
+  Tests/PerceptionTests.cpp
+  Tests/OnGuiTests.cpp
   Tests/TaskTests.cpp
   Tests/PackageTests.cpp
   Tests/ReflectionTests.cpp
@@ -474,6 +482,7 @@ add_executable(BidulgiTests # one file per line: branches that add tests then me
   Tests/SceneTests.cpp
   Tests/SceneFileTests.cpp
   Tests/AssetTests.cpp
+  Tests/IconTests.cpp
   Tests/InspectorTests.cpp
   Tests/RenderTests.cpp
   Tests/MaterialTests.cpp
@@ -495,6 +504,8 @@ add_executable(BidulgiTests # one file per line: branches that add tests then me
   Tests/CameraShakeTests.cpp
   Tests/ScriptingTests.cpp
   Tests/PhysicsTests.cpp
+  Tests/TilemapTests.cpp
+  Tests/MorphTests.cpp
   Tests/InputTests.cpp
   Tests/BuildTests.cpp
   Tests/AudioTests.cpp

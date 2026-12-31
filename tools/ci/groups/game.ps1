@@ -21,6 +21,51 @@ $env:BDG_JOBS_SHUFFLE = '12345'
 $log = Invoke-Editor 'Release' @{ BDG_TASKS_TEST = '1'; BDG_ASSETS = "$tk/Assets" } 140
 Remove-Item Env:BDG_JOBS_SHUFFLE
 if ($log -notmatch 'tasks test: lua=1 graph=1 cpp=1 paused=1 cancel=1 event=1 worker=1 threadcheck=1 stopped=1 errors=0') { $errors += 'waiting / jobs test failed (shuffle mode)' }
+# AI-1 navigation: a baked mesh in the Scene view; a door closes and the Lua agent goes round, no way = OnNavFailed,
+# opened = straight back; a physics character and a graph follower walk; a C# NavProbe arrives
+$nv = Join-Path $env:RUNNER_TEMP 'bdg-nav'
+Remove-Item -Recurse -Force $nv -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$nv/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_NAV_TEST = '1'; BDG_ASSETS = "$nv/Assets" } 2500
+if ($log -notmatch 'nav test: view=1 around=1 arrived=1 failed=1 reopened=1 physics=1 follow=1 csharp=1 lua_errors=0') { $errors += 'navigation test failed' }
+if ($log -match '(nav test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# AI-2 behavior trees: the .btree in the graph editor (no errors, add + undo), patrol -> target interrupts -> Lua Attack
+# task -> lost = patrol again, the running branch marked, a C# task
+$bt = Join-Path $env:RUNNER_TEMP 'bdg-btree'
+Remove-Item -Recurse -Force $bt -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$bt/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_BTREE_TEST = '1'; BDG_ASSETS = "$bt/Assets" } 1500
+if ($log -notmatch 'btree test: view=1 patrol=1 interrupt=1 attack=1 marked=1 back=1 csharp=1 lua_errors=0') { $errors += 'behavior tree test failed' }
+if ($log -match '(btree test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# AI-3 perception: not seen behind a wall or turned away, seen and chased, forgotten out of range, a noise walked to
+$sn = Join-Path $env:RUNNER_TEMP 'bdg-sense'
+Remove-Item -Recurse -Force $sn -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$sn/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_SENSE_TEST = '1'; BDG_ASSETS = "$sn/Assets" } 1500
+if ($log -notmatch 'sense test: wall=1 angle=1 seen=1 chase=1 lost=1 heard=1 search=1 csharp=1 lua_errors=0') { $errors += 'perception test failed' }
+if ($log -match '(sense test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# The enemy AI together: the sample (Samples/EnemyAI) plays patrol -> chase -> attack -> lost -> patrol again;
+# fifty enemies with paths, trees and senses take under 2 ms a frame
+$ea = Join-Path $env:RUNNER_TEMP 'bdg-enemyai'
+Remove-Item -Recurse -Force $ea -ErrorAction SilentlyContinue
+Copy-Item -Recurse "$PWD/Samples/EnemyAI" $ea
+$log = Invoke-Editor 'Release' @{ BDG_ENEMYAI_TEST = '1'; BDG_ASSETS = "$ea/Assets" } 4000
+if ($log -notmatch 'enemy ai test: patrol=1 chase=1 attack=1 lost=1 back=1 frames=\d+ lua_errors=0') { $errors += 'enemy AI sample test failed' }
+if ($log -match '(enemy ai test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+$ap = Join-Path $env:RUNNER_TEMP 'bdg-aiperf'
+Remove-Item -Recurse -Force $ap -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$ap/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_AIPERF_TEST = '1'; BDG_ASSETS = "$ap/Assets" } 1300
+if ($log -notmatch 'ai perf test: enemies=50 [^\r\n]* under2ms=1') { $errors += '50 enemy AI time test failed' }
+if ($log -match '(ai perf test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# GUI-5 OnGUI: Lua and C# controls over the game take real clicks and typing, the game does not get them, a debug
+# window goes in Shipping, 200 controls under 1 ms
+$og = Join-Path $env:RUNNER_TEMP 'bdg-ongui'
+Remove-Item -Recurse -Force $og -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$og/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_ONGUI_TEST = '1'; BDG_ASSETS = "$og/Assets" } 900
+if ($log -notmatch 'ongui test: draw=1 click=1 block=1 toggle=1 slider=1 text=1 toolbar=1 passthrough=1 debug=1 csharp=1 many=1 [^\r\n]*under1ms=1 lua_errors=0') { $errors += 'OnGUI test failed' }
+if ($log -match '(ongui test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 # Packages: Package Manager panel adds a package folder, its prefab shows in Project (read-only), Embed makes it editable
 foreach ($pkScale in @('1', $narrowScale)) {
   $pk = Join-Path $env:RUNNER_TEMP 'bdg-pkg'
@@ -520,4 +565,77 @@ foreach ($spCfg in @(@('1', ''), @($narrowScale, ''), @('1', '853x480'))) { # UI
   Remove-Item Env:BDG_SPRITE_TEST, Env:BDG_UI_SCALE, Env:BDG_DISPLAY_SCALE -ErrorAction SilentlyContinue
   $splog = Get-Content "$sp/Bidulgi.log" -Raw -Encoding utf8
   if ($p.ExitCode -ne 0 -or $splog -notmatch 'sprite test: drawn=1 pick=1 bounds=1 drop=1 flip=1 ortho=1 persp=1 sheet=1') { $errors += "sprite test failed at UI scale ${spScale}: $($splog -split '\r?\n' | Where-Object { $_ -match 'sprite test' })" }
+}
+# 2D tilemap (queue 2D-4): a Tilemap object and one picture; the Tilemap tool paints a stroke (one undo step), erases, fills a rectangle and adds the
+# image selected in the Project panel to the palette; the tile row stays inside the view; the tiles are drawn by the sprite renderer
+foreach ($tmCfg in @(@('1', ''), @($narrowScale, ''), @('1', '853x480'))) {
+  $tmScale = $tmCfg[0]; $tmSize = $tmCfg[1]
+  $tm = Join-Path $env:RUNNER_TEMP 'bdg-tilemap'
+  Remove-Item -Recurse -Force $tm -ErrorAction SilentlyContinue
+  & build/Release/bdg.exe new $tm --name 'TM' | Out-Null
+  $stone = New-Object System.Drawing.Bitmap 16, 16
+  for ($y = 0; $y -lt 16; $y++) { for ($x = 0; $x -lt 16; $x++) { $edge = ($x -eq 0 -or $y -eq 0 -or $x -eq 15 -or $y -eq 15); $stone.SetPixel($x, $y, [System.Drawing.Color]::FromArgb(255, $(if ($edge) { 70 } else { 130 }), 130, 140)) } }
+  $stone.Save("$tm/Assets/stone.png", [System.Drawing.Imaging.ImageFormat]::Png); $stone.Save("$tm/Assets/gem.png", [System.Drawing.Imaging.ImageFormat]::Png); $stone.Dispose()
+  $tmScene = @(Get-Content "$tm/Scenes/Main.scene" -Encoding utf8)
+  $tmScene += '{"id":"map","name":"Map","Tilemap":{"palette":[{"symbol":"#","image":"stone.png"}]}}'
+  [System.IO.File]::WriteAllLines("$tm/Scenes/Main.scene", $tmScene, (New-Object System.Text.UTF8Encoding $false))
+  $env:BDG_TILEMAP_TEST = '1'; $env:BDG_UI_SCALE = $tmScale
+  $tmArgs = @('--frames', 60); if ($tmSize) { $tmArgs += @('--size', $tmSize); $env:BDG_DISPLAY_SCALE = '1' }
+  $p = Start-Process 'build/Release/BidulgiEditor.exe' -ArgumentList $tmArgs -WorkingDirectory $tm -PassThru -Wait
+  Remove-Item Env:BDG_TILEMAP_TEST, Env:BDG_UI_SCALE, Env:BDG_DISPLAY_SCALE -ErrorAction SilentlyContinue
+  $tmlog = Get-Content "$tm/Bidulgi.log" -Raw -Encoding utf8
+  if ($p.ExitCode -ne 0 -or $tmlog -notmatch 'tilemap test: brush=1 undo=1 eraser=1 rect=1 add=1 panel=1 drawn=1') { $errors += "tilemap test failed at UI scale ${tmScale} ${tmSize}: $($tmlog -split '\r?\n' | Where-Object { $_ -match 'tilemap test' })" }
+}
+# Pixel hop template (queue 2D-5): bdg new --template pixelhop -> the editor plays it with injected keys (run, coins, jump, the sprite sheet clips, a coin spinning, flip)
+# -> bdg build -> the built game (the packaged files) draws the pictures: grass and dirt tiles are in its last frame and no sprite image is missing
+$ph = Join-Path $env:RUNNER_TEMP 'bdg-pixelhop'
+Remove-Item -Recurse -Force $ph -ErrorAction SilentlyContinue
+& "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" new $ph --template pixelhop --name 'Pixel Hop' | Out-String | Write-Host
+$env:BDG_PIXELHOP_TEST = '1'; $env:BDG_AUDIO_NULL = '1'
+$p = Start-Process "$env:GITHUB_WORKSPACE/build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 6000 -WorkingDirectory $ph -PassThru -Wait
+Remove-Item Env:BDG_PIXELHOP_TEST
+$phlog = Get-Content "$ph/Bidulgi.log" -Raw -Encoding utf8
+Write-Host "----- pixel hop template in the editor (exit $($p.ExitCode))"; Write-Host $phlog
+if ($p.ExitCode -ne 0 -or $phlog -notmatch 'pixelhop test: level=1 ran=1 coins=1 jumped=1 anim=1 spin=1 flip=1') { $errors += 'pixel hop template play test failed' }
+if ($phlog -match 'sprite: image') { $errors += 'pixel hop: a sprite image was not found in the editor' }
+Push-Location $ph
+& "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" build | Out-String | Write-Host
+$phBuild = $LASTEXITCODE
+Pop-Location
+Copy-Item "$env:GITHUB_WORKSPACE/build/mesa/*.dll" "$ph/Builds/Windows-Development/" -Force -ErrorAction SilentlyContinue # software OpenGL next to the built game (no GPU on the runner)
+$env:BDG_PLAYER_CACHE = Join-Path $env:RUNNER_TEMP 'bdg-pixelhop-cache'; $env:BDG_PLAYER_QUIET = '1'; $env:BDG_SCREENSHOT = "$ph/built.png"
+$p = Start-Process "$ph/Builds/Windows-Development/Pixel Hop.exe" -ArgumentList '--frames', 90 -PassThru -Wait
+Remove-Item Env:BDG_PLAYER_CACHE, Env:BDG_PLAYER_QUIET, Env:BDG_SCREENSHOT, Env:BDG_AUDIO_NULL
+$phplog = Get-Content "$ph/Builds/Windows-Development/Bidulgi.log" -Raw -Encoding utf8
+Write-Host "----- built pixel hop (exit $($p.ExitCode))"; Write-Host $phplog
+if ($phBuild -ne 0 -or $p.ExitCode -ne 0 -or $phplog -notmatch 'player: 90 frames' -or $phplog -match 'sprite: image' -or $phplog -notmatch 'hop: level read') { $errors += 'pixel hop build / player failed' }
+if (Test-Path "$ph/built.png") { # grass (green) and dirt (brown) tiles in the last picture of the packaged game: the images came through the package
+  $bm = [System.Drawing.Bitmap]::FromFile("$ph/built.png"); $grass = 0; $dirt = 0
+  for ($y = 0; $y -lt $bm.Height; $y += 3) { for ($x = 0; $x -lt $bm.Width; $x += 3) { $c = $bm.GetPixel($x, $y)
+    if ($c.G -gt $c.R + 40 -and $c.G -gt $c.B + 40) { $grass++ } elseif ($c.R -gt $c.G + 15 -and $c.G -gt $c.B + 15 -and $c.R -lt 200) { $dirt++ } } }
+  $bm.Dispose()
+  Write-Host "::notice::pixel hop built game: grass pixels $grass, dirt pixels $dirt (sampled)"
+  if ($grass -lt 300 -or $dirt -lt 300) { $errors += "pixel hop built game: the tiles are not in the picture (grass $grass, dirt $dirt)" }
+} else { $errors += 'pixel hop built game: no screenshot' }
+# Morph targets (queue ANIM-8): two glTF quads with blend shapes (one skinned) with MorphTargets components; the Scene view draws the file's own
+# weights, the weight changes the picture for the static and the skinned quad alike, a weight command is one undo step, unchanged weights upload nothing
+foreach ($mtCfg in @(@('1', ''), @($narrowScale, ''), @('1', '853x480'))) {
+  $mtScale = $mtCfg[0]; $mtSize = $mtCfg[1]
+  $mt = Join-Path $env:RUNNER_TEMP 'bdg-morph'
+  Remove-Item -Recurse -Force $mt -ErrorAction SilentlyContinue
+  & build/Release/bdg.exe new $mt --name 'MT' | Out-Null
+  Copy-Item 'Tests/Morph/morph_static.gltf', 'Tests/Morph/morph_skin.gltf' "$mt/Assets/"
+  $mtScene = @(Get-Content "$mt/Scenes/Main.scene" -Encoding utf8)
+  $mtScene = @($mtScene | ForEach-Object { if ($_ -match '"id":"sky"') { '{"id":"sky","name":"Sky","Sky":{"zenith":[0.01,0.01,0.03,1],"horizon":[0.01,0.01,0.03,1],"ground":[0.01,0.01,0.03,1],"sunSize":0,"intensity":0.3}}' } else { $_ } }) # a dark background: the lit quads stand out
+  $mtScene += '{"id":"stat","name":"stat","pos":[0,0,0],"MeshRenderer":{"mesh":"morph_static.gltf"},"MorphTargets":{}}'
+  $mtScene += '{"id":"skin","name":"skin","pos":[1.5,0,0],"MeshRenderer":{"mesh":"morph_skin.gltf"},"MorphTargets":{}}'
+  $mtScene += '{"id":"talk","name":"talk","pos":[4.5,0,0],"MeshRenderer":{"mesh":"morph_skin.gltf"},"MorphTargets":{},"Animator":{"clip":"Talk"}}'
+  $mtScene += '{"id":"plain","name":"plain","pos":[3,0.5,0],"MeshRenderer":{"mesh":"Cube"}}'
+  [System.IO.File]::WriteAllLines("$mt/Scenes/Main.scene", $mtScene, (New-Object System.Text.UTF8Encoding $false))
+  $env:BDG_MORPH_TEST = '1'; $env:BDG_UI_SCALE = $mtScale
+  $mtArgs = @('--frames', 60); if ($mtSize) { $mtArgs += @('--size', $mtSize); $env:BDG_DISPLAY_SCALE = '1' }
+  $p = Start-Process 'build/Release/BidulgiEditor.exe' -ArgumentList $mtArgs -WorkingDirectory $mt -PassThru -Wait
+  Remove-Item Env:BDG_MORPH_TEST, Env:BDG_UI_SCALE, Env:BDG_DISPLAY_SCALE -ErrorAction SilentlyContinue
+  $mtlog = Get-Content "$mt/Bidulgi.log" -Raw -Encoding utf8
+  if ($p.ExitCode -ne 0 -or $mtlog -notmatch 'morph test: rest=1 weights=1 names=1 undo=1 cost=1 clip=1') { $errors += "morph test failed at UI scale ${mtScale} ${mtSize}: $($mtlog -split '\r?\n' | Where-Object { $_ -match 'morph test' })" }
 }

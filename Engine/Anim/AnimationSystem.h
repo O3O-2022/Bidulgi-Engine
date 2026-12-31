@@ -57,6 +57,8 @@ public:
     std::vector<glm::mat4> skin;     // per joint: jointModel * inverseBind
     std::vector<glm::mat4> model;    // per joint: model space (tests, gizmos)
     uint64_t serial = 0;             // changes every update
+    std::vector<float> morph;        // ANIM-8: the clips' morph weights (by the skeleton's morphNames)
+    std::vector<char> morphSet;      // 1 = a clip animates that weight
   };
   const Pose* PoseOf(std::string_view objectId) const;
 

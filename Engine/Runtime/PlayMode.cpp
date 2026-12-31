@@ -1,5 +1,7 @@
 #include "Tasks/GameTasks.h"
 #include "Runtime/PlayMode.h"
+#include "GameUI/OnGui.h"
+#include "Input/InputActions.h"
 #include "Graph/GraphTrace.h"
 #include "Spline/SplineCurve.h"
 #include "Core/Log.h"
@@ -51,6 +53,14 @@ bool PlayMode::Start(EditorModel& m) {
   physics_.Begin(m.scene, physicsSettings, m.assets); // bodies for Rigidbody / Collider objects (6-2)
   physicsCounts_ = {};
   physicsAcc_ = 0;
+  nav_.Begin(m.scene, m.assets);                       // navigation mesh (AI-1), before the scripts' Start
+  OnGui::Instance().Reset();                           // OnGUI (GUI-5): the game does not get what its windows take
+  InputSystem::Instance().guard = [](glm::vec2 mouse, bool down) {
+    const OnGui::Capture c = OnGui::Instance().Guard(mouse, down);
+    return InputSystem::Held{c.pointer, c.keyboard, c.pad};
+  };
+  trees_.Begin(m.assets);                              // behavior trees (AI-2)
+  senses_.Begin();                                     // sight and hearing (AI-3)
   scripts_.beforeFixedStep = [this, &m](double step) { StepPhysics(m, step); };
   GameTasks::Get().Begin(); // 4-6b: waits, events, posted worker results
   graphs_.Begin(m.scene, m.bus, m.assets);
@@ -108,6 +118,11 @@ bool PlayMode::Stop(EditorModel& m) {
   net_.Stop();
   NetWorld::SetGame(nullptr, {});
   physics_.End();
+  nav_.End();
+  OnGui::Instance().Reset();
+  InputSystem::Instance().guard = nullptr;
+  trees_.End();
+  senses_.End();
   audio_.End();
   sequences_.End(m.scene);
   anim_.End();
@@ -250,6 +265,15 @@ void PlayMode::Tick(EditorModel& m, double realDt) {
     if (physicsAcc_ >= scripts_.fixedStep) physicsAcc_ = 0; // too slow: drop the rest instead of spiralling
     changed = changed || steps > 0;
   }
+  TickNav(m, (float)dt); // AI-1 / AI-2: after every script has started and given its orders (a character body moves next step)
+  changed = changed || nav_.Agents() > 0;
+  { // GUI-5: OnGUI after every Update, so it shows this frame's values
+    const auto guiStart = std::chrono::steady_clock::now();
+    OnGui::Instance().BeginFrame();
+    if (lua_.Active()) lua_.Gui(m.scene, m.bus);
+    if (scripts_.Active()) scripts_.Gui(m.scene, m.bus);
+    guiMs_ = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - guiStart).count();
+  }
   { // animation (7-1): after the scripts, so their calls apply this frame; events go straight back to them
     std::vector<AnimationSystem::Event> events;
     anim_.Tick(m.scene, (float)dt, events, &physics_); // physics: foot IK raycasts, ragdolls (7-1b)
@@ -351,6 +375,23 @@ void PlayMode::StepPhysics(EditorModel& m, double step) {
       scripts_.SendEvent(e.self, method, std::format(R"({{"other":"{}","point":[{},{},{}],"normal":[{},{},{}]}})", e.other, e.point.x,
                                                      e.point.y, e.point.z, e.normal.x, e.normal.y, e.normal.z));
   }
+}
+
+void PlayMode::TickNav(EditorModel& m, float dt) {
+  if (net_.IsClient()) return; // the server walks the agents; their transforms arrive
+  const auto aiStart = std::chrono::steady_clock::now();
+  trees_.send = [this](const std::string& object, const std::string& method, const std::string& json) { uiRt_.sendEvent(object, method, json); };
+  senses_.send = trees_.send;
+  senses_.Update(m.scene, dt, &trees_); // AI-3: what is noticed goes to the blackboards first
+  trees_.Update(m.scene, dt); // AI-2: the trees decide, the agents then walk
+  std::vector<NavWorld::Event> events;
+  nav_.Update(m.scene, dt, events);
+  for (const NavWorld::Event& e : events) {
+    const char* method = e.arrived ? "OnNavArrived" : "OnNavFailed";
+    const std::string json = std::format(R"({{"x":{},"y":{},"z":{}}})", e.point.x, e.point.y, e.point.z);
+    uiRt_.sendEvent(e.object, method, json); // every script language on the object
+  }
+  aiMs_ = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - aiStart).count();
 }
 
 // A shake by name: built-in ("bdg:Heavy") or a .camshake asset by path, file name or name without extension.

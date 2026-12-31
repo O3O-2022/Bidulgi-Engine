@@ -38,10 +38,11 @@ namespace bdg::rt {
   X(vkGetAccelerationStructureBuildSizesKHR) X(vkGetAccelerationStructureDeviceAddressKHR)                              \
   X(vkCmdBuildAccelerationStructuresKHR) X(vkCmdWriteAccelerationStructuresPropertiesKHR)                               \
   X(vkCmdCopyAccelerationStructureKHR) X(vkCreateQueryPool) X(vkDestroyQueryPool) X(vkGetQueryPoolResults)              \
-  X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) X(vkCmdCopyBuffer)
+  X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) X(vkCmdCopyBuffer)         \
+  X(vkCmdClearColorImage)
 #define BDG_VK_DECLARE(name) PFN_##name name = nullptr;
 
-inline constexpr uint32_t kFrames = 2; // command buffers in flight
+inline constexpr uint32_t kFrames = 6; // command buffers in flight
 inline constexpr uint32_t kTlas = 3;   // top-level structures in turn: one may still be read while the next is built
 inline constexpr VkImageSubresourceRange kColor{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
@@ -102,7 +103,7 @@ struct VulkanRT::Impl {
     float emissive[3] = {}, roughness = 0;
     uint32_t alphaOffset = 0, alphaSize = 0;
     float metallic = 0;
-    uint32_t unused = 0;
+    uint32_t stride = 5; // floats a vertex in attrs
   };
   struct Alpha { uint32_t offset = 0, size = 0; };
   struct Blas {
@@ -129,6 +130,19 @@ struct VulkanRT::Impl {
   std::vector<uint32_t> alphaBytes{0xFFFFFFFFu}; // every grid, a byte per texel
   Buffer alpha;
   size_t alphaUploaded = 0;
+  // A skinned target: its posed vertices are copied by OpenGL into a buffer both see, and its structure follows them.
+  struct Skinned {
+    Buffer vertices, indices, storage, scratch;
+    BufferHandle gl; // `vertices`, as OpenGL knows it
+    VkAccelerationStructureKHR as = VK_NULL_HANDLE;
+    VkDeviceAddress address = 0;
+    std::shared_ptr<const MeshData> mesh;
+    uint64_t pose = 0, lastUsed = 0;
+    bool built = false;
+  };
+  std::unordered_map<uint32_t, Skinned> skinned; // by OpenGL's buffer
+  bool CreateSkinned(Skinned& s, const std::shared_ptr<const MeshData>& mesh);
+  void Release(Skinned& s);
   Tlas tlas[kTlas];
   uint32_t tlasNow = 0;
   bool hasScene = false;
@@ -143,6 +157,23 @@ struct VulkanRT::Impl {
   VkDescriptorSet traceSet = VK_NULL_HANDLE;
   Buffer rays, hits;
 
+  // Reflections (VulkanRTReflect.cpp): one set of buffers per command buffer in flight
+  struct Mirror {
+    Buffer params, sh, vis;
+    uint64_t probes = ~0ull;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    VkQueryPool query = VK_NULL_HANDLE;
+    bool timed = false;
+  };
+  Mirror mirror[kFrames];
+  VkDescriptorSetLayout reflectSetLayout = VK_NULL_HANDLE;
+  VkPipelineLayout reflectLayout = VK_NULL_HANDLE;
+  VkPipeline reflectPipeline = VK_NULL_HANDLE, shadowPipeline = VK_NULL_HANDLE; // one layout for both
+  VkDescriptorPool reflectDescriptors = VK_NULL_HANDLE;
+  bool InitReflect();
+  bool Reflect(const SharedImage& image, const RtReflectFrame& frame);
+  void DestroyReflect();
+
   bool CreateBuffer(Buffer& b, VkDeviceSize size, VkBufferUsageFlags usage, bool host);
   void Destroy(Buffer& b);
   bool Place(Arena& arena, VkDeviceSize size, uint32_t& block, VkDeviceSize& offset);
@@ -151,7 +182,7 @@ struct VulkanRT::Impl {
   Alpha Coverage(TextureHandle t);
   void Release(Blas& b);
   bool BuildBlas(const std::vector<std::shared_ptr<const MeshData>>& meshes);
-  bool SetScene(const std::vector<RtInstance>& instances);
+  bool SetScene(const std::vector<RtInstance>& instances, double budgetMs);
   bool InitTrace();
   bool Trace(const std::vector<RtRay>& in, std::vector<RtHit>& out);
   void DestroyScene();
@@ -168,7 +199,7 @@ struct VulkanRT::Impl {
   bool Share(VkSemaphore& semaphore, SemaphoreHandle& gl);
   uint32_t MemoryType(uint32_t bits) const;
   VkCommandBuffer Begin();
-  bool Submit(VkCommandBuffer c, bool shared);
+  bool Submit(VkCommandBuffer c, bool shared, bool afterGL = false);
   bool Create(Image& image, int32_t w, int32_t h);
   void Destroy(Image& image);
   ~Impl();

@@ -117,6 +117,17 @@ Hierarchy와 Project 검색창에 문장을 쓰면 `bdg query`로 바꿔 실행�
 여러 오브젝트를 바꾸는 명령은 실행 전에 범위를 보여 줍니다 → 상세: [command-bus-and-reflection](../architecture/command-bus-and-reflection.md#변경-범위-미리보기)
 
 
+## 에디터 아이콘
+
+- 모양은 한 가지 규칙입니다(두 톤 면): 종류 색 한 면과 같은 색의 옅은 면. 테두리·그라디언트·광택은 쓰지 않습니다.
+- 원본은 `tools/make_icons.py`이고 PNG는 결과물입니다. 고칠 때는 스크립트를 고쳐 다시 만듭니다.
+- 16·24·32·64 px를 따로 그립니다. 편집기는 UI 배율에 맞는 크기를 골라 화면 픽셀에 맞춰 놓습니다(`UIContext::Icon`).
+- Hierarchy는 오브젝트가 가진 컴포넌트 가운데 그 오브젝트를 가장 잘 말해 주는 것의 아이콘을 보입니다(`ObjectIconName`). 컴포넌트가 없으면 빈 오브젝트, 자식만 있으면 묶음 아이콘입니다.
+- 패널 탭의 아이콘은 그 줄의 탭이 모두 들어갈 때만 보입니다. 좁으면 글자가 먼저입니다.
+- 왼쪽 위와 프로젝트 허브의 로고(`brand`)는 `branding/bidulgi-logo.png`에서 비둘기 머리를 잘라 밝은 타일에 놓은 것입니다.
+- 버튼은 평소에 배경이 없고 마우스를 올리면 면이 깔립니다(디자인 A). 입력 칸은 마우스를 올리면 테두리가 밝아집니다. 패널의 안내 글은 가장자리에서 12 px 띄웁니다.
+- 새 컴포넌트를 만들면 `ComponentIconName`(`Engine/UI/IconAtlas.cpp`)에 한 줄, 스크립트에 그림 하나를 더합니다.
+
 ## 에셋 아이콘과 썸네일
 
 Project 창과 선택 창에서 에셋을 두 가지로 보여 줍니다. 시안: [prototype/asset-icons.html](../../prototype/asset-icons.html)

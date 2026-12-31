@@ -1,6 +1,7 @@
 #include "Text/Font.h"
 #include "Render2D/Batch2D.h"
 #include "Core/Log.h"
+#include <algorithm>
 #include <cstring>
 #include <vector>
 #include <ft2build.h>
@@ -61,7 +62,33 @@ bool Font::LoadMono(const char* path) {
   return true;
 }
 
+bool Font::AddFallback(const char* path) {
+  FT_Face face = nullptr;
+  if (!library_ || fallbackFace_ || FT_New_Face((FT_Library)library_, path, 0, &face)) return false;
+  FT_Set_Pixel_Sizes(face, 0, (FT_UInt)basePx_);
+  fallbackFace_ = face;
+  return true;
+}
+
+float Font::DrawStyled(Batch2D& batch, float x, float y, float sizePx, Color color, std::string_view s, float growPx, float softPx) {
+  const float scale = sizePx / (float)basePx_, baseline = y + ascender_ * scale;
+  // the atlas holds distances of +-8 base pixels as 0..1: a screen pixel is 1 / (16 * scale)
+  const float unit = 1.f / (16.f * std::max(scale, 1e-4f));
+  // the atlas knows nothing further than 0.5 out: the grown edge and its blur must end before that, or the whole quad tints
+  const float grow = std::clamp(growPx * unit, 0.f, 0.42f), soft = std::clamp(softPx * unit, 0.f, 2.f * (0.47f - grow));
+  float pen = x;
+  for (size_t i = 0; i < s.size();) {
+    const Glyph& g = Get(NextCodepoint(s, i), false);
+    if (g.w > 0)
+      batch.GlyphStyled(pen + g.left * scale, baseline - g.top * scale, g.w * scale, g.h * scale, g.u0, g.v0, g.u1, g.v1, color, grow, soft);
+    pen += g.advance * scale;
+  }
+  return pen - x;
+}
+
 void Font::Shutdown() {
+  if (fallbackFace_) FT_Done_Face((FT_Face)fallbackFace_);
+  fallbackFace_ = nullptr;
   if (smallFace_) FT_Done_Face((FT_Face)smallFace_);
   smallFace_ = nullptr;
   small_.clear();
@@ -78,7 +105,10 @@ void Font::Shutdown() {
 const Font::Glyph& Font::Get(uint32_t cp, bool mono) {
   FT_Face face = (FT_Face)face_;
   if (mono && monoFace_ && FT_Get_Char_Index((FT_Face)monoFace_, cp)) face = (FT_Face)monoFace_;
-  else mono = false;
+  else {
+    mono = false;
+    if (fallbackFace_ && !FT_Get_Char_Index(face, cp) && FT_Get_Char_Index((FT_Face)fallbackFace_, cp)) face = (FT_Face)fallbackFace_;
+  }
   uint32_t key = cp | (mono ? 0x80000000u : 0u);
   auto it = glyphs_.find(key);
   if (it != glyphs_.end()) return it->second;
@@ -135,6 +165,11 @@ const Font::Glyph& Font::GetSmall(uint32_t cp, int devPx) {
   }
   if (FT_Face f = (FT_Face)smallFace_) {
     if (smallPx_ != devPx) { FT_Set_Pixel_Sizes(f, 0, (FT_UInt)devPx); smallPx_ = devPx; }
+    if (fallbackFace_ && !FT_Get_Char_Index(f, cp)) { // the fallback face, hinted at the same size
+      FT_Face fb = (FT_Face)fallbackFace_;
+      FT_Set_Pixel_Sizes(fb, 0, (FT_UInt)devPx);
+      f = fb;
+    }
     if (!FT_Load_Char(f, cp, FT_LOAD_TARGET_LIGHT | FT_LOAD_FORCE_AUTOHINT | FT_LOAD_RENDER)) {
       const FT_Bitmap& bm = f->glyph->bitmap;
       g.left = f->glyph->bitmap_left;
@@ -145,6 +180,7 @@ const Font::Glyph& Font::GetSmall(uint32_t cp, int devPx) {
       }
     }
   }
+  if (fallbackFace_) FT_Set_Pixel_Sizes((FT_Face)fallbackFace_, 0, (FT_UInt)basePx_); // back to the SDF size
   return small_.emplace(key, g).first->second;
 }
 

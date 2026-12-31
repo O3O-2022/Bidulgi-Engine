@@ -144,10 +144,16 @@ bool UIContext::HasIcon(const std::string& name) const { return icons_ && icons_
 
 bool UIContext::Icon(const std::string& name, float x, float y, float size, Color tint) {
   if (!icons_ || name.empty()) return false;
-  auto it = icons_->uv.find(name);
-  if (it == icons_->uv.end()) return false;
-  const auto& uv = it->second;
-  batch_.Icon(x, y, size, size, uv[0], uv[1], uv[2], uv[3], tint);
+  int exact = 0;
+  const auto* uv = icons_->Pick(name, size * scale_, exact);
+  if (!uv) return false;
+  if (exact) { // a drawing made for this size: centred in the box, pixel on pixel
+    const float s = (float)exact / scale_;
+    x = std::round((x + (size - s) * 0.5f) * scale_) / scale_;
+    y = std::round((y + (size - s) * 0.5f) * scale_) / scale_;
+    size = s;
+  }
+  batch_.Icon(x, y, size, size, (*uv)[0], (*uv)[1], (*uv)[2], (*uv)[3], tint);
   return true;
 }
 
@@ -352,7 +358,8 @@ void UIContext::Measure(Widget& w) {
       std::vector<std::string> lines = Lines(w.text);
       w.prefW = 0;
       for (auto& l : lines) w.prefW = std::max(w.prefW, MeasureSpaced(fs, l, w.letterSpacing));
-      w.prefH = lh * (float)lines.size(); break;
+      w.prefW += w.padL + w.padR;
+      w.prefH = lh * (float)lines.size() + w.padT + w.padB; break;
     }
     case WidgetKind::Custom:
     case WidgetKind::Dock: w.prefW = 0; w.prefH = 0; break;
@@ -562,9 +569,9 @@ void UIContext::DrawWidget(Widget& w) {
       }
       float fs = w.fontSize > 0 ? w.fontSize : t.FontSize("body", 13);
       float lh = w.lineHeight < 0 ? NormalLineHeight(fs) : fs * (w.lineHeight > 0 ? w.lineHeight : 1.45f);
-      float y = w.y;
+      float y = w.y + w.padT;
       for (auto& line : Lines(w.text)) {
-        Text(w.x, y + (lh - fs) * 0.5f - 1, fs, w.variant == 1 ? t.C("fg-dim") : t.C("fg"), line);
+        Text(w.x + w.padL, y + (lh - fs) * 0.5f - 1, fs, w.variant == 1 ? t.C("fg-dim") : t.C("fg"), line);
         y += lh;
       }
       break;
@@ -591,7 +598,9 @@ void UIContext::DrawWidget(Widget& w) {
       if (w.collapsed) { b.Line(cx - 2, cy - 4, cx + 2, cy, 1.5f, t.C("fg-dim")); b.Line(cx + 2, cy, cx - 2, cy + 4, 1.5f, t.C("fg-dim")); }
       else { b.Line(cx - 4, cy - 2, cx, cy + 2, 1.5f, t.C("fg-dim")); b.Line(cx, cy + 2, cx + 4, cy - 2, 1.5f, t.C("fg-dim")); }
       // component icon; a language badge (C#, C++ ...) means a script
-      if (!Icon(w.text2.empty() ? ComponentIconName(w.text) : "comp-script", w.x + 25, w.y + 8, 16))
+      const char* cardIcon = ComponentIconName(w.text);
+      if (!w.text2.empty() && std::string_view(cardIcon) == "comp-component") cardIcon = w.text2 == "Lua" ? "comp-lua" : "comp-script";
+      if (!Icon(cardIcon, w.x + 25, w.y + 8, 16))
         b.Rect(w.x + 27, w.y + 11, 10, 10, {0, 0, 0, 0}, 2, 1.5f, t.C("prefab"));
       Text(w.x + 44, w.y + (32 - fs) * 0.5f - 1, fs, t.C("fg"), w.text);
       float right = w.x + w.w - 14; // a ⋯ menu button takes the right end of the header (UI review B7)
@@ -712,7 +721,11 @@ void UIContext::DrawWidget(Widget& w) {
             const float sx = tx + Measure(fs, v.substr(a, s0 - a)), ex = tx + Measure(fs, v.substr(a, s1 - a));
             b.Rect(sx, iy + 3, ex - sx, ih - 6, t.C("selection"));
           }
-          Text(tx, ty, fs, t.C("fg"), v.substr(a, z - a));
+          std::string num = v.substr(a, z - a);
+          if (!focus) // while it is not being edited: fewer decimals instead of a cut-off number
+            for (int d = 5; d >= 0 && num.find('.') != std::string::npos && num.find('e') == std::string::npos && Measure(fs, num) > bx + bw - 3 - tx; --d)
+              num = std::format("{:.{}f}", std::strtod(num.c_str(), nullptr), d);
+          Text(tx, ty, fs, t.C("fg"), num);
           if (here) {
             auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
             const float cx = tx + Measure(fs, v.substr(a, w.cursor - a));
@@ -723,7 +736,7 @@ void UIContext::DrawWidget(Widget& w) {
         }
         break;
       }
-      b.Rect(ix, iy, iw, ih, t.C("sunk"), rsm, 1, t.C("line-input")); // focus: the ring around it
+      b.Rect(ix, iy, iw, ih, t.C("sunk"), rsm, 1, w.hovered && !focus ? t.C("fg-faint") : t.C("line-input")); // hover: as the choice boxes; focus: the ring around it
       float tx = ix + s3, ty = iy + (ih - fs) * 0.5f - 1;
       const std::string& v = w.text2;
       b.PushClip(ix + 1, iy, iw - 2, ih); // long values stay inside the box
@@ -789,7 +802,10 @@ void UIContext::DrawWidget(Widget& w) {
       const char* rowIcon = w.text2 == "Camera" ? "comp-camera" : w.text2 == "Light" ? "comp-light" : w.text2 == "Prefab" ? "obj-prefab"
                           : w.text2 == "Scene" ? "obj-scene" : w.text2 == "Mesh" ? "comp-mesh" : "obj-object";
       if (!w.icon.empty()) rowIcon = w.icon.c_str();
-      if (Icon(rowIcon, kx - 2, w.y + (w.h - 15) * 0.5f, 15)) {
+      const bool plain = icons_ && w.icon.empty() && w.id.rfind("h.", 0) != 0 && w.text2 != "Scene" && w.text2 != "Prefab"; // a list line that is no object or file
+      if (plain) {
+        kx -= 14;
+      } else if (Icon(rowIcon, kx - 2, w.y + (w.h - 16) * 0.5f, 16)) {
       } else if (w.text2 == "Camera") {
         b.Rect(kx, ky + 2, 8, 7, {0, 0, 0, 0}, 1.5f, 1.5f, dim);
         b.Line(kx + 8, ky + 5.5f, kx + 11, ky + 3, 1.5f, dim); b.Line(kx + 8, ky + 5.5f, kx + 11, ky + 8, 1.5f, dim);
@@ -1214,8 +1230,11 @@ void UIContext::OpenMenu(float x, float y, std::vector<MenuItem> items, bool sea
   for (size_t i = 0; i < menu_.size(); ++i) if (menu_[i].checked) menuHot_ = (int)i; // keyboard starts on the current value
   const float fs = theme_.FontSize("control", 12.5f);
   menuW_ = minWidth;
+  menuIcons_ = false;
   for (const MenuItem& it : menu_)
-    menuW_ = std::max(menuW_, Measure(fs, it.label) + 32 + (it.keys.empty() ? 0.f : Measure(fs, it.keys) + 28));
+    menuIcons_ = menuIcons_ || !it.icon.empty();
+  for (const MenuItem& it : menu_)
+    menuW_ = std::max(menuW_, Measure(fs, it.label) + (menuIcons_ ? 54 : 32) + (it.keys.empty() ? 0.f : Measure(fs, it.keys) + 28));
   // as many rows as fit in the window (at least 4); the rest scroll
   if (menuFoot_ > 0) menuW_ = std::max(menuW_, 300.f);
   const float room = root_ ? root_->h - 4 - kMenuPad * 2 - (search ? kMenuRow : 0) - menuFoot_ : 1e9f;
@@ -1410,7 +1429,8 @@ void UIContext::DrawMenu() {
     static const std::string kSub = " ▸";
     const std::string& label = it.label;
     const bool sub = label.size() > kSub.size() && label.compare(label.size() - kSub.size(), kSub.size(), kSub) == 0;
-    Text(menuX_ + 14, y + (kMenuRow - fs) * 0.5f - 1, fs, !it.enabled ? t.C("fg-faint") : it.checked ? t.C("focus") : t.C("fg"),
+    if (menuIcons_ && !it.icon.empty()) Icon(it.icon, menuX_ + 13, y + (kMenuRow - 16) * 0.5f, 16, {1, 1, 1, it.enabled ? 1.f : 0.4f});
+    Text(menuX_ + (menuIcons_ ? 36 : 14), y + (kMenuRow - fs) * 0.5f - 1, fs, !it.enabled ? t.C("fg-faint") : it.checked ? t.C("focus") : t.C("fg"),
          sub ? label.substr(0, label.size() - kSub.size()) : label);
     if (sub) Text(menuX_ + menuW_ - 14 - Measure(fs * 0.6f, "▶"), y + (kMenuRow - fs * 0.6f) * 0.5f - 1, fs * 0.6f, it.enabled ? t.C("fg-dim") : t.C("fg-faint"), "▶");
     if (!it.keys.empty()) // the shortcut at the right

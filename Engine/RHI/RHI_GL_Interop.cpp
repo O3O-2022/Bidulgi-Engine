@@ -5,6 +5,7 @@
 #include "Platform/Window.h"
 #include <glad/gl.h>
 #include <cstring>
+#include <vector>
 #endif
 
 namespace bdg {
@@ -16,6 +17,7 @@ struct Interop {
   void(GLAD_API_PTR* deleteMemory)(GLsizei, const GLuint*) = nullptr;
   void(GLAD_API_PTR* memoryParameter)(GLuint, GLenum, const GLint*) = nullptr;
   void(GLAD_API_PTR* importMemory)(GLuint, GLuint64, GLenum, void*) = nullptr;
+  void(GLAD_API_PTR* bufferStorage)(GLuint, GLsizeiptr, GLuint, GLuint64) = nullptr;
   void(GLAD_API_PTR* textureStorage)(GLuint, GLsizei, GLenum, GLsizei, GLsizei, GLuint, GLuint64) = nullptr;
   void(GLAD_API_PTR* genSemaphores)(GLsizei, GLuint*) = nullptr;
   void(GLAD_API_PTR* deleteSemaphores)(GLsizei, const GLuint*) = nullptr;
@@ -45,6 +47,7 @@ const Interop& Gl() {
     load(i.memoryParameter, "glMemoryObjectParameterivEXT");
     load(i.importMemory, "glImportMemoryWin32HandleEXT");
     load(i.textureStorage, "glTextureStorageMem2DEXT");
+    load(i.bufferStorage, "glNamedBufferStorageMemEXT");
     load(i.genSemaphores, "glGenSemaphoresEXT");
     load(i.deleteSemaphores, "glDeleteSemaphoresEXT");
     load(i.importSemaphore, "glImportSemaphoreWin32HandleEXT");
@@ -120,15 +123,44 @@ void RHI::DestroySemaphore(SemaphoreHandle s) {
   if (s.Valid() && Gl().ok) Gl().deleteSemaphores(1, &s.id);
 }
 
-void RHI::SignalSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count) {
+BufferHandle RHI::ImportBuffer(void* handle, uint64_t size) {
+  if (!Gl().ok || !handle || !size) return {};
+  while (glGetError() != GL_NO_ERROR) {}
+  GLuint memory = 0, buffer = 0;
+  Gl().createMemory(1, &memory);
+  const GLint dedicated = GL_TRUE;
+  Gl().memoryParameter(memory, kDedicated, &dedicated);
+  Gl().importMemory(memory, size, kHandleOpaqueWin32, handle);
+  glCreateBuffers(1, &buffer);
+  Gl().bufferStorage(buffer, (GLsizeiptr)size, memory, 0);
+  if (glGetError() != GL_NO_ERROR) {
+    glDeleteBuffers(1, &buffer);
+    Gl().deleteMemory(1, &memory);
+    return {};
+  }
+  importedBuffers_[buffer] = memory;
+  return {buffer};
+}
+
+void RHI::ReleaseImportedBuffer(uint32_t id) {
+  if (auto it = importedBuffers_.find(id); it != importedBuffers_.end()) {
+    Gl().deleteMemory(1, &it->second);
+    importedBuffers_.erase(it);
+  }
+}
+
+void RHI::SignalSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count, const BufferHandle* buffers, uint32_t bufferCount) {
   if (!s.Valid() || !Gl().ok || count > 16) return;
+  std::vector<GLuint> held(bufferCount);
+  for (uint32_t i = 0; i < bufferCount; ++i) held[i] = buffers[i].id;
   GLuint ids[16];
   GLenum layouts[16];
   for (uint32_t i = 0; i < count; ++i) ids[i] = textures[i].id, layouts[i] = kLayoutGeneral;
-  Gl().signal(s.id, 0, nullptr, count, ids, layouts);
+  Gl().signal(s.id, bufferCount, held.data(), count, ids, layouts);
   glFlush(); // the other API waits for it: it must reach the GPU
 }
 
+void RHI::Flush() { glFlush(); }
 void RHI::WaitSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count) {
   if (!s.Valid() || !Gl().ok || count > 16) return;
   GLuint ids[16];
@@ -137,20 +169,22 @@ void RHI::WaitSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32
   Gl().wait(s.id, 0, nullptr, count, ids, layouts);
 }
 
-bool RHI::ReadTexture(TextureHandle t, int32_t w, int32_t h, std::vector<float>& rgba) {
+bool RHI::ReadTexture(TextureHandle t, int32_t w, int32_t h, std::vector<float>& rgba, int32_t level) {
   if (!t.Valid() || w < 1 || h < 1) return false;
   while (glGetError() != GL_NO_ERROR) {}
   rgba.assign((size_t)w * h * 4, 0.f);
   glPixelStorei(GL_PACK_ALIGNMENT, 4);
-  glGetTextureImage(t.id, 0, GL_RGBA, GL_FLOAT, (GLsizei)(rgba.size() * sizeof(float)), rgba.data());
+  glGetTextureImage(t.id, level, GL_RGBA, GL_FLOAT, (GLsizei)(rgba.size() * sizeof(float)), rgba.data());
   return glGetError() == GL_NO_ERROR;
 }
 
-bool RHI::TextureSize(TextureHandle t, int32_t& w, int32_t& h) const {
+bool RHI::TextureSize(TextureHandle t, int32_t& w, int32_t& h, int32_t level) const {
   w = h = 0;
   if (!t.Valid()) return false;
-  glGetTextureLevelParameteriv(t.id, 0, GL_TEXTURE_WIDTH, &w);
-  glGetTextureLevelParameteriv(t.id, 0, GL_TEXTURE_HEIGHT, &h);
+  while (glGetError() != GL_NO_ERROR) {}
+  glGetTextureLevelParameteriv(t.id, level, GL_TEXTURE_WIDTH, &w);
+  glGetTextureLevelParameteriv(t.id, level, GL_TEXTURE_HEIGHT, &h);
+  while (glGetError() != GL_NO_ERROR) {}
   return w > 0 && h > 0;
 }
 #else
@@ -160,9 +194,12 @@ TextureHandle RHI::ImportTexture(void*, uint64_t, int32_t, int32_t, TextureForma
 void RHI::ReleaseImported(uint32_t) {}
 SemaphoreHandle RHI::ImportSemaphore(void*) { return {}; }
 void RHI::DestroySemaphore(SemaphoreHandle) {}
-void RHI::SignalSemaphore(SemaphoreHandle, const TextureHandle*, uint32_t) {}
+void RHI::SignalSemaphore(SemaphoreHandle, const TextureHandle*, uint32_t, const BufferHandle*, uint32_t) {}
+BufferHandle RHI::ImportBuffer(void*, uint64_t) { return {}; }
+void RHI::ReleaseImportedBuffer(uint32_t) {}
 void RHI::WaitSemaphore(SemaphoreHandle, const TextureHandle*, uint32_t) {}
-bool RHI::ReadTexture(TextureHandle, int32_t, int32_t, std::vector<float>&) { return false; }
-bool RHI::TextureSize(TextureHandle, int32_t&, int32_t&) const { return false; }
+void RHI::Flush() {}
+bool RHI::ReadTexture(TextureHandle, int32_t, int32_t, std::vector<float>&, int32_t) { return false; }
+bool RHI::TextureSize(TextureHandle, int32_t&, int32_t&, int32_t) const { return false; }
 #endif
 } // namespace bdg

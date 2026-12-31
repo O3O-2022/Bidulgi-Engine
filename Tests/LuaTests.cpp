@@ -175,6 +175,26 @@ TEST_CASE("lua easy API: Game, Vector3, component fields, GameObject members (5-
   f.lua.End();
 }
 
+TEST_CASE("lua self:Get and self:GetInChildren find this object's and its children's components") {
+  LuaFixture f;
+  f.scene.Create("rig", "Rig", "");
+  f.scene.AddComponent("rig", Transform::StaticType());
+  f.scene.Create("part", "Part", "rig");
+  f.scene.AddComponent("part", Transform::StaticType());
+  f.scene.AddComponent("part", Health::StaticType());
+  f.files["get.lua"] = R"(return Behaviour { Start = function(self)
+    local none = self:Get("Health") == nil and self:GetInChildren("Light") == nil
+    self:Get("Transform").position = Vector3(self:GetInChildren("Health").maxHealth, none and 1 or 0, 7)
+  end })";
+  f.Attach("get.lua", "rig");
+  f.lua.Begin(f.scene, f.bus, nullptr);
+  f.lua.Frame(f.scene, f.bus, 1 / 60.0);
+  CHECK(f.Pos("rig").x == 100);
+  CHECK(f.Pos("rig").y == 1);
+  CHECK(f.Pos("rig").z == 7);
+  f.lua.End();
+}
+
 TEST_CASE("lua calls the Graph operator nodes' math (5-3b)") {
   LuaRunner r;
   CHECK(RunOk(r, "return tostring(GraphOp('Op.>=', 3, 2)) .. tostring(GraphOp('Op.Clamp', 9, 0, 3)) .. tostring(GraphOp('Op.And', true, false))") == "130");

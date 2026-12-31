@@ -197,6 +197,128 @@ end
 -- target: an effect from Vfx.Play, or an object with a ParticleSystem
 function Vfx.Set(target, name, value) call("vfx.set", { effect = target.id, name = name, value = value }) end
 
+-- AI-1: orders for a NavAgent; the object gets OnNavArrived / OnNavFailed
+Nav = {}
+function Nav.MoveTo(go, position) call("nav.moveto", { target = go.id, position = position }) end
+function Nav.Follow(go, other) call("nav.follow", { target = go.id, other = type(other) == "string" and other or other.id }) end
+function Nav.Stop(go) call("nav.stop", { target = go.id }) end
+function Nav.Status(go) return call("nav.status", { target = go.id }).status end
+function Nav.Remaining(go) return call("nav.remaining", { target = go.id }).remaining end
+-- the way between two points: a list of vectors, or nil when there is none
+function Nav.Path(from, to)
+  local r = call("nav.path", { from = from, to = to })
+  if not r.reachable then return nil end
+  local out = {}
+  for i, p in ipairs(r.points) do out[i] = tovec(p) end
+  return out, r.length
+end
+
+-- AI-2: the blackboard of a behavior tree, and the end of a "Script" task
+BT = {}
+function BT.Finish(go, success) call("bt.finish", { target = go.id, success = success ~= false }) end
+function BT.Set(go, key, value)
+  if type(value) == "table" and value.id then value = value.id end
+  call("bt.set", { target = go.id, key = key, value = value })
+end
+function BT.Get(go, key) return tovec(call("bt.get", { target = go.id, key = key }).value) end
+
+-- AI-3: noises enemies can hear, and what a perception knows
+AI = {}
+function AI.MakeNoise(position, loudness, source)
+  call("ai.noise", { position = position, loudness = loudness or 1, source = source and source.id or "" })
+end
+function AI.CanSee(go, other) return call("ai.cansee", { target = go.id, other = other.id }).value end
+function AI.Target(go) return obj(call("ai.target", { target = go.id }).value) end
+
+)LUA"
+         R"LUA(
+-- GUI-5 OnGUI: the calls are collected and go to the engine in one request; what was clicked or changed comes back
+-- the next frame (Docs/features/on-gui.md). Ids: the window's, then the key or the label, numbered when repeated.
+GUI = {}
+do
+  local cmds, seen, path, news, debugOn
+  local function add(kind, label, key, value, a, b, items, rect)
+    if not cmds then error("GUI." .. kind .. ": only inside OnGUI", 3) end
+    local base = path .. "/" .. (key or (kind .. ":" .. tostring(label)))
+    local n = (seen[base] or 0) + 1
+    seen[base] = n
+    local id = n == 1 and base or (base .. "#" .. n)
+    cmds[#cmds + 1] = { kind, id, label or "", value or 0, a or 0, b or 0, items or false, rect or false }
+    return id, news[id]
+  end
+  local function opt(o) if type(o) == "string" then return { key = o } end return o or {} end
+  local function box(o) return o.rect and { o.rect[1], o.rect[2], o.rect[3], o.rect[4] } end
+  local function control(kind, label, o, value, a, b, items)
+    o = opt(o)
+    local _, r = add(kind, label, o.key, value, a, b, items, box(o))
+    return r
+  end
+  local function group(kind, key, fn, a)
+    local id = add(kind, "", key, 0, a)
+    local outer = path
+    path = id
+    fn()
+    path = outer
+    cmds[#cmds + 1] = { "end" }
+  end
+  function GUI.Window(key, title, x, y, width, fn, o)
+    o = opt(o)
+    if o.debug and not debugOn then return end
+    local id = add("win", title, key, o.debug and 1 or 0, x, y, nil, { 0, 0, width or 0, o.height or 0 })
+    local outer = path
+    path = id
+    fn()
+    path = outer
+    cmds[#cmds + 1] = { "end" }
+  end
+  function GUI.Horizontal(fn) group("h", nil, fn) end
+  function GUI.Vertical(fn) group("v", nil, fn) end
+  function GUI.Scroll(key, height, fn) group("scroll", key, fn, height) end
+  function GUI.Label(text, o) control("label", tostring(text), opt(o).key and o or { key = "label", rect = opt(o).rect }) end
+  function GUI.Button(label, o) return control("button", label, o) == true end
+  function GUI.RepeatButton(label, o) return control("repeat", label, o) == true end
+  function GUI.Toggle(label, value, o)
+    local r = control("toggle", label, o, value and 1 or 0)
+    if r == nil then return value end
+    return r
+  end
+  function GUI.Slider(label, value, min, max, o) return control("slider", label, o, value, min, max) or value end
+  function GUI.TextField(key, text, o)
+    o = opt(o)
+    local _, r = add("field", text, key, 0, 0, 0, nil, box(o))
+    return r or text
+  end
+  function GUI.TextArea(key, text, lines, o)
+    o = opt(o)
+    local _, r = add("area", text, key, 0, lines or 3, 0, nil, box(o))
+    return r or text
+  end
+  -- the chosen index counts from 1, as Lua's lists do
+  function GUI.Toolbar(key, selected, items, o)
+    o = opt(o)
+    local _, r = add("toolbar", "", key, selected - 1, 0, 0, items, box(o))
+    return r and r + 1 or selected
+  end
+  function GUI.SelectionGrid(key, selected, items, columns, o)
+    o = opt(o)
+    local _, r = add("grid", "", key, selected - 1, columns or 2, 0, items, box(o))
+    return r and r + 1 or selected
+  end
+  function GUI.ProgressBar(fraction, label, o) control("progress", label or "", opt(o).key and o or { key = "progress", rect = opt(o).rect }, fraction) end
+  function GUI.Image(path_, width, height, o) control("image", path_, o, 0, width, height) end
+  function GUI.Space(pixels) add("space", "", nil, 0, pixels or 8) end
+
+  function __ongui(self, owner)
+    local state = call("gui.take", { owner = owner })
+    cmds, seen, path, news, debugOn = {}, {}, "", state.r, state.debug
+    local ok, err = pcall(self.OnGUI, self)
+    local list = cmds
+    cmds = nil
+    if #list > 0 then call("gui.submit", { owner = owner, cmds = list }) end
+    if not ok then error(err, 0) end
+  end
+end
+
 Physics = {}
 function Physics.Raycast(origin, direction, maxDistance, ...)
   local ignore = {}
@@ -414,6 +536,18 @@ function __waitcount() return #waits end
 function Behaviour(class)
   class.__behaviour = true
   if class.StartCoroutine == nil then class.StartCoroutine = StartCoroutine end
+  if class.Get == nil then class.Get = function(self, typ) return self.gameObject:Get(typ) end end -- self:Get("Rigidbody")
+  if class.GetInChildren == nil then
+    class.GetInChildren = function(self, typ) -- this object first, then everything below it
+      local c = self.gameObject:Get(typ)
+      if c then return c end
+      for _, o in ipairs(self.gameObject:Children(true)) do
+        c = o:Get(typ)
+        if c then return c end
+      end
+      return nil
+    end
+  end
   return class
 end
 local function deepcopy(v)

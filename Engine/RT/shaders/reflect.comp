@@ -1,0 +1,220 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+// Reflections of what is off screen (GFX-10), the GPU source of Render3D/RtReflect: the same rays, lit the same way
+// (RtReflect::ShadeHit and DynamicGI::Irradiance, ported), written to the half-size image the renderer accumulates.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform accelerationStructureEXT uScene;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uOut;
+
+struct Light { vec4 posRange; vec4 colorIntensity; vec4 dirSpot; vec4 cone; }; // dirSpot.w: 1 = spot; cone: cos outer, cos inner
+layout(set = 0, binding = 2, std430) readonly buffer Frame {
+  mat4 invViewProj;
+  vec4 camPos;
+  vec4 sunDir;   // w: intensity
+  vec4 sunColor; // w: 1 = the sun casts shadows
+  vec4 sky, ground;
+  vec4 boxMin;   // probe volume; w: its intensity
+  vec4 boxMax;
+  ivec4 probeCount; // w: 1 = there are probes
+  uvec4 grid;    // width, height, frame
+  uvec4 misc;    // y: lights
+  vec4 limits;   // y: mirror below this roughness; z: no ray above it
+  Light lights[];
+} f;
+
+// One per instance, as trace.comp reads it.
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Floats { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Uints { uint v[]; };
+struct Surface {
+  uvec2 attrs; uvec2 indices;
+  vec4 albedo;   // a: alpha cutoff
+  vec4 emissive; // a: roughness
+  uint alphaOffset; uint alphaSize; float metallic; uint stride;
+};
+layout(set = 0, binding = 3, std430) readonly buffer Surfaces { Surface surfaces[]; };
+layout(set = 0, binding = 4, std430) readonly buffer Coverage { uint coverage[]; };
+layout(set = 0, binding = 5, std430) readonly buffer ProbeSH { float sh[]; };    // 36 per probe
+layout(set = 0, binding = 6, std430) readonly buffer ProbeVis { float vis[]; };  // 144 per probe (DynamicGI::kVisStride)
+
+const float kPi = 3.14159265;
+
+uvec3 Corners(Surface s, uint triangle) {
+  Uints ids = Uints(s.indices);
+  return uvec3(ids.v[triangle * 3u], ids.v[triangle * 3u + 1u], ids.v[triangle * 3u + 2u]);
+}
+bool Solid(Surface s, uint triangle, vec2 bary) {
+  if (s.alphaSize == 0u) return true;
+  Floats a = Floats(s.attrs);
+  uvec3 c = Corners(s, triangle);
+  vec3 w = vec3(1.0 - bary.x - bary.y, bary);
+  vec2 uv = vec2(0.0);
+  for (int i = 0; i < 3; ++i) uv += w[i] * vec2(a.v[c[i] * s.stride + 3u], a.v[c[i] * s.stride + 4u]);
+  uvec2 size = uvec2(s.alphaSize & 0xffffu, s.alphaSize >> 16);
+  uvec2 p = min(uvec2(fract(uv) * vec2(size)), size - 1u);
+  uint k = p.y * size.x + p.x;
+  uint v = (coverage[s.alphaOffset + k / 4u] >> (8u * (k % 4u))) & 255u;
+  return float(v) / 255.0 >= s.albedo.a;
+}
+
+struct Found { float t; uint instance; bool back; vec3 normal; };
+bool Trace(vec3 origin, vec3 dir, out Found h) {
+  rayQueryEXT q;
+  rayQueryInitializeEXT(q, uScene, gl_RayFlagsNoneEXT, 0xFF, origin, 0.0, dir, 1e30);
+  while (rayQueryProceedEXT(q)) {
+    Surface s = surfaces[rayQueryGetIntersectionInstanceCustomIndexEXT(q, false)];
+    if (Solid(s, uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, false)), rayQueryGetIntersectionBarycentricsEXT(q, false)))
+      rayQueryConfirmIntersectionEXT(q);
+  }
+  if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
+  h.t = rayQueryGetIntersectionTEXT(q, true);
+  h.instance = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true));
+  h.back = !rayQueryGetIntersectionFrontFaceEXT(q, true);
+  Surface s = surfaces[h.instance];
+  Floats a = Floats(s.attrs);
+  uvec3 c = Corners(s, uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true)));
+  vec2 bary = rayQueryGetIntersectionBarycentricsEXT(q, true);
+  vec3 w = vec3(1.0 - bary.x - bary.y, bary);
+  vec3 n = vec3(0.0);
+  for (int k = 0; k < 3; ++k) n += w[k] * vec3(a.v[c[k] * s.stride], a.v[c[k] * s.stride + 1u], a.v[c[k] * s.stride + 2u]);
+  h.normal = normalize(n * mat3(rayQueryGetIntersectionWorldToObjectEXT(q, true)));
+  return true;
+}
+bool Occluded(vec3 origin, vec3 dir, float far) {
+  if (far <= 0.0) return false;
+  rayQueryEXT q;
+  rayQueryInitializeEXT(q, uScene, gl_RayFlagsTerminateOnFirstHitEXT, 0xFF, origin, 0.0, dir, far);
+  while (rayQueryProceedEXT(q)) {
+    Surface s = surfaces[rayQueryGetIntersectionInstanceCustomIndexEXT(q, false)];
+    if (Solid(s, uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, false)), rayQueryGetIntersectionBarycentricsEXT(q, false)))
+      rayQueryConfirmIntersectionEXT(q);
+  }
+  return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+vec2 OctUV(vec3 d) {
+  vec3 p = d / max(abs(d.x) + abs(d.y) + abs(d.z), 1e-8);
+  vec2 e = p.y >= 0.0 ? p.xz : (1.0 - abs(p.zx)) * vec2(p.x >= 0.0 ? 1.0 : -1.0, p.z >= 0.0 ? 1.0 : -1.0);
+  return e * 0.5 + 0.5;
+}
+// DynamicGI::Irradiance with visibility.
+vec3 Irradiance(vec3 surface, vec3 n) {
+  ivec3 count = f.probeCount.xyz;
+  vec3 size = f.boxMax.xyz - f.boxMin.xyz, cell = size / vec3(count);
+  vec3 p = surface + n * (0.25 * min(cell.x, min(cell.y, cell.z)));
+  vec3 g = clamp((p - f.boxMin.xyz) / size * vec3(count) - 0.5, vec3(0.0), vec3(count - 1));
+  ivec3 i0 = min(ivec3(floor(g)), count - 1), i1 = min(i0 + 1, count - 1);
+  vec3 fr3 = g - vec3(i0);
+  float b[9] = float[9](0.282095, 0.488603 * n.y, 0.488603 * n.z, 0.488603 * n.x, 1.092548 * n.x * n.y, 1.092548 * n.y * n.z,
+                        0.315392 * (3.0 * n.z * n.z - 1.0), 1.092548 * n.x * n.z, 0.546274 * (n.x * n.x - n.y * n.y));
+  vec3 e = vec3(0.0);
+  float wsum = 0.0;
+  for (int c = 0; c < 8; ++c) {
+    ivec3 q = ivec3((c & 1) != 0 ? i1.x : i0.x, (c & 2) != 0 ? i1.y : i0.y, (c & 4) != 0 ? i1.z : i0.z);
+    vec3 w3 = vec3((c & 1) != 0 ? fr3.x : 1.0 - fr3.x, (c & 2) != 0 ? fr3.y : 1.0 - fr3.y, (c & 4) != 0 ? fr3.z : 1.0 - fr3.z);
+    uint pi = uint((q.z * count.y + q.y) * count.x + q.x);
+    uint o = pi * 36u, v = pi * 144u;
+    float w = w3.x * w3.y * w3.z * max(sh[o + 3u], 1e-4);
+    vec3 probe = f.boxMin.xyz + (vec3(q) + 0.5) * cell, to = p - probe;
+    float dist = length(to);
+    vec3 dir = dist > 1e-5 ? to / dist : vec3(0.0, 1.0, 0.0);
+    float facing = dot(-dir, n) * 0.5 + 0.5;
+    w *= facing * facing + 0.05;
+    vec2 st = OctUV(dir) * 8.0 - 0.5;
+    ivec2 t0 = clamp(ivec2(floor(st)), ivec2(0), ivec2(7)), t1 = min(t0 + 1, ivec2(7));
+    vec2 fr = clamp(st - vec2(t0), vec2(0.0), vec2(1.0));
+    vec2 m[4];
+    for (int k = 0; k < 4; ++k) {
+      ivec2 t = ivec2((k & 1) != 0 ? t1.x : t0.x, (k & 2) != 0 ? t1.y : t0.y);
+      uint at = v + uint(t.y * 8 + t.x) * 2u;
+      m[k] = vec2(vis[at], vis[at + 1u]);
+    }
+    vec2 moments = mix(mix(m[0], m[1], fr.x), mix(m[2], m[3], fr.x), fr.y);
+    ivec3 sub = clamp(ivec3(floor((to / cell + 1.0) * 4.0)), ivec3(0), ivec3(7));
+    uint bit = uint((sub.z * 8 + sub.y) * 8 + sub.x);
+    uint word = floatBitsToUint(vis[v + 128u + (bit >> 5)]);
+    if (((word >> (bit & 31u)) & 1u) == 0u) w *= 1e-3;
+    else if (dist > moments.x) {
+      float variance = max(moments.y - moments.x * moments.x, 1e-4), dd = dist - moments.x;
+      float pr = variance / (variance + dd * dd);
+      pr = max((pr - 0.2) / 0.8, 0.0);
+      w *= max(pr * pr * pr, 1e-3);
+    }
+    vec3 s = vec3(0.0);
+    for (uint k = 0u; k < 9u; ++k) s += vec3(sh[o + k * 4u], sh[o + k * 4u + 1u], sh[o + k * 4u + 2u]) * b[k];
+    e += s * w;
+    wsum += w;
+  }
+  return max(e / max(wsum, 1e-8), vec3(0.0)) * f.boxMin.w;
+}
+
+// RtReflect::ShadeHit.
+vec3 Shade(vec3 p, vec3 n, Surface s) {
+  vec3 e = vec3(0.0), L = f.sunDir.xyz;
+  float nl = dot(n, L);
+  if (f.sunDir.w > 0.0 && nl > 0.0 && !(f.sunColor.w > 0.5 && Occluded(p + n * 0.01, L, 1e30))) e += f.sunColor.rgb * f.sunDir.w * nl;
+  for (uint i = 0u; i < f.misc.y; ++i) {
+    Light l = f.lights[i];
+    vec3 toL = l.posRange.xyz - p;
+    float d2 = max(dot(toL, toL), 1e-4), range = l.posRange.w;
+    if (d2 >= range * range || l.colorIntensity.w <= 0.0) continue;
+    vec3 dir = toL / sqrt(d2);
+    float ln = dot(n, dir);
+    if (ln <= 0.0) continue;
+    float win = clamp(1.0 - (d2 * d2) / (range * range * range * range), 0.0, 1.0);
+    float atten = win * win / (d2 + 1.0);
+    if (l.dirSpot.w > 0.5) {
+      float t = clamp((dot(-dir, l.dirSpot.xyz) - l.cone.x) / max(l.cone.y - l.cone.x, 1e-4), 0.0, 1.0);
+      atten *= t * t * (3.0 - 2.0 * t);
+    }
+    if (atten <= 0.0 || Occluded(p + n * 0.01, dir, sqrt(d2) - 0.02)) continue;
+    e += l.colorIntensity.rgb * l.colorIntensity.w * atten * ln;
+  }
+  vec3 ambient = f.probeCount.w != 0 ? Irradiance(p + n * 0.05, n) : mix(f.ground.rgb, f.sky.rgb, n.y * 0.5 + 0.5);
+  return s.albedo.rgb * (e / kPi + ambient) + s.emissive.rgb;
+}
+
+uint Hash(uint x) {
+  x ^= x >> 16;
+  x *= 0x7feb352du;
+  x ^= x >> 15;
+  x *= 0x846ca68bu;
+  x ^= x >> 16;
+  return x;
+}
+float U01(uint h) { return float(h >> 8) * (1.0 / 16777216.0); }
+
+void main() {
+  uint w = f.grid.x, h = f.grid.y, frame = f.grid.z;
+  uint x = gl_GlobalInvocationID.x, j = gl_GlobalInvocationID.y;
+  if (x >= w || j >= h) return;
+  uint y = j;
+  vec4 result = vec4(0.0); // alpha: what Render3D/RtDenoise reads
+  vec2 ndc = (vec2(x, y) + 0.5) / vec2(w, h) * 2.0 - 1.0;
+  vec4 far = f.invViewProj * vec4(ndc, 1.0, 1.0);
+  vec3 d = normalize(far.xyz / far.w - f.camPos.xyz);
+  Found first, second;
+  if (Trace(f.camPos.xyz, d, first) && !first.back) {
+    float r = surfaces[first.instance].emissive.a;
+    if (r <= f.limits.z) {
+      vec3 n = first.normal, p = f.camPos.xyz + d * first.t;
+      vec3 R = reflect(d, n);
+      if (r > f.limits.y) { // inside the lobe: a microfacet normal by GGX, a different one every frame
+        uint s = Hash(x * 73856093u ^ y * 19349663u); // a low-discrepancy step per frame from a per-pixel start
+        float step_ = float(frame % 1024u);
+        float a2 = r * r * r * r, u1 = fract(U01(s) + step_ * 0.7548776662), u2 = fract(U01(Hash(s + 1u)) + step_ * 0.5698402909);
+        float cosT = sqrt((1.0 - u1) / (1.0 + (a2 - 1.0) * u1)), sinT = sqrt(max(1.0 - cosT * cosT, 0.0)), phi = 2.0 * kPi * u2;
+        vec3 t = normalize(abs(n.x) > 0.5 ? cross(n, vec3(0.0, 1.0, 0.0)) : cross(n, vec3(1.0, 0.0, 0.0))), b = cross(n, t);
+        vec3 H = t * (sinT * cos(phi)) + b * (sinT * sin(phi)) + n * cosT;
+        vec3 R2 = reflect(d, H);
+        if (dot(R2, n) > 0.0) R = R2;
+      }
+      vec3 from = p + n * 0.01;
+      result.a = -(1.0 + r);
+      if (Trace(from, R, second) && !second.back) // else nothing there (the sky): the probe knows it better
+        result = vec4(Shade(from + R * second.t, second.normal, surfaces[second.instance]), 1.0 + r);
+    }
+  }
+  imageStore(uOut, ivec2(x, y), result);
+}

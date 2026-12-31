@@ -8,6 +8,7 @@ scroll, sound reaches the audio output only after the click, and a save survives
 
   check.py --port <chrome debug port> --url http://localhost:8793/index.html
   check.py --port ... --url ... --game runner [--shot picture.png]   # the webrunner template (Templates/webrunner)
+  check.py --port ... --url ... --game hop [--shot picture.png]      # the pixelhop template (Templates/pixelhop): sprites, tilemap, sheet clips
 """
 import argparse
 import base64
@@ -257,9 +258,94 @@ def runner(cdp, url, shot):
     return 1 if failed else 0
 
 
+def hop(cdp, url, shot):
+    """Templates/pixelhop in the browser: the level (a Tilemap) is read, the hero runs over coins, jumps (keyboard and touch), the picture
+    of the first moments is saved (--shot) to compare with the desktop's, and the frame rate holds."""
+    cdp.call("Runtime.enable")
+    cdp.call("Page.enable")
+    cdp.call("Page.addScriptToEvaluateOnNewDocument", source=TAP + KEEP)
+    # a 1280 x 720 page, like the desktop game's window: the same picture shape, so the two pictures can be compared
+    cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=720, deviceScaleFactor=1, mobile=False)
+    cdp.call("Page.navigate", url=url + "?fps")
+    res = {}
+    if not wait_for(cdp, lambda: cdp.js("getComputedStyle(document.getElementById('go')).display") == "block", 60):
+        print("WEBCHECK HOP FAIL: no start button; console: " + " | ".join(cdp.logs[-5:]))
+        return 1
+    click_start(cdp)
+    res["started"] = wait_for(cdp, lambda: log_has(cdp, "hop: level read"), 60)
+    cdp.pump(2.0)  # the hero stands on the tiles, the first frames are drawn
+    res["no_missing_image"] = not any("sprite: image" in l for l in cdp.logs)
+    if shot:
+        data = cdp.js("document.getElementById('canvas').toDataURL('image/png')")
+        with open(shot, "wb") as f:
+            f.write(base64.b64decode(data.split(",", 1)[1]))
+    key(cdp, "KeyD", 68, "d")
+    res["coins"] = wait_for(cdp, lambda: log_has(cdp, "hop: coin 2"), 20)
+    key(cdp, "KeyD", 68, "d", down=False)
+    cdp.pump(0.3)
+    cdp.logs.clear()
+    key(cdp, "Space", 32, " ")
+    cdp.pump(0.1)
+    key(cdp, "Space", 32, " ", down=False)
+    res["jump_key"] = wait_for(cdp, lambda: log_has(cdp, "hop: jump"), 3)
+    cdp.pump(1.2)
+    w, h = cdp.js("[innerWidth, innerHeight]")
+    cdp.logs.clear()
+    for sc in (h / 1080.0, h / 720.0, 1.0, h / 900.0):  # the jump button, bottom right (UI scale unknown: a few likely ones)
+        x, y = w - (40 + 110) * sc, h - (40 + 55) * sc
+        cdp.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y}])
+        cdp.pump(0.12)
+        cdp.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+        if wait_for(cdp, lambda: log_has(cdp, "hop: jump"), 0.6):
+            break
+    res["jump_touch"] = log_has(cdp, "hop: jump")
+    cdp.pump(4.0)
+    fps = [int(m.group(1)) for l in cdp.logs for m in [re.match(r"FPS (\d+)", l)] if m]
+    tail = sorted(fps[-3:])
+    res["fps"] = tail[len(tail) // 2] if tail else None
+    res["fps_ok"] = (res["fps"] or 0) >= 45
+    failed = [k for k, v in res.items() if k != "fps" and not v]
+    print("WEBCHECK HOP " + ("PASS" if not failed else "FAIL " + ",".join(failed)) + " " + json.dumps(res))
+    return 1 if failed else 0
+
+
+def morph(cdp, url, shot):
+    """The morph check game (two glTF quads with blend shapes, Smile at 1): the page starts, draws, and the picture is saved (--shot) to compare
+    with the packaged desktop game's."""
+    cdp.call("Runtime.enable")
+    cdp.call("Page.enable")
+    cdp.call("Page.addScriptToEvaluateOnNewDocument", source=TAP + KEEP)
+    cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=720, deviceScaleFactor=1, mobile=False)
+    cdp.call("Page.navigate", url=url + "?fps")
+    res = {}
+    if not wait_for(cdp, lambda: cdp.js("getComputedStyle(document.getElementById('go')).display") == "block", 60):
+        print("WEBCHECK MORPH FAIL: no start button; console: " + " | ".join(cdp.logs[-5:]))
+        return 1
+    click_start(cdp)
+    res["started"] = wait_for(cdp, lambda: log_has(cdp, "player: scene"), 60)
+    cdp.pump(3.0)
+    # (the GPU particle pipelines cannot be translated to WebGL2: known, they are not drawn there)
+    bad = [l for l in cdp.logs if (("[error]" in l) or ("RuntimeError" in l) or ("failed" in l.lower() and "gltf" in l.lower())) and "particles (gpu" not in l]
+    res["no_errors"] = not bad
+    if bad:
+        print("WEBCHECK MORPH console: " + " | ".join(bad[:4]))
+    if shot:
+        data = cdp.js("document.getElementById('canvas').toDataURL('image/png')")
+        with open(shot, "wb") as f:
+            f.write(base64.b64decode(data.split(",", 1)[1]))
+    cdp.pump(3.0)
+    fps = [int(m.group(1)) for l in cdp.logs for m in [re.match(r"FPS (\d+)", l)] if m]
+    tail = sorted(fps[-3:])
+    res["fps"] = tail[len(tail) // 2] if tail else None
+    res["fps_ok"] = (res["fps"] or 0) >= 45
+    failed = [k for k, v in res.items() if k != "fps" and not v]
+    print("WEBCHECK MORPH " + ("PASS" if not failed else "FAIL " + ",".join(failed)) + " " + json.dumps(res))
+    return 1 if failed else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--game", default="check", choices=["check", "runner"])
+    ap.add_argument("--game", default="check", choices=["check", "runner", "hop", "morph"])
     ap.add_argument("--shot", default="")
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--url", required=True)
@@ -269,6 +355,10 @@ def main():
     cdp = Cdp(page["webSocketDebuggerUrl"])
     if a.game == "runner":
         return runner(cdp, a.url, a.shot)
+    if a.game == "hop":
+        return hop(cdp, a.url, a.shot)
+    if a.game == "morph":
+        return morph(cdp, a.url, a.shot)
     res = {}
 
     cdp.call("Runtime.enable")

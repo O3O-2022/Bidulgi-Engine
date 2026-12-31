@@ -226,16 +226,18 @@ VkCommandBuffer VulkanRT::Impl::Begin() {
 }
 
 // shared: after OpenGL's signal, and signalling OpenGL back.
-bool VulkanRT::Impl::Submit(VkCommandBuffer c, bool shared) {
+bool VulkanRT::Impl::Submit(VkCommandBuffer c, bool shared, bool afterGL) {
   if (!Ok(vkEndCommandBuffer(c), "end")) return false;
   const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
   VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   s.commandBufferCount = 1;
   s.pCommandBuffers = &c;
-  if (shared) {
+  if (shared || afterGL) {
     s.waitSemaphoreCount = 1;
     s.pWaitSemaphores = &glDone;
     s.pWaitDstStageMask = &stage;
+  }
+  if (shared) {
     s.signalSemaphoreCount = 1;
     s.pSignalSemaphores = &vkDone;
   }
@@ -305,6 +307,8 @@ bool VulkanRT::Impl::Create(Image& im, int32_t w, int32_t h) {
   b.image = im.image;
   b.subresourceRange = kColor;
   vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+  const VkClearColorValue black{};
+  vkCmdClearColorImage(c, im.image, VK_IMAGE_LAYOUT_GENERAL, &black, 1, &kColor);
   return Submit(c, false) && Ok(vkDeviceWaitIdle(device), "idle");
 }
 
@@ -321,6 +325,7 @@ VulkanRT::Impl::~Impl() {
   if (device) {
     vkDeviceWaitIdle(device);
     for (auto& [id, im] : images) Destroy(im);
+    DestroyReflect();
     DestroyScene();
     rhi->DestroySemaphore(glDoneGL);
     rhi->DestroySemaphore(vkDoneGL);
@@ -349,14 +354,15 @@ std::unique_ptr<VulkanRT> VulkanRT::Create(RHI& rhi, std::string& why) {
   auto p = std::make_unique<Impl>();
   p->rhi = &rhi;
   if (!p->InitInstance(why) || !p->InitDevice(why) || !p->InitObjects(why)) return nullptr;
-  if (!p->InitTrace()) return why = p->name + ": the ray query shader could not be set up", nullptr;
+  if (!p->InitTrace() || !p->InitReflect()) return why = p->name + ": the ray query shaders could not be set up", nullptr;
   LogInfo("vulkan: ray tracing on {}", p->name);
   return std::unique_ptr<VulkanRT>(new VulkanRT(std::move(p)));
 }
 
 const std::string& VulkanRT::DeviceName() const { return p_->name; }
 bool VulkanRT::Lost() const { return p_->lost; }
-bool VulkanRT::SetScene(const std::vector<RtInstance>& instances) { return p_->SetScene(instances); }
+bool VulkanRT::SetScene(const std::vector<RtInstance>& instances, double budgetMs) { return p_->SetScene(instances, budgetMs); }
+bool VulkanRT::Reflect(const SharedImage& image, const RtReflectFrame& frame) { return p_->Reflect(image, frame); }
 bool VulkanRT::Trace(const std::vector<RtRay>& rays, std::vector<RtHit>& hits) { return p_->Trace(rays, hits); }
 const RtStats& VulkanRT::Stats() const { return p_->stats; }
 void VulkanRT::DebugLoseDevice() { p_->lost = true; }
@@ -431,7 +437,8 @@ void VulkanRT::DestroyImage(SharedImage&) {}
 bool VulkanRT::DispatchPattern(const SharedImage&, uint32_t) { return false; }
 bool VulkanRT::Lost() const { return true; }
 void VulkanRT::DebugLoseDevice() {}
-bool VulkanRT::SetScene(const std::vector<RtInstance>&) { return false; }
+bool VulkanRT::SetScene(const std::vector<RtInstance>&, double) { return false; }
+bool VulkanRT::Reflect(const SharedImage&, const RtReflectFrame&) { return false; }
 bool VulkanRT::Trace(const std::vector<RtRay>&, std::vector<RtHit>&) { return false; }
 const RtStats& VulkanRT::Stats() const { static const RtStats none; return none; }
 bool VulkanRT::Validating() const { return false; }

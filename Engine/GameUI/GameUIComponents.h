@@ -18,11 +18,20 @@ namespace bdg {
 BENUM()
 enum class UIAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight, Stretch };
 BENUM()
-enum class UIKind { Panel, Text, Image, Button, ProgressBar, Toggle, Slider, InputField, ScrollView, Dropdown };
+enum class UIKind {
+  Panel, Text, Image, Button, ProgressBar, Toggle, Slider, InputField, ScrollView, Dropdown,
+  Separator, Spacer, Throbber, Spinner, Switcher, Tabs, Expander, Split, ScrollBar, RichText
+};
 BENUM()
 enum class UITextAlign { Left, Center, Right };
 BENUM()
-enum class UILayout { None, Horizontal, Vertical, Grid };
+enum class UILayout { None, Horizontal, Vertical, Grid, Wrap, Overlay };
+BENUM()
+enum class UIFillShape { Right, Left, Up, Down, Radial };
+BENUM()
+enum class UIAnim { None, Fade, FromLeft, FromRight, FromTop, FromBottom, Pop };
+BENUM()
+enum class UIEase { Out, InOut, Back, Linear };
 
 BCLASS(Component)
 struct UICanvas {
@@ -71,6 +80,104 @@ public:
   BPROPERTY(Transient, ReadOnly, Tooltip = "The pointer is over the control now (Lua: UI.Button(n).hovered)") bool hovered = false;
   BPROPERTY(Transient, ReadOnly, Tooltip = "The control is held down now (Lua: UI.Button(n).down)") bool pressed = false;
   bool focused = false, open = false;    // not saved: input field has the keyboard, dropdown list is open
+};
+
+// Looks (GUI-1), on the same object as a UIElement: outline, shadow, two-colour gradient, a radius per corner, the text's
+// own font / outline / shadow / gradient, and how a progress bar fills (direction, ring, image). Every default draws
+// the element as it is without this component.
+BCLASS(Component)
+struct UILook {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Header = "Style", Tooltip = "A .uistyle file (Assets-relative) or clean / action / pixel; empty = the one of the element it is inside. Values set here win") std::string style;
+  BPROPERTY(Edit, Tooltip = "A named section of the style (title, combo, danger, ...)") std::string styleClass;
+  BPROPERTY(Edit, Header = "Box", Tooltip = "Background: blend from the colour to the gradient colour") bool gradient = false;
+  BPROPERTY(Edit, ShowIf = "gradient") Color gradientColor{0, 0, 0, 1};
+  BPROPERTY(Edit, ShowIf = "gradient", Range = "0,360", Tooltip = "Direction: 0 = left to right, 90 = top to bottom") float gradientAngle = 90.f;
+  BPROPERTY(Edit, Range = "0,100", Tooltip = "Line inside the edges (reference pixels)") float outlineWidth = 0.f;
+  BPROPERTY(Edit) Color outlineColor{0, 0, 0, 1};
+  BPROPERTY(Edit, Tooltip = "Drop shadow; alpha 0 = none") Color shadowColor{0, 0, 0, 0};
+  BPROPERTY(Edit) Vec2 shadowOffset{0, 6};
+  BPROPERTY(Edit, Range = "0,200", Tooltip = "How soft the shadow's edge is") float shadowBlur = 12.f;
+  BPROPERTY(Edit, Tooltip = "Radius of the top left, top right, bottom right, bottom left corner; -1 = the element's cornerRadius") Vec4 corners{-1, -1, -1, -1};
+  BPROPERTY(Edit, Header = "Knob / box", Tooltip = "Slider knob and toggle box; alpha 0 = as usual (white knob, dark box)") Color knobColor{0, 0, 0, 0};
+  BPROPERTY(Edit, Range = "-1,200", Tooltip = "Their corner radius (and the slider track's); -1 = round knob, slightly rounded box; 0 = square") float knobCorner = -1.f;
+  BPROPERTY(Edit, Range = "-1,40", Tooltip = "Line around them; -1 = as usual") float knobOutlineWidth = -1.f;
+  BPROPERTY(Edit) Color knobOutlineColor{1, 1, 1, 1};
+  BPROPERTY(Edit, Header = "Text", Tooltip = "Font file (Assets-relative): .ttf or .otf; empty = the engine's") std::string font;
+  BPROPERTY(Edit) bool textGradient = false;
+  BPROPERTY(Edit, ShowIf = "textGradient") Color textGradientColor{1, 0.6f, 0.1f, 1};
+  BPROPERTY(Edit, ShowIf = "textGradient", Range = "0,360") float textGradientAngle = 90.f;
+  BPROPERTY(Edit, Range = "0,40", Tooltip = "Line around the letters (reference pixels, up to about a sixth of the text size)") float textOutlineWidth = 0.f;
+  BPROPERTY(Edit) Color textOutlineColor{0, 0, 0, 1};
+  BPROPERTY(Edit, Tooltip = "Text shadow; alpha 0 = none") Color textShadowColor{0, 0, 0, 0};
+  BPROPERTY(Edit) Vec2 textShadowOffset{0, 3};
+  BPROPERTY(Edit, Range = "0,40") float textShadowBlur = 0.f;
+  BPROPERTY(Edit, Header = "Fill", Tooltip = "Progress bar: which way it fills; Radial = a round gauge") UIFillShape fillShape = UIFillShape::Right;
+  BPROPERTY(Edit, Tooltip = "Image drawn for the filled part (cut, not stretched); the element's image is the empty bar") std::string fillImage;
+  BPROPERTY(Edit) bool fillGradient = false;
+  BPROPERTY(Edit, ShowIf = "fillGradient") Color fillGradientColor{1, 0.85f, 0.2f, 1};
+  BPROPERTY(Edit, ShowIf = "fillGradient", Range = "0,360") float fillGradientAngle = 0.f;
+  BPROPERTY(Edit, Range = "-1,100", Tooltip = "Gap between the bar's edge and its fill; -1 = the usual small one") float fillPadding = -1.f;
+  BPROPERTY(Edit, ShowIf = "fillShape == Radial", Range = "0,360", Tooltip = "Where the gauge starts: degrees clockwise from the top") float arcStart = 0.f;
+  BPROPERTY(Edit, ShowIf = "fillShape == Radial", Range = "-360,360", Tooltip = "How far round it goes when full; negative = the other way") float arcSweep = 360.f;
+  BPROPERTY(Edit, ShowIf = "fillShape == Radial", Range = "0,400", Tooltip = "Ring thickness (reference pixels); 0 = a full pie") float thickness = 18.f;
+  BPROPERTY(Edit, ShowIf = "fillShape == Radial") bool roundCaps = false;
+};
+
+// Motion (GUI-2), on the same object as a UIElement: colours and sizes per state, how it appears and goes, and a bar
+// that follows its value smoothly. It runs while playing (and in the UI Designer's preview).
+BCLASS(Component)
+struct UIMotion {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Header = "State colours", Tooltip = "Background while the pointer is over it; alpha 0 = as usual") Color hoverColor{0, 0, 0, 0};
+  BPROPERTY(Edit, Tooltip = "While held down") Color pressedColor{0, 0, 0, 0};
+  BPROPERTY(Edit, Tooltip = "While the keyboard / gamepad focus is on it") Color selectedColor{0, 0, 0, 0};
+  BPROPERTY(Edit, Tooltip = "While not interactable") Color disabledColor{0, 0, 0, 0};
+  BPROPERTY(Edit, Header = "State sizes", Range = "0.5,2") float hoverScale = 1.f;
+  BPROPERTY(Edit, Range = "0.5,2") float pressedScale = 1.f;
+  BPROPERTY(Edit, Range = "0.5,2") float selectedScale = 1.f;
+  BPROPERTY(Edit, Range = "0,2", Tooltip = "Seconds to change between states") float stateTime = 0.1f;
+  BPROPERTY(Edit, Header = "Appear / go", Tooltip = "When it becomes visible (a screen opening, visible = true)") UIAnim appear = UIAnim::None;
+  BPROPERTY(Edit, Tooltip = "When it is hidden or its screen closes") UIAnim disappear = UIAnim::None;
+  BPROPERTY(Edit, Range = "0,5", Tooltip = "Seconds") float duration = 0.25f;
+  BPROPERTY(Edit, Range = "0,10", Tooltip = "Seconds before it appears (stagger the buttons of a menu)") float delay = 0.f;
+  BPROPERTY(Edit, Range = "0,2000", Tooltip = "How far it slides in (reference pixels)") float distance = 80.f;
+  BPROPERTY(Edit) UIEase ease = UIEase::Out;
+  BPROPERTY(Edit, Header = "Value", Range = "0,5", Tooltip = "Bar: seconds to reach a new value; 0 = at once") float valueTime = 0.f;
+  BPROPERTY(Edit, Tooltip = "Bar: the lost part stays for a moment, then shrinks (a fighting game's health bar)") bool ghost = false;
+  BPROPERTY(Edit, ShowIf = "ghost") Color ghostColor{1, 1, 1, 0.85f};
+  BPROPERTY(Edit, ShowIf = "ghost", Range = "0,5") float ghostDelay = 0.5f;
+  BPROPERTY(Edit, ShowIf = "ghost", Range = "0,5") float ghostTime = 0.35f;
+  BPROPERTY(Edit, Header = "Time", Tooltip = "Moves while the game is paused or slowed (menus); off = follows the game's time") bool unscaledTime = true;
+};
+
+// Sizing (GUI-6), on the same object as a UIElement: limits, a fixed ratio, scaled content, the notch-free area and a
+// shaped cut.
+BCLASS(Component)
+struct UIFit {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "Never smaller than this (reference pixels); 0 = no limit") Vec2 minSize{0, 0};
+  BPROPERTY(Edit, Tooltip = "Never larger than this; 0 = no limit") Vec2 maxSize{0, 0};
+  BPROPERTY(Edit, Range = "0,10", Tooltip = "Width / height kept, as large as fits in its place; 0 = free") float aspect = 0.f;
+  BPROPERTY(Edit, Tooltip = "The children are laid out in designSize and scaled to fill the element's place (letterboxed)") bool scaleContent = false;
+  BPROPERTY(Edit, ShowIf = "scaleContent", Tooltip = "0 = the element's size") Vec2 designSize{0, 0};
+  BPROPERTY(Edit, Tooltip = "Keeps out of the screen's notch and rounded corners") bool safeArea = false;
+  BPROPERTY(Edit, Tooltip = "Children are cut to its shape (rounded by its corner radius: a round portrait)") bool mask = false;
+};
+
+// Numbers of a control that steps (scroll bars; spin boxes and range sliders), on the same object as a UIElement.
+BCLASS(Component)
+struct UIRange {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit) float min = 0.f;
+  BPROPERTY(Edit) float max = 100.f;
+  BPROPERTY(Edit, Range = "0,1000", Tooltip = "One press of an arrow or a button") float step = 1.f;
+  BPROPERTY(Edit, Tooltip = "Range slider: the lower end (the element's value is the upper one)") float low = 25.f;
+  BPROPERTY(Edit, Range = "0.02,1", Tooltip = "Scroll bar: the thumb's share of the track") float page = 0.2f;
 };
 
 // A UI screen that opens when play starts: the .ui asset (a UI prefab) named by `screen`. UI.Open / UI.Close do it by name

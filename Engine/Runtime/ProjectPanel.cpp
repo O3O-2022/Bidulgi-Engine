@@ -56,6 +56,7 @@ std::string IconFor(const AssetRecord* r, bool folder, bool cppClass) {
   if (folder) return "folder";
   if (cppClass) return "file-cpp";
   if (!r) return "file";
+  if (const std::string own = FileIconName(r->path); own != "file" && own != "folder") return own;
   const std::string e = Ext(r->path);
   if (e == ".cs") return "file-cs";
   if (e == ".h" || e == ".hpp") return "file-h";
@@ -218,7 +219,7 @@ void EditorModel::RebuildProject() {
     }
     for (const std::string& s : projectFavSearches) {
       auto& row = tree.Add(MakeListRow("p.fav.s." + s, "검색: " + s, "", 0));
-      row.icon = "file";
+      row.icon = "tab-project"; // a saved search
       row.selected = projectSearch == s;
       row.onClick = [this, s](Widget&) { projectSearch = s; projectKind.clear(); projectSelected_.clear(); needProject_ = true; };
       row.onContext = [this, s](Widget&, float x, float y) {
@@ -337,7 +338,8 @@ void EditorModel::RebuildProject() {
     auto& recent = chips.Add(MakeButton("p.recent", projectRecent ? "최근 쓴 순서" : "이름 순서"));
     recent.tooltip = "파일을 바꾼 시간 순서로 정렬";
     recent.onClick = [this](Widget&) { projectRecent = !projectRecent; projectFirstRow_ = -1; needProject_ = true; };
-    auto& big = chips.Add(MakeButton("p.big", "큰 미리 보기"));
+    auto& big = chips.Add(MakeButton("p.big", "크게"));
+    big.tooltip = "큰 미리 보기";
     big.variant = 4;
     big.selected = projectBig;
     big.onClick = [this](Widget&) { projectBig = !projectBig; projectFirstRow_ = -1; needProject_ = true; };

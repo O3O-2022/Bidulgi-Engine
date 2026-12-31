@@ -109,6 +109,96 @@ UI.Image("crosshair").visible = aiming
 
 **남은 것**: UI 디자이너와 `.ui` 에셋·바인딩(`bind`), Flex/Grid 레이아웃, 9-slice, Toggle·Slider·InputField·Scroll, 키보드·패드로 버튼 고르기, 월드·카메라 공간 위젯, 현지화 키(`@loc`).
 
+## 꾸미기: `UILook` (GUI-1)
+
+UIElement가 있는 오브젝트에 **UILook** 컴포넌트를 더하면(Details > 컴포넌트 추가 > UI) 코드와 그림 없이 모양을 바꿉니다. 기본값은 UILook이 없을 때와 같은 그림이라, 필요한 값만 켜면 됩니다. Details, UI Designer, Lua, C#, 그래프에서 모두 바꿀 수 있습니다.
+
+| 묶음 | 필드 | 내용 |
+|---|---|---|
+| 상자 | `gradient` · `gradientColor` · `gradientAngle` | 배경색에서 두 번째 색으로. 0 = 왼쪽→오른쪽, 90 = 위→아래 |
+| | `outlineWidth` · `outlineColor` | 가장자리 안쪽의 선 |
+| | `shadowColor`(alpha 0 = 없음) · `shadowOffset` · `shadowBlur` | 부드러운 그림자(상자 안쪽은 도려내서 반투명 상자가 깨끗함) |
+| | `corners` | 왼쪽 위·오른쪽 위·오른쪽 아래·왼쪽 아래 둥글기. -1 = 요소의 `cornerRadius` |
+| 글자 | `font` | Assets 기준 `.ttf` / `.otf`. 그 글꼴에 없는 글자(한글 등)는 엔진 글꼴로 |
+| | `textOutlineWidth` · `textOutlineColor` | 글자 외곽선(글자 크기의 약 1/6까지) |
+| | `textShadowColor` · `textShadowOffset` · `textShadowBlur` | 글자 그림자 |
+| | `textGradient` · `textGradientColor` · `textGradientAngle` | 글자 두 색 |
+| 손잡이·체크 상자 | `knobColor` · `knobCorner`(-1 = 둥근 손잡이, 0 = 네모) · `knobOutlineWidth` · `knobOutlineColor` | 슬라이더 손잡이·트랙과 토글 상자. 기본값은 원래 모습 |
+| 채움 (진행 막대) | `fillShape` | `Right`(기본)·`Left`·`Up`·`Down`·`Radial`(원형 게이지) |
+| | `fillImage` | 채워진 부분에 그릴 그림(늘리지 않고 잘라서). 요소의 `image`는 빈 바 |
+| | `fillGradient` · `fillGradientColor` · `fillGradientAngle` | 채움 두 색 (찬 만큼 드러남) |
+| | `fillPadding` | 테두리와 채움 사이. -1 = 기본 |
+| | `arcStart` · `arcSweep` · `thickness` · `roundCaps` | 원형: 시작 각(12시에서 시계 방향), 다 찼을 때 도는 각(음수 = 반대), 고리 두께(0 = 꽉 찬 원), 둥근 끝 |
+
+```jsonl
+{"id":"hp","name":"health","parent":"hud","UIElement":{"kind":"ProgressBar","position":[48,90],"size":[460,36],"fillColor":[0.95,0.25,0.3,1],"cornerRadius":18},
+ "UILook":{"outlineWidth":3,"outlineColor":[1,1,1,0.85],"shadowColor":[0,0,0,0.55],"fillGradient":true,"fillGradientColor":[1,0.72,0.2,1],"fillPadding":5}}
+```
+
+```lua
+Game.Find("combo"):Get("UILook").textOutlineWidth = 8
+```
+
+검사: `BDG_UILOOK_TEST`(속성마다 켠 그림과 끈 그림의 픽셀, 기본값 UILook = 없는 것).
+
+## 움직임: `UIMotion` (GUI-2)
+
+UIElement 오브젝트에 **UIMotion**을 더하면 코드 없이 움직입니다. 플레이 중(과 UI Designer 미리보기)에만 움직이고, 편집 중에는 다 나타난 모습으로 보입니다. 시간은 고정 길이라 프레임 속도가 달라도 같은 때에 끝납니다.
+
+| 묶음 | 필드 | 내용 |
+|---|---|---|
+| 상태 색 | `hoverColor`·`pressedColor`·`selectedColor`·`disabledColor` | 배경색을 바꿈. alpha 0 = 원래 모습(버튼의 기본 밝게·어둡게) |
+| 상태 크기 | `hoverScale`·`pressedScale`·`selectedScale`, `stateTime` | 선택 = 키보드·패드 초점. 커져도 누르는 영역은 그대로 |
+| 나타남·사라짐 | `appear`·`disappear` | `None`·`Fade`·`FromLeft`·`FromRight`·`FromTop`·`FromBottom`·`Pop`. 사라짐은 `visible = false`나 `UI.Close`(다 움직인 뒤에 지움) |
+| | `duration`·`delay`·`distance`·`ease` | `delay`를 조금씩 늘리면 버튼이 차례로 들어옴. `ease` = `Out`·`InOut`·`Back`(살짝 넘침)·`Linear` |
+| 값 | `valueTime` | 진행 막대가 새 값까지 가는 시간 |
+| | `ghost`·`ghostColor`·`ghostDelay`·`ghostTime` | 깎인 만큼 잠깐 남았다가 줄어드는 잔상 |
+| 시간 | `unscaledTime`(기본 켬) | 게임이 멈추거나 느려져도 메뉴는 그대로 움직임. 끄면 게임 시간을 따름 |
+
+검사: `BDG_UIMOTION_TEST`(시간을 정해 그린 픽셀, 30 fps와 240 fps가 같은 그림), 닫히는 화면은 단위 테스트.
+
+## 스타일: `.uistyle` (GUI-3)
+
+한 화면의 모양을 파일 하나로 맞춥니다. **Canvas나 바깥 패널에 UILook을 붙이고 `style`만 고르면** 그 안의 모든 요소가 씁니다(안쪽 요소가 다른 `style`을 고르면 그쪽). `style` 값은 `clean`(깔끔함)·`action`(액션)·`pixel`(픽셀) 또는 Assets 기준 `.uistyle` 파일 경로입니다.
+
+```jsonc
+// Assets/UIStyles/game.uistyle  — 주석과 끝 쉼표 허용. 저장하면 바로 반영
+{
+  "*":      { "UILook":    { "textShadowColor": [0,0,0,0.5] } },          // 모든 요소
+  "Button": { "UIElement": { "color": [0.2,0.44,0.94,1], "cornerRadius": 12 },
+              "UIMotion":  { "hoverScale": 1.05 } },                      // 종류별
+  "title":  { "UIElement": { "fontSize": 72 } }                           // UILook.styleClass = "title"
+}
+```
+
+- 구역: `"*"` → 종류(`Panel`·`Text`·`Button`·`ProgressBar`…) → 클래스 이름 순으로 덮어씁니다. 값은 `UIElement`·`UILook`·`UIMotion` 아래에 필드 이름 그대로.
+- **요소에서 고친 값(기본값이 아닌 값)이 우선**입니다. 기본값으로 되돌리면 다시 스타일을 따릅니다.
+- `kind`·`text`·`value`·`bind`·`onClick`·`visible`처럼 요소 자체를 정하는 값은 스타일에 넣을 수 없습니다(경고).
+- 내장 3종에는 `title`·`danger`(액션은 `combo`도) 클래스가 있습니다. 내장을 고치려면 `Engine/GameUI/UIStyle.cpp`의 글을 복사해 파일로 두고 그 경로를 고르거나, 프로젝트 Assets에 같은 이름(`action.uistyle`)으로 둡니다.
+- 스타일로 준 `disappear`도 `UI.Close`가 다 움직일 때까지 기다립니다.
+
+검사: `BDG_UISTYLE_TEST`(상속, 종류·클래스, 요소 값 우선, 핫 리로드, 내장 3종).
+
+## 기본 위젯: 배치와 표시 (GUI-6)
+
+UI Designer 팔레트에서 끌어다 놓습니다. 모두 마우스·터치와 키보드·게임패드(방향키·A)로 조작됩니다.
+
+| 위젯 (`kind` / 팔레트) | 쓰는 법 |
+|---|---|
+| `WrapBox` · `Overlay` | `layout: "Wrap"`(자리가 없으면 다음 줄) · `"Overlay"`(자식을 모두 겹쳐 꽉 채움) |
+| `Separator` · `Spacer` | 긴 쪽 방향의 선 · 배치 안의 빈 자리 |
+| `Throbber` · `Spinner` | 로딩 표시(점 세 개 · 도는 고리), 색은 `fillColor` 또는 `color` |
+| `Gauge` | 원형 게이지 (ProgressBar + `UILook.fillShape: "Radial"`) |
+| `RichText` | `<color=#ffcc33>…</color>`, `<b>…</b>`, `<icon=Assets 경로>`, `<br>`; 폭에 맞춰 줄 바꿈 |
+| `Switcher` | 자식 페이지 중 `value`번째만 보임 |
+| `Tabs` | `options`의 이름이 탭, `value` = 고른 탭, 자식 = 페이지. 좌우 키로 넘김 |
+| `Expander` | 머리줄(`text`)을 누르면 자식을 접고 폄 (`value` 1/0) |
+| `Split` | 자식 둘을 나눠 놓고 가운데 선을 끌어 비율(`value`) 바꿈. `layout: "Vertical"`이면 위아래 |
+| `ScrollBar` | `value` 0..1, 손잡이 크기 `UIRange.page`. ScrollView는 막대를 끌거나 내용을 끌어(터치) 굴림 |
+| `SizeBox` · `ScaleBox` · `SafeZone` · `Mask` | Panel + **UIFit**: `minSize`·`maxSize`·`aspect`(비율 유지), `scaleContent`+`designSize`(통째로 확대·축소), `safeArea`(노치 피하기), `mask`(모서리 모양대로 자식을 자름) |
+
+검사: `BDG_UIWIDGETS_TEST`.
+
 ## UI Designer 워크스페이스
 
 ```

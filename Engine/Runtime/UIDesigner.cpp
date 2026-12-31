@@ -57,12 +57,15 @@ const std::vector<UIDesigner::Preset>& UIDesigner::Presets() {
 }
 
 const std::vector<std::string>& UIDesigner::PaletteKinds() {
-  static const std::vector<std::string> k = {"Panel", "Text", "Image", "Button", "ProgressBar", "Toggle", "Slider", "InputField", "ScrollView", "Dropdown", "HBox", "VBox", "Grid"};
+  static const std::vector<std::string> k = {"Panel", "Text", "Image", "Button", "ProgressBar", "Toggle", "Slider", "InputField", "ScrollView", "Dropdown", "HBox", "VBox", "Grid",
+                                             "WrapBox", "Overlay", "Separator", "Spacer", "Gauge", "Throbber", "Spinner", "RichText", "Switcher", "Tabs",
+                                             "Expander", "Split", "ScrollBar", "SizeBox", "ScaleBox", "SafeZone", "Mask"};
   return k;
 }
 
 std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, float x, float y) {
-  struct Look { const char* kind; float w, h; const char* extra; const char* uik = nullptr; }; // uik: the UIKind when it is not the name (layout boxes are Panels)
+  struct Look { const char* kind; float w, h; const char* extra; const char* uik = nullptr; const char* comp = nullptr; const char* value = nullptr; int pages = 0; };
+  // uik: the UIKind when it is not the name (layout boxes are Panels); comp + value: a second component; pages: child panels
   static const Look looks[] = {
       {"Panel", 400, 300, R"(,"color":[0.15,0.17,0.22,0.9])"},
       {"Text", 320, 60, R"(,"text":"Text")"},
@@ -76,7 +79,24 @@ std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, 
       {"Dropdown", 320, 64, R"(,"options":"Option A|Option B|Option C","value":0)"},
       {"HBox", 560, 90, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Horizontal","spacing":16,"padding":12)", "Panel"},
       {"VBox", 320, 380, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Vertical","spacing":16,"padding":12)", "Panel"},
-      {"Grid", 440, 320, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Grid","spacing":12,"padding":12,"cellSize":[120,120])", "Panel"}};
+      {"Grid", 440, 320, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Grid","spacing":12,"padding":12,"cellSize":[120,120])", "Panel"},
+      {"WrapBox", 440, 220, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Wrap","spacing":12,"padding":12)", "Panel"},
+      {"Overlay", 300, 300, R"(,"color":[0.15,0.17,0.22,0.6],"layout":"Overlay")", "Panel"},
+      {"Separator", 400, 16, ""},
+      {"Spacer", 100, 100, ""},
+      {"Gauge", 160, 160, R"(,"value":0.7)", "ProgressBar", "UILook", R"({"fillShape":"Radial","roundCaps":true})"},
+      {"Throbber", 140, 40, ""},
+      {"Spinner", 80, 80, ""},
+      {"RichText", 440, 140, R"(,"text":"<b>Bold</b> <color=#ffcc33>colour</color> text")"},
+      {"Switcher", 400, 260, R"(,"color":[0.15,0.17,0.22,0.6],"value":0)", nullptr, nullptr, nullptr, 2},
+      {"Tabs", 480, 320, R"(,"color":[0.15,0.17,0.22,0.9],"options":"Page 1|Page 2","value":0,"fontSize":28)", nullptr, nullptr, nullptr, 2},
+      {"Expander", 420, 240, R"(,"text":"Details","value":1,"fontSize":28)", nullptr, nullptr, nullptr, 1},
+      {"Split", 560, 300, R"(,"color":[0.15,0.17,0.22,0.6],"value":0.5)", nullptr, nullptr, nullptr, 2},
+      {"ScrollBar", 24, 300, R"(,"value":0)", nullptr, "UIRange", R"({})"},
+      {"SizeBox", 320, 200, R"(,"color":[0.15,0.17,0.22,0.6])", "Panel", "UIFit", R"({"minSize":[160,100],"maxSize":[640,400]})"},
+      {"ScaleBox", 320, 200, R"(,"color":[0.15,0.17,0.22,0.6])", "Panel", "UIFit", R"({"scaleContent":true,"designSize":[320,200]})"},
+      {"SafeZone", 600, 400, "", "Panel", "UIFit", R"({"safeArea":true})"},
+      {"Mask", 200, 200, R"(,"color":[0.15,0.17,0.22,1],"cornerRadius":100)", "Panel", "UIFit", R"({"mask":true})"}};
   const Look* look = nullptr;
   for (const Look& l : looks)
     if (kind == l.kind) look = &l;
@@ -136,6 +156,13 @@ std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, 
   run("add", "", std::format(R"({{"id":"{}","name":"{}","parent":"{}"}})", id, kind, parent));
   run("addcomp", id, std::format(R"({{"type":"UIElement","value":{{"kind":"{}","anchor":"TopLeft","position":[{},{}],"size":[{},{}]{}}}}})", look->uik ? look->uik : kind.c_str(),
                                  Num(px), Num(py), Num(w), Num(h), look->extra));
+  if (look->comp) run("addcomp", id, std::format(R"({{"type":"{}","value":{}}})", look->comp, look->value));
+  for (int k = 0; k < look->pages; ++k) { // containers come with their pages
+    const std::string page = unique(std::format("{}_page", id));
+    run("add", "", std::format(R"({{"id":"{}","name":"Page {}","parent":"{}"}})", page, k + 1, id));
+    run("addcomp", page, std::format(R"({{"type":"UIElement","value":{{"kind":"Panel","anchor":"Stretch","position":[8,8],"size":[8,8],"color":[{},{},{},0.5]}}}})",
+                                     page, 0.22 + 0.08 * k, 0.26, 0.36) );
+  }
   model.bus.EndGroup();
   model.Select(id);
   return id;
@@ -144,6 +171,22 @@ std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, 
 void UIDesigner::DrawKindIcon(UIContext& ui, const std::string& kind, float x, float y, Color c) {
   Batch2D& b = ui.Batch();
   const Color clear{0, 0, 0, 0};
+  if (kind == "Separator") { b.Rect(x, y + 6, 14, 2, c, 1); return; }
+  if (kind == "Spacer") { b.Rect(x, y + 2, 2, 10, c); b.Rect(x + 12, y + 2, 2, 10, c); b.Rect(x + 3, y + 6, 8, 2, c); return; }
+  if (kind == "Gauge" || kind == "Spinner") { b.Arc(x + 7, y + 7, 7, 2.5f, 0, kind == "Gauge" ? 4.4f : 4.7f, c, kind == "Spinner"); return; }
+  if (kind == "Throbber") { for (int k = 0; k < 3; ++k) b.Rect(x + k * 5.f, y + 5, 4, 4, c, 2); return; }
+  if (kind == "RichText") { b.Rect(x + 1, y + 2, 12, 2, c); b.Rect(x + 1, y + 6, 8, 2, c); b.Rect(x + 1, y + 10, 10, 2, c); return; }
+  if (kind == "Tabs" || kind == "Switcher") { b.Rect(x, y + 4, 14, 9, clear, 2, 1.5f, c); b.Rect(x, y + 1, 6, 4, c, 1); return; }
+  if (kind == "Expander") { b.Rect(x, y + 1, 14, 4, c, 1); b.Rect(x, y + 7, 14, 6, clear, 2, 1.5f, c); return; }
+  if (kind == "Split") { b.Rect(x, y + 1, 14, 12, clear, 2, 1.5f, c); b.Rect(x + 6, y + 1, 2, 12, c); return; }
+  if (kind == "ScrollBar") { b.Rect(x + 4, y, 6, 14, clear, 3, 1.5f, c); b.Rect(x + 5, y + 2, 4, 6, c, 2); return; }
+  if (kind == "WrapBox" || kind == "Overlay" || kind == "SizeBox" || kind == "ScaleBox" || kind == "SafeZone" || kind == "Mask") {
+    b.Rect(x, y + 1, 14, 12, clear, kind == "Mask" ? 6.f : 2.f, 1.5f, c);
+    if (kind == "WrapBox") { b.Rect(x + 3, y + 4, 3, 3, c); b.Rect(x + 8, y + 4, 3, 3, c); b.Rect(x + 3, y + 8, 3, 3, c); }
+    else if (kind == "Overlay") { b.Rect(x + 3, y + 4, 6, 5, c); b.Rect(x + 6, y + 6, 5, 5, clear, 0, 1.f, c); }
+    else b.Rect(x + 4, y + 5, 6, 4, clear, 1, 1.f, c);
+    return;
+  }
   if (kind == "Panel") b.Rect(x, y + 1, 14, 12, clear, 2, 1.5f, c);
   else if (kind == "Text") { b.Rect(x + 2, y + 1, 10, 2, c); b.Rect(x + 6, y + 1, 2, 12, c); }
   else if (kind == "Image") {
@@ -756,6 +799,7 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     for (const GameUI::Placed& p : placed_)
       if (UIElement* e = ElementOf(model, p.object)) e->hovered = e->pressed = false;
   }
+  game_.animate = preview; // the preview moves as the game does; editing shows everything at rest
   game_.Draw(model.scene, b, font, rhi, screen_, assetsDir);
   placed_ = game_.Placement();
   if (placed_.empty()) {

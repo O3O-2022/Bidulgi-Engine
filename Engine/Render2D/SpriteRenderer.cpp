@@ -5,6 +5,7 @@
 #include "Core/Utf8Path.h"
 #include "Scene/Components.h"
 #include "Scene/Scene.h"
+#include "Tilemap/TilemapData.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -107,6 +108,46 @@ void SpriteRenderer::Add(RHI& rhi, const std::string& owner, const Sprite& sp, c
   const auto t0 = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
   AddOne(rhi, owner, sp, world);
   if (timed) addMs_ += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+void SpriteRenderer::AddTiles(RHI& rhi, const std::string& owner, const Tilemap& map, const glm::mat4& world) {
+  if (map.palette.empty() || map.chunks.empty() || map.color.a <= 0) return;
+  struct Look { int image = -1; int cols = 1, rows = 1, cell = 0; };
+  Look look[256];
+  bool have[256] = {};
+  const float ts = std::max(map.tileSize, 1e-3f);
+  const glm::vec3 right(world[0]), up(world[1]), at(world[3]);
+  const glm::vec4 color{map.color.r, map.color.g, map.color.b, map.color.a};
+  ForEachTile(map, [&](int x, int y, char symbol) {
+    const unsigned char key = (unsigned char)symbol;
+    if (!have[key]) {
+      have[key] = true;
+      if (const TilePaletteEntry* e = TilePaletteFor(map, symbol); e && !e->image.empty()) {
+        const int idx = ImageIndex(rhi, e->image);
+        if (images_[(size_t)idx].w > 0) {
+          look[key].image = idx;
+          look[key].cols = std::max(e->columns, 1);
+          look[key].rows = std::max(e->rows, 1);
+          look[key].cell = std::clamp(e->frame, 0, look[key].cols * look[key].rows - 1);
+        }
+      }
+    }
+    const Look& l = look[key];
+    if (l.image < 0) return;
+    Quad& q = quads_.emplace_back();
+    q.image = l.image;
+    q.owner = owner;
+    q.layer = map.layer;
+    q.order = map.order;
+    q.color = color;
+    const float cu = 1.f / (float)l.cols, cv = 1.f / (float)l.rows, u0 = (float)(l.cell % l.cols) * cu, v0 = (float)(l.cell / l.cols) * cv;
+    q.uv = {u0, v0, u0 + cu, v0 + cv};
+    q.origin = at + right * ((float)x * ts) + up * ((float)y * ts);
+    q.ex = right * ts;
+    q.ey = up * ts;
+    q.centre = q.origin + (q.ex + q.ey) * 0.5f;
+    q.radius = glm::length(q.ex + q.ey) * 0.5f;
+  });
 }
 
 void SpriteRenderer::AddOne(RHI& rhi, const std::string& owner, const Sprite& sp, const glm::mat4& world) {

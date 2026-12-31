@@ -11,6 +11,7 @@
 #include "Audio/Audio.h"
 #include "GameUI/GameUI.h"
 #include "Text/Font.h"
+#include "GameUI/OnGui.h"
 #include "Input/GameInput.h"
 #include "Input/InputActions.h"
 #include "Debug/DebugDraw.h"
@@ -35,6 +36,7 @@
 #include "Scripting/DotNetHost.h"
 #include "UI/UI.h"
 #include <algorithm>
+#include <fstream>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -333,6 +335,12 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
       if (f.path().extension() == ".dll") dlls.push_back(f.path());
     g_nativeDir = exeDir / "Native";
   }
+  { // the build's configuration (bdg build writes it): a Shipping game leaves OnGUI's debug windows out
+    std::ifstream config(content / "build.config", std::ios::binary);
+    std::string name;
+    if (config >> name) bdg::OnGui::Instance().debugEnabled = name != "Shipping";
+    if (!bdg::OnGui::Instance().debugEnabled) bdg::LogInfo("player: a Shipping build: OnGUI debug windows are off");
+  }
   const bdg::ProjectDisplay& d = settings.display;
   bdg::LogInfo("player: {} {} by {} — content {}", settings.description.name, settings.description.version, settings.description.company, U(content));
   if (net.mode == bdg::NetMode::DedicatedServer) return RunDedicatedServer(content, settings, dlls, managed, net, maxFrames);
@@ -484,9 +492,20 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
       const bdg::GameUI::Rect r{0, 0, (float)w, (float)h};
       bdg::InputSystem& in = bdg::InputSystem::Instance();
       const bdg::InputSystem::UIKeys keys = in.TakeUIKeys(); // typed text, Backspace, Enter, wheel
-      if (in.gameFocused)
-        gameUi.Input(model.scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate});
+      bdg::OnGui& gui = bdg::OnGui::Instance(); // OnGUI (GUI-5) is over the game's UI and takes what is on its windows
+      bdg::OnGui::Capture held;
+      if (in.gameFocused) {
+        gui.Update({in.MousePosition(), in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate, keys.back},
+                   {r.x, r.y, r.w, r.h});
+        held = gui.Guard(in.MousePosition(), in.MouseButton(1));
+        gameUi.Input(model.scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1) && !held.pointer, held.pointer ? 0.f : keys.wheel,
+                                      held.keyboard ? std::string() : keys.text, held.keyboard ? 0 : keys.backspaces, !held.keyboard && keys.enter,
+                                      held.pad ? 0 : keys.navX, held.pad ? 0 : keys.navY, !held.pad && !held.keyboard && keys.activate});
+      }
+      gameUi.gameSpeed = play.Paused() ? 0.f : play.TimeScale();
+      if (maxFrames > 0) gameUi.fixedDt = (float)dt; // automated runs: the same motion on every machine
       gameUi.Draw(model.scene, batch, haveFont ? &font : nullptr, rhi, r, U(content / "Assets"));
+      gui.Draw(batch, haveFont ? &font : nullptr, &rhi, U(content / "Assets"));
     }
     if (bdg::DebugDraw::Instance().enabled) { // Debug.Draw* lines, only when asked for (--debug-draw, BDG_DEBUG_DRAW=1)
       bdg::Camera3D cam;

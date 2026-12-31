@@ -307,10 +307,10 @@ if ($log -notmatch 'csharp test: started=1 self=1 values=1 steps=3 script=1 undo
 $log = Invoke-Editor 'Release' @{ BDG_CSHARP_TEST = '1'; BDG_CSHARP_DEBUG_WAIT = '0.3' } 8
 if ($log -notmatch 'C#: no debugger attached; going on' -or $log -notmatch 'csharp test: started=1 self=1') { $errors += 'C# debugger wait failed' }
 
-# 4-2 C# Behaviours: Spinner turns its object in play mode, lifecycle order, Stop restores the edited world
+# 4-2 C# Behaviours: Spinner turns its object in play mode, lifecycle order, Stop restores the edited world (types: 16 or more, samples get added)
 $env:BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll"
 $log = Invoke-Editor 'Release' @{ BDG_BEHAVIOUR_TEST = '1' } 20
-if ($log -notmatch 'behaviour test: types=16 instances=2 spun=1 order=1 restored=1 ended=1') { $errors += 'C# behaviour lifecycle test failed' }
+if ($log -notmatch 'behaviour test: types=(1[6-9]|[2-9]\d) instances=2 spun=1 order=1 restored=1 ended=1') { $errors += 'C# behaviour lifecycle test failed' }
 # 4-3 [Edit] fields: C# defaults, Inspector slider / choice, saved value before Awake, edit while playing, live value back
 $log = Invoke-Editor 'Release' @{ BDG_EDITFIELD_TEST = '1' } 17
 if ($log -notmatch 'edit field test: defaults=1 inspector=1 saved=1 push=1 pull=1 restored=1') { $errors += 'C# [Edit] field test failed' }

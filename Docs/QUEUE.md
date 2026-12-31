@@ -294,6 +294,13 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 11. ~~**E-10 파티클 구조 설계**~~ (2026-11-25 설계안 [particles](features/particles.md) — **사용자 검토 대기**: 편집 방식·GPU 시기·첫 예제. 답을 받으면 M6의 VFX P-1부터) — 문서 먼저(에미터·모듈 스택, CPU/GPU 경로, 품질 단계별 예산), 사용자와 검토 후 구현
 12. 그 다음: M4 이후 순서. **사운드 큐**(언리얼식 노드: 랜덤·믹서·모듈레이터·감쇠)는 6-3 오디오에, **블렌드 스페이스**(언리얼식 1D/2D 격자·샘플 점 편집)는 7-1에 포함
 
+## ★ 적 AI (2026-12-31, 레인 D) — [engine-gaps-2026-12](planning/engine-gaps-2026-12.md) 2묶음
+
+- [x] **AI-1. 길찾기** — 직접 만든 격자 내비메시(경사·계단·키·너비, 여러 층), 경로 찾기와 부드럽게 만들기, `NavAgent`(서로 비켜 감), `NavObstacle`(다시 굽지 않고 막고 열기), 씬 뷰 표시, Lua·C#·그래프 `Nav.*`와 도착·실패 알림. 검사 `Tests/NavTests.cpp`, `BDG_NAV_TEST`. [features/navigation.md](features/navigation.md)
+- [x] **AI-2. 행동 트리** — `.btree`(JSONL), `BehaviorTree` 컴포넌트와 블랙보드, Selector·Sequence, 데코레이터(조건·abort·Loop·Cooldown·TimeLimit), 서비스, 이동·기다리기·애니메이션·바라보기, Lua·C# 작업, Graph 화면 편집과 실행 중 표시. 검사 `Tests/BehaviorTreeTests.cpp`, `BDG_BTREE_TEST`. [features/behavior-tree.md](features/behavior-tree.md)
+- [x] **AI-3. 감지(AIPerception)** — 시야(거리·각도·벽 가림·근접), 청각(`AI.MakeNoise`), 잊는 시간, 블랙보드 `target`·`seen`·`lastKnown`, Lua·C#·그래프. 검사 `Tests/PerceptionTests.cpp`, `BDG_SENSE_TEST`. [features/perception.md](features/perception.md)
+- [x] **적 AI 예제와 성능** — `Samples/EnemyAI`(순찰 → 추격 → 공격 → 놓침 → 복귀, 에디터와 `bdg build` PC 빌드), 적 50명 길찾기·트리·감지 합계 평균 0.23 ms(99% 0.69 ms, Release 에디터, 다른 작업이 없을 때 3회 중 가장 느린 값). 검사 `BDG_ENEMYAI_TEST`, `BDG_AIPERF_TEST`
+
 ## 완료된 것 (요약)
 
 | 항목 | 결과 | 커밋 |
@@ -391,7 +398,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 | 3-3b 스냅·정렬·측정 | 새 `Runtime/Snapping.*`(계산만, 단위 테스트). **그리드 스냅**: 씬 뷰 **Snap 칩**이 꺼짐 → 0.1 → 0.25 → 0.5 → 1 → 2 m 순환(켜지면 늘 스냅, Ctrl은 한 드래그 동안 반대로), 월드 축 이동은 **좌표가 격자에 놓임**(이전: 이동량만 반올림), 로컬 축은 간격만큼, 회전·크기 간격도 설정값. **꼭짓점 스냅**: 이동 중 **V**를 누르면 잡은 곳에서 가장 가까운 선택 물체의 꼭짓점을 마우스 아래 다른 물체의 꼭짓점(24 UI 단위 안)에 맞춤. **표면 스냅**: 이동 중 **Ctrl+Shift**면 마우스 아래 표면에 물체가 닿게 얹음(법선 방향으로 경계 상자만큼 띄움). 스냅 대상은 노란 표시. **정렬·간격**: 둘 이상 선택하면 **Align 칩** → 축별 min·mid·max·dist 칩(선택 전체의 경계 기준, dist는 바깥 둘 고정·간격 같게), 한 번 = 되돌리기 한 번, 자식은 선택된 부모가 옮김. **측정 도구**(M, 두 프리셋 모두): 표면 두 점 사이를 끌어 자(노란 선 + `3.00 m · x y z`), V로 꼭짓점, 아무것도 없으면 바닥면, Esc로 지움, 로그 `measure:`. 레이캐스트·꼭짓점 찾기는 렌더 이후 움직인 물체도 현재 위치로 계산(한 프레임에 이벤트가 여럿 와도 맞음). 단위 테스트 1개(총 71개·822개), `BDG_SNAP_TEST=1` 6개 판정, CI 추가 | `92190eb` |
 | 3-3c 그레이박스(블록아웃) | 새 `MakeBlock`(`Render3D/MeshGen.*`, 계산만): **상자·계단·경사로·원기둥**, 기준점은 **바닥 가운데**, 면마다 평평한 법선, **월드 크기 UV**(1 m = 텍스처 한 번 반복)라 크기가 달라도 격자가 고르게. 계단은 앞(+Z)에서 뒤(-Z)로 올라감(단 수 1~64), 경사로도 -Z로 올라감. 새 **`Blockout` 컴포넌트**(모양·크기·단 수·재질·충돌체 표시) — 재질이 비면 절차적 **회색 1 m 격자 텍스처**(25 cm 잔선). 씬 뷰가 모양·크기별 메시를 캐시하고 한 프레임 안 쓰인 것은 지움. **Blockout 도구(B, 두 프리셋)**: `+ Box`·`+ Stairs`·`+ Ramp`·`+ Cylinder` 칩이 화면 가운데가 보는 표면 위(격자에 맞춤)에 만들고 선택(되돌리기 한 번). 선택한 블록의 **면 6개에 손잡이**(축 색, 마우스 아래 노랑): 끌면 그 면만 밀고 당김 — 반대쪽 면은 그대로, 그리드 스냅이면 면이 격자에 놓임, Esc 취소, 한 드래그 = 되돌리기 한 번(`set Blockout.size` + `Transform.position`). 피킹·레이캐스트·스냅도 블록에 동작. 충돌체 표시는 물리(M6)가 쓸 값으로 저장만. 단위 테스트 1개(네 모양 모두 닫힌 메시·바닥 가운데 기준 경계, 계단 디딤판 높이, 월드 UV; 총 72개·837개), `BDG_BLOCKOUT_TEST=1` 7개 판정(만들기·+X 밀기·위로 당기기·Esc·되돌리기·모양 3개·피킹), CI 추가 | `30b9b06` |
 | 테스트 창 숨김 | 자동 실행(`--frames N`, `BDG_IDLE_TEST`)은 **창을 숨기고 화면 밖 프레임 버퍼**(RGBA8 + 깊이, 창 크기)에 그림: 테스트가 창을 띄우거나 포커스를 빼앗지 않고, 책상의 마우스·키 입력도 섞이지 않음(유휴 테스트가 가끔 실패하던 원인). 스크린샷·픽셀 판정은 같은 그림(창 모드와 픽셀 차이 0). `BDG_SHOW_WINDOW=1`이면 보이게, `BDG_HIDDEN=1`이면 어떤 실행이든 숨김. RHI `SetOffscreenFrame`, `Window::Create(..., hidden)`. 전체 스모크 40개 실행이 숨김으로 통과, 유휴 테스트 3프레임·마우스 0 | `974aad6` |
-| 에디터 아이콘 세트 | **PhotoCraft**(헤드리스 CLI)로 그린 64×64 아이콘 40개: 도구 8(선택·이동·회전·크기·보기·측정·블록아웃·스냅), 컴포넌트 13(Transform·메시·라이트·해·카메라·북마크·반사 프로브·라이트 프로브·하늘·컬러 그레이딩·블록아웃·스크립트·기본), 계층 3(씬·프리팹·빈 오브젝트), 폴더 2·파일 14(씬·머티리얼·인스턴스·텍스처·모델·C#·.H·C++·프리팹·오디오·LUT·JSON·셰이더·일반). 원본은 **`tools/make_icons.py`**(아이콘마다 벡터 도형·그라디언트·글자 명령 목록, 디자인 토큰 색, 64 격자·내용 4..60·5 px 둥근 선) → `Assets/Icons/*.png`, `--sheet`로 모음 이미지. 편집기: 시작 때 **아틀라스 한 장**(8열, 칸마다 4 px 여백, 투명 픽셀로 색을 번지게 해 밉맵 가장자리 깨끗, 576×360)으로 묶고 **Batch2D 전용 슬롯**(binding 2, 모드 4)으로 그려서 **UI 그리기 호출 1회 유지**(`ui_draws=1`). `UIContext::Icon(이름, x, y, 크기)` — 없으면 false라 예전 도형으로 그림. 쓰는 곳: 계층 행(종류별), 인스펙터 컴포넌트 머리(이름별, 언어 배지가 있으면 스크립트), 프로젝트 패널 폴더·파일(확장자별; Lua·Python·그래프는 언어 띠 유지), 씬 뷰 도구·스냅 칩. 디자인 비교 화면(`parity:`)은 아이콘 없이. `BDG_ICONS=<폴더>`로 다른 세트 | (이 커밋) |
+| 에디터 아이콘 세트 | (**2026-12-31 두 톤 116개로 교체**: 16·24·32·64 px을 따로 그림, 컴포넌트·파일·패널·메뉴마다 아이콘, 왼쪽 위는 엔진 로고. 아래는 처음 세트의 기록) **PhotoCraft**(헤드리스 CLI)로 그린 64×64 아이콘 40개: 도구 8(선택·이동·회전·크기·보기·측정·블록아웃·스냅), 컴포넌트 13(Transform·메시·라이트·해·카메라·북마크·반사 프로브·라이트 프로브·하늘·컬러 그레이딩·블록아웃·스크립트·기본), 계층 3(씬·프리팹·빈 오브젝트), 폴더 2·파일 14(씬·머티리얼·인스턴스·텍스처·모델·C#·.H·C++·프리팹·오디오·LUT·JSON·셰이더·일반). 원본은 **`tools/make_icons.py`**(아이콘마다 벡터 도형·그라디언트·글자 명령 목록, 디자인 토큰 색, 64 격자·내용 4..60·5 px 둥근 선) → `Assets/Icons/*.png`, `--sheet`로 모음 이미지. 편집기: 시작 때 **아틀라스 한 장**(8열, 칸마다 4 px 여백, 투명 픽셀로 색을 번지게 해 밉맵 가장자리 깨끗, 576×360)으로 묶고 **Batch2D 전용 슬롯**(binding 2, 모드 4)으로 그려서 **UI 그리기 호출 1회 유지**(`ui_draws=1`). `UIContext::Icon(이름, x, y, 크기)` — 없으면 false라 예전 도형으로 그림. 쓰는 곳: 계층 행(종류별), 인스펙터 컴포넌트 머리(이름별, 언어 배지가 있으면 스크립트), 프로젝트 패널 폴더·파일(확장자별; Lua·Python·그래프는 언어 띠 유지), 씬 뷰 도구·스냅 칩. 디자인 비교 화면(`parity:`)은 아이콘 없이. `BDG_ICONS=<폴더>`로 다른 세트 | (이 커밋) |
 | 3-6 플레이 모드 | **Play**(Ctrl+P)는 편집 중인 장면을 통째로 저장해 두고 **명령 기록에 새 층**을 쌓은 뒤 장면을 '플레이 월드'로 실행: 씬 뷰·계층·인스펙터·기즈모가 그대로 동작하고 Ctrl+Z는 실행 중에 한 편집만 되돌림, 실행 중 명령은 세션 로그에서 빠짐. **Stop**은 편집 중인 장면과 그 되돌리기 기록을 그대로 복원(같은 id). 실행 중 사용자가 바꾼 값(되돌리지 않은 `set`, 필드마다 마지막 값)은 정지 뒤 **배너로 '유지 / 버리기'** — 유지하면 편집 장면에 명령 그룹(되돌리기 한 번)으로 반영, 게임이 스스로 바꾼 값·실행 중 만든 물체는 남기지 않음. 첫 내장 동작 **`Rotator`** 컴포넌트(초당 회전, M4 스크립트 전까지). **Game 뷰**: 장면의 첫 Camera 시점으로 렌더(편집 표시 없음, 실행 시간 배지), 실행하면 Game 탭, 정지하면 Scene 탭. 기본 장면 Main Camera가 장면을 보도록 회전. 명령 버스 `PushLayer/PopLayer/LayerCommands` + 단위 테스트(총 73개·851개). `BDG_PLAY_TEST=1` 7개 판정, CI 추가 | (이 커밋) |
 ---
 
@@ -488,14 +495,28 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **GFX-7. 가려진 물체 안 그리기, 자동 LOD** — 큰 장면 속도 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
 - [x] **GFX-8. 업스케일** — 낮은 해상도를 선명하게, 자동 해상도 [upscaling](features/upscaling.md) (2026-12-24; 67% 차이 0.93, Bistro High 멈춤 7.6→5.8ms; 웹·빌드한 게임은 미확인)
 - [x] **GFX-9. Vulkan 광선 추적 바탕** — 그래픽 카드의 전용 기능으로 장면을 추적(GFX-10·11의 바탕) [ray-tracing](features/ray-tracing.md) (2026-12-24; CPU 추적과 일치, Bistro CPU 0.6ms·GPU 약 1ms; 스킨 메시는 아직 제외)
-- [ ] **GFX-10. 화면 밖 반사** — SSR이 놓친 곳을 광선으로 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
-- [ ] **GFX-11. 세밀한 간접광** — 픽셀 단위 간접광 [graphics-upgrades](planning/graphics-upgrades-2026-12.md)
+- [x] **GFX-13. 광선 그림자** — 해 그림자를 광선으로 [ray-shadows](features/ray-shadows.md) (2026-12-31; 128광선 기준과 오차 0.002, Bistro 1080p 절반 해상도 1.4~1.9ms; 기본 꺼짐)
+- [x] **GFX-12. 반사 완성** — 거친 면, 잡음 제거, 스킨 메시 [ray-reflections](features/ray-reflections.md) (2026-12-31; 거칠기 0.12~0.55 오차 0.01~0.016, Bistro 반사 전체 +1.5~1.8ms)
+- [x] **GFX-10. 화면 밖 반사** — SSR이 놓친 곳을 광선으로 [ray-reflections](features/ray-reflections.md) (2026-12-31; 광선 추적 GPU, 기본 꺼짐, Bistro 반사 단계 GPU 1ms 안팎; 거친 면·스킨 메시는 제외)
+- [ ] **GFX-11. 세밀한 간접광** — 픽셀 단위 간접광 [graphics-upgrades](planning/graphics-upgrades-2026-12.md) (2026-12-31: CPU 광선판만 있음. 작은 방 검사는 통과하지만 Bistro에서는 광선이 적으면 얼룩, 많으면 프레임 150ms. GPU 광선으로 옮기는 중)
+- [ ] **GFX-12. 반사 완성** — 거친 면, 잡음 제거, 움직이는 캐릭터 [engine-gaps](planning/engine-gaps-2026-12.md)
+- [ ] **GFX-14. 데칼** — 총알 자국, 물웅덩이 [engine-gaps](planning/engine-gaps-2026-12.md) (2026-12-31: 색·노멀·거칠기·금속까지 됨. 웹 확인과 1,000개 GPU 시간이 남음)
+- [x] **GFX-15. GPU가 그릴 물체 고르기** — 컴퓨트 컬링과 간접 그리기 [gpu-culling](features/gpu-culling.md) (2026-12-31; 물체 5만 개에서 Render CPU 16.9→7.4ms, 기본 꺼짐; 그림자 캐스케이드 고르기는 아직 CPU)
+- [ ] **AI-1. 길찾기** — 내비메시와 NavAgent [engine-gaps](planning/engine-gaps-2026-12.md)
+- [ ] **AI-2. 행동 트리** — .btree와 편집 화면 [engine-gaps](planning/engine-gaps-2026-12.md)
+- [ ] **AI-3. 감지** — 시야와 청각 [engine-gaps](planning/engine-gaps-2026-12.md)
+- [x] **AUD-1. 소리 가림과 울림** — 벽 뒤 소리, 방 울림, AudioZone (2026-12-31; 울림도 그룹 볼륨을 따름)
+- [x] **ANIM-8. 표정(모프)** — glTF 모프 타깃 [animation](features/animation.md) (2026-12-31; FBX 셰이프와 웹의 관절 자세는 아직)
+- [x] **GUI-1~3. 게임 UI 모양·움직임·스타일** [game-ui](planning/game-ui-2026-12.md) (2026-12-31)
+- [x] **GUI-5. OnGUI** — 코드로 그리는 디버그 화면, Lua와 C# [on-gui](features/on-gui.md) (2026-12-31; 컨트롤 200개 평균 0.52ms)
+- [ ] **GUI-6. 미리 만든 부품** [ui-widgets](features/ui-widgets.md) (배치·표시 묶음 완료; 입력, 목록·창 묶음이 남음)
+- [ ] **GUI-4, 7. 완성품 화면, 템플릿에 적용** [game-ui](planning/game-ui-2026-12.md)
 - [x] **Web** (WebGL2 백엔드, Emscripten) — `bdg build --platform web`, Lua·Graph 게임 [web-export](architecture/web-export.md)
 - [x] **2D-1. 스프라이트** — 이미지를 끌어다 놓으면 보임, 앞뒤 순서·뒤집기·색·픽셀 아트 [2d-3d](features/2d-3d.md)
 - [x] **2D-2. 2D 카메라와 2D 보기** — 원근 없는 카메라, 씬 뷰 2D 전환
 - [x] **2D-3. 그림 애니메이션** — 스프라이트 시트를 칸으로 잘라 재생
-- [ ] **2D-4. 타일맵** — 붓으로 칠하기, 충돌 자동
-- [ ] **2D-5. 2D 게임 템플릿** — 그림으로 된 작은 게임(Lua), PC와 웹
+- [x] **2D-4. 타일맵** — 붓으로 칠하기, 충돌 자동
+- [x] **2D-5. 2D 게임 템플릿** — 그림으로 된 작은 게임(Lua), PC와 웹
 - [x] **Lua UI 버튼** — 문서에 있는 `UI.Button(이름).clicked`와 누름 상태가 실제로 되게
 - [ ] **Android** (GLES 3.0 백엔드) — 보류: 구글 SDK·NDK 내려받기와 약관 동의가 필요
 - [x] **Halo GI Tier 0** — 라이트맵 + 프로브 + 반사 프로브 ([global-illumination](features/global-illumination.md))
