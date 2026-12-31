@@ -2,18 +2,19 @@
 
 #include <glm/gtc/type_ptr.hpp>
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 
 namespace bdg {
 namespace {
 struct Data {
-  float invVP[16], prevVP[16], pos[4], fwd[4], prevPos[4], prevFwd[4], p[4]; // p: width, height, history valid, filter step
+  float invVP[16], prevVP[16], pos[4], fwd[4], prevPos[4], prevFwd[4], p[4], q[4]; // p: width, height, history valid, filter step; q: min weight, room, last step
 };
 
 // shared by the three passes
 const char* kHead = R"(#version 450 core
-layout(std140, binding = 8) uniform Denoise { mat4 uInvVP; mat4 uPrevVP; vec4 uPos; vec4 uFwd; vec4 uPrevPos; vec4 uPrevFwd; vec4 uP; };
+layout(std140, binding = 8) uniform Denoise { mat4 uInvVP; mat4 uPrevVP; vec4 uPos; vec4 uFwd; vec4 uPrevPos; vec4 uPrevFwd; vec4 uP; vec4 uQ2; };
 layout(binding = 2) uniform sampler2D uGeo;
 in vec2 vUV;
 out vec4 oColor;
@@ -75,9 +76,9 @@ void main() {
   if (info.x > 1.5 && Back(info.y, puv)) {
     vec4 hist = textureLod(uHist, puv, 0.0);
     // inside what the neighbours show now: a sharp mirror's history follows at once, a rough surface's noise is left its room
-    vec4 room = dev * mix(1.25, 3.0, smoothstep(0.05, 0.4, info.z));
+    vec4 room = dev * mix(1.25, 3.0, smoothstep(0.05, 0.4, info.z)) * uQ2.y;
     hist = clamp(hist, mean - room, mean + room);
-    fresh = mix(hist, fresh, max(1.0 / info.x, 0.08));
+    fresh = mix(hist, fresh, max(1.0 / info.x, uQ2.x));
   }
   oColor = fresh;
 }
@@ -89,7 +90,7 @@ void main() {
   ivec2 p = ivec2(gl_FragCoord.xy), top = ivec2(uP.xy) - 1;
   vec4 info = texelFetch(uInfo, p, 0), centre = texelFetch(uSrc, p, 0);
   if (info.y < 0.0) { oColor = vec4(0.0); return; }
-  bool last = uP.w > 3.5; // the last pass takes the premultiplication away
+  bool last = uP.w >= uQ2.z; // the last pass takes the premultiplication away
   float wide = smoothstep(0.08, 0.4, info.z);
   if (wide <= 0.0) { oColor = last ? vec4(centre.rgb / max(centre.a, 1e-4), centre.a) : centre; return; } // a mirror stays sharp
   int gap = max(1, int(uP.w * wide + 0.5));
@@ -143,7 +144,8 @@ void RtDenoise::Destroy(View& v) {
 
 TextureHandle RtDenoise::Info(const View& v) const { return rhi_->RenderTargetColor(v.info[v.cur]); }
 
-TextureHandle RtDenoise::Run(View& v, TextureHandle raw, TextureHandle geo, int32_t w, int32_t h, const Camera& cam, bool valid, BufferHandle fullscreen) {
+TextureHandle RtDenoise::Run(View& v, TextureHandle raw, TextureHandle geo, int32_t w, int32_t h, const Camera& cam, bool valid, BufferHandle fullscreen,
+                         const Settings& settings) {
   if (v.w != w || v.h != h) {
     Destroy(v);
     for (RenderTargetHandle* t : {&v.color[0], &v.color[1], &v.info[0], &v.info[1], &v.filter[0], &v.filter[1]})
@@ -160,6 +162,9 @@ TextureHandle RtDenoise::Run(View& v, TextureHandle raw, TextureHandle geo, int3
   d.p[0] = (float)w;
   d.p[1] = (float)h;
   d.p[2] = valid && v.valid ? 1.f : 0.f;
+  d.q[0] = settings.minWeight;
+  d.q[1] = settings.room;
+  d.q[2] = (float)(1 << (std::max(settings.passes, 1) - 1));
   const int prev = v.cur, next = 1 - v.cur;
   auto pass = [&](RenderTargetHandle target, PipelineHandle pipeline, TextureHandle src, float gap) {
     d.p[3] = gap;
@@ -176,11 +181,15 @@ TextureHandle RtDenoise::Run(View& v, TextureHandle raw, TextureHandle geo, int3
   };
   pass(v.info[next], info_, raw, 0);
   pass(v.color[next], temporal_, raw, 0);
-  pass(v.filter[0], filter_, rhi_->RenderTargetColor(v.color[next]), 1);
-  pass(v.filter[1], filter_, rhi_->RenderTargetColor(v.filter[0]), 2);
-  pass(v.filter[0], filter_, rhi_->RenderTargetColor(v.filter[1]), 4);
+  TextureHandle smooth = rhi_->RenderTargetColor(v.color[next]);
+  int side = 0;
+  for (int i = 0; i < std::max(settings.passes, 1); ++i) {
+    side = i & 1;
+    pass(v.filter[side], filter_, smooth, (float)(1 << i));
+    smooth = rhi_->RenderTargetColor(v.filter[side]);
+  }
   v.cur = next;
   v.valid = true;
-  return rhi_->RenderTargetColor(v.filter[0]);
+  return smooth;
 }
 } // namespace bdg

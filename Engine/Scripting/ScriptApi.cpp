@@ -487,6 +487,7 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     if (op == "settings.save") { std::string err; return gs.Save(&err) ? Ok("true") : Fail(err); }
     if (op == "settings.reset") { gs.Reset(); return Ok(); }
     if (op == "settings.keys") return Ok(list(gs.Keys()));
+    if (op == "settings.supported") return Ok(gs.Supported(Str(r, "key")) ? "true" : "false");
     if (op == "settings.choices") return Ok(list(gs.Choices(Str(r, "key"))));
     if (op == "settings.resolutions") return Ok(list(GameSettings::Resolutions()));
     if (op == "rebind.keys") return Ok(list(gs.Bindings(Str(r, "action"))));

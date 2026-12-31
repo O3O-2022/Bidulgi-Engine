@@ -89,6 +89,19 @@ bdg config set rendering.shadowCascades=2 --platform Android
 bdg config reset rendering.path --platform Android
 ```
 
+## 광선 효과 (그래픽)
+Project Settings의 **Display**에 `광선 그림자`, `광선 반사`, `광선 간접광`이 있습니다(기본 꺼짐). 에디터의 게임 보기와 빌드한 게임이 따릅니다. 광선 추적 GPU가 없는 PC와 웹에서는 켜도 기존 방식 그대로입니다.
+
+플레이어가 게임 안에서 바꾸려면 플레이어 설정 `graphics.rayShadows` / `graphics.rayReflections` / `graphics.rayIndirect`를 씁니다. 값은 `"Default"`(프로젝트 설정), `"On"`, `"Off"`입니다.
+
+```lua
+Settings.Set("graphics.rayShadows", "On")
+Settings.Apply()
+Settings.Save()
+```
+
+이 PC에서 쓸 수 있는지는 `Settings.IsSupported("graphics.rayShadows")`로 읽습니다(C#·Lua·Graph 같음). 광선 추적 GPU가 없거나 웹이면 `false`이니, 설정 화면에서 그 항목을 회색으로 만드세요. 모르는 키도 `false`, 다른 설정은 `true`입니다.
+
 ## 스크립트에서 읽기
 
 ```csharp

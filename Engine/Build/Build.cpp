@@ -1,6 +1,7 @@
 #include "Build/Build.h"
 #include "Assets/AssetDatabase.h"
 #include "Assets/AssetRefs.h"
+#include "Assets/ModelImport.h"
 #include "Assets/TextureCooker.h"
 #include "Build/Pak.h"
 #include "Core/Image.h"
@@ -8,6 +9,8 @@
 #include "Core/Reflection.h"
 #include "Core/Utf8Path.h"
 #include "Project/ProjectSettings.h"
+#include "Render3D/LodBuilder.h"
+#include "Tasks/Jobs.h"
 #include "Scene/Components.h"
 #include "Scene/SceneFile.h"
 #include "Scripting/DataTable.h"
@@ -601,6 +604,31 @@ void Build(Plan& p) {
     }
   }
   step("쿠킹");
+  // levels of detail (lod.md): made here and packed, so the player's first run only reads them
+  if (p.haveAssets) {
+    const fs::path lodDir = p.root / ".cache" / "lods";
+    std::set<std::string> names;
+    for (const AssetRecord* r : used) {
+      const std::string ext = Lower(U(P(r->path).extension()));
+      if (ext != ".fbx" && ext != ".obj" && ext != ".gltf" && ext != ".glb") continue;
+      ImportedModel model;
+      std::string why;
+      if (!ImportModel(P(p.db.Root()) / P(r->path), model, &why, false)) continue; // reported where it is drawn
+      std::vector<std::string> made(model.primitives.size());
+      Jobs::ParallelFor(int(model.primitives.size()), [&](int i) {
+        const MeshData& mesh = model.primitives[i].mesh;
+        if (!WantsLods(mesh)) return;
+        const std::string name = LodFileName(mesh);
+        std::vector<LodLevel> levels;
+        // the same name in two primitives is the same mesh: a half written file is never seen (renamed into place)
+        if (LoadLods(lodDir / name, mesh, levels) || SaveLods(lodDir / name, mesh, BuildLods(mesh))) made[i] = name;
+      }, 1);
+      for (const std::string& name : made)
+        if (!name.empty() && names.insert(name).second) add(lodDir / name, ".cache/lods/" + name);
+    }
+    if (!names.empty()) LogInfo("build: levels of detail for {} meshes", names.size());
+  }
+  step("LOD");
   if (p.res.Errors()) return;
 
   // game C++ modules (4-6): compiled before anything is written, so a compile error leaves the last build as it was

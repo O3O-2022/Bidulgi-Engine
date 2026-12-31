@@ -300,7 +300,7 @@ add_library(BidulgiEngine STATIC
   Engine/Render3D/Culling.h Engine/Render3D/Culling.cpp
   Engine/Render3D/Benchmark.h Engine/Render3D/Benchmark.cpp
   Engine/Render3D/ReferenceBoard.h Engine/Render3D/ReferenceBoard.cpp
-  Engine/Render3D/RayScene.h Engine/Render3D/RayScene.cpp Engine/Render3D/DynamicGI.h Engine/Render3D/DynamicGI.cpp Engine/Render3D/RtReflect.h Engine/Render3D/RtReflect.cpp Engine/Render3D/RtDenoise.h Engine/Render3D/RtDenoise.cpp
+  Engine/Render3D/RayScene.h Engine/Render3D/RayScene.cpp Engine/Render3D/DynamicGI.h Engine/Render3D/DynamicGI.cpp Engine/Render3D/RtReflect.h Engine/Render3D/RtReflect.cpp Engine/Render3D/GpuShadowCull.h Engine/Render3D/GpuShadowCull.cpp Engine/Render3D/RtDenoise.h Engine/Render3D/RtDenoise.cpp
   Engine/Render3D/ColorGrading.h Engine/Render3D/ColorGrading.cpp
   Engine/Render3D/Lightmap.h Engine/Render3D/Lightmap.cpp Engine/Render3D/GICache.cpp
   Engine/Text/Font.h       Engine/Text/Font.cpp
@@ -327,6 +327,7 @@ add_library(BidulgiEngine STATIC
   Engine/AI/BehaviorTree.h Engine/AI/BehaviorTree.cpp Engine/AI/BtComponents.h Engine/AI/BtWorld.h Engine/AI/BtWorld.cpp Engine/AI/BtGraphDoc.h Engine/AI/BtGraphDoc.cpp
   Engine/AI/Perception.h Engine/AI/Perception.cpp Engine/AI/AiComponents.h Engine/AI/SenseWorld.h Engine/AI/SenseWorld.cpp
   Engine/GameUI/OnGui.h Engine/GameUI/OnGui.cpp
+  Engine/Render3D/LodBuilder.h Engine/Render3D/LodBuilder.cpp Engine/Runtime/ModelLoader.h Engine/Runtime/ModelLoader.cpp
   Engine/Runtime/Engine.cpp)
 if(EMSCRIPTEN)
   # Web player: what is Windows-only or editor-only stays out; the stand-ins are in Platform/WebStubs.cpp (docs: Docs/architecture/web-export.md)
@@ -469,6 +470,8 @@ add_executable(BidulgiTests # one file per line: branches that add tests then me
   Tests/BehaviorTreeTests.cpp
   Tests/PerceptionTests.cpp
   Tests/OnGuiTests.cpp
+  Tests/LodBuilderTests.cpp
+  Tests/ModelLoaderTests.cpp
   Tests/TaskTests.cpp
   Tests/PackageTests.cpp
   Tests/ReflectionTests.cpp

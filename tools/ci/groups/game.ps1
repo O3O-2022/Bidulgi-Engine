@@ -624,12 +624,14 @@ foreach ($mtCfg in @(@('1', ''), @($narrowScale, ''), @('1', '853x480'))) {
   $mt = Join-Path $env:RUNNER_TEMP 'bdg-morph'
   Remove-Item -Recurse -Force $mt -ErrorAction SilentlyContinue
   & build/Release/bdg.exe new $mt --name 'MT' | Out-Null
-  Copy-Item 'Tests/Morph/morph_static.gltf', 'Tests/Morph/morph_skin.gltf' "$mt/Assets/"
+  Copy-Item 'Tests/Morph/morph_static.gltf', 'Tests/Morph/morph_skin.gltf', 'Tests/Morph/morph_static_anim.gltf', 'Tests/Morph/morph_quad.fbx' "$mt/Assets/"
   $mtScene = @(Get-Content "$mt/Scenes/Main.scene" -Encoding utf8)
   $mtScene = @($mtScene | ForEach-Object { if ($_ -match '"id":"sky"') { '{"id":"sky","name":"Sky","Sky":{"zenith":[0.01,0.01,0.03,1],"horizon":[0.01,0.01,0.03,1],"ground":[0.01,0.01,0.03,1],"sunSize":0,"intensity":0.3}}' } else { $_ } }) # a dark background: the lit quads stand out
   $mtScene += '{"id":"stat","name":"stat","pos":[0,0,0],"MeshRenderer":{"mesh":"morph_static.gltf"},"MorphTargets":{}}'
   $mtScene += '{"id":"skin","name":"skin","pos":[1.5,0,0],"MeshRenderer":{"mesh":"morph_skin.gltf"},"MorphTargets":{}}'
   $mtScene += '{"id":"talk","name":"talk","pos":[4.5,0,0],"MeshRenderer":{"mesh":"morph_skin.gltf"},"MorphTargets":{},"Animator":{"clip":"Talk"}}'
+  $mtScene += '{"id":"talk2","name":"talk2","pos":[6,0,0],"MeshRenderer":{"mesh":"morph_static_anim.gltf"},"MorphTargets":{},"Animator":{"clip":"Talk"}}'
+  $mtScene += '{"id":"fbx","name":"fbx","pos":[8,0,0],"MeshRenderer":{"mesh":"morph_quad.fbx"},"MorphTargets":{}}'
   $mtScene += '{"id":"plain","name":"plain","pos":[3,0.5,0],"MeshRenderer":{"mesh":"Cube"}}'
   [System.IO.File]::WriteAllLines("$mt/Scenes/Main.scene", $mtScene, (New-Object System.Text.UTF8Encoding $false))
   $env:BDG_MORPH_TEST = '1'; $env:BDG_UI_SCALE = $mtScale
@@ -637,5 +639,5 @@ foreach ($mtCfg in @(@('1', ''), @($narrowScale, ''), @('1', '853x480'))) {
   $p = Start-Process 'build/Release/BidulgiEditor.exe' -ArgumentList $mtArgs -WorkingDirectory $mt -PassThru -Wait
   Remove-Item Env:BDG_MORPH_TEST, Env:BDG_UI_SCALE, Env:BDG_DISPLAY_SCALE -ErrorAction SilentlyContinue
   $mtlog = Get-Content "$mt/Bidulgi.log" -Raw -Encoding utf8
-  if ($p.ExitCode -ne 0 -or $mtlog -notmatch 'morph test: rest=1 weights=1 names=1 undo=1 cost=1 clip=1') { $errors += "morph test failed at UI scale ${mtScale} ${mtSize}: $($mtlog -split '\r?\n' | Where-Object { $_ -match 'morph test' })" }
+  if ($p.ExitCode -ne 0 -or $mtlog -notmatch 'morph test: rest=1 weights=1 names=1 undo=1 cost=1 clip=1 clip2=1 fbx=1') { $errors += "morph test failed at UI scale ${mtScale} ${mtSize}: $($mtlog -split '\r?\n' | Where-Object { $_ -match 'morph test' })" }
 }

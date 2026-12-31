@@ -1,5 +1,6 @@
 #pragma once
 #include "AI/NavView.h"
+#include "Runtime/ModelLoader.h"
 #include "Assets/GltfImport.h"
 #include "Render2D/SpriteRenderer.h"
 #include "Tilemap/TileTool.h"
@@ -82,6 +83,9 @@ public:
   }
   void Render(EditorModel& model, const AssetDatabase* assets, const Widget& view, float scale);
   void Draw(Widget& w, UIContext& ui, const EditorModel* model);
+  // Model files are read on their own threads and appear when ready (the interactive editor; off: read at once).
+  bool asyncModels = false;
+  size_t ModelsLoading() const { return loader_.Loading() + (uploading_ ? 1 : 0); }
   size_t NavQuads() const { return navView_.Quads(); } // navigation mesh rectangles drawn (AI-1 tests)
 
   void Frame(const EditorModel& model);                        // camera onto the selection (whole scene if none), at once
@@ -116,6 +120,8 @@ public:
   EditorCamera camera;
   QualitySettings quality = QualityPreset(QualityTier::Medium); // tier shown in the editor (queue 3-5)
   int renderScalePercent = 0, targetFps = 0; // the project's own upscaling settings for the game view (GFX-8), 0 = the tier's
+  // ray traced effects the game asks for (project settings, the player's choice); without a ray tracing GPU they change nothing
+  bool rayShadows = false, rayReflections = false, rayIndirect = false;
   // Automatic tier (3-5c): measures this device once (cached per GPU in `cachePath`, empty = no cache), picks the tier
   // and clamps it to the project's range; from then on a sustained frame drop steps down one tier (never below min).
   QualityTier DetectQuality(const ProjectQuality& range, const std::string& cachePath);
@@ -308,7 +314,7 @@ private:
   size_t skinnedLast_ = 0;
   void DestroyEntry(MeshEntry& e);
   void DestroySkinInst(SkinInst& s);
-  const MeshEntry* Resolve(const std::string& name, const AssetDatabase* assets);
+  const MeshEntry* Resolve(const std::string& name, const AssetDatabase* assets, bool now = false); // null: none, or still being read
   Material3D MaterialFor(const std::string& name); // project material asset first, then the name rules
   void BuildItems(EditorModel& model, const AssetDatabase* assets);
 
@@ -317,6 +323,12 @@ private:
   std::shared_ptr<TerrainView> terrain_; // round 6
   std::shared_ptr<TerrainTool> terrainTool_;
   NavView navView_; // AI-1
+  std::string lodRoot_; // whose .cache/lods the LodBuilder writes to
+  ModelLoader loader_;
+  // A model that has been read goes up to the GPU over several frames (asyncModels).
+  struct Uploading { std::string name; std::unique_ptr<LoadedModel> loaded; Model3D model; size_t next = 0; };
+  std::unique_ptr<Uploading> uploading_;
+  bool uploadedThisFrame_ = false;
   std::shared_ptr<SplineTool> splineTool_; // 6-5c
   std::shared_ptr<TileTool> tileTool_;     // 2D-4
   MaterialLibrary* materials_ = nullptr;

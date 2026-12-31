@@ -86,9 +86,13 @@ struct RtReflectFrame {
   float probeIntensity = 1;
   uint64_t probeVersion = 0;
   uint32_t frame = 0; // moves the sample of a rough surface
-  // GFX-13: write the sun's visibility instead (shaders/shadow.comp); sunRadius: the disc's angular radius, radians
-  bool shadows = false;
-  float sunRadius = 0.009f;
+  enum class Pass { Reflections, SunShadows, IndirectLight }; // which shader writes the image
+  Pass pass = Pass::Reflections;
+  float sunRadius = 0.009f;  // SunShadows (GFX-13): the disc's angular radius, radians
+  float giRange = 4.f;       // IndirectLight (GFX-11): surfaces further than this are the probes' business
+  // the drawn sky, what rays that leave the scene see (drawn = false: `sky` above, `ground` below)
+  bool skyDrawn = false;
+  glm::vec3 zenith{0}, horizon{0}, skyGround{0};
 };
 
 class VulkanRT {

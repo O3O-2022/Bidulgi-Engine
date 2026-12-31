@@ -17,7 +17,7 @@
 
 - [api/cli.md](api/cli.md): `bdg` 명령 20개
 - [api/components.md](api/components.md): 장면 컴포넌트 64개와 필드·타입·기본값
-- [api/csharp.md](api/csharp.md): C# 공개 API 462개
+- [api/csharp.md](api/csharp.md): C# 공개 API 463개
 - [QUEUE.md](QUEUE.md): 작업 큐, 빌드 방법, 자동 검사 환경 변수(`BDG_*_TEST`), 코드 지도
 
 ## 기능 문서
@@ -35,7 +35,7 @@
 - [데칼 (GFX-14)](features/decals.md): 표면 위에 색과 노멀을 입히는 **상자**입니다(총알 자국, 얼룩, 페인트, 핏자국). `Decal` 컴포넌트를 붙이면 그 상자 안에 들어오는 불투명 표면에 머티리얼의 색(기본 색 × 기본 맵, 알파 = 모양)과 노멀 맵이 칠해집니다. 칠은 **조명 전에** 들어가므로 그림자와 빛…
 - [쉬운 엔진 API — 언어별 문법과 자주 쓰는 함수](features/easy-api.md): 작성 2026-11-23. 목표: **처음 쓰는 사람도 자주 하는 일을 한 줄로**. 다섯 언어가 **같은 이름**을 쓰고, 언어 습관에 맞는 모양만 다릅니다.
 - [에디터 UI](features/editor-ui.md): > **한눈에 보기** — 배치와 조작은 유니티, 도구 밀도는 언리얼, 작업 공간 전환은 블렌더 방식입니다. 그림의 번호는 [에디터 둘러보기](../guide/02-editor-tour.md)에서 설명합니다.
-- [세밀한 간접광 (광선, GFX-11)](features/fine-indirect-light.md): 픽셀마다 **코사인 광선**을 쏴서 가까운 빛과 가림은 광선으로, 먼 빛은 지금의 프로브로 셉니다. 켜면 SSAO를 대신합니다(광선이 맞은 면이 접촉 어둠을 이미 줍니다). **기본은 꺼짐**(`rtgi=0`)이고, 이유는 아래 "상태"에 적었습니다.
+- [세밀한 간접광 (광선, GFX-11)](features/fine-indirect-light.md): 픽셀마다 **코사인 광선**을 쏴서 가까운 빛과 가림은 광선으로, 먼 빛은 지금의 프로브로 셉니다. 켜면 SSAO를 대신합니다(광선이 맞은 면이 접촉 어둠을 이미 줍니다). **기본은 꺼짐**(`rtgi=0`)입니다.
 - [멈춤 감시 (freeze watchdog)](features/freeze-watchdog.md): 에디터의 메인 루프가 **5초 넘게** 앞으로 가지 못하면 (그리고 일부러 기다리는 중이 아니면), 감시 스레드가 메인 스레드가 어디서 멈췄는지 호출 스택을 `Bidulgi.log`에 남깁니다.
 - [전역 조명 (GI) — 루멘을 넘어서는 목표](features/global-illumination.md): 가칭: **Halo GI**
 - [GPU가 그릴 물체 고르기 (GFX-15)](features/gpu-culling.md): 장면 패스의 **불투명 물체**를 컴퓨트 셰이더가 고르고(시야 절두체, 이전 프레임 깊이로 가려짐, 거리별 메시 단계), **간접 그리기**(`glDrawElementsIndirect`)로 그립니다. 물체가 5만 개일 때 CPU가 매 프레임 하던 일(모든 물체의 시야 검사, 같은…

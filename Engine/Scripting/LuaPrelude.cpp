@@ -399,6 +399,7 @@ function Settings.Get(key, fallback)
 end
 function Settings.Set(key, value) call("settings.set", { key = key, value = value }) end
 function Settings.Apply() call("settings.apply", {}) end
+function Settings.IsSupported(key) return call("settings.supported", { key = key }) == true end
 function Settings.Save() return call("settings.save", {}) end
 function Settings.Reset() call("settings.reset", {}) end
 function Settings.Resolutions() return call("settings.resolutions", {}) end

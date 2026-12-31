@@ -14,6 +14,7 @@
 #include "Runtime/UIViews.h"
 #include "Text/Font.h"
 #include "GameUI/OnGui.h"
+#include "Render3D/LodBuilder.h"
 #include "Input/GameInput.h"
 #include "Input/InputActions.h"
 #include "Debug/DebugDraw.h"
@@ -308,6 +309,8 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
     else if (!std::strcmp(argv[i], "--net-timeout") && more) net.timeoutMs = (uint32_t)(std::atof(argv[++i]) * 1000); // seconds
   }
   if (!logFile.empty()) bdg::SetLogFile(bdg::PathToU8(fs::absolute(bdg::PathU8(logFile))));
+  // automated runs draw the same pictures every time: they wait for the levels of detail (Docs/features/lod.md)
+  bdg::LodBuilder::Instance().SetWait(maxFrames > 0 && !std::getenv("BDG_LOD_ASYNC"));
   const fs::path exeDir = ExeDir();
   std::error_code ec;
   fs::current_path(exeDir, ec); // Bidulgi.log goes next to the exe (opened by the first log line)
@@ -386,6 +389,9 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
   view->quality = bdg::QualityPreset(TierOf(d.startQuality));
   view->renderScalePercent = d.renderScale;
   view->targetFps = d.targetFps;
+  view->rayShadows = d.rayShadows;
+  view->rayReflections = d.rayReflections;
+  view->rayIndirect = d.rayIndirect;
 
   // the project is the working folder from here on (scenes, data tables and caches are found relative to it)
   fs::current_path(content, ec);
@@ -431,6 +437,7 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
   { // the player's settings (1.0 game basics): loaded from the user's folder and applied at start; the menu changes them live
     bdg::GameSettings& gs = bdg::GameSettings::Instance();
     gs.Load();
+    gs.rayTracing = [&] { return renderer->RayTracingAvailable(); };
     gs.hooks = [&](const bdg::GameSettings& s) {
       if (!hidden) {
         const std::string mode = s.Str("graphics.windowMode");
@@ -446,6 +453,13 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
       bdg::QualityTier parsed;
       if (q != "Auto" && bdg::TierFromString(q, parsed)) tier = parsed;
       view->quality = bdg::QualityPreset(tier);
+      auto wants = [&](const char* key, bool project) {
+        const std::string v = s.Str(key);
+        return v == "On" || (v != "Off" && project);
+      };
+      view->rayShadows = wants("graphics.rayShadows", d.rayShadows);
+      view->rayReflections = wants("graphics.rayReflections", d.rayReflections);
+      view->rayIndirect = wants("graphics.rayIndirect", d.rayIndirect);
     };
     gs.Apply();
   }

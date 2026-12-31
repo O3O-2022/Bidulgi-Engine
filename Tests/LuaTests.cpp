@@ -73,7 +73,7 @@ TEST_CASE("lua limits: an endless loop stops without killing the editor (5-3)") 
 TEST_CASE("lua limits: memory is capped (5-3)") {
   std::string out, err;
   LuaRunner small;
-  small.memoryBytes = 6u * 1024 * 1024;
+  small.memoryBytes = 6u * 1024 * 1024; small.callMs = 20000; // the memory limit is what stops it, also in a slow AddressSanitizer build
   CHECK(!small.Run("mem.lua", "local t = {} for i = 1, 1e8 do t[i] = {i} end", &out, &err));
   CHECK(err.find("memory") != std::string::npos);
   CHECK(RunOk(small, "return 1") == "1"); // the state is usable again: its garbage was collected
