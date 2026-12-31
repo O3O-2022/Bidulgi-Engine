@@ -500,7 +500,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **GFX-10. 화면 밖 반사** — SSR이 놓친 곳을 광선으로 [ray-reflections](features/ray-reflections.md) (2026-12-31; 광선 추적 GPU, 기본 꺼짐, Bistro 반사 단계 GPU 1ms 안팎; 거친 면·스킨 메시는 제외)
 - [ ] **GFX-11. 세밀한 간접광** — 픽셀 단위 간접광 [graphics-upgrades](planning/graphics-upgrades-2026-12.md) (2026-12-31: CPU 광선판만 있음. 작은 방 검사는 통과하지만 Bistro에서는 광선이 적으면 얼룩, 많으면 프레임 150ms. GPU 광선으로 옮기는 중)
 - [ ] **GFX-12. 반사 완성** — 거친 면, 잡음 제거, 움직이는 캐릭터 [engine-gaps](planning/engine-gaps-2026-12.md)
-- [ ] **GFX-14. 데칼** — 총알 자국, 물웅덩이 [engine-gaps](planning/engine-gaps-2026-12.md) (2026-12-31: 색·노멀·거칠기·금속까지 됨. 웹 확인과 1,000개 GPU 시간이 남음)
+- [x] **GFX-14. 데칼** — 총알 자국, 물웅덩이 [decals](features/decals.md) (2026-12-31; 색·노멀·거칠기·금속, 웹 확인; 1,000개를 놓고 약 150개가 보일 때 GPU 0.47ms @1080p)
 - [x] **GFX-15. GPU가 그릴 물체 고르기** — 컴퓨트 컬링과 간접 그리기 [gpu-culling](features/gpu-culling.md) (2026-12-31; 물체 5만 개에서 Render CPU 16.9→7.4ms, 기본 꺼짐; 그림자 캐스케이드 고르기는 아직 CPU)
 - [ ] **AI-1. 길찾기** — 내비메시와 NavAgent [engine-gaps](planning/engine-gaps-2026-12.md)
 - [ ] **AI-2. 행동 트리** — .btree와 편집 화면 [engine-gaps](planning/engine-gaps-2026-12.md)
