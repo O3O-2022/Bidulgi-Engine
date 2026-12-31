@@ -541,3 +541,34 @@ foreach ($tmCfg in @(@('1', ''), @($narrowScale, ''), @('1', '853x480'))) {
   $tmlog = Get-Content "$tm/Bidulgi.log" -Raw -Encoding utf8
   if ($p.ExitCode -ne 0 -or $tmlog -notmatch 'tilemap test: brush=1 undo=1 eraser=1 rect=1 add=1 panel=1 drawn=1') { $errors += "tilemap test failed at UI scale ${tmScale} ${tmSize}: $($tmlog -split '\r?\n' | Where-Object { $_ -match 'tilemap test' })" }
 }
+# Pixel hop template (queue 2D-5): bdg new --template pixelhop -> the editor plays it with injected keys (run, coins, jump, the sprite sheet clips, a coin spinning, flip)
+# -> bdg build -> the built game (the packaged files) draws the pictures: grass and dirt tiles are in its last frame and no sprite image is missing
+$ph = Join-Path $env:RUNNER_TEMP 'bdg-pixelhop'
+Remove-Item -Recurse -Force $ph -ErrorAction SilentlyContinue
+& "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" new $ph --template pixelhop --name 'Pixel Hop' | Out-String | Write-Host
+$env:BDG_PIXELHOP_TEST = '1'; $env:BDG_AUDIO_NULL = '1'
+$p = Start-Process "$env:GITHUB_WORKSPACE/build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 6000 -WorkingDirectory $ph -PassThru -Wait
+Remove-Item Env:BDG_PIXELHOP_TEST
+$phlog = Get-Content "$ph/Bidulgi.log" -Raw -Encoding utf8
+Write-Host "----- pixel hop template in the editor (exit $($p.ExitCode))"; Write-Host $phlog
+if ($p.ExitCode -ne 0 -or $phlog -notmatch 'pixelhop test: level=1 ran=1 coins=1 jumped=1 anim=1 spin=1 flip=1') { $errors += 'pixel hop template play test failed' }
+if ($phlog -match 'sprite: image') { $errors += 'pixel hop: a sprite image was not found in the editor' }
+Push-Location $ph
+& "$env:GITHUB_WORKSPACE/build/Release/bdg.exe" build | Out-String | Write-Host
+$phBuild = $LASTEXITCODE
+Pop-Location
+Copy-Item "$env:GITHUB_WORKSPACE/build/mesa/*.dll" "$ph/Builds/Windows-Development/" -Force -ErrorAction SilentlyContinue # software OpenGL next to the built game (no GPU on the runner)
+$env:BDG_PLAYER_CACHE = Join-Path $env:RUNNER_TEMP 'bdg-pixelhop-cache'; $env:BDG_PLAYER_QUIET = '1'; $env:BDG_SCREENSHOT = "$ph/built.png"
+$p = Start-Process "$ph/Builds/Windows-Development/Pixel Hop.exe" -ArgumentList '--frames', 90 -PassThru -Wait
+Remove-Item Env:BDG_PLAYER_CACHE, Env:BDG_PLAYER_QUIET, Env:BDG_SCREENSHOT, Env:BDG_AUDIO_NULL
+$phplog = Get-Content "$ph/Builds/Windows-Development/Bidulgi.log" -Raw -Encoding utf8
+Write-Host "----- built pixel hop (exit $($p.ExitCode))"; Write-Host $phplog
+if ($phBuild -ne 0 -or $p.ExitCode -ne 0 -or $phplog -notmatch 'player: 90 frames' -or $phplog -match 'sprite: image' -or $phplog -notmatch 'hop: level read') { $errors += 'pixel hop build / player failed' }
+if (Test-Path "$ph/built.png") { # grass (green) and dirt (brown) tiles in the last picture of the packaged game: the images came through the package
+  $bm = [System.Drawing.Bitmap]::FromFile("$ph/built.png"); $grass = 0; $dirt = 0
+  for ($y = 0; $y -lt $bm.Height; $y += 3) { for ($x = 0; $x -lt $bm.Width; $x += 3) { $c = $bm.GetPixel($x, $y)
+    if ($c.G -gt $c.R + 40 -and $c.G -gt $c.B + 40) { $grass++ } elseif ($c.R -gt $c.G + 15 -and $c.G -gt $c.B + 15 -and $c.R -lt 200) { $dirt++ } } }
+  $bm.Dispose()
+  Write-Host "::notice::pixel hop built game: grass pixels $grass, dirt pixels $dirt (sampled)"
+  if ($grass -lt 300 -or $dirt -lt 300) { $errors += "pixel hop built game: the tiles are not in the picture (grass $grass, dirt $dirt)" }
+} else { $errors += 'pixel hop built game: no screenshot' }

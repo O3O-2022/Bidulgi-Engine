@@ -350,7 +350,7 @@ if(EMSCRIPTEN)
   target_compile_definitions(BidulgiEngine PUBLIC BDG_GLES=1 BDG_WEB=1)
   add_executable(bidulgi_player Player/main.cpp)
   target_link_libraries(bidulgi_player PRIVATE BidulgiEngine)
-  target_link_options(bidulgi_player PRIVATE -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=128MB
+  target_link_options(bidulgi_player PRIVATE -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=128MB
     -lidbfs.js -sEXIT_RUNTIME=0 -sASSERTIONS=1 -sFORCE_FILESYSTEM=1 -sSTACK_SIZE=1MB -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=262144)
   # the game UI font, where Player.cpp looks for it (Fonts/ next to the exe; the browser's exe dir is /)
   target_link_options(bidulgi_player PRIVATE "SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/Assets/Fonts/Pretendard-Regular.otf@/Fonts/Pretendard-Regular.otf")
