@@ -70,6 +70,17 @@
 | `maxDistance` | 최대 거리 | float | `50` |
 | `rolloff` | 거리 감쇠 방식 | AudioRolloff | `Inverse` |
 | `rolloffFactor` | 거리 감쇠 배율 | float | `1` |
+| `occlusion` |  | bool | `true` |
+
+## AudioZone
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `size` |  | vec3 | `10,4,10` |
+| `roomSize` |  | float | `0.5` |
+| `wet` |  | float | `0.3` |
+| `damping` |  | float | `0.5` |
+| `priority` |  | int | `0` |
 
 ## Blockout (블록아웃(회색 상자))
 

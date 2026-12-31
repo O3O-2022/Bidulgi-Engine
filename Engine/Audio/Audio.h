@@ -72,6 +72,14 @@ public:
   void SetPitch(uint32_t id, float p);
   void SetPaused(bool paused); // pauses every playing sound (play mode paused) and resumes them
   void SetListener(const Vec3& position, const Vec3& forward, const Vec3& up, float volume = 1.f);
+  // Occlusion and reverb (queue AUD-1, Docs/features/audio.md). A spatial sound goes through a low-pass filter whose cutoff and
+  // volume follow `occlusion` (0 = clear .. 1 = behind a wall); the changes are smoothed, so nothing clicks. The reverb is one
+  // shared room that spatial sounds send to: roomSize (how long it rings), wet (its level), damping (how fast the highs die).
+  void SetOcclusion(uint32_t id, float occlusion);
+  void SetReverb(float roomSize, float wet, float damping);
+  void ReverbSettings(float& roomSize, float& wet, float& damping) const;
+  // No device: mixes `seconds` like Pump and hands the samples back (interleaved stereo at SampleRate()), for measuring.
+  bool Render(double seconds, std::vector<float>& samples);
 
   void Update();             // forgets finished sounds
   void Pump(double seconds); // no device: mixes this much audio and measures it
