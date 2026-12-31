@@ -218,6 +218,10 @@ void InjectTopBarTest(bdg_engine* e, int frame, float scale) {
     badge = q && pf && q->h >= 24 && pf->h >= 24 ? "1" : std::format("0({} {})", q ? q->h : 0, pf ? pf->h : 0);
     bdg::Widget* play = find("tool.play");
     bdg::Widget* build = find("tool.build");
+    if (const bdg::Widget* row = find("topbar"); row && build && build->x + build->w > row->x + row->w) { // nothing past the window's edge
+      size = "0(build)";
+      bdg::LogError("topbar test: the Build button ends at {:.0f}, the row at {:.0f}", build->x + build->w, row->x + row->w);
+    }
     korean = play && build && play->text == "▶  플레이" && build->text == "빌드" ? "1" : "0";
     clickWidget("tool.timescale");
   }

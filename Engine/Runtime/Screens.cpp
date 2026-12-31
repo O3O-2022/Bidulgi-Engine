@@ -172,7 +172,7 @@ std::unique_ptr<Widget> BuildEditorScreen() {
 
   // One top row (design A, 40 px): brand, menus, workspaces | Play controls | quality, platform, Build, scene title.
   // FitNarrow (Engine.cpp) folds the menus into one button and moves the right side into "»" as the window narrows.
-  auto& top = root->Add(MakeBox(Axis::Row, 4));
+  auto& top = root->Add(MakeBox(Axis::Row, 2)); // 2: everything fits at 1280 units (1920 px at 150 %)
   top.id = "topbar";
   top.variant = 10; // the `win` surface
   top.height = Length::Px(40);

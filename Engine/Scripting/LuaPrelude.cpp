@@ -407,6 +407,18 @@ function __waitcount() return #waits end
 function Behaviour(class)
   class.__behaviour = true
   if class.StartCoroutine == nil then class.StartCoroutine = StartCoroutine end
+  if class.Get == nil then class.Get = function(self, typ) return self.gameObject:Get(typ) end end -- self:Get("Rigidbody")
+  if class.GetInChildren == nil then
+    class.GetInChildren = function(self, typ) -- this object first, then everything below it
+      local c = self.gameObject:Get(typ)
+      if c then return c end
+      for _, o in ipairs(self.gameObject:Children(true)) do
+        c = o:Get(typ)
+        if c then return c end
+      end
+      return nil
+    end
+  end
   return class
 end
 local function deepcopy(v)
