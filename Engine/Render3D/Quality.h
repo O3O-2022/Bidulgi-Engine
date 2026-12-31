@@ -98,6 +98,8 @@ struct QualitySettings {
   float lodPixelError = 0.f;  // GFX-7: a coarser level is drawn while its error stays under this many pixels (0 = always the full mesh)
   int rtGi = 0;               // GFX-11: fine indirect light from rays, a cosine ray per pixel at half size, near light by rays and the rest by the probes (0 = off; N = CPU rays per frame in thousands until the GPU tracer is in); replaces SSAO where on
   int rtReflect = 0;          // GFX-10/12: reflections from rays (0 = off): mirror below roughness 0.1, scattered up to 0.65
+  int rtShadow = 0;           // GFX-13: the sun's shadows on opaque surfaces by ray (0 = the shadow map, 1 = a ray per 2 x 2 pixels, 2 = per pixel); needs the ray tracing GPU
+  float rtSunSize = 0.5f;     // GFX-13: angular radius of the sun in degrees: how soft shadows get with distance
   bool rtReflectCpu = false;  // trace those rays on the CPU instead of the ray tracing GPU (checks; without one the effect is off)
   bool occlusionCull = false; // GFX-7: objects hidden behind others in the previous frames' depth are not drawn (read back a frame late, tested on the CPU)
   bool shadowStagger = false; // the far cascades are redrawn every 2nd and 3rd frame while the camera moves slowly

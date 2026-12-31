@@ -86,6 +86,9 @@ struct RtReflectFrame {
   float probeIntensity = 1;
   uint64_t probeVersion = 0;
   uint32_t frame = 0; // moves the sample of a rough surface
+  // GFX-13: write the sun's visibility instead (shaders/shadow.comp); sunRadius: the disc's angular radius, radians
+  bool shadows = false;
+  float sunRadius = 0.009f;
 };
 
 class VulkanRT {

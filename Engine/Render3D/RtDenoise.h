@@ -28,6 +28,8 @@ public:
     int cur = 0;
     bool valid = false;
   };
+  // Of the last Run: history length, view depth (< 0: no ray there), s. For putting a half-size result on a full picture.
+  TextureHandle Info(const View& view) const;
   // `base`: a full-screen triangle pipeline without its fragment shader.
   bool Init(RHI& rhi, PipelineDesc base);
   void Shutdown();

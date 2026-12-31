@@ -141,6 +141,8 @@ void RtDenoise::Destroy(View& v) {
   v = {};
 }
 
+TextureHandle RtDenoise::Info(const View& v) const { return rhi_->RenderTargetColor(v.info[v.cur]); }
+
 TextureHandle RtDenoise::Run(View& v, TextureHandle raw, TextureHandle geo, int32_t w, int32_t h, const Camera& cam, bool valid, BufferHandle fullscreen) {
   if (v.w != w || v.h != h) {
     Destroy(v);

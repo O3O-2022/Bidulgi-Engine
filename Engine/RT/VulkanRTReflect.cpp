@@ -2,6 +2,7 @@
 #ifdef _WIN32
 #include "RT/VulkanRTImpl.h"
 #include "RT/shaders/reflect.spv.h"
+#include "RT/shaders/shadow.spv.h"
 
 #include <cstring>
 
@@ -31,17 +32,20 @@ bool VulkanRT::Impl::InitReflect() {
   li.setLayoutCount = 1;
   li.pSetLayouts = &reflectSetLayout;
   if (!Ok(vkCreatePipelineLayout(device, &li, nullptr, &reflectLayout), "reflect layout")) return false;
-  VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-  mi.codeSize = sizeof(kSpirv_reflect);
-  mi.pCode = kSpirv_reflect;
-  VkShaderModule module = VK_NULL_HANDLE;
-  if (!Ok(vkCreateShaderModule(device, &mi, nullptr, &module), "reflect shader")) return false;
-  VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-  ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, module, "main", nullptr};
-  ci.layout = reflectLayout;
-  const bool made = Ok(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &reflectPipeline), "reflect pipeline");
-  vkDestroyShaderModule(device, module, nullptr);
-  if (!made) return false;
+  auto make = [this](const uint32_t* code, size_t bytes, VkPipeline& out) {
+    VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    mi.codeSize = bytes;
+    mi.pCode = code;
+    VkShaderModule module = VK_NULL_HANDLE;
+    if (!Ok(vkCreateShaderModule(device, &mi, nullptr, &module), "ray shader")) return false;
+    VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, module, "main", nullptr};
+    ci.layout = reflectLayout;
+    const bool made = Ok(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &out), "ray pipeline");
+    vkDestroyShaderModule(device, module, nullptr);
+    return made;
+  };
+  if (!make(kSpirv_reflect, sizeof(kSpirv_reflect), reflectPipeline) || !make(kSpirv_shadow, sizeof(kSpirv_shadow), shadowPipeline)) return false;
   const VkDescriptorPoolSize sizes[3] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kFrames},
                                          {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kFrames},
                                          {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5 * kFrames}};
@@ -104,7 +108,7 @@ bool VulkanRT::Impl::Reflect(const SharedImage& image, const RtReflectFrame& fra
   p.probeCount = glm::ivec4(frame.probeCount, probes ? 1 : 0);
   p.grid = glm::uvec4(image.w, image.h, frame.frame, 0);
   p.misc = glm::uvec4(0, (uint32_t)frame.lights.size(), 0, 0);
-  p.limits = glm::vec4(0, frame.mirrorBelow, frame.offAbove, 0);
+  p.limits = glm::vec4(frame.sunRadius, frame.mirrorBelow, frame.offAbove, 0);
   std::memcpy(m.params.mapped, &p, sizeof(p));
   if (lightBytes) std::memcpy(static_cast<uint8_t*>(m.params.mapped) + sizeof(p), frame.lights.data(), lightBytes);
 
@@ -140,7 +144,7 @@ bool VulkanRT::Impl::Reflect(const SharedImage& image, const RtReflectFrame& fra
   vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
   vkCmdResetQueryPool(c, m.query, 0, 2);
   vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m.query, 0);
-  vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, reflectPipeline);
+  vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, frame.shadows ? shadowPipeline : reflectPipeline);
   vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, reflectLayout, 0, 1, &m.set, 0, nullptr);
   vkCmdDispatch(c, (uint32_t)(image.w + 7) / 8, (uint32_t)(image.h + 7) / 8, 1);
   vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m.query, 1);
@@ -166,6 +170,7 @@ void VulkanRT::Impl::DestroyReflect() {
   }
   if (reflectDescriptors) vkDestroyDescriptorPool(device, reflectDescriptors, nullptr);
   if (reflectPipeline) vkDestroyPipeline(device, reflectPipeline, nullptr);
+  if (shadowPipeline) vkDestroyPipeline(device, shadowPipeline, nullptr);
   if (reflectLayout) vkDestroyPipelineLayout(device, reflectLayout, nullptr);
   if (reflectSetLayout) vkDestroyDescriptorSetLayout(device, reflectSetLayout, nullptr);
 }

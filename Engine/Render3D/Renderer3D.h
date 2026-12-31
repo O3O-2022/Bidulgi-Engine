@@ -269,6 +269,8 @@ struct RenderStats {
   double rtReflectMs = -1;   // GPU time of a recent ray dispatch
   double rtReflectCpuMs = 0; // CPU time of the reflection step (scene, rays, accumulation)
   uint32_t rtPending = 0;    // meshes not in the traced scene yet (built a few per frame)
+  bool rtShadow = false;     // GFX-13: the sun's shadows came from rays
+  double rtShadowCpuMs = 0;  // CPU time of that step
   bool ssr = false;         // screen-space reflections were traced (round 6; not on the first frame after a cut)
   bool volumetricFog = false; // the froxel fog ran (round 6)
   bool dynamicGI = false;     // GI Tier 1 updated the probe volume this frame (round 6)
@@ -425,6 +427,7 @@ private:
   std::unordered_map<uint32_t, RtState> rtRefl_, rtGi_; // the same stages for the reflections (GFX-10) and the fine indirect light (GFX-11)
   PipelineHandle rtAccum_, rtBlur_;
   RtDenoise rtDenoise_;
+  std::unordered_map<uint32_t, RtState> rtShadows_; // GFX-13: the sun by ray, full size
   BufferHandle rtUbo_;
   std::shared_ptr<RtReflect> rtReflect_;
   int32_t shadowSize_ = 0, shadowTiles_ = 0;
