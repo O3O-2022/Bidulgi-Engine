@@ -3,7 +3,10 @@
 #include "GameUI/GameUI.h"
 #include "GameUI/GameUIComponents.h"
 #include "GameUI/UIStyle.h"
+#include "GameUI/HostInput.h"
+#include <yyjson.h>
 #include "GameUI/UIRuntime.h"
+#include "Runtime/UIViews.h"
 #include "Input/InputActions.h"
 #include "Scripting/GameSettings.h"
 #include <fstream>
@@ -1038,6 +1041,43 @@ void InjectUIListsTest(bdg_engine* e, int frame, float) {
   st.ui.backdrop = {};
   e->rhi.DestroyTexture(picture);
   check("blur", blurred.At(197, 100)[0] > 60 && blurred.At(197, 100)[0] < 200 && blurred.At(110, 100)[0] < 10 && blurred.At(290, 100)[0] > 245);
+  { // while OnGUI types, or the pad is in its windows, Escape / pad B do not close the game's menu
+    bdg::OnGui& gui = bdg::OnGui::Instance();
+    gui.Reset();
+    const char* list = R"([["win","w","T",0,10,10,[],[0,0,200,150]],["field","f","",0,0,0,[]],["end"]])";
+    yyjson_doc* doc = yyjson_read(list, std::strlen(list), 0);
+    (void)gui.Submit("t", yyjson_doc_get_root(doc));
+    const bdg::OnGui::Rect screen{0, 0, 400, 300};
+    gui.Update({}, screen);
+    bdg::OnGui::Rect field;
+    const bool found = gui.Find("t", "f", field);
+    const glm::vec2 mid{field.x + field.w * 0.5f, field.y + field.h * 0.5f};
+    gui.Update({mid, true}, screen);
+    gui.Update({mid, false}, screen);
+    st.Build({});
+    gfxtest::Run(e->model.get(), "add", "", R"({"id":"menu","name":"Menu"})");
+    gfxtest::Run(e->model.get(), "addcomp", "menu", R"({"type":"UICanvas","value":{"referenceSize":[400,300],"closeOnBack":true}})");
+    gfxtest::Run(e->model.get(), "add", "", R"({"id":"m1","name":"m1","parent":"menu"})");
+    gfxtest::Run(e->model.get(), "addcomp", "m1", R"({"type":"UIElement","value":{"kind":"Button","size":[100,40]}})");
+    auto* canvas = static_cast<bdg::UICanvas*>(e->model->scene.Find("menu")->Find("UICanvas")->data);
+    bdg::InputSystem::UIKeys keys;
+    keys.cancel = true;
+    auto back = [&](const bdg::OnGui::Capture& held) {
+      canvas->backRequested = false;
+      st.ui.Input(e->model->scene, view, bdg::GamePointer(bdg::InputSystem::Instance(), keys, held));
+      return canvas->backRequested;
+    };
+    const bdg::OnGui::Capture typing = gui.Guard({-10, -10}, false);
+    const bool keptTyping = found && typing.keyboard && !back(typing);
+    bdg::OnGui::Input pad;
+    pad.padToggle = true;
+    gui.Update(pad, screen);
+    const bdg::OnGui::Capture inWindows = gui.Guard({-10, -10}, false);
+    const bool keptPad = inWindows.pad && !back(inWindows);
+    gui.Reset();
+    check("ongui", keptTyping && keptPad && back(gui.Guard({-10, -10}, false)));
+    yyjson_doc_free(doc);
+  }
   st.Close();
   uiliststest::line = out.substr(1);
 
@@ -1074,3 +1114,46 @@ void InjectUIListsTest(bdg_engine* e, int frame, float) {
 }
 void ReportUIListsTest(bdg_engine*) { bdg::LogInfo("uilists test: {}", uiliststest::line); }
 BDG_EDITOR_TEST("BDG_UILISTS_TEST", InjectUIListsTest, ReportUIListsTest)
+
+// BDG_UIVIEW3D_TEST=1 (GUI-6): a View3D element shows the scene from the camera object it names (a box only that
+// camera sees), through the Game view's host.
+namespace uiview3dtest {
+std::string line = "(not run)";
+}
+void InjectUIView3DTest(bdg_engine* e, int frame, float) {
+  using namespace gameuitest;
+  if (frame != 3 || !e->model) return;
+  bdg::EditorModel* m = e->model.get();
+  m->NewScene(bdg::SceneTemplate::Empty);
+  for (const std::string& id : std::vector<std::string>(m->scene.Roots())) gfxtest::Run(m, "del", id, "{}");
+  gfxtest::Run(m, "add", "", R"({"id":"main","name":"Main"})");
+  gfxtest::Run(m, "addcomp", "main", R"({"type":"Camera"})");
+  gfxtest::Run(m, "add", "", R"({"id":"pc","name":"PreviewCamera"})");
+  gfxtest::Run(m, "addcomp", "pc", R"({"type":"Camera"})");
+  gfxtest::Run(m, "set", "pc", R"({"path":"Transform.position","value":[100,0,4]})");
+  gfxtest::Run(m, "add", "", R"({"id":"box","name":"Box"})");
+  gfxtest::Run(m, "addcomp", "box", R"({"type":"MeshRenderer","value":{"mesh":"Cube"}})");
+  gfxtest::Run(m, "add", "", R"({"id":"sun","name":"Sun"})");
+  gfxtest::Run(m, "set", "sun", R"({"path":"Transform.rotation","value":[-50,30,0]})");
+  gfxtest::Run(m, "addcomp", "sun", R"({"type":"Light","value":{"type":"Directional","intensity":4}})");
+  gfxtest::Run(m, "set", "box", R"({"path":"Transform.position","value":[100,0,0]})");
+  gfxtest::Run(m, "add", "", R"({"id":"can","name":"HUD"})");
+  gfxtest::Run(m, "addcomp", "can", R"({"type":"UICanvas","value":{"referenceSize":[400,300]}})");
+  gfxtest::Run(m, "add", "", R"({"id":"v","name":"v","parent":"can"})");
+  gfxtest::Run(m, "addcomp", "v", R"({"type":"UIElement","value":{"kind":"View3D","anchor":"TopLeft","position":[100,50],"size":[200,200],"text":"PreviewCamera"}})");
+  Stage st;
+  st.Open(e, 400, 300, {});
+  (void)st.Draw();
+  bdg::UIViews views;
+  views.Render(st.ui, e->rhi, *e->r3d, e->sceneView->Materials(), *m, nullptr, *e->sceneView);
+  const Picture p = st.Draw();
+  const auto c = p.At(200, 150), corner = p.At(105, 55);
+  // the lit box in the middle, the empty scene in the corner; the game's own camera (at the origin) sees neither
+  const int apart = std::abs(c[0] - corner[0]) + std::abs(c[1] - corner[1]) + std::abs(c[2] - corner[2]);
+  bdg::LogInfo("uiview3d pixels: middle {} {} {} corner {} {} {}", c[0], c[1], c[2], corner[0], corner[1], corner[2]);
+  uiview3dtest::line = std::format("views={} picture={}", (int)st.ui.CameraViews().size(), apart > 40 ? 1 : 0);
+  views.Shutdown();
+  st.Close();
+}
+void ReportUIView3DTest(bdg_engine*) { bdg::LogInfo("uiview3d test: {}", uiview3dtest::line); }
+BDG_EDITOR_TEST("BDG_UIVIEW3D_TEST", InjectUIView3DTest, ReportUIView3DTest)

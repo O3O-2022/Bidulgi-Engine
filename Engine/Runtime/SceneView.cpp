@@ -2264,7 +2264,7 @@ void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, cons
     if (!o) continue;
     for (auto c = o->children.rbegin(); c != o->children.rend(); ++c) stack.push_back(*c);
     for (const Component& c : o->components)
-      if (c.type == &Camera::StaticType()) { cam = static_cast<const Camera*>(c.data); camId = o->id; break; }
+      if (c.type == &Camera::StaticType() && (viewCamera.empty() || o->name == viewCamera)) { cam = static_cast<const Camera*>(c.data); camId = o->id; break; }
   }
   gameCamera_ = cam != nullptr;
   if (!cam) return;
@@ -2286,7 +2286,7 @@ void SceneView::RenderGame(EditorModel& model, const AssetDatabase* assets, cons
   c.orthoSize = cam->orthographic ? std::max(cam->orthographicSize, 0.01f) : 0.f; // 2D (queue 2D-2)
   c.nearZ = std::max(cam->nearClip, 0.001f);
   c.farZ = std::max(cam->farClip, c.nearZ * 2);
-  if (const SequenceCameraState& sq = SequenceCamera(); sq.on) c = sq.camera; // 7-2: a sequence's camera cut
+  if (const SequenceCameraState& sq = SequenceCamera(); sq.on && viewCamera.empty()) c = sq.camera; // 7-2: a sequence's camera cut
   if (gameShake.Size() > 0) { // camera shake (E-9): offset along the camera's own axes, small turns, FOV
     glm::vec3 f = glm::normalize(c.target - c.position), u = c.up, r = glm::normalize(glm::cross(f, u));
     u = glm::normalize(glm::cross(r, f));

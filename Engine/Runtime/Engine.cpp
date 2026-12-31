@@ -53,6 +53,8 @@
 #include "Scripting/NativeModule.h"
 #include "Runtime/MaterialLibrary.h"
 #include "GameUI/GameUI.h"
+#include "GameUI/HostInput.h"
+#include "Runtime/UIViews.h"
 #include "Input/InputActions.h"
 #include "Render3D/Quality.h"
 #include "Assets/TextureCooker.h"
@@ -1253,6 +1255,7 @@ void SetupShortcuts(bdg_engine* e) {
 // File, Edit, Assets, GameObject, Component, Build, Window, Help open lists of what the editor can do; an item with
 // a shortcut shows it at the right (from the shortcut table, so a changed binding shows its new keys).
 bdg::GameUI& GameViewUI(); // (defined below, outside the anonymous namespace)
+bdg::UIViews& GameViewPictures();
 namespace {
 // A new file in the Project panel's current folder (unique name), then selected there.
 void NewAssetFile(bdg_engine* e, const std::string& stem, const std::string& ext, const std::string& content) {
@@ -2217,6 +2220,10 @@ bool UIDesignerActive(bdg_engine* e) {
 }
 
 // In-game UI (7-3) over the Game view: buttons react while playing with the Game view focused.
+bdg::UIViews& GameViewPictures() {
+  static bdg::UIViews views;
+  return views;
+}
 bdg::GameUI& GameViewUI() {
   static bdg::GameUI ui;
   return ui;
@@ -2236,10 +2243,7 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
     held = gui.Guard(in.MousePosition(), in.MouseButton(1));
   } else gui.Update({}, {r.x, r.y, r.w, r.h});
   if (live)
-    GameViewUI().Input(e->model->scene, r, {held.pointer ? -1e6f : in.MousePosition().x, held.pointer ? -1e6f : in.MousePosition().y, in.MouseButton(1) && !held.pointer, held.pointer ? 0.f : keys.wheel,
-                                            held.keyboard ? std::string() : keys.text, held.keyboard ? 0 : keys.backspaces, !held.keyboard && keys.enter,
-                                            held.pad ? 0 : keys.navX, held.pad ? 0 : keys.navY, !held.pad && !held.keyboard && keys.activate, !held.pad && !held.keyboard && in.UIActivateHeld(),
-                                      !held.pad && !held.keyboard && keys.cancel});
+    GameViewUI().Input(e->model->scene, r, bdg::GamePointer(in, keys, held));
   const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
   GameViewUI().animate = e->play.Playing();
   GameViewUI().gameSpeed = e->play.Paused() ? 0.f : e->play.TimeScale();
@@ -3565,6 +3569,7 @@ bdg_result bdg_engine_run(bdg_engine* e) {
         e->sceneView->renderScalePercent = e->project.display.renderScale; // GFX-8
         e->sceneView->targetFps = e->project.display.targetFps;
         e->sceneView->RenderGame(*e->model, e->assetsOpen ? &e->assets : nullptr, *game, scale);
+        GameViewPictures().Render(GameViewUI(), e->rhi, *e->r3d, e->sceneView->Materials(), *e->model, e->assetsOpen ? &e->assets : nullptr, *e->sceneView);
       }
       if (e->previewsReady && e->model && &ui == e->editor.get()) { // thumbnails a few per frame, the Inspector preview
         if (e->previews.Update(2) > 0 || e->previews.Pending() > 0) pending = std::max(pending, 2);

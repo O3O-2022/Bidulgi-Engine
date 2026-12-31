@@ -41,6 +41,7 @@ const char* kClean = R"JSON({
   "TreeView": { "UIElement": { "fillColor": [0.3,0.62,1,1], "color": [0.08,0.09,0.13,0.92], "cornerRadius": 12 }, "UILook": { "outlineWidth": 1, "outlineColor": [1,1,1,0.12] } },
   "Menu": { "UIElement": { "fillColor": [0.3,0.62,1,1], "color": [0.08,0.09,0.13,0.92], "cornerRadius": 12 }, "UILook": { "outlineWidth": 1, "outlineColor": [1,1,1,0.12] } },
   "Dialog": { "UIElement": { "fillColor": [0.3,0.62,1,1], "cornerRadius": 12 }, "UILook": { "outlineWidth": 1, "outlineColor": [1,1,1,0.12] } },
+  "tooltip": { "UIElement": { "color": [0.16,0.18,0.25,0.98], "cornerRadius": 9 }, "UILook": { "outlineWidth": 1, "outlineColor": [1,1,1,0.18] } },
   "title":       { "UIElement": { "fontSize": 64 } },
   "danger":      { "UIElement": { "color": [0.85,0.22,0.25,1], "fillColor": [0.95,0.3,0.3,1] } }
 })JSON";
@@ -82,6 +83,7 @@ const char* kAction = R"JSON({
   "Menu": { "UIElement": { "fillColor": [1,0.6,0.14,1], "color": [0.12,0.07,0.09,0.95], "cornerRadius": 4 }, "UILook": { "outlineWidth": 2, "outlineColor": [1,0.72,0.25,0.9] } },
   "Dialog": { "UIElement": { "fillColor": [1,0.6,0.14,1], "cornerRadius": 4 }, "UILook": { "outlineWidth": 2, "outlineColor": [1,0.72,0.25,0.9] } },
   "Hints": { "UILook": { "knobColor": [1,0.72,0.25,1], "knobCorner": 6 } },
+  "tooltip": { "UIElement": { "color": [0.16,0.07,0.08,0.98], "cornerRadius": 4 }, "UILook": { "gradient": false, "corners": [10,2,10,2], "outlineWidth": 3, "outlineColor": [1,0.72,0.25,1] } },
   "title":       { "UIElement": { "fontSize": 84 },
                    "UILook": { "textGradient": true, "textGradientColor": [1,0.5,0.08,1], "textOutlineWidth": 6, "textShadowOffset": [0,8], "textShadowBlur": 6 } },
   "combo":       { "UIElement": { "fontSize": 110 },
@@ -123,6 +125,7 @@ const char* kPixel = R"JSON({
   "Menu": { "UIElement": { "fillColor": [0.95,0.75,0.25,1], "color": [0.16,0.18,0.3,1], "cornerRadius": 0 }, "UILook": { "outlineWidth": 4, "outlineColor": [0.95,0.95,0.9,1] } },
   "Dialog": { "UIElement": { "fillColor": [0.95,0.75,0.25,1], "cornerRadius": 0 }, "UILook": { "outlineWidth": 4, "outlineColor": [0.95,0.95,0.9,1] } },
   "Hints": { "UILook": { "knobColor": [0.95,0.95,0.9,1], "knobCorner": 0 } },
+  "tooltip": { "UIElement": { "color": [0.95,0.95,0.9,1], "cornerRadius": 0, "textColor": [0.08,0.09,0.16,1] }, "UILook": { "textShadowColor": [0,0,0,0], "outlineWidth": 4, "outlineColor": [0.08,0.09,0.16,1], "shadowOffset": [6,6] } },
   "title":       { "UIElement": { "fontSize": 72 }, "UILook": { "textShadowOffset": [5,5] } },
   "danger":      { "UIElement": { "color": [0.75,0.22,0.22,1] } }
 })JSON";

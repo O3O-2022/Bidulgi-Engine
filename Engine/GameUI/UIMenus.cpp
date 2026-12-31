@@ -3,6 +3,7 @@
 #include "Core/Log.h"
 #include "GameUI/GameUI.h"
 #include "GameUI/UIPaint.h"
+#include "GameUI/UIStyle.h"
 #include "Render2D/Batch2D.h"
 #include <algorithm>
 #include <cmath>
@@ -228,17 +229,23 @@ void GameUI::DrawHints(const Item& i) {
 
 void GameUI::DrawTooltip(const Rect& view) {
   UIPaint& paint = *paint_;
-  Batch2D& b = *paint.batch;
   for (const Item& i : layout_) {
     if (i.object != hintOn_ || !i.help || i.help->tooltip.empty() || time_ - hintSince_ < i.help->delay) continue;
-    const float s = i.scale, size = 24.f, pad = 10 * s;
-    const float w = paint.Width(PlainLook(), s, size, i.help->tooltip) + 2 * pad, h = size * s * 1.7f;
+    UIElement tip;
+    tip.kind = UIKind::Panel;
+    UILook look;
+    UIMotion unused;
+    if (i.styleName) styles_->Apply(*i.styleName, "tooltip", assets, tip, look, unused);
+    const Color back = tip.color.a > 0 ? tip.color : Color{0.04f, 0.05f, 0.07f, 0.96f};
+    if (look.outlineWidth <= 0 && !i.styleName) look.outlineWidth = 1, look.outlineColor = {1, 1, 1, 0.25f};
+    const float s = i.scale, size = 24.f, pad = 14 * s;
+    const float w = paint.Width(look, s, size, i.help->tooltip) + 2 * pad, h = size * s * 1.9f;
     const bool pointer = In(i.hit, mouseX_, mouseY_);
     float x = pointer ? mouseX_ + 14 * s : i.r.x, y = pointer ? mouseY_ + 20 * s : i.r.y + i.r.h + 6 * s;
     x = std::clamp(x, view.x, std::max(view.x + view.w - w, view.x));
     if (y + h > view.y + view.h) y = i.r.y - h - 6 * s;
-    b.Rect(x, y, w, h, {0.04f, 0.05f, 0.07f, 0.96f}, 6 * s, 1 * s, {1, 1, 1, 0.25f});
-    paint.Text(PlainLook(), s, size, {x, y, w, h}, i.help->tooltip, UITextAlign::Center, {1, 1, 1, 1});
+    paint.Box(look, s, {x, y, w, h}, back, std::min(tip.cornerRadius, 10.f) * s);
+    paint.Text(look, s, size, {x, y, w, h}, i.help->tooltip, UITextAlign::Center, tip.textColor);
   }
 }
 

@@ -61,7 +61,7 @@ const std::vector<std::string>& UIDesigner::PaletteKinds() {
                                              "WrapBox", "Overlay", "Separator", "Spacer", "Gauge", "Throbber", "Spinner", "RichText", "Switcher", "Tabs",
                                              "Expander", "Split", "ScrollBar", "SizeBox", "ScaleBox", "SafeZone", "Mask",
                                              "SpinBox", "RangeSlider", "TextArea", "RadioGroup", "Selector", "RepeatButton", "HoldButton", "KeyBind",
-                                             "Joystick", "ListView", "TileView", "TreeView", "Menu", "Dialog", "HintBar", "Tooltip", "BlurPanel"};
+                                             "Joystick", "ListView", "TileView", "TreeView", "Menu", "Dialog", "HintBar", "Tooltip", "BlurPanel", "View3D"};
   return k;
 }
 
@@ -100,6 +100,7 @@ std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, 
       {"Dialog", 640, 300, R"(,"text":"Are you sure?","options":"Yes|No","fontSize":30)"},
       {"HintBar", 560, 48, R"(,"options":"A:Select|B:Back","fontSize":24)", "Hints"},
       {"Tooltip", 280, 72, R"(,"text":"Hover me")", "Button", "UIHint", R"({"tooltip":"Help text"})"},
+      {"View3D", 320, 400, R"(,"text":"PreviewCamera","color":[0,0,0,0])"},
       {"BlurPanel", 480, 320, R"(,"color":[0.1,0.12,0.18,0.35],"cornerRadius":20)", "Panel", "UILook", R"({"backgroundBlur":16,"outlineWidth":1,"outlineColor":[1,1,1,0.2]})"},
       {"Separator", 400, 16, ""},
       {"Spacer", 100, 100, ""},
@@ -204,6 +205,7 @@ void UIDesigner::DrawKindIcon(UIContext& ui, const std::string& kind, float x, f
   if (kind == "HintBar") { b.Rect(x, y + 4, 6, 6, c, 3); b.Rect(x + 8, y + 6, 6, 2, c); return; }
   if (kind == "Tooltip") { b.Rect(x, y + 1, 14, 8, clear, 2, 1.5f, c); b.Rect(x + 5, y + 10, 4, 3, c, 1); return; }
   if (kind == "BlurPanel") { b.Rect(x, y + 1, 14, 12, {c.r, c.g, c.b, c.a * 0.35f}, 3, 1.5f, c); return; }
+  if (kind == "View3D") { b.Rect(x, y + 1, 14, 12, clear, 2, 1.5f, c); b.Rect(x + 5, y + 4, 4, 6, c, 2); return; }
   if (kind == "Separator") { b.Rect(x, y + 6, 14, 2, c, 1); return; }
   if (kind == "Spacer") { b.Rect(x, y + 2, 2, 10, c); b.Rect(x + 12, y + 2, 2, 10, c); b.Rect(x + 3, y + 6, 8, 2, c); return; }
   if (kind == "Gauge" || kind == "Spinner") { b.Arc(x + 7, y + 7, 7, 2.5f, 0, kind == "Gauge" ? 4.4f : 4.7f, c, kind == "Spinner"); return; }

@@ -303,6 +303,7 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
                      hit, mine.alpha, mine.leaving, motion, anim, fit, range, press, list, help, fade.modal || v->kind == UIKind::Dialog, false, fade.clipRadius, r});
       const size_t self_ = out.size() - 1;
       mine.group = v;
+      out[self_].styleName = below.style;
       mine.modal = out[self_].modal;
       if (list && Scrolls(v->kind) && v->kind != UIKind::ScrollView) { // a list's content: its rows
         const ListCache& lc2 = ListFor(c->id, *list);
@@ -1020,6 +1021,14 @@ void GameUI::NineSlice(const Rect& r, float border, float slicePx, int texW, int
       uv[k][2] = us[col + 1];
       uv[k][3] = vs[row + 1];
     }
+}
+
+std::vector<GameUI::CameraView> GameUI::CameraViews() const {
+  std::vector<CameraView> out;
+  for (const Item& i : layout_)
+    if (i.e->kind == UIKind::View3D && !i.e->text.empty() && i.r.w >= 1 && i.r.h >= 1)
+      out.push_back({i.e->text, (int)std::lround(i.r.w), (int)std::lround(i.r.h)});
+  return out;
 }
 
 std::vector<GameUI::Placed> GameUI::Placement() const {

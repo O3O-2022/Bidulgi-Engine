@@ -22,7 +22,7 @@ enum class UIKind {
   Panel, Text, Image, Button, ProgressBar, Toggle, Slider, InputField, ScrollView, Dropdown,
   Separator, Spacer, Throbber, Spinner, Switcher, Tabs, Expander, Split, ScrollBar, RichText,
   SpinBox, RangeSlider, TextArea, RadioGroup, Selector, KeyBind, Joystick,
-  ListView, TileView, TreeView, Menu, Dialog, Hints
+  ListView, TileView, TreeView, Menu, Dialog, Hints, View3D
 };
 BENUM()
 enum class UITextAlign { Left, Center, Right };

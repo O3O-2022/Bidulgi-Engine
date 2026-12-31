@@ -145,6 +145,17 @@ void GameUI::DrawWidget(const Item& i) {
              L.knobOutlineWidth > 0 ? L.knobOutlineWidth * s : 0, L.knobOutlineColor);
       break;
     }
+    case UIKind::View3D: {
+      paint.Box(L, s, P(i.r), e.color, rad);
+      const auto it = cameraPictures.find(e.text);
+      if (it != cameraPictures.end() && it->second.Valid()) {
+        b.Image(i.r.x, i.r.y, i.r.w, i.r.h, it->second, 0, 1, 1, 0);
+      } else { // not rendered here (the UI Designer): where it will be
+        b.Rect(i.r.x, i.r.y, i.r.w, i.r.h, {0, 0, 0, 0.35f}, rad, 2 * s, {1, 1, 1, 0.25f});
+        paint.Text(L, s, e.fontSize, P(i.r), e.text.empty() ? "3D" : "3D: " + e.text, UITextAlign::Center, Fade(e.textColor, 0.6f));
+      }
+      break;
+    }
     case UIKind::RichText:
       paint.Box(L, s, P(i.r), e.color, rad);
       DrawRichText(i);

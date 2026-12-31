@@ -224,6 +224,7 @@ UI Designer 팔레트에서 끌어다 놓습니다. 모두 마우스·터치와 
 | `HintBar` (`Hints`) | `options: "A:선택|B:뒤로"` 버튼 안내 |
 | `Tooltip` | 아무 요소에 **UIHint**: `tooltip`, `delay` |
 | `BlurPanel` | `UILook.backgroundBlur`: 상자 뒤의 게임 화면을 흐리게(게임 화면만, 아래 UI는 아님) |
+| `View3D` | UI 안의 3D 모습(캐릭터 미리 보기): `text` = 카메라 오브젝트 이름. 미리 보기 카메라는 계층에서 게임 카메라 **뒤에** 두세요(첫 카메라가 게임 화면). 그 카메라가 보는 장면을 한 번 더 그리므로, 미리 볼 캐릭터는 멀리 떨어진 곳에 둡니다 |
 | 화면 쌓기 | `UICanvas.closeOnBack`: Escape·패드 B로 닫히고, 가장 위의 메뉴만 입력을 받음 |
 
 검사: `BDG_UILISTS_TEST`(1만 줄 목록의 한 프레임 입력+배치+그리기 CPU 시간을 로그 `uilists time`으로 남김).

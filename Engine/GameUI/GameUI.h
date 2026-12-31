@@ -43,6 +43,11 @@ public:
   // The picture behind the UI, for UILook.backgroundBlur: the texture drawn over `area` (flip: a render target).
   struct Backdrop { TextureHandle texture; Rect area; bool flip = true; };
   Backdrop backdrop;
+  // View3D elements: the scene as the camera object named by their `text` sees it. The host renders each one named by
+  // CameraViews() (as the last Layout placed it) and puts its picture into cameraPictures before drawing.
+  struct CameraView { std::string camera; int w = 0, h = 0; };
+  std::vector<CameraView> CameraViews() const;
+  std::map<std::string, TextureHandle> cameraPictures; // camera name -> render target colour (bottom-up)
   // One frame of input for the UI: the mouse, and what the keyboard / wheel gave since the last frame.
   struct Pointer {
     float x = 0, y = 0;
@@ -124,6 +129,7 @@ private:
     float clipRadius = 0;       // inside a mask: the clip is rounded
     Rect head;                  // tabs / expander: the header the pointer acts on
     bool flat = false;          // a container's cell or page: no shadow from a style
+    const std::string* styleName = nullptr; // the .uistyle it is under (for its tooltip)
   };
   const Item* Hit(float x, float y, bool controlsOnly) const;
   std::vector<std::string> Options(const UIElement& e) const;
