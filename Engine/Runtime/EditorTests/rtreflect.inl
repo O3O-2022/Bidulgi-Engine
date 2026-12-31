@@ -19,6 +19,14 @@ struct Out {
 };
 Out out;
 constexpr int kW = 640, kH = 360;
+// A software rasteriser (Mesa llvmpipe on a machine without a graphics card, WARP): the driver draws on the CPU inside the draw calls, so timings
+// say nothing about the GPU. Checks that time something log the number and leave the pass/fail to the pictures there.
+inline bool SoftwareRenderer(const bdg::RHI& rhi) {
+  std::string n = rhi.gpuName;
+  for (char& c : n) c = (char)std::tolower((unsigned char)c);
+  return n.find("llvmpipe") != std::string::npos || n.find("softpipe") != std::string::npos || n.find("swrast") != std::string::npos || n.find("software") != std::string::npos ||
+         n.find("warp") != std::string::npos || n.find("basic render") != std::string::npos;
+}
 
 struct Stage {
   bdg::RHI& rhi;
