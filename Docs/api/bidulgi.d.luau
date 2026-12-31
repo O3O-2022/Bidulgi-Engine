@@ -7,6 +7,19 @@ export type Behaviour = { [string]: any }
 declare function Behaviour<T>(class: T): T
 declare Vector3: { new: (x: number?, y: number?, z: number?) -> Vector3, zero: Vector3, one: Vector3, up: Vector3, forward: Vector3, right: Vector3 }
 
+export type AIPerception = {
+  targets: string,
+  sightRange: number,
+  sightAngle: number,
+  nearRange: number,
+  eyeHeight: number,
+  targetHeight: number,
+  hearingRange: number,
+  forgetTime: number,
+  interval: number,
+  [string]: any,
+}
+
 export type Animator = {
   graph: string,
   clip: string,
@@ -141,6 +154,19 @@ export type ColorGrading = {
   saturation: number,
   temperature: number,
   tint: number,
+  [string]: any,
+}
+
+export type Decal = {
+  material: string,
+  size: Vector3,
+  color: any,
+  opacity: number,
+  order: number,
+  fadeAngle: number,
+  normalScale: number,
+  lifetime: number,
+  fadeTime: number,
   [string]: any,
 }
 

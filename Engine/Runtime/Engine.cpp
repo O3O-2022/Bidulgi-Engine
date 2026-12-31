@@ -2462,6 +2462,7 @@ void UseEngineFolder() {
 
 bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
   UseEngineFolder(); // before the first log line: Bidulgi.log opens in the working folder
+  if (const char* log = std::getenv("BDG_LOG")) bdg::SetLogFile(log); // two scripted editors in one folder: one log each
   if (!desc || !out) { bdg::LogWarn("bdg_engine_create: desc and out must not be null"); return BDG_ERR_INVALID_ARG; }
   *out = nullptr;
   bdg::LogInfo("Bidulgi Engine {}", bdg_version_string());

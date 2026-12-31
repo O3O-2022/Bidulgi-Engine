@@ -7,7 +7,7 @@ function Invoke-Editor([string]$cfg, [hashtable]$envs, [int]$frames) {
   # not -Wait: that also waits for child processes, and the C# build server a project build starts lives 15 min
   if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Host "editor stopped after 10 min ($($envs.Keys -join ','))" }
   foreach ($k in $envs.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
-  $log = Get-Content Bidulgi.log -Raw -Encoding utf8
+  $log = Get-Content $(if ($env:BDG_LOG) { $env:BDG_LOG } else { 'Bidulgi.log' }) -Raw -Encoding utf8 # BDG_LOG: when groups run side by side here
   Write-Host "----- $cfg $($envs.Keys -join ',') (exit $($p.ExitCode))"; Write-Host $log
   if ($p.ExitCode -ne 0) { throw "editor exited with $($p.ExitCode)" }
   return $log
