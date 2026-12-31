@@ -3486,6 +3486,22 @@ struct CpuPhases {
 }
 std::string RenderCpuPhases() { return gPhases.text; }
 
+bool Renderer3D::GpuCullSurvivors(std::vector<std::pair<uint32_t, uint8_t>>& out) {
+  out.clear();
+  const GpuGroup& gg = gpuCam_;
+  if (!stats_.gpuCull || gg.runs.empty()) return false;
+  std::vector<uint32_t> cmd, ids;
+  if (!rhi_->ReadBufferBlocking(gg.commands, gg.runs.size() * 20, cmd) || !rhi_->ReadBufferBlocking(gg.ids, gg.slots * 4, ids)) return false;
+  for (size_t r = 0; r < gg.runs.size(); ++r)
+    for (uint32_t k = 0; k < cmd[r * 5 + 1] && gg.runs[r].first + k < ids.size(); ++k) {
+      float f;
+      std::memcpy(&f, &ids[gg.runs[r].first + k], 4);
+      out.push_back({(uint32_t)f, (uint8_t)gg.runs[r].lod});
+    }
+  std::sort(out.begin(), out.end());
+  return true;
+}
+
 void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camera3D& camIn, const Light3D& light,
                         const std::vector<DrawItem3D>& itemsIn, Color clear, const RenderExtras* extras, const QualitySettings* quality) {
   if (!rhi_ || !rt.Valid() || w <= 0 || h <= 0) return;
@@ -4510,6 +4526,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     (items[i].material.alpha == Material3D::Alpha::Blend ? blendList : opaqueList).push_back(i);
   }
   std::stable_sort(opaqueList.begin(), opaqueList.end(), [&](size_t x, size_t y) { return runKey(x) < runKey(y); });
+  if (debugCullCapture) {
+    debugCpuOpaque.clear();
+    for (size_t i : opaqueList) debugCpuOpaque.push_back({(uint32_t)i, lodOf[i]});
+  }
   auto dist = [&](size_t i) { return glm::distance(glm::vec3(items[i].model[3]), cam.position); };
   std::sort(blendList.begin(), blendList.end(), [&](size_t x, size_t y) { return dist(x) > dist(y); });
   std::vector<Run> runs = buildRuns(opaqueList, runKey, true);

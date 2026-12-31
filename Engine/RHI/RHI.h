@@ -172,6 +172,7 @@ public:
   bool     StartReadback(uint32_t slot, RenderTargetHandle rt); // false: the slot is still busy
   bool     FetchReadback(uint32_t slot, std::vector<float>& rgba, int32_t& w, int32_t& h);
   // The same for a buffer's first `bytes` (GFX-15: the counts the GPU culling wrote): desktop only, false elsewhere.
+  bool     ReadBufferBlocking(BufferHandle buffer, size_t bytes, std::vector<uint32_t>& words); // test hook: waits for the GPU (desktop only)
   uint32_t CreateBufferReadback();
   void     DestroyBufferReadback(uint32_t slot);
   bool     StartBufferReadback(uint32_t slot, BufferHandle buffer, size_t bytes); // false: the slot is still busy
