@@ -494,7 +494,7 @@ bool Import(cgltf_data* data, const fs::path& baseDir, const cgltf_options& opt,
 
   std::vector<int> nodeJoint;
   std::vector<const cgltf_skin*> meshSkin(data->meshes_count, nullptr);
-  if (data->skins_count) {
+  if (data->skins_count || (!out.morphNames.empty() && data->animations_count)) { // (blend shapes alone: weight clips without a skeleton)
     out.skinned = std::make_shared<SkinnedModelData>();
     BuildSkeleton(data, nodeJoint, out.skinned->skeleton);
     ReadClips(data, nodeJoint, meshGlobal, out.skinned->clips);
@@ -603,6 +603,7 @@ bool ImportGltfMemory(const void* bytes, size_t size, const fs::path& baseDir, I
 
 std::pair<float, float> OptimizeMesh(MeshData& m) { return Optimize(m); }
 std::pair<float, float> OptimizeMesh(MeshData& m, std::vector<SkinVertex>& skin) { return OptimizeSkinned(m, skin); }
+std::pair<float, float> OptimizeMeshMorph(MeshData& m, std::vector<SkinVertex>* skin, std::vector<MorphTarget>& morphs) { return OptimizeMorph(m, skin, morphs); }
 
 bool ImportGltf(const fs::path& path, ImportedModel& out, std::string* error, bool images) {
   std::vector<uint8_t> bytes;

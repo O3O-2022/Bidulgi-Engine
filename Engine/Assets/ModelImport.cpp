@@ -135,7 +135,8 @@ void BuildFbxSkeleton(const ufbx_scene* scene, std::map<const ufbx_node*, int>& 
 
 // 7-1: every animation stack sampled at 30 frames per second (ufbx evaluates layers, curves and constraints); a value
 // that never changes keeps one key.
-void ReadFbxClips(const ufbx_scene* scene, const std::map<const ufbx_node*, int>& nodeJoint, std::vector<AnimClip>& clips) {
+void ReadFbxClips(const ufbx_scene* scene, const std::map<const ufbx_node*, int>& nodeJoint, const std::map<const ufbx_blend_channel*, int>& morphIndex,
+                  std::vector<AnimClip>& clips) {
   constexpr double kRate = 30.0;
   for (size_t si = 0; si < scene->anim_stacks.count; ++si) {
     const ufbx_anim_stack* st = scene->anim_stacks.data[si];
@@ -172,6 +173,25 @@ void ReadFbxClips(const ufbx_scene* scene, const std::map<const ufbx_node*, int>
         }
         clip.channels.push_back(std::move(c));
       }
+    }
+    for (const auto& [channel, index] : morphIndex) { // ANIM-8: blend shape weights (ufbx evaluates 0..1), the same 30 fps sampling
+      AnimChannel c;
+      c.joint = index;
+      c.path = AnimChannel::Weight;
+      c.times.resize(frames);
+      c.values.resize(frames);
+      for (size_t f = 0; f < frames; ++f) {
+        const double local = std::min(len, f / kRate);
+        c.times[f] = (float)local;
+        c.values[f] = {(float)ufbx_evaluate_blend_weight(st->anim, channel, st->time_begin + local), 0.f, 0.f, 0.f};
+      }
+      bool constant = true;
+      for (size_t f = 1; f < frames && constant; ++f) constant = std::fabs(c.values[f].x - c.values[0].x) < 1e-6f;
+      if (constant) {
+        c.times.resize(1);
+        c.values.resize(1);
+      }
+      clip.channels.push_back(std::move(c));
     }
     if (!clip.channels.empty()) clips.push_back(std::move(clip));
   }
@@ -275,11 +295,31 @@ bool ImportFbxObj(const fs::path& path, ImportedModel& out, std::string* error, 
     return index;
   };
 
+  // ANIM-8: the blend channels of the file, one weight each by name (a channel named alike in two meshes shares its weight)
+  std::map<const ufbx_blend_channel*, int> morphIndex;
+  for (size_t mi = 0; mi < scene->meshes.count; ++mi)
+    for (const ufbx_blend_deformer* bd : scene->meshes.data[mi]->blend_deformers)
+      for (const ufbx_blend_channel* ch : bd->channels) {
+        if (!ch->target_shape || morphIndex.count(ch)) continue;
+        std::string name = Str(ch->name);
+        if (const size_t dot = name.find('.'); dot != std::string::npos && dot + 1 < name.size()) name = name.substr(dot + 1); // "Mesh.Smile"
+        if (name.empty()) name = std::format("Target{}", out.morphNames.size());
+        auto it = std::find(out.morphNames.begin(), out.morphNames.end(), name);
+        if (it == out.morphNames.end()) {
+          out.morphNames.push_back(name);
+          out.morphRest.push_back((float)ch->weight);
+          it = out.morphNames.end() - 1;
+        }
+        morphIndex[ch] = (int)(it - out.morphNames.begin());
+      }
+
   std::map<const ufbx_node*, int> nodeJoint; // 7-1
-  if (scene->skin_deformers.count) {
+  if (scene->skin_deformers.count || (!out.morphNames.empty() && scene->anim_stacks.count)) { // (blend shapes alone: weight clips without a skeleton)
     out.skinned = std::make_shared<SkinnedModelData>();
     BuildFbxSkeleton(scene, nodeJoint, out.skinned->skeleton);
-    ReadFbxClips(scene, nodeJoint, out.skinned->clips);
+    ReadFbxClips(scene, nodeJoint, morphIndex, out.skinned->clips);
+    out.skinned->skeleton.morphNames = out.morphNames;
+    out.skinned->skeleton.morphRest = out.morphRest;
   }
 
   // one primitive per mesh material part; instances per node using the mesh
@@ -297,6 +337,12 @@ bool ImportFbxObj(const fs::path& path, ImportedModel& out, std::string* error, 
       ip.material = part.index < mesh->materials.count ? material(mesh->materials.data[part.index]) : -1;
       MeshData& md = ip.mesh;
       const ufbx_skin_deformer* skinDef = out.skinned && mesh->skin_deformers.count ? mesh->skin_deformers.data[0] : nullptr;
+      std::vector<const ufbx_blend_channel*> channels; // this mesh's blend channels
+      for (const ufbx_blend_deformer* bd : mesh->blend_deformers)
+        for (const ufbx_blend_channel* ch : bd->channels)
+          if (morphIndex.count(ch)) channels.push_back(ch);
+      ip.morphs.resize(channels.size());
+      for (size_t k = 0; k < channels.size(); ++k) ip.morphs[k].index = morphIndex[channels[k]];
       for (size_t fi = 0; fi < part.face_indices.count; ++fi) {
         const ufbx_face face = mesh->faces.data[part.face_indices.data[fi]];
         const uint32_t n = ufbx_triangulate_face(tri.data(), tri.size(), mesh, face);
@@ -316,6 +362,10 @@ bool ImportFbxObj(const fs::path& path, ImportedModel& out, std::string* error, 
           }
           md.indices.push_back((uint32_t)md.vertices.size());
           md.vertices.push_back(v);
+          for (size_t k = 0; k < channels.size(); ++k) { // the offset of this vertex in each blend shape
+            const ufbx_vec3 d = ufbx_get_blend_shape_vertex_offset(channels[k]->target_shape, mesh->vertex_indices.data[ix]);
+            ip.morphs[k].dPos.push_back({(float)d.x, (float)d.y, (float)d.z});
+          }
           if (skinDef) {
             const uint32_t vert = mesh->vertex_indices.data[ix];
             int joints[8];
@@ -337,7 +387,9 @@ bool ImportFbxObj(const fs::path& path, ImportedModel& out, std::string* error, 
       }
       if (md.indices.empty()) continue;
       out.stats.sourceVertices += md.vertices.size();
-      auto [b, a] = ip.skin.empty() ? OptimizeMesh(md) : OptimizeMesh(md, ip.skin);
+      auto [b, a] = !ip.morphs.empty() ? OptimizeMeshMorph(md, ip.skin.empty() ? nullptr : &ip.skin, ip.morphs)
+                    : ip.skin.empty()  ? OptimizeMesh(md)
+                                       : OptimizeMesh(md, ip.skin);
       cacheBefore += b * md.indices.size();
       cacheAfter += a * md.indices.size();
       out.stats.vertices += md.vertices.size();
