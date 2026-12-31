@@ -9,8 +9,9 @@ using edtest_rtreflect::kW;
 using edtest_rtreflect::kH;
 using edtest_rtreflect::MeanDiff;
 struct Out {
-  int ran = 0, same = 0, moving = 0, fast = 0, used = 0;
-  double offMs = -1, onMs = -1, sameDiff = -1, movingDiff = -1, worstPx = -1;
+  int ran = 0, same = 0, moving = 0, fast = 0, used = 0, counts = 0, recolor = 0;
+  double offMs = -1, onMs = -1, sameDiff = -1, movingDiff = -1, worstPx = -1, recolorDiff = -1;
+  uint64_t objects = 0, triangles = 0, offObjects = 0;
   uint32_t draws[2] = {};
   std::string phasesOff, phasesOn;
 };
@@ -80,6 +81,26 @@ void Run(bdg::RHI& rhi) {
   }
   out.movingDiff = worst;
   out.moving = worst < (std::getenv("BDG_GPUCULL_TAA") ? 0.02 : 0.001) ? 1 : 0;
+  { // the counts of the GPU path arrive late but are real: objects in view and triangles of the scene pass
+    s.q.gpuCull = true;
+    s.Shot(8, bdg::DebugView::Lit);
+    out.objects = s.r.Stats().objects;
+    out.triangles = s.r.Stats().triangles;
+    s.q.gpuCull = false;
+    s.Shot(3, bdg::DebugView::Lit);
+    out.offObjects = s.r.Stats().objects;
+    out.counts = out.objects > 100 && out.objects <= out.offObjects * 2 && out.triangles > 1000 ? 1 : 0;
+  }
+  { // the object constants are kept while nothing changes: a changed material must still get through
+    for (bdg::DrawItem3D& it : s.items) it.material.baseColor.r = 1.f - it.material.baseColor.r;
+    s.q.gpuCull = false;
+    const std::vector<uint8_t> a = s.Shot(3, bdg::DebugView::Lit);
+    s.q.gpuCull = true;
+    s.Shot(3, bdg::DebugView::Lit);
+    const std::vector<uint8_t> b = s.Shot(3, bdg::DebugView::Lit);
+    out.recolorDiff = MeanDiff(a, b, 0, 0, kW, kH);
+    out.recolor = out.recolorDiff < (std::getenv("BDG_GPUCULL_TAA") ? 0.01 : 0.001) ? 1 : 0;
+  }
   out.fast = out.used && (edtest_rtreflect::SoftwareRenderer(rhi) || out.onMs * 2.0 <= out.offMs) ? 1 : 0; // (a software renderer draws inside the calls: the time is logged, not judged)
   out.ran = 1;
 }
@@ -90,7 +111,8 @@ void InjectGpuCullTest(bdg_engine* e, int frame, float) {
 }
 void ReportGpuCullTest(bdg_engine*) {
   const auto& o = edtest_gpucull::out;
-  bdg::LogInfo("gpucull test: ran={} used={} same={} moving={} fast={}", o.ran, o.used, o.same, o.moving, o.fast);
+  bdg::LogInfo("gpucull test: ran={} used={} same={} moving={} fast={} counts={} recolor={}", o.ran, o.used, o.same, o.moving, o.fast, o.counts, o.recolor);
+  bdg::LogInfo("gpucull test: counts from the GPU path {} objects, {} triangles (CPU path: {} objects); recolored picture diff {:.5f}", o.objects, o.triangles, o.offObjects, o.recolorDiff);
   bdg::LogInfo("gpucull test: CPU per Render call, 50176 objects: off {:.2f} ms ({} draws), on {:.2f} ms ({} draws); picture diff {:.5f}, moving cameras {:.5f}", o.offMs, o.draws[0], o.onMs, o.draws[1], o.sameDiff, o.movingDiff);
   if (!o.phasesOff.empty()) bdg::LogInfo("gpucull test: phases off: {}", o.phasesOff);
   if (!o.phasesOn.empty()) bdg::LogInfo("gpucull test: phases on: {}", o.phasesOn);

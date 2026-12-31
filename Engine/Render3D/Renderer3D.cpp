@@ -3042,6 +3042,7 @@ void Renderer3D::Shutdown() {
   for (PipelineHandle p : {decalA_, decalN_, gpuCull_}) rhi_->DestroyPipeline(p);
   for (BufferHandle b : {gpuCam_.bounds, gpuCam_.commands, gpuCam_.ids, gpuCam_.table, gpuCam_.state, gpuCullUbo_}) rhi_->DestroyBuffer(b);
   rhi_->DestroyTexture(gpuCam_.occTex);
+  for (uint32_t slot : gpuCam_.reads) rhi_->DestroyBufferReadback(slot);
   gpuCam_ = {};
   for (RenderTargetHandle t : {decalAlbedo_, decalNormal_}) rhi_->DestroyRenderTarget(t);
   rhi_->DestroyBuffer(decalFrame_);
@@ -4300,22 +4301,42 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   float pxPerUnitGpu = 0.f;
   if (gpuMode) {
     pxPerUnitGpu = cam.orthoSize > 0.f ? (float)h / (2.f * cam.orthoSize) : (float)h / (2.f * std::tan(glm::radians(cam.fovY) * 0.5f));
-    uint64_t lh = 1469598103934665603ull, dh = lh;
-    auto mix = [](uint64_t h, uint64_t v) { return (h ^ v) * 1099511628211ull; };
+    constexpr uint64_t K = 1099511628211ull, S0 = 1469598103934665603ull;
+    uint64_t L[4] = {S0, S0 + 1, S0 + 2, S0 + 3}, Dm[4] = {S0, S0 + 1, S0 + 2, S0 + 3}, Mh[4] = {S0, S0 + 1, S0 + 2, S0 + 3}; // four chains: the multiplies overlap
+    uint32_t ln = 0, dn = 0, mn = 0;
+    auto ml = [&](uint64_t v) { L[ln & 3] = (L[ln & 3] ^ v) * K; ++ln; };
+    auto md = [&](uint64_t v) { Dm[dn & 3] = (Dm[dn & 3] ^ v) * K; ++dn; };
+    auto mm = [&](uint64_t v) { Mh[mn & 3] = (Mh[mn & 3] ^ v) * K; ++mn; };
+    auto pf = [](float x, float y) { uint32_t a, b; std::memcpy(&a, &x, 4); std::memcpy(&b, &y, 4); return ((uint64_t)a << 32) | b; };
     for (size_t i = 0; i < items.size() && gpuMode; ++i) {
-      if (!drawable[i]) { lh = mix(lh, 0xdeadull); continue; }
+      if (!drawable[i]) { ml(0xdeadull); continue; }
       const Material3D& m = items[i].material;
-      if (m.alpha == Material3D::Alpha::Blend) { lh = mix(lh, 0xb1e4dull); blendList.push_back(i); continue; }
+      if (m.alpha == Material3D::Alpha::Blend) { ml(0xb1e4dull); blendList.push_back(i); continue; }
       if (m.graph || (velocityOn && (items[i].mesh->poseSerial || items[i].sharp))) { gpuMode = false; break; }
       const Mesh3D* mesh = items[i].mesh;
-      lh = mix(lh, (uint64_t)(uintptr_t)mesh);
-      lh = mix(lh, (uint64_t)pipeOf(m).id | ((uint64_t)m.baseMap.id << 32));
-      lh = mix(lh, (uint64_t)m.metalRoughMap.id | ((uint64_t)m.normalMap.id << 32));
-      lh = mix(lh, (uint64_t)m.occlusionMap.id | ((uint64_t)m.emissiveMap.id << 32));
-      lh = mix(lh, (uint64_t)m.heightMap.id | ((uint64_t)(mesh->boundsMin != mesh->boundsMax) << 32) | ((uint64_t)mesh->lods.size() << 40));
+      ml((uint64_t)(uintptr_t)mesh);
+      ml((uint64_t)pipeOf(m).id | ((uint64_t)m.baseMap.id << 32));
+      ml((uint64_t)m.metalRoughMap.id | ((uint64_t)m.normalMap.id << 32));
+      ml((uint64_t)m.occlusionMap.id | ((uint64_t)m.emissiveMap.id << 32));
+      ml((uint64_t)m.heightMap.id | ((uint64_t)(mesh->boundsMin != mesh->boundsMax) << 32) | ((uint64_t)mesh->lods.size() << 40));
       const uint64_t* wd = (const uint64_t*)&items[i].model;
-      for (int k = 0; k < 8; ++k) dh = mix(dh, wd[k]);
+      for (int k = 0; k < 8; ++k) md(wd[k]);
+      // what the object constants are made of besides the placement
+      mm(pf(m.baseColor.r, m.baseColor.g)); mm(pf(m.baseColor.b, m.baseColor.a)); mm(pf(m.metallic, m.roughness));
+      mm(pf(m.emissive.r, m.emissive.g)); mm(pf(m.emissive.b, m.normalScale)); mm(pf(m.occlusionStrength, m.alphaCutoff));
+      mm(pf(m.anisotropyAngle, m.heightScale)); mm(pf(m.clearCoat, m.clearCoatRoughness)); mm(pf(m.subsurface, m.sheen));
+      mm(pf(m.sheenColor.r, m.sheenColor.g)); mm(pf(m.sheenColor.b, m.sheenRoughness)); mm(pf(m.subsurfaceColor.r, m.subsurfaceColor.g));
+      mm(pf(m.subsurfaceColor.b, m.anisotropy));
+      mm((uint64_t)m.unlit | ((uint64_t)m.alpha << 1) | ((uint64_t)items[i].sharp << 4) | ((uint64_t)items[i].lod << 8) | ((uint64_t)(usesLightmap.empty() ? 0 : usesLightmap[i]) << 16));
     }
+    const uint64_t lh = ((L[0] * K ^ L[1]) * K ^ L[2]) * K ^ L[3], dh = ((Dm[0] * K ^ Dm[1]) * K ^ Dm[2]) * K ^ Dm[3];
+    uint64_t objKey = (((Mh[0] * K ^ Mh[1]) * K ^ Mh[2]) * K ^ Mh[3]) * K ^ (lh * K ^ dh);
+    for (int pi = 0; pi < bakedProbes_; ++pi) { // the baked probe an object takes its sky from
+      objKey = (objKey ^ pf(probes_[pi].boxMin.x, probes_[pi].boxMin.y)) * K;
+      objKey = (objKey ^ pf(probes_[pi].boxMax.x, probes_[pi].boxMax.y)) * K;
+      objKey = (objKey ^ pf(probes_[pi].boxMin.z, probes_[pi].boxMax.z)) * K;
+    }
+    gg.objKey = objKey;
     if (!gpuMode) {
       blendList.clear();
       computeLods(); // the CPU lists after all
@@ -4513,6 +4534,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   if (items.size() > objectCapacity_) {
     rhi_->DestroyBuffer(objectBuffer_);
     objectCapacity_ = std::max<size_t>(items.size(), 256) * 2;
+    objectsHash_ = 0; // (a new buffer: nothing in it)
     objectBuffer_ = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, objectCapacity_ * sizeof(ObjectData), true);
   }
   if (indexStream.size() > indexCapacity_) {
@@ -4555,14 +4577,28 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->BindTexture(0, useOcc ? gg.occTex : white_);
     rhi_->Dispatch(gpuCull_, (uint32_t)((items.size() + 63) / 64));
     rhi_->ComputeBarrier();
+    // the counts of the run (objects kept, triangles) read back without waiting: they arrive a frame or two late
+    for (uint32_t& slot : gg.reads) if (!slot) slot = rhi_->CreateBufferReadback();
+    std::vector<uint32_t> got;
+    for (uint32_t k = 0; k < 3; ++k) {
+      if (!rhi_->FetchBufferReadback(gg.reads[k], got) || got.size() < gg.runs.size() * 5) continue;
+      uint64_t objs = 0, tris = 0;
+      for (size_t r = 0; r < gg.runs.size(); ++r) { objs += got[r * 5 + 1]; tris += (uint64_t)got[r * 5] / 3 * got[r * 5 + 1]; }
+      gg.shownObjects = objs;
+      gg.shownTriangles = tris;
+    }
+    if (rhi_->StartBufferReadback(gg.reads[gg.readNext % 3], gg.commands, gg.runs.size() * 20)) ++gg.readNext;
   }
   stats_.gpuCull = gpuMode;
   gPhases.Mark("culling, runs");
-  std::vector<ObjectData> objects(items.size());
+  // GFX-15: the object constants (placement, material, probe) are made again only when something they come from changed; the buffer keeps them
+  const bool objSkip = gpuMode && gg.objKey == objectsHash_ && objectsHash_ != 0;
+  objectsHash_ = gpuMode ? gg.objKey : 0;
+  std::vector<ObjectData> objects(objSkip ? 0 : items.size());
   std::vector<float> matBlock(4, 0.f); // graph materials' parameters (storage buffer 12): per object [time, parameters...] in vec4 slots
   static const auto matClock0 = std::chrono::steady_clock::now();
   const float matTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - matClock0).count();
-  for (size_t k = 0; k < items.size(); ++k) {
+  for (size_t k = 0; k < items.size() && !objSkip; ++k) {
     if (!drawable[k]) continue;
     const DrawItem3D& it = items[k];
     ObjectData& o = objects[k];
@@ -4802,6 +4838,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   stats_.graphMaterials = graphCount;
   stats_.graphPending = graphWaiting;
   stats_.gpuCull = gpuMode;
+  stats_.gpuCullLag = gpuMode ? 2 : 0;
   stats_.occluded = occludedCount;
   stats_.trianglesSaved = trianglesSaved;
   std::memcpy(stats_.lodCounts, lodCounts, sizeof(lodCounts));
@@ -5272,7 +5309,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     if (!(gpuMode && r < opaqueRuns)) triangles_ += (uint64_t)((lodOf[runs[r].item] ? items[runs[r].item].mesh->lods[lodOf[runs[r].item] - 1].indexCount : items[runs[r].item].mesh->indexCount) / 3) * runs[r].count;
   }
   stats_.sceneDraws = sceneDraws;
-  stats_.objects = opaqueList.size() + blendList.size();
+  stats_.objects = opaqueList.size() + blendList.size() + (gpuMode ? gg.shownObjects : 0); // (GPU culling: what the newest readback said)
+  if (gpuMode) triangles_ += gg.shownTriangles;
   stats_.culled = culled;
   stats_.shadowCulled = shadowCulled;
   stats_.lightmapped = 0;
