@@ -259,6 +259,10 @@ UI Designer 팔레트 아래쪽에서 끌어다 놓습니다. 그림 파일 없�
 ## 템플릿 적용과 화면 가장자리 (GUI-7)
 
 - `pixelhop` = `pixel` 스타일(점수·최고 점수 판, 일시 정지 버튼, 일시 정지·설정 창), `thirdperson` = `action` 스타일(HUD, 일시 정지·저장·설정 창). 만드는 곳은 `tools/gen_pixelhop.py`·`tools/gen_menus.py`.
+- `platformer2d` = `pixel`, `fps` = `clean`(HUD·처음 화면·메뉴), `arena` = `action`, `webrunner` = `clean`.
+- 설정 화면(완성품·메뉴의 화면 탭)에 광선 그림자·반사·간접광이 있고, `Settings.IsSupported`가 false인 PC에서는 회색입니다. `bind: "settings:…"`로 묶은 위젯은 자동으로 회색이 됩니다.
+- 해상도 목록(`Settings.Resolutions()`)은 지금 화면 크기가 맨 앞입니다.
+- `.ui` 화면은 장면에서 이름으로 여는 것이라 `bdg build`가 항상 패키지에 넣습니다.
 - 노치·둥근 모서리: HUD를 `UIFit.safeArea` 안에 둡니다. 웹은 브라우저의 `env(safe-area-inset-*)`를 읽고, PC는 0입니다. 시험할 때는 `BDG_SAFE_AREA="왼,위,오른,아래"`(픽셀).
 - 넓은 창(저장·설정)은 `matchHeight: 0.25`라 세로 화면에서도 잘리지 않습니다(글자는 작아집니다).
 - 웹 확인은 C#을 쓰지 않는 `pixelhop`으로 했습니다(C# 템플릿은 웹 빌드 불가). 실제 노치 기기·휴대폰 브라우저에서는 확인하지 못했습니다.

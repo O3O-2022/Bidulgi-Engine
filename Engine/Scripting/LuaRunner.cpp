@@ -189,7 +189,11 @@ int LuaRunner::NativeReq(lua_State* L) {
     }
   std::string json;
   if (!ToJson(L, 1, json, 0)) luaL_error(L, "the request is too deep or too big");
+  // A request that makes the engine do real work once (a screen loaded, the ray tracing device made at the first
+  // Settings.IsSupported) is not the script running long: that time is given back. Small calls count as before.
+  const double asked = NowSec();
   const std::string answer = HandleScriptRequest(*r->scene_, *r->bus_, json);
+  if (const double took = NowSec() - asked; took > 0.01) r->deadline_ += took;
   yyjson_doc* d = yyjson_read(answer.data(), answer.size(), 0);
   yyjson_val* root = d ? yyjson_doc_get_root(d) : nullptr;
   if (root && yyjson_get_bool(yyjson_obj_get(root, "ok"))) {

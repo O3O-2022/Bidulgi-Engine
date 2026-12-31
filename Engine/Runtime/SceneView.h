@@ -207,12 +207,12 @@ public:
   struct Culprit { std::string id, name; double triangles = 0; int draws = 0; };
   std::vector<Culprit> BudgetCulprits() const;            // heaviest objects of the last render (3 at most)
   std::string DescribeBudget() const;                     // "Android · 보통 · Draw 11 / 200 · ..." (log, bdg budget)
-  // Game view (queue 3-6): the scene seen by its first Camera component, no editor overlays. `playTime` < 0: not
-  // playing (the corner badge says so).
+  // Game view (queue 3-6): the scene seen by its first Camera component, no editor overlays. The play state shows on
+  // the Game tab's bar (Engine.cpp), not over the picture: a HUD may sit in any corner.
   void RenderGame(EditorModel& model, const AssetDatabase* assets, const Widget& view, float scale);
   bool hideGameOverlays = false; // "Game 화면만" capture: no badge / safe-area marks over the picture
   GameFrame gameFrame; // convenience tools: the picked device's picture and safe area inside the Game view (set by Engine each frame)
-  void DrawGame(Widget& w, UIContext& ui, double playTime);
+  void DrawGame(Widget& w, UIContext& ui);
   bool holdTime = false; // checks: waterTime stays as they set it (waves and clouds in the same place in every run)
   double waterTime = 0; // seconds the water waves have run (GFX-2): game time while playing, else the clock
   uint64_t GameFrames() const { return gameFrames_; } // test hook: game views rendered
