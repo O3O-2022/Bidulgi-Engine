@@ -8,6 +8,7 @@
 #include "Render2D/Batch2D.h"
 #include "Runtime/EditorModel.h"
 #include "Runtime/GraphEditor.h"
+#include "Runtime/NodeStyle.h"
 #include "Runtime/GraphHistoryPanel.h"
 #include "Scene/Scene.h"
 #include "UI/Theme.h"
@@ -20,7 +21,7 @@
 namespace bdg {
 
 namespace {
-constexpr float kOpW = 124, kNodeW = 184, kHead = 24, kRow = 20; // the same as GraphEditor.cpp
+constexpr float kOpW = 124, kNodeW = 184, kHead = 26, kRow = 20; // the same as GraphEditor.cpp
 constexpr float kNoteHead = 30, kNoteMinW = 140, kNoteMinH = 80;
 
 Color A(Color c, float a) { return {c.r, c.g, c.b, a}; }
@@ -49,15 +50,7 @@ std::string LiteralType(const std::string& text) { // what a new node's default 
 }
 } // namespace
 
-Color GraphEditor::TypeColor(const std::string& type) {
-  if (type == "exec") return {1, 1, 1, 0.92f};
-  if (type == "number") return Hx(0x5DCAA5);
-  if (type == "bool") return Hx(0xF0997B);
-  if (type == "vector") return Hx(0xE8C468);
-  if (type == "text") return Hx(0xC9A0E8);
-  if (type == "object") return Hx(0x85B7EB);
-  return Hx(0x9AA0A6);
-}
+Color GraphEditor::TypeColor(const std::string& type) { return nodestyle::TypeColor(type); }
 
 std::string GraphEditor::PinType(const GraphNode& n, const std::string& pin, bool input) const {
   const std::string& op = n.op;
@@ -127,7 +120,7 @@ void GraphEditor::CarryInside() {
       if (n.op == "Note") NoteSize(n, w, h);
       else {
         const Spec& s = SpecOf(n);
-        w = s.compact ? kOpW : kNodeW;
+        w = NodeWidth(s);
         h = NodeHeight(s, n);
       }
       if (n.x >= note->x && n.y >= note->y && n.x + w <= note->x + nw && n.y + h <= note->y + nh) carried_.insert(n.id);
@@ -172,7 +165,7 @@ std::string GraphEditor::AddNote(EditorModel& model, const std::string& title, f
       if (n->op == "Note") NoteSize(*n, w, h);
       else {
         const Spec& s = SpecOf(*n);
-        w = s.compact ? kOpW : kNodeW;
+        w = NodeWidth(s);
         h = NodeHeight(s, *n);
       }
       x0 = std::min(x0, n->x); y0 = std::min(y0, n->y); x1 = std::max(x1, n->x + w); y1 = std::max(y1, n->y + h);
@@ -277,10 +270,15 @@ void GraphEditor::DrawLive(Batch2D& b, UIContext& ui, const Theme& t, float nfs)
         const std::string* v = live_->Value(n.id + "." + in.pin);
         float px, py;
         if (!v || !PinScreen(l, in.pin, PartKind::InDot, px, py)) continue;
-        // an operator node is small: its symbol sits right of the fields, so the value goes outside, left of the
-        // input dot (an expression input has no wire coming in there)
-        const float right = l.spec->compact ? l.x - std::max(4.f, 6.f * zoom) - 4 * zoom : l.x + l.w - 4 * zoom;
-        chip(right, py, "= " + GraphValueChip(*v, 10), false);
+        // outside the node, so that it never covers what is typed in the box: left of the input dot (an expression input
+        // has no wire coming in there), or right of the node when another node is in the way on the left
+        const std::string text = "= " + GraphValueChip(*v, 10);
+        const float w = ui.Measure(cfs, text) + 10 * std::max(0.6f, zoom), gap = 4 * std::max(0.6f, zoom);
+        auto free = [&](float x0) {
+          return std::none_of(vis_.begin(), vis_.end(), [&](const NL& o) { return o.node != l.node && x0 < o.x + o.w && o.x < x0 + w && py - cfs < o.y + o.h && o.y < py + cfs; });
+        };
+        const float left = l.x - gap - w, beside = l.x + l.w + gap;
+        chip((free(left) || !free(beside) ? left : beside) + w, py, text, false);
       }
     }
   // where the line waits: the node outlined, and a note under it with why

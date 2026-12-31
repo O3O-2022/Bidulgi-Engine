@@ -4,6 +4,7 @@
 #include "Render3D/DynamicGI.h"
 #include "Render3D/PathReference.h"
 #include <cmath>
+#include <cstring>
 #include <glm/gtc/matrix_transform.hpp>
 #include <memory>
 
@@ -208,4 +209,37 @@ TEST_CASE("GI Tier 1: a metallic factor of 1 with a metal map that is 0 leaves t
   gi.SetScene(w.items, [](TextureHandle) { return glm::vec3(0.f); }); // every map reads 0: the stone and wood of an imported scene
   CHECK(gi.Albedos().size() == 12);
   CHECK(std::fabs(gi.Albedos()[0].x - 0.6f) < 1e-4f);
+}
+
+TEST_CASE("GI Tier 1: rays traced on a worker give the same grid as the same update on this thread (GI trace off the render thread)") {
+  World w;
+  Room(w);
+  const Light3D sun = Sun();
+  DynamicGI::Settings s;
+  s.probesPerUpdate = 5; // a few probes: the renderer's settled state is one or two
+  s.raysPerProbe = 256;
+  s.hysteresis = 0.9f;
+  DynamicGI a, b;
+  for (DynamicGI* g : {&a, &b}) {
+    g->Configure(Grid());
+    CHECK(g->SetScene(w.items));
+    DynamicGI::Settings all = s;
+    all.probesPerUpdate = (int)g->Probes();
+    g->Update(sun, all); // seeded alike
+  }
+  for (int i = 0; i < 4; ++i) {
+    a.Update(sun, s);
+    b.StartUpdate(sun, s);
+    CHECK(b.Pending());
+    b.Sync(); // a reader that cannot know waits
+    double us = 0;
+    CHECK(b.Finish(&us) == 5);
+    CHECK(!b.Pending());
+    CHECK(us > 0);
+  }
+  CHECK(a.SH() == b.SH());
+  CHECK(a.Visibility().size() == b.Visibility().size() &&
+        std::memcmp(a.Visibility().data(), b.Visibility().data(), a.Visibility().size() * sizeof(float)) == 0); // (the mask words are bits, some are NaN as floats)
+  CHECK(a.RaysTraced() == b.RaysTraced());
+  b.StartUpdate(sun, s); // a job still running when the object goes away is waited for
 }

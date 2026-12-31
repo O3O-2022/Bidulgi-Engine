@@ -89,6 +89,9 @@ struct RtReflectFrame {
   enum class Pass { Reflections, SunShadows, IndirectLight }; // which shader writes the image
   Pass pass = Pass::Reflections;
   float sunRadius = 0.009f;  // SunShadows (GFX-13): the disc's angular radius, radians
+  uint32_t sunRays = 1;      // ... and rays per texel
+  SharedImage surface;       // ... from the prepass surfaces (world normal, view depth), the image's size
+  glm::vec3 camFwd{0, 0, -1};
   float giRange = 4.f;       // IndirectLight (GFX-11): surfaces further than this are the probes' business
   // the drawn sky, what rays that leave the scene see (drawn = false: `sky` above, `ground` below)
   bool skyDrawn = false;

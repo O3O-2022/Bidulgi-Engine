@@ -932,7 +932,7 @@ void InjectUIListsTest(bdg_engine* e, int frame, float) {
     one(R"({"kind":"ListView","size":[300,200],"fontSize":20})", std::format(R"({{"items":"{}","itemHeight":40}})", many));
     (void)st.Draw();
     bdg::Font* font = e->hasFont ? &e->font : nullptr;
-    double total = 0;
+    std::vector<double> took;
     for (int k = 0; k < 120; ++k) {
       element("c").scroll.y = (float)(k * 997 % 390000);
       const auto t0 = std::chrono::steady_clock::now();
@@ -941,11 +941,13 @@ void InjectUIListsTest(bdg_engine* e, int frame, float) {
       st.batch.Begin(st.w, st.h);
       st.ui.Draw(e->model->scene, st.batch, font, e->rhi, view, st.assets);
       st.batch.End();
-      total += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      took.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
       e->rhi.EndRenderTarget();
     }
-    bdg::LogInfo("uilists time: {:.3f} ms a frame, {} quads (10,000 lines)", total / 120, st.batch.QuadsThisFrame());
-    check("fast", total / 120 < 1.0);
+    std::sort(took.begin(), took.end()); // the middle one: a single frame the PC spent elsewhere does not count
+    const double ms = took[took.size() / 2];
+    bdg::LogInfo("uilists time: {:.3f} ms a frame (median, slowest {:.3f}), {} quads (10,000 lines)", ms, took.back(), st.batch.QuadsThisFrame());
+    check("fast", ms < 1.0);
   }
   one(R"({"kind":"TileView","size":[300,200],"fontSize":20})", std::format(R"({{"items":"{}","itemHeight":50,"tileWidth":100}})", many));
   (void)st.Draw();

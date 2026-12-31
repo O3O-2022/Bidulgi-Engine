@@ -767,6 +767,7 @@ void AiPanel::Tick(EditorModel& model, Widget& dock, const std::string& projectR
   d.titles["ai"] = "AI";
   d.menuOnly.insert("ai");
   if (d.FindLeaf("anim.details") >= 0) return; // the Animation layout has its own bottom row
+  if (!d.spill.empty() && d.FindLeaf("ai") < 0) return; // the Graph layout takes it when it is asked for
   if (d.FindLeaf("ai") < 0) {
     if (Busy() && shownOnce_) Stop(); // the panel was closed while the agent worked
     int leaf = d.FindLeaf("problems");

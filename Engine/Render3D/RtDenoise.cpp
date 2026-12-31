@@ -43,7 +43,17 @@ void main() {
   if (g.w > 60000.0 || a == 0.0) { oColor = vec4(0.0, -1.0, 0.0, 0.0); return; }
   vec2 puv;
   float n = Back(g.w, puv) ? min(texelFetch(uPrevInfo, ivec2(puv * uP.xy), 0).x + 1.0, 64.0) : 1.0;
-  oColor = vec4(n, g.w, abs(a) - 1.0, 0.0);
+  float s = abs(a) - 1.0;
+  if (uQ2.w > 0.5) { // the penumbra's half width in pixels: the widest any ray nearby that was stopped knows of
+    s = 0.0;
+    ivec2 top = ivec2(uP.xy) - 1;
+    for (int y = -2; y <= 2; ++y)
+      for (int x = -2; x <= 2; ++x) {
+        float q = texelFetch(uRaw, clamp(ivec2(gl_FragCoord.xy) + ivec2(x, y) * 2, ivec2(0), top), 0).a;
+        if (q < 0.0) s = max(s, (-q - 1.0) * 16.0);
+      }
+  }
+  oColor = vec4(n, g.w, s, 0.0);
 }
 )";
 // colour: rgb premultiplied by the share of hits, a = that share
@@ -61,8 +71,9 @@ void main() {
   if (info.y < 0.0) { oColor = vec4(0.0); return; }
   vec4 fresh = Sample(p), mean = vec4(0.0), mean2 = vec4(0.0);
   float n = 0.0;
-  for (int y = -2; y <= 2; ++y)
-    for (int x = -2; x <= 2; ++x) {
+  int reach = uQ2.w > 0.5 ? 1 : 2;
+  for (int y = -reach; y <= reach; ++y)
+    for (int x = -reach; x <= reach; ++x) {
       ivec2 q = clamp(p + ivec2(x, y), ivec2(0), top);
       if (texelFetch(uRaw, q, 0).a == 0.0) continue;
       vec4 s = Sample(q);
@@ -75,8 +86,10 @@ void main() {
   vec2 puv;
   if (info.x > 1.5 && Back(info.y, puv)) {
     vec4 hist = textureLod(uHist, puv, 0.0);
+    if (uQ2.w > 0.5 && all(lessThan(abs(puv * uP.xy - gl_FragCoord.xy), vec2(0.1)))) // a still view: reading between texels would
+      hist = texelFetch(uHist, p, 0);                                               // spread every shadow edge a little each frame
     // inside what the neighbours show now: a sharp mirror's history follows at once, a rough surface's noise is left its room
-    vec4 room = dev * mix(1.25, 3.0, smoothstep(0.05, 0.4, info.z)) * uQ2.y;
+    vec4 room = dev * (uQ2.w > 0.5 ? 3.0 : mix(1.25, 3.0, smoothstep(0.05, 0.4, info.z)) * uQ2.y);
     hist = clamp(hist, mean - room, mean + room);
     fresh = mix(hist, fresh, max(1.0 / info.x, uQ2.x));
   }
@@ -91,9 +104,9 @@ void main() {
   vec4 info = texelFetch(uInfo, p, 0), centre = texelFetch(uSrc, p, 0);
   if (info.y < 0.0) { oColor = vec4(0.0); return; }
   bool last = uP.w >= uQ2.z; // the last pass takes the premultiplication away
-  float wide = smoothstep(0.08, 0.4, info.z);
+  float wide = uP.w < 0.5 ? 0.0 : uQ2.w > 0.5 ? step(3.0, info.z) : smoothstep(0.08, 0.4, info.z); // (step 0: no filter asked for)
   if (wide <= 0.0) { oColor = last ? vec4(centre.rgb / max(centre.a, 1e-4), centre.a) : centre; return; } // a mirror stays sharp
-  int gap = max(1, int(uP.w * wide + 0.5));
+  int gap = uQ2.w > 0.5 ? max(1, int(info.z * 0.25 + 0.5)) : max(1, int(uP.w * wide + 0.5));
   vec3 n0 = normalize(textureLod(uGeo, vUV, 0.0).xyz);
   vec4 sum = centre * 4.0;
   float wsum = 4.0;
@@ -164,7 +177,8 @@ TextureHandle RtDenoise::Run(View& v, TextureHandle raw, TextureHandle geo, int3
   d.p[2] = valid && v.valid ? 1.f : 0.f;
   d.q[0] = settings.minWeight;
   d.q[1] = settings.room;
-  d.q[2] = (float)(1 << (std::max(settings.passes, 1) - 1));
+  d.q[3] = settings.penumbra ? 1.f : 0.f;
+  d.q[2] = settings.passes > 0 ? (float)(1 << (settings.passes - 1)) : 0.f;
   const int prev = v.cur, next = 1 - v.cur;
   auto pass = [&](RenderTargetHandle target, PipelineHandle pipeline, TextureHandle src, float gap) {
     d.p[3] = gap;
@@ -185,7 +199,7 @@ TextureHandle RtDenoise::Run(View& v, TextureHandle raw, TextureHandle geo, int3
   int side = 0;
   for (int i = 0; i < std::max(settings.passes, 1); ++i) {
     side = i & 1;
-    pass(v.filter[side], filter_, smooth, (float)(1 << i));
+    pass(v.filter[side], filter_, smooth, settings.passes > 0 ? (float)(1 << i) : 0.f);
     smooth = rhi_->RenderTargetColor(v.filter[side]);
   }
   v.cur = next;
