@@ -7,6 +7,7 @@
 //   off     with the setting off the picture has no trace of the boxes (the test would pass without rays otherwise)
 //   edge    SSR on too: no jump across the edge of the picture where SSR gives way to the rays
 #include "Render3D/PathReference.h"
+#include "Render3D/RtReflect.h"
 namespace edtest_rtreflect {
 struct Out {
   int ran = 0, floorOk = 0, wallOk = 0, rough = 0, off = 0, edge = 0;
@@ -308,3 +309,144 @@ void ReportRtReflectTest(bdg_engine*) {
                o.floorErr, o.floorN, o.wallErr, o.wallN, o.offErr, o.roughDiff, o.offscreen, o.edgeStep, o.ms);
 }
 BDG_EDITOR_TEST("BDG_RTREFLECT_TEST", InjectRtReflectTest, ReportRtReflectTest)
+
+// GFX-11 fine indirect light (BDG_RTGI_TEST=1, --frames 12). The same Stage, the "indirect light" view (ambient / (1 + ambient), tone mapping off): the light a
+// pixel's surface gets from all around, as the rays and the accumulation give it, against the mean of many samples of the same ray taken on the CPU.
+//   pipeline  rays on: the picture agrees with the mean ray sample (accumulation, blur, upsampling lose little)
+//   teeth     rays off: it does not (the probe's hemisphere light is not the room's light)
+//   blotch    the sun dims; a second later no pixel is far from the new value
+//   ghost     a box moves; where it was, the picture has the new light, nothing of the old
+namespace edtest_rtgi {
+struct Out {
+  int ran = 0, pipeline = 0, teeth = 0, blotch = 0, ghost = 0;
+  double err = -1, offErr = -1, worst = -1, ghostErr = -1, ms = -1;
+};
+Out out;
+using edtest_rtreflect::Stage;
+using edtest_rtreflect::At;
+using edtest_rtreflect::kW;
+using edtest_rtreflect::kH;
+using edtest_rtreflect::Linear;
+
+glm::vec3 Ambient(const std::vector<uint8_t>& px, int x, int y) {
+  const size_t i = At(x, y); // a debug view is written as it is, without the display curve
+  const glm::vec3 c = glm::min(glm::vec3(px[i], px[i + 1], px[i + 2]) / 255.f, glm::vec3(0.985f));
+  return c / (glm::vec3(1.f) - c);
+}
+// Pixels of the picture (every 3rd) and what the mean ray sample says there; `at` selects those worth comparing (region of the picture)
+struct Expect {
+  std::vector<glm::ivec2> px;
+  std::vector<glm::vec3> value;
+};
+Expect Expected(const Stage& s, bdg::DynamicGI& world, const std::function<bool(int, int)>& pick, int samples) {
+  Expect e;
+  const glm::mat4 inv = glm::inverse(s.ViewProj());
+  for (int y = 2; y < kH - 2; y += 3)
+    for (int x = 2; x < kW - 2; x += 3) {
+      if (!pick(x, y)) continue;
+      const glm::vec2 ndc = glm::vec2((x + 0.5f) / kW, 1.f - (y + 0.5f) / kH) * 2.f - 1.f;
+      const glm::vec4 farP = inv * glm::vec4(ndc, 1.f, 1.f);
+      const glm::vec3 d = glm::normalize(glm::vec3(farP) / farP.w - s.cam.position);
+      bdg::RayHit h;
+      if (!world.Scene().Intersect(s.cam.position, d, 1e30f, h) || h.backface) continue;
+      const glm::vec3 n = world.Normals()[h.tri], p = s.cam.position + d * h.t;
+      glm::vec3 sum(0.f);
+      for (int k = 0; k < samples; ++k) sum += bdg::RtReflect::GiSample(world, s.light, p, n, (uint32_t)k * 2654435761u + 7u, bdg::RtReflect::kGiRange);
+      e.px.push_back({x, y});
+      e.value.push_back(sum / (float)samples);
+    }
+  return e;
+}
+// mean of |engine - expected| / (expected + 0.05) over the compared pixels (a relative error that does not blow up in the dark), and the worst 1 %
+void Compare(const std::vector<uint8_t>& px, const Expect& e, double& mean, double& p99) {
+  std::vector<double> errs;
+  for (size_t i = 0; i < e.px.size(); ++i) {
+    const glm::vec3 a = Ambient(px, e.px[i].x, e.px[i].y), b = e.value[i];
+    errs.push_back((std::fabs(a.x - b.x) + std::fabs(a.y - b.y) + std::fabs(a.z - b.z)) / (b.x + b.y + b.z + 0.15));
+  }
+  if (std::getenv("BDG_RTGI_DEBUG") && !e.px.empty()) {
+    double a = 0, b = 0;
+    for (size_t i = 0; i < e.px.size(); ++i) {
+      const glm::vec3 v = Ambient(px, e.px[i].x, e.px[i].y);
+      a += v.x + v.y + v.z;
+      b += e.value[i].x + e.value[i].y + e.value[i].z;
+    }
+    bdg::LogInfo("rtgi debug: mean ambient sum engine {:.3f} expected {:.3f} over {} px", a / e.px.size(), b / e.px.size(), e.px.size());
+  }
+  mean = -1;
+  p99 = -1;
+  if (errs.empty()) return;
+  double sum = 0;
+  for (double v : errs) sum += v;
+  mean = sum / errs.size();
+  std::sort(errs.begin(), errs.end());
+  p99 = errs[std::min(errs.size() - 1, errs.size() * 99 / 100)];
+}
+
+void Run(bdg::RHI& rhi) {
+  Stage s(rhi);
+  const auto* box = s.Mesh(bdg::MakeBox(1, 1, 1));
+  s.Add(box, {0, -0.05f, 0}, {6, 0.1f, 6}, {0.8f, 0.8f, 0.8f, 1}, 0.9f, 0.f);       // 0: floor
+  s.Add(box, {-3.f, 1.5f, 0}, {0.1f, 3, 6}, {0.8f, 0.1f, 0.1f, 1}, 0.9f, 0.f);      // 1: red wall
+  s.Add(box, {3.f, 1.5f, 0}, {0.1f, 3, 6}, {0.1f, 0.7f, 0.1f, 1}, 0.9f, 0.f);       // 2: green wall
+  s.Add(box, {0, 1.5f, -3.f}, {6, 3, 0.1f}, {0.8f, 0.8f, 0.8f, 1}, 0.9f, 0.f);      // 3: back wall
+  s.Add(box, {-1.875f, 3.f, 0}, {2.25f, 0.1f, 6}, {0.8f, 0.8f, 0.8f, 1}, 0.9f, 0.f); // 4, 5: the ceiling with a gap the sun comes through
+  s.Add(box, {1.875f, 3.f, 0}, {2.25f, 0.1f, 6}, {0.8f, 0.8f, 0.8f, 1}, 0.9f, 0.f);
+  s.Add(box, {-1.2f, 0.5f, -1.2f}, {1, 1, 1}, {0.8f, 0.8f, 0.8f, 1}, 0.9f, 0.f);    // 6: a box that moves later
+  s.cam.fovY = 60;
+  s.cam.position = {0, 1.6f, 2.8f};
+  s.cam.target = {0, 1.2f, -3.f};
+  s.q.ssao = true; // (the rays replace it: the test would show it)
+  s.light.background.draw = true; // a sky the probe and the rays both know (the plain two-colour fallback is baked once, at start)
+  s.light.toLight = glm::normalize(glm::vec3(0.35f, 1.f, 0.25f));
+  s.light.intensity = 3.f;
+  auto expectNow = [&](int samples) {
+    bdg::DynamicGI world;
+    world.SetScene(s.items, [](bdg::TextureHandle) { return glm::vec3(1.f); });
+    return Expected(s, world, [](int, int) { return true; }, samples);
+  };
+  s.q.rtGi = 0;
+  const std::vector<uint8_t> off = s.Shot(3, bdg::DebugView::Indirect);
+  s.q.rtGi = 60;
+  const auto t0 = std::chrono::steady_clock::now();
+  const std::vector<uint8_t> on = s.Shot(30, bdg::DebugView::Indirect);
+  out.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 30.0;
+  edtest_rtreflect::Save(on, "gi-on");
+  edtest_rtreflect::Save(off, "gi-off");
+  Expect e = expectNow(96);
+  double p99 = 0, offP99 = 0;
+  Compare(on, e, out.err, p99);
+  Compare(off, e, out.offErr, offP99);
+  // blotch: the sun dims to a fifth; 60 frames later (about the first second of a real run) the worst percent is near the new value
+  s.light.intensity = 0.6f;
+  const std::vector<uint8_t> dim = s.Shot(60, bdg::DebugView::Indirect);
+  edtest_rtreflect::Save(dim, "gi-dim");
+  Expect e2 = expectNow(96);
+  double dimMean = 0;
+  Compare(dim, e2, dimMean, out.worst);
+  // ghost: the box moves to the other side; where it stood is wall and floor again, where it stands now is shaded
+  s.items[6].model = glm::scale(glm::translate(glm::mat4(1), glm::vec3(1.2f, 0.5f, -1.2f)), glm::vec3(1, 1, 1));
+  const std::vector<uint8_t> moved = s.Shot(12, bdg::DebugView::Indirect);
+  edtest_rtreflect::Save(moved, "gi-moved");
+  Expect e3 = expectNow(96);
+  double movedMean = 0, movedP99 = 0;
+  Compare(moved, e3, movedMean, movedP99);
+  out.ghostErr = movedMean;
+  out.pipeline = out.err >= 0 && out.err < 0.12 ? 1 : 0;
+  out.teeth = out.offErr > 1.3 * out.err ? 1 : 0;
+  out.blotch = out.worst >= 0 && out.worst < 0.5 && dimMean < 0.12 ? 1 : 0;
+  out.ghost = movedMean >= 0 && movedMean < 0.15 && movedP99 < 0.6 ? 1 : 0;
+  out.ran = 1;
+}
+} // namespace edtest_rtgi
+
+void InjectRtGiTest(bdg_engine* e, int frame, float) {
+  if (frame == 3) edtest_rtgi::Run(e->rhi);
+}
+void ReportRtGiTest(bdg_engine*) {
+  const auto& o = edtest_rtgi::out;
+  bdg::LogInfo("rtgi test: ran={} pipeline={} teeth={} blotch={} ghost={}", o.ran, o.pipeline, o.teeth, o.blotch, o.ghost);
+  bdg::LogInfo("rtgi test: relative error against the mean ray sample: rays {:.3f}, without {:.3f}; worst 1 % a second after the sun dims {:.3f}; after a box moved {:.3f}; CPU rays {:.1f} ms a frame here", o.err,
+               o.offErr, o.worst, o.ghostErr, o.ms);
+}
+BDG_EDITOR_TEST("BDG_RTGI_TEST", InjectRtGiTest, ReportRtGiTest)

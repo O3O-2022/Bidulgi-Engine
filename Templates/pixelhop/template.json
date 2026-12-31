@@ -1,0 +1,6 @@
+{
+  "name": "pixelhop",
+  "title": "픽셀 점프 / Pixel hop (2D, Lua)",
+  "description": "A small 2D platformer in Lua with pixel art made by code: a tilemap level, a sprite-sheet pigeon, spinning coins, a saved best score. Runs on the desktop and in the browser (bdg build --platform web)",
+  "sounds": ["Assets/Audio/Jump.wav", "Assets/Audio/Coin.wav"]
+}

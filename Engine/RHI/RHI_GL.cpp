@@ -18,7 +18,7 @@
 namespace bdg {
 namespace {
 // features the web build leaves out (their storage arrays read as zero): light probe volumes; parallax height maps and screen-space reflections (texture units: WebGL2 has 16)
-const std::vector<std::string> kEsOff = {"uVolSH", "uVolVis", "uHeightMap", "uGeoSSR", "uPrevColor"};
+const std::vector<std::string> kEsOff = {"uVolSH", "uVolVis", "uHeightMap", "uGeoSSR", "uPrevColor", "uRtRefl", "uRtGi"};
 #ifndef BDG_GLES
 GLADapiproc LoadProc(const char* name) { return (GLADapiproc)Window::GetGLProcAddress(name); }
 

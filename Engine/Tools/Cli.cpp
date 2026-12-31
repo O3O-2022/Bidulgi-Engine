@@ -997,7 +997,7 @@ int CmdOpen(Ctx& c) {
 }
 
 int CmdNew(Ctx& c) {
-  if (c.pos.empty()) { c.err += "사용법: bdg new <dir> [--template basic3d|basic2d|empty|fps|platformer2d|thirdperson|arena|webrunner] [--name 게임 이름] [--multiplayer]\n"; return 2; }
+  if (c.pos.empty()) { c.err += "사용법: bdg new <dir> [--template basic3d|basic2d|empty|fps|platformer2d|thirdperson|arena|webrunner|pixelhop] [--name 게임 이름] [--multiplayer]\n"; return 2; }
   const bool multiplayer = c.Has("multiplayer"); // N-5 "멀티플레이 기본"
   if (const std::string game = c.Opt("template"); IsGameTemplate(game)) { // a playable game (templates, §4)
     if (multiplayer) { c.err += "오류: --multiplayer는 basic3d, basic2d, empty 템플릿에서 씁니다 (멀티플레이 게임은 --template arena)\n"; return 2; }
@@ -1218,7 +1218,7 @@ int CmdVfx(Ctx& c) {
 
 const char* kHelp =
     "bdg — 비둘기 엔진 명령줄 (에디터와 같은 명령 버스)\n"
-    "  new <dir> [--template basic3d|empty|fps|platformer2d|thirdperson|arena|webrunner] [--name 게임 이름] [--multiplayer]   (fps, platformer2d, thirdperson, arena, webrunner = 바로 할 수 있는 게임 템플릿; webrunner는 Lua라서 웹으로도 나감; arena = 멀티플레이; --multiplayer = 기본 장면에 멀티플레이 기본)\n"
+    "  new <dir> [--template basic3d|empty|fps|platformer2d|thirdperson|arena|webrunner|pixelhop] [--name 게임 이름] [--multiplayer]   (fps, platformer2d, thirdperson, arena, webrunner, pixelhop = 바로 할 수 있는 게임 템플릿; webrunner는 Lua라서 웹으로도 나감; arena = 멀티플레이; --multiplayer = 기본 장면에 멀티플레이 기본)\n"
     "  view [scene] | outline [scene] | query <pattern> [-f pos,Health.hp] | schema [Type]\n"
     "  set <target> path=value ... [--dry-run] | add <id> [--name N] [--parent P] [--pos x,y,z] [--comp Type]\n"
     "  del <id>... | addcomp <id> <Type> | rmcomp <id> <Type>\n"

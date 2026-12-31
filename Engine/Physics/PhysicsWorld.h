@@ -92,6 +92,7 @@ private:
   bool MakeBody(Scene& scene, const std::string& id, bool is2D);
   bool MakeTerrainBody(Scene& scene, const std::string& id); // Terrain/TerrainPhysics.cpp: a static height field (round 6)
   bool MakeSplineBody(Scene& scene, const std::string& id);  // a SplineMesh's static mesh collider (6-5c)
+  int MakeTilemapBody(Scene& scene, const std::string& id); // 2D-4: a Tilemap's solid tiles, merged into static Box2D boxes (returns how many)
   std::string ObjectOfUser(uint64_t user) const; // a body's object id from its BodyDesc::user ("" = none)
   void WriteBack(Scene& scene, Body& b);
   std::unique_ptr<phys::Backend> jolt_, box2d_;

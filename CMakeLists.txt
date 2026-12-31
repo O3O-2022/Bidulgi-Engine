@@ -267,7 +267,7 @@ add_library(BidulgiEngine STATIC
   Engine/Core/Reflection.h Engine/Core/Reflection.cpp
   Engine/Core/Command.h    Engine/Core/Command.cpp
   Engine/Scene/Scene.h     Engine/Scene/Scene.cpp
-  Engine/Scene/SceneFile.h Engine/Scene/SceneFile.cpp Engine/Scene/Prefab.h Engine/Scene/Prefab.cpp Engine/Render3D/PostVolume.h Engine/Render3D/PostVolume.cpp Engine/Render3D/Water.h Engine/Render3D/Water.cpp Engine/Tools/Cli.h Engine/Tools/Cli.cpp Engine/Tools/WebServe.h Engine/Tools/WebServe.cpp Engine/Tools/Mcp.h Engine/Tools/Mcp.cpp Engine/Tools/LiveLink.h Engine/Tools/LiveLink.cpp Engine/Core/Expr.h Engine/Core/Expr.cpp Engine/Core/Utf8Path.h Engine/Core/Utf8Path.cpp Engine/Scene/DefaultScene.h Engine/Scene/DefaultScene.cpp Engine/Scene/GraphLibrary.h Engine/Scene/GraphLibrary.cpp Engine/Scene/CameraShake.h Engine/Scene/CameraShake.cpp Engine/Scene/SpriteAnimation.h Engine/Scene/SpriteAnimation.cpp
+  Engine/Scene/SceneFile.h Engine/Scene/SceneFile.cpp Engine/Scene/Prefab.h Engine/Scene/Prefab.cpp Engine/Render3D/PostVolume.h Engine/Render3D/PostVolume.cpp Engine/Render3D/Water.h Engine/Render3D/Water.cpp Engine/Tools/Cli.h Engine/Tools/Cli.cpp Engine/Tools/WebServe.h Engine/Tools/WebServe.cpp Engine/Tools/Mcp.h Engine/Tools/Mcp.cpp Engine/Tools/LiveLink.h Engine/Tools/LiveLink.cpp Engine/Core/Expr.h Engine/Core/Expr.cpp Engine/Core/Utf8Path.h Engine/Core/Utf8Path.cpp Engine/Scene/DefaultScene.h Engine/Scene/DefaultScene.cpp Engine/Scene/GraphLibrary.h Engine/Scene/GraphLibrary.cpp Engine/Scene/CameraShake.h Engine/Scene/CameraShake.cpp Engine/Scene/SpriteAnimation.h Engine/Scene/SpriteAnimation.cpp Engine/Tilemap/TilemapData.h Engine/Tilemap/TilemapData.cpp Engine/Tilemap/TileTool.h Engine/Tilemap/TileTool.cpp
   Engine/Scripting/DotNetHost.h Engine/Scripting/DotNetHost.cpp Engine/Scripting/ScriptApi.h Engine/Scripting/ScriptApi.cpp Engine/Scripting/CSharpBindings.h Engine/Scripting/CSharpBindings.cpp Engine/Scripting/BehaviourRunner.h Engine/Scripting/BehaviourRunner.cpp Engine/Scripting/DataTable.h Engine/Scripting/DataTable.cpp Engine/Scripting/SaveGame.h Engine/Scripting/SaveGame.cpp
   Engine/Audio/Audio.h Engine/Audio/Audio.cpp Engine/Audio/AudioComponents.h Engine/Audio/AudioRunner.h Engine/Audio/AudioRunner.cpp
   Engine/GameUI/GameUI.h Engine/GameUI/GameUI.cpp Engine/GameUI/GameUIComponents.h Engine/GameUI/UIRuntime.h Engine/GameUI/UIRuntime.cpp
@@ -350,7 +350,7 @@ if(EMSCRIPTEN)
   target_compile_definitions(BidulgiEngine PUBLIC BDG_GLES=1 BDG_WEB=1)
   add_executable(bidulgi_player Player/main.cpp)
   target_link_libraries(bidulgi_player PRIVATE BidulgiEngine)
-  target_link_options(bidulgi_player PRIVATE -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=128MB
+  target_link_options(bidulgi_player PRIVATE -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sFULL_ES3=1 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=128MB
     -lidbfs.js -sEXIT_RUNTIME=0 -sASSERTIONS=1 -sFORCE_FILESYSTEM=1 -sSTACK_SIZE=1MB -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=262144)
   # the game UI font, where Player.cpp looks for it (Fonts/ next to the exe; the browser's exe dir is /)
   target_link_options(bidulgi_player PRIVATE "SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/Assets/Fonts/Pretendard-Regular.otf@/Fonts/Pretendard-Regular.otf")
@@ -474,6 +474,7 @@ add_executable(BidulgiTests # one file per line: branches that add tests then me
   Tests/SceneTests.cpp
   Tests/SceneFileTests.cpp
   Tests/AssetTests.cpp
+  Tests/IconTests.cpp
   Tests/InspectorTests.cpp
   Tests/RenderTests.cpp
   Tests/MaterialTests.cpp
@@ -495,6 +496,7 @@ add_executable(BidulgiTests # one file per line: branches that add tests then me
   Tests/CameraShakeTests.cpp
   Tests/ScriptingTests.cpp
   Tests/PhysicsTests.cpp
+  Tests/TilemapTests.cpp
   Tests/InputTests.cpp
   Tests/BuildTests.cpp
   Tests/AudioTests.cpp

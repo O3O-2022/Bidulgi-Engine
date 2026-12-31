@@ -20,6 +20,8 @@ public:
   void Triangle(float x, float y, float w, float h, Color fill, float border = 0.f, Color borderColor = {0, 0, 0, 0});
   // Filled convex quad, corners in order (gizmo plane handles); no anti-aliased edge.
   void Quad(const float corners[4][2], Color fill);
+  // A polyline with joined corners and soft edges along its sides (n points; no gaps or overlaps between the segments).
+  void Strip(const float (*points)[2], int n, float thickness, Color color);
   // One glyph quad sampled from the SDF text atlas (see SetTextAtlas).
   void GlyphBitmap(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color c); // hinted coverage, mode 5
   void Glyph(float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color color);

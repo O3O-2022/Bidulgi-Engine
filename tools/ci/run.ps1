@@ -9,7 +9,7 @@
   Groups: core, ui, project, game (smoke tests), unit (unit tests + graph speed + design parity), perf (frame time, start-up, memory).
   Needs build/Release and build/Debug built (cmake --build build --config Release --target BidulgiEditor BidulgiTests bdg).
   CI's window is 1280x720 pixels with display scale 1. On a PC with another display scale this script passes the window size in
-  window units that give a 1280x720 drawable (BDG_WINDOW_SIZE; e.g. 853x480 at 150 %) and sets BDG_DISPLAY_SCALE=1 so the UI is 1280x720 units like CI's (a test that sets BDG_UI_SCALE still wins); a failure here is a failure in CI.
+  window units that give a 1280x720 drawable (BDG_WINDOW_SIZE; e.g. 854x480 at 150 %) and sets BDG_DISPLAY_SCALE=1 so the UI is 1280x720 units like CI's (a test that sets BDG_UI_SCALE still wins); a failure here is a failure in CI.
   Pass -Size WxH to choose another. Leftovers of the run (Bidulgi.log, BugReports/, ci-* files) are removed at the end.
 #>
 param(
@@ -44,7 +44,7 @@ if ($Size) { $env:BDG_WINDOW_SIZE = $Size }
 elseif (-not $onCI) {
   $scale = Get-DisplayScale
   if ($scale -gt 1.001) {
-    $env:BDG_WINDOW_SIZE = '{0}x{1}' -f [int][math]::Round(1280 / $scale), [int][math]::Round(720 / $scale)
+    $env:BDG_WINDOW_SIZE = '{0}x{1}' -f [int][math]::Ceiling(1280 / $scale), [int][math]::Ceiling(720 / $scale) # up: 853 at 150 % is 1279 pixels, and under 1280 the top row folds
     $env:BDG_DISPLAY_SCALE = '1' # CI's display scale: the UI is 1280x720 units there, not 853x480 (tests that set BDG_UI_SCALE still win)
   }
 }

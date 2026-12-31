@@ -30,6 +30,7 @@
 #include "Render3D/Atmosphere.h"
 #include "Spline/SplineCurve.h"
 #include "Spline/SplineTool.h"
+#include "Tilemap/TileTool.h"
 #include "Terrain/TerrainTool.h"
 #include "Terrain/TerrainView.h"
 #include "VFX/VfxWorld.h"
@@ -112,6 +113,7 @@ bool SceneView::Init(RHI& rhi, Renderer3D& r) {
   terrain_ = std::make_shared<TerrainView>();
   terrainTool_ = std::make_shared<TerrainTool>();
   splineTool_ = std::make_shared<SplineTool>();
+  tileTool_ = std::make_shared<TileTool>();
   auto add = [&](const char* name, MeshData d) {
     MeshEntry e;
     e.cpu = std::move(d);
@@ -320,6 +322,7 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
       if (c.type == &Blockout::StaticType()) bo = static_cast<const Blockout*>(c.data);
       if (c.type == &Spline::StaticType()) spl = static_cast<const Spline*>(c.data);
       if (c.type == &Sprite::StaticType()) sprites_.Add(*rhi_, id, *static_cast<const Sprite*>(c.data), world);
+      if (c.type == &Tilemap::StaticType()) sprites_.AddTiles(*rhi_, id, *static_cast<const Tilemap*>(c.data), world);
       if (c.type == &SplineMesh::StaticType()) sm = static_cast<const SplineMesh*>(c.data);
       if (c.type == &Light::StaticType()) {
         const Light& l = *static_cast<const Light*>(c.data);
@@ -1485,6 +1488,10 @@ void SceneView::HandleEvents(std::vector<InputEvent>& events, const Widget& v, E
       events.erase(events.begin() + (std::ptrdiff_t)i);
       continue;
     }
+    if (mouseEvent && model.tool == "tilemap" && (drag_ == Drag::None || tileTool_->Dragging()) && e.type != T::Wheel && !(onChip && e.type == T::MouseDown) && tileTool_->Handle(e, v, camera.ToCamera(), model)) { // 2D-4
+      events.erase(events.begin() + (std::ptrdiff_t)i);
+      continue;
+    }
     if (quickDrag_ && (e.type == T::MouseMove || e.type == T::MouseUp)) { // UX-1: moving the quick-action row by its grip
       quickOffset_ = glm::vec2(e.x, e.y) - quickDragFrom_;
       if (e.type == T::MouseUp) quickDrag_ = false;
@@ -2013,9 +2020,22 @@ void SceneView::DrawSelectionShapes(Batch2D& b, const Theme& t, const EditorMode
     }
   };
   const Color lightCol{1.f, 0.88f, 0.45f, 0.85f}, camCol = WithAlpha(t.C("fg"), 0.8f);
-  for (const SpriteRenderer::Quad& q : sprites_.Quads()) { // a selected sprite: its rectangle
-    if (std::find(model.Selection().begin(), model.Selection().end(), q.owner) == model.Selection().end()) continue;
-    for (int k = 0; k < 4; ++k) line(q.Corner(k), q.Corner((k + 1) % 4), lightCol);
+  {
+    std::set<std::string> boxed; // a selected Tilemap has thousands of quads: one box around all of them
+    for (const std::string& id : model.Selection()) {
+      const SceneObject* so = model.scene.Find(id);
+      const bool map = so && std::any_of(so->components.begin(), so->components.end(), [](const Component& c) { return c.type == &Tilemap::StaticType(); });
+      glm::vec3 lo{0}, hi{0};
+      if (map && sprites_.Bounds(id, lo, hi)) {
+        boxed.insert(id);
+        const glm::vec3 c[4] = {{lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {lo.x, hi.y, lo.z}};
+        for (int k = 0; k < 4; ++k) line(c[k], c[(k + 1) % 4], lightCol);
+      }
+    }
+    for (const SpriteRenderer::Quad& q : sprites_.Quads()) { // a selected sprite: its rectangle
+      if (std::find(model.Selection().begin(), model.Selection().end(), q.owner) == model.Selection().end() || boxed.count(q.owner)) continue;
+      for (int k = 0; k < 4; ++k) line(q.Corner(k), q.Corner((k + 1) % 4), lightCol);
+    }
   }
   for (const Icon& ic : icons_) {
     if (std::find(model.Selection().begin(), model.Selection().end(), ic.id) == model.Selection().end()) continue;
@@ -2218,6 +2238,9 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
   if (model && model->playing) DebugDraw::Instance().Draw(b, &ui, camera.ToCamera(), pw_, ph_, vx_, vy_, vw_, vh_); // Debug.DrawLine ... (4-4b)
   if (model && model->tool == "terrain") // the brush ring (round 6)
     terrainTool_->Draw(b, *model, [this](const glm::vec3& p, float& x, float& y) { return ProjectUI(p, x, y); });
+  if (model && model->tool == "tilemap") // the brush outline and the tile row (2D-4)
+    tileTool_->Draw(ui, w, camera.ToCamera(), *model, [this](const glm::vec3& p, float& x, float& y) { return ProjectUI(p, x, y); },
+                    w.x + w.w - 18 - ui.Measure(t.FontSize("overlay", 11), std::format("Draw {}  ·  Tris {}  ·  {:.2f} ms", r_->DrawsLastFrame(), r_->TrianglesLastFrame(), renderMs_)) - 18);
   if (model && model->tool == "spline") // curves, points, handles and the point panel (6-5c)
     splineTool_->Draw(ui, w, *model, [this](const glm::vec3& p, float& x, float& y) { return ProjectUI(p, x, y); },
                       w.x + w.w - 18 - ui.Measure(t.FontSize("overlay", 11), std::format("Draw {}  ·  Tris {}  ·  {:.2f} ms", r_->DrawsLastFrame(), r_->TrianglesLastFrame(), renderMs_)) - 18); // the stats chip

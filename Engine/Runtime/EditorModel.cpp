@@ -883,6 +883,14 @@ void EditorModel::Rebuild() {
         else if (c.type->name == "MeshRenderer" && kind.empty()) kind = "Mesh";
       }
     auto& row = hierarchy_->Add(MakeListRow("h." + id, o->name, kind, depth));
+    std::vector<std::string> types;
+    for (auto& c : o->components) types.push_back(c.type->name);
+    row.icon = o->prefab ? "obj-prefab" : ObjectIconName(types, !o->children.empty());
+    for (auto& c : o->components)
+      if (kind == "Light" && c.type->name == "Light") {
+        const Light& l = *static_cast<const Light*>(c.data);
+        row.icon = l.type == LightType::Directional ? "comp-sun" : l.type == LightType::Spot ? "comp-spot" : "comp-light";
+      }
     if (!kind.empty()) row.tooltip = kind;
     row.selected = std::find(selection_.begin(), selection_.end(), id) != selection_.end();
     row.tree = lines;
@@ -912,9 +920,10 @@ void EditorModel::Rebuild() {
   if (Trim(hierarchySearch).empty()) {
     for (size_t i = 0; i < scene.Roots().size(); ++i) addRow(scene.Roots()[i], 1, {}, i + 1 == scene.Roots().size());
     if (scene.Roots().empty()) { // an empty scene: say what to do next (UI polish)
-      hierarchy_->Add(MakeLabel("장면이 비어 있습니다")).variant = 1;
+      auto& hint = hierarchy_->Add(MakeLabel("장면이 비어 있습니다"));
+      hint.variant = 1, hint.padL = 12, hint.padT = 6;
       auto& next = hierarchy_->Add(MakeBox(Axis::Row, 8));
-      next.padT = 6; next.padL = 8;
+      next.padT = 8; next.padL = 12;
       next.Add(MakeButton("h.empty.object", "빈 오브젝트")).onClick = [this](Widget&) { CreateObject("empty"); };
       next.Add(MakeButton("h.empty.cube", "큐브")).onClick = [this](Widget&) { CreateObject("cube"); };
     }
@@ -943,7 +952,7 @@ void EditorModel::Rebuild() {
       for (const std::string& c : o->children) visit(c, path.empty() ? o->name : path + "/" + o->name);
     };
     for (const std::string& r : scene.Roots()) visit(r, {});
-    if (hierarchy_->children.size() == 2) hierarchy_->Add(MakeLabel("맞는 오브젝트가 없습니다")).variant = 1; // tools + scene row only
+    if (hierarchy_->children.size() == 2) hierarchy_->Add(MakeLabel("맞는 오브젝트가 없습니다")).Pad(12).variant = 1; // tools + scene row only
   }
 
   // Inspector: one card per component, one field per editable property. With several objects selected only
@@ -956,10 +965,12 @@ void EditorModel::Rebuild() {
   if (!inspectAsset_.empty() && assets && assets->ByPath(inspectAsset_)) {
     BuildAssetInspector();
   } else if (!o || targets.empty()) {
-    inspector_->Add(MakeLabel("선택한 것이 없습니다")).variant = 1;
-    inspector_->Add(MakeLabel("Hierarchy나 Scene에서 오브젝트를 누르면 속성이 여기에 보입니다")).variant = 1;
+    auto& hint = inspector_->Add(MakeLabel("선택한 것이 없습니다"));
+    hint.padL = 12, hint.padT = 10;
+    auto& how = inspector_->Add(MakeLabel("Hierarchy나 Scene에서 오브젝트를 누르면 속성이 여기에 보입니다"));
+    how.variant = 1, how.padL = 12;
     auto& next = inspector_->Add(MakeBox(Axis::Row, 8)); // the next step as buttons (UI polish: empty states say what to do)
-    next.padT = 8; next.padL = 2;
+    next.padT = 8; next.padL = 12;
     next.Add(MakeButton("insp.empty.object", "빈 오브젝트 만들기")).onClick = [this](Widget&) { CreateObject("empty"); };
     next.Add(MakeButton("insp.empty.cube", "큐브 만들기")).onClick = [this](Widget&) { CreateObject("cube"); };
   } else {
@@ -1036,7 +1047,7 @@ void EditorModel::Rebuild() {
       }
     }
     if (inspectorView == 1 && !multi) {
-      if (changed.empty()) inspector_->Add(MakeLabel("기본값에서 바꾼 값이 없습니다")).variant = 1;
+      if (changed.empty()) inspector_->Add(MakeLabel("기본값에서 바꾼 값이 없습니다")).Pad(12).variant = 1;
       int n = 0;
       for (const ChangedField& ch : changed) {
         auto& row = inspector_->Add(MakeBox(Axis::Row, 8));
@@ -1064,7 +1075,7 @@ void EditorModel::Rebuild() {
         };
       }
     }
-    if (inspectorView == 0 && !multi) inspector_->Add(MakeLabel("자주 고치는 값이 여기에 모입니다")).variant = 1;
+    if (inspectorView == 0 && !multi) inspector_->Add(MakeLabel("자주 고치는 값이 여기에 모입니다")).Pad(12).variant = 1;
     // Runs one command per target; several targets = one undo group.
     auto runAll = [this, targets](const std::string& label, const std::function<Command(const std::string&)>& make) {
       if (targets.size() > 1) bus.BeginGroup(label + std::format(" ({}개)", targets.size()), "ui");
@@ -1560,6 +1571,12 @@ void EditorModel::OpenCreateMenu(float x, float y, const std::string& parent) {
     std::string key = k.key;
     UIContext::MenuItem it{k.label, [this, key, parent] { CreateObject(key, parent); }};
     if (key == "empty" && shortcuts) it.keys = shortcuts->KeysOf("edit.createEmpty");
+    static const std::map<std::string, const char*> icons = {{"empty", "obj-object"}, {"light.directional", "comp-sun"}, {"light.point", "comp-light"},
+        {"light.spot", "comp-spot"}, {"camera", "comp-camera"}, {"postvolume", "comp-post-process"}, {"reflectionprobe", "comp-reflection-probe"},
+        {"water", "comp-water"}, {"audio", "comp-audio"}, {"particles", "comp-particles"}, {"canvas", "comp-ui-canvas"}, {"ui.text", "comp-subtitle"},
+        {"ui.button", "comp-ui-element"}, {"sprite", "comp-sprite"}, {"camera2d", "comp-camera"}, {"tilemap", "comp-tilemap"}, {"spline", "comp-spline"}, {"terrain", "comp-terrain"}};
+    auto icon = icons.find(key);
+    it.icon = icon != icons.end() ? icon->second : "comp-mesh"; // the rest are shapes
     items.push_back(std::move(it));
   }
   ui_->OpenMenu(x, y, std::move(items), true);
@@ -1584,6 +1601,11 @@ void EditorModel::OpenAddComponentMenu(float x, float y) {
         if (SceneObject* o = scene.Find(id); o && !o->Find(type)) missing = true;
       UIContext::MenuItem item{Pretty(type), [this, type] { AddComponentToSelection(type); }, missing};
       item.keys = missing ? KoreanName(type) : std::string("이미 있음"); // the Korean name: shown and searched
+      item.icon = ComponentIconName(type);
+      if (item.icon == "comp-component") {
+        const TypeInfo* info = Registry::Instance().Find(type);
+        if (info && *LanguageBadge(*info)) item.icon = std::string_view(LanguageBadge(*info)) == "Lua" ? "comp-lua" : "comp-script";
+      }
       items.push_back(std::move(item));
     }
   }

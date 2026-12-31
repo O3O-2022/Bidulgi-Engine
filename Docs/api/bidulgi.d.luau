@@ -437,6 +437,17 @@ export type Terrain = {
   [string]: any,
 }
 
+export type Tilemap = {
+  palette: any,
+  chunks: any,
+  tileSize: number,
+  color: any,
+  layer: number,
+  order: number,
+  collider: boolean,
+  [string]: any,
+}
+
 export type Transform = {
   position: Vector3,
   rotation: Vector3,

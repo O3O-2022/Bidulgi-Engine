@@ -56,6 +56,7 @@ std::string IconFor(const AssetRecord* r, bool folder, bool cppClass) {
   if (folder) return "folder";
   if (cppClass) return "file-cpp";
   if (!r) return "file";
+  if (const std::string own = FileIconName(r->path); own != "file" && own != "folder") return own;
   const std::string e = Ext(r->path);
   if (e == ".cs") return "file-cs";
   if (e == ".h" || e == ".hpp") return "file-h";
@@ -218,7 +219,7 @@ void EditorModel::RebuildProject() {
     }
     for (const std::string& s : projectFavSearches) {
       auto& row = tree.Add(MakeListRow("p.fav.s." + s, "검색: " + s, "", 0));
-      row.icon = "file";
+      row.icon = "tab-project"; // a saved search
       row.selected = projectSearch == s;
       row.onClick = [this, s](Widget&) { projectSearch = s; projectKind.clear(); projectSelected_.clear(); needProject_ = true; };
       row.onContext = [this, s](Widget&, float x, float y) {

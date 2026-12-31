@@ -261,6 +261,7 @@ struct RenderStats {
   int localShadowSkipped = 0; // shadow-casting lights over the tier's limit (or off screen): lit without shadows
   bool taa = false;         // temporal anti-aliasing ran (round 6)
   bool taaHistory = false;  // ... and blended with an earlier frame (false right after a camera cut)
+  bool rtGi = false;        // GFX-11: fine indirect light from rays replaced the probe light (and SSAO)
   bool rtReflect = false;   // GFX-10: reflections from rays were blended in
   bool rtReflectGpu = false; // ... and the rays ran on the ray tracing GPU
   double rtReflectMs = -1;   // GPU time of a recent ray dispatch
@@ -418,7 +419,7 @@ private:
   bool GpuRays(); // ray tracing beside OpenGL (GFX-9), made at the first use; false when this machine cannot
   std::shared_ptr<rt::VulkanRT> vk_;
   bool vkTried_ = false;
-  std::unordered_map<uint32_t, RtState> rtRefl_;
+  std::unordered_map<uint32_t, RtState> rtRefl_, rtGi_; // the same stages for the reflections (GFX-10) and the fine indirect light (GFX-11)
   PipelineHandle rtAccum_, rtBlur_;
   BufferHandle rtUbo_;
   std::shared_ptr<RtReflect> rtReflect_;
