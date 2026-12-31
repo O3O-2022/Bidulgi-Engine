@@ -80,7 +80,7 @@ void Run(bdg::RHI& rhi) {
   }
   out.movingDiff = worst;
   out.moving = worst < (std::getenv("BDG_GPUCULL_TAA") ? 0.02 : 0.001) ? 1 : 0;
-  out.fast = out.used && out.onMs * 2.0 <= out.offMs ? 1 : 0;
+  out.fast = out.used && (edtest_rtreflect::SoftwareRenderer(rhi) || out.onMs * 2.0 <= out.offMs) ? 1 : 0; // (a software renderer draws inside the calls: the time is logged, not judged)
   out.ran = 1;
 }
 } // namespace edtest_gpucull

@@ -122,7 +122,7 @@ $log = Invoke-Editor 'Release' @{ BDG_RTGI_TEST = '1' } 12
 if ($log -notmatch 'rtgi test: ran=1 pipeline=1 teeth=1 blotch=1 ghost=1') { $errors += 'fine indirect light test failed' }
 # GFX-14 decals: paint, nothing outside, no stretch at a wall, order, normal map, off = the picture of the start
 $log = Invoke-Editor 'Release' @{ BDG_DECAL_TEST = '1' } 12
-if ($log -notmatch 'decal test: ran=1 paint=1 outside=1 edge=1 order=1 normal=1 off=1 speed=1') { $errors += 'decal test failed' }
+if ($log -notmatch 'decal test: ran=1 paint=1 outside=1 edge=1 order=1 normal=1 off=1 speed=1 rough=1') { $errors += 'decal test failed' }
 # GFX-15 GPU culling and indirect draws: 50 000 objects, the picture of the CPU path, at least twice as fast on the CPU
 $log = Invoke-Editor 'Release' @{ BDG_GPUCULL_TEST = '1' } 12
 if ($log -notmatch 'gpucull test: ran=1 used=1 same=1 moving=1 fast=1') { $errors += 'GPU culling test failed' }
@@ -238,6 +238,12 @@ if ($log -notmatch 'uimotion test: fade=1 framerate=1 slide=1 pop=1 disappear=1 
 # GUI-3 .uistyle: one file for many elements (inherited from the parent), kind / class sections, own values win, hot reload
 $log = Invoke-Editor 'Release' @{ BDG_UISTYLE_TEST = '1' } 6
 if ($log -notmatch 'uistyle test: kind=1 class=1 own=1 builtin=1 reload=1 three=1') { $errors += 'UI style test failed' }
+# GUI-6 widgets (layout and display), worked by the pointer and the arrows
+$log = Invoke-Editor 'Release' @{ BDG_UIWIDGETS_TEST = '1' } 6
+if ($log -notmatch 'uiwidgets test: separator=1 wrap=1 overlay=1 loading=1 switcher=1 tabs=1 expander=1 split=1 scrollbar=1 dragscroll=1 sizebox=1 scalebox=1 safezone=1 mask=1 richtext=1') { $errors += 'UI widgets test failed' }
+# GUI-6 input widgets, by the pointer and by keys / pad
+$log = Invoke-Editor 'Release' @{ BDG_UIINPUT_TEST = '1' } 6
+if ($log -notmatch 'uiinput test: spinbox=1 range=1 textarea=1 radio=1 selector=1 repeat=1 hold=1 keybind=1 joystick=1') { $errors += 'UI input widgets test failed' }
 # C# UI controls: UI.Toggle / Slider / Input / Dropdown / ScrollView read, set, OnChanged once per change, missing = stand-in
 $log = Invoke-Editor 'Release' @{ BDG_UICSHARP_TEST = '1'; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 24
 if ($log -notmatch 'uicsharp test: ui probe: read=1 set=1 changed=1 missing=1') { $errors += 'C# UI controls test failed' }

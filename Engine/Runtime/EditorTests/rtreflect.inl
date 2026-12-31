@@ -19,6 +19,14 @@ struct Out {
 };
 Out out;
 constexpr int kW = 640, kH = 360;
+// A software rasteriser (Mesa llvmpipe on a machine without a graphics card, WARP): the driver draws on the CPU inside the draw calls, so timings
+// say nothing about the GPU. Checks that time something log the number and leave the pass/fail to the pictures there.
+inline bool SoftwareRenderer(const bdg::RHI& rhi) {
+  std::string n = rhi.gpuName;
+  for (char& c : n) c = (char)std::tolower((unsigned char)c);
+  return n.find("llvmpipe") != std::string::npos || n.find("softpipe") != std::string::npos || n.find("swrast") != std::string::npos || n.find("software") != std::string::npos ||
+         n.find("warp") != std::string::npos || n.find("basic render") != std::string::npos;
+}
 
 struct Stage {
   bdg::RHI& rhi;
@@ -29,9 +37,10 @@ struct Stage {
   bdg::Camera3D cam;
   bdg::Light3D light;
   bdg::QualitySettings q = bdg::QualityPreset(bdg::QualityTier::High);
-  explicit Stage(bdg::RHI& h) : rhi(h) {
+  int W = kW, H = kH;
+  explicit Stage(bdg::RHI& h, int w = kW, int hh = kH) : rhi(h), W(w), H(hh) {
     r.Init(rhi);
-    rt = rhi.CreateRenderTarget(kW, kH, 1);
+    rt = rhi.CreateRenderTarget(W, H, 1);
     q.dynamicGI = false;
     q.toneMap = false;
     q.bloom = false;
@@ -70,13 +79,13 @@ struct Stage {
   std::vector<uint8_t> Shot(int frames, bdg::DebugView view = bdg::DebugView::Reflections) {
     bdg::RenderExtras ex;
     ex.view = view;
-    for (int i = 0; i < frames; ++i) r.Render(rt, kW, kH, cam, light, items, {0, 0, 0, 1}, &ex, &q);
+    for (int i = 0; i < frames; ++i) r.Render(rt, W, H, cam, light, items, {0, 0, 0, 1}, &ex, &q);
     int32_t w = 0, h = 0;
     std::vector<uint8_t> px;
     rhi.ReadRenderTarget(rt, w, h, px);
     return px;
   }
-  glm::mat4 ViewProj() const { return cam.Projection((float)kW / kH) * cam.View(); }
+  glm::mat4 ViewProj() const { return cam.Projection((float)W / H) * cam.View(); }
 };
 
 // ReadRenderTarget gives the bottom row first; x, y here count from the top left like the picture

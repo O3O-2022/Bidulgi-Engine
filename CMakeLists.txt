@@ -270,7 +270,7 @@ add_library(BidulgiEngine STATIC
   Engine/Scene/SceneFile.h Engine/Scene/SceneFile.cpp Engine/Scene/Prefab.h Engine/Scene/Prefab.cpp Engine/Render3D/PostVolume.h Engine/Render3D/PostVolume.cpp Engine/Render3D/Water.h Engine/Render3D/Water.cpp Engine/Tools/Cli.h Engine/Tools/Cli.cpp Engine/Tools/WebServe.h Engine/Tools/WebServe.cpp Engine/Tools/Mcp.h Engine/Tools/Mcp.cpp Engine/Tools/LiveLink.h Engine/Tools/LiveLink.cpp Engine/Core/Expr.h Engine/Core/Expr.cpp Engine/Core/Utf8Path.h Engine/Core/Utf8Path.cpp Engine/Scene/DefaultScene.h Engine/Scene/DefaultScene.cpp Engine/Scene/GraphLibrary.h Engine/Scene/GraphLibrary.cpp Engine/Scene/CameraShake.h Engine/Scene/CameraShake.cpp Engine/Scene/SpriteAnimation.h Engine/Scene/SpriteAnimation.cpp Engine/Anim/Morph.h Engine/Anim/Morph.cpp Engine/Anim/CpuSkin.h Engine/Anim/CpuSkin.cpp Engine/Tilemap/TilemapData.h Engine/Tilemap/TilemapData.cpp Engine/Tilemap/TileTool.h Engine/Tilemap/TileTool.cpp
   Engine/Scripting/DotNetHost.h Engine/Scripting/DotNetHost.cpp Engine/Scripting/ScriptApi.h Engine/Scripting/ScriptApi.cpp Engine/Scripting/CSharpBindings.h Engine/Scripting/CSharpBindings.cpp Engine/Scripting/BehaviourRunner.h Engine/Scripting/BehaviourRunner.cpp Engine/Scripting/DataTable.h Engine/Scripting/DataTable.cpp Engine/Scripting/SaveGame.h Engine/Scripting/SaveGame.cpp
   Engine/Audio/Audio.h Engine/Audio/Audio.cpp Engine/Audio/AudioDsp.h Engine/Audio/AudioDsp.cpp Engine/Audio/AudioComponents.h Engine/Audio/AudioRunner.h Engine/Audio/AudioRunner.cpp
-  Engine/GameUI/GameUI.h Engine/GameUI/GameUI.cpp Engine/GameUI/GameUIComponents.h Engine/GameUI/UIRuntime.h Engine/GameUI/UIRuntime.cpp Engine/GameUI/UIStyle.h Engine/GameUI/UIStyle.cpp Engine/GameUI/UIPaint.h Engine/GameUI/UIPaint.cpp
+  Engine/GameUI/GameUI.h Engine/GameUI/GameUI.cpp Engine/GameUI/GameUIComponents.h Engine/GameUI/UIRuntime.h Engine/GameUI/UIRuntime.cpp Engine/GameUI/UIStyle.h Engine/GameUI/UIStyle.cpp Engine/GameUI/UIPaint.h Engine/GameUI/UIPaint.cpp Engine/GameUI/UIWidgets.cpp
   Engine/Graph/Graph.h Engine/Graph/Graph.cpp Engine/Graph/GraphRunner.h Engine/Graph/GraphRunner.cpp Engine/Graph/GraphTrace.h Engine/Graph/GraphTrace.cpp Engine/Graph/GraphText.h Engine/Graph/GraphText.cpp Engine/Debug/DebugDraw.h Engine/Debug/DebugDraw.cpp Engine/Runtime/RuntimeDebug.h Engine/Runtime/RuntimeDebug.cpp Engine/Runtime/RuntimeStatePanel.h Engine/Runtime/PackagesPanel.h Engine/Runtime/PackagesPanel.cpp Engine/Runtime/RuntimeStatePanel.cpp Engine/Runtime/ProfilerStats.h Engine/Runtime/ProfilerStats.cpp Engine/Scripting/GameSettings.h Engine/Scripting/GameSettings.cpp Engine/Scripting/LuaRunner.h Engine/Scripting/LuaRunner.cpp Engine/Scripting/LuaPrelude.cpp Engine/Scripting/LuaComponents.h Engine/Scripting/NativeModule.h Engine/Scripting/NativeModule.cpp Engine/Scripting/NativeBuild.h Engine/Scripting/NativeBuild.cpp Engine/include/bdg/bdg_module.h Engine/include/bdg/game.h
   Engine/Graph/GraphComponents.h Engine/Graph/GraphDoc.h Engine/Graph/GraphDoc.cpp Engine/Graph/GraphRoute.h Engine/Graph/GraphRoute.cpp
   Engine/Net/Transport.h Engine/Net/Transport.cpp Engine/Net/NetCodec.h Engine/Net/NetCodec.cpp Engine/Net/NetWorld.h Engine/Net/NetWorld.cpp Engine/Net/NetComponents.h Engine/Net/PlaySession.h Engine/Net/PlaySession.cpp
@@ -326,6 +326,7 @@ add_library(BidulgiEngine STATIC
   Engine/AI/NavMesh.h Engine/AI/NavMesh.cpp Engine/AI/NavCrowd.h Engine/AI/NavCrowd.cpp Engine/AI/NavComponents.h Engine/AI/NavWorld.h Engine/AI/NavWorld.cpp Engine/AI/NavView.h Engine/AI/NavView.cpp
   Engine/AI/BehaviorTree.h Engine/AI/BehaviorTree.cpp Engine/AI/BtComponents.h Engine/AI/BtWorld.h Engine/AI/BtWorld.cpp Engine/AI/BtGraphDoc.h Engine/AI/BtGraphDoc.cpp
   Engine/AI/Perception.h Engine/AI/Perception.cpp Engine/AI/AiComponents.h Engine/AI/SenseWorld.h Engine/AI/SenseWorld.cpp
+  Engine/GameUI/OnGui.h Engine/GameUI/OnGui.cpp
   Engine/Runtime/Engine.cpp)
 if(EMSCRIPTEN)
   # Web player: what is Windows-only or editor-only stays out; the stand-ins are in Platform/WebStubs.cpp (docs: Docs/architecture/web-export.md)
@@ -467,6 +468,7 @@ add_executable(BidulgiTests # one file per line: branches that add tests then me
   Tests/NavTests.cpp
   Tests/BehaviorTreeTests.cpp
   Tests/PerceptionTests.cpp
+  Tests/OnGuiTests.cpp
   Tests/TaskTests.cpp
   Tests/PackageTests.cpp
   Tests/ReflectionTests.cpp

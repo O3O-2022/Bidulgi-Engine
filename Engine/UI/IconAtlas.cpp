@@ -143,7 +143,7 @@ const char* ComponentIconName(const std::string& n) {
       {"AudioSource", "comp-audio"}, {"AudioListener", "comp-audio-listener"}, {"GameMode", "comp-game-mode"}, {"Health", "comp-health"},
       {"PlayerMove", "comp-player-move"}, {"PlayerStart", "comp-player-start"}, {"QuestLogic", "comp-quest"},
       {"NetworkObject", "comp-network"}, {"NetworkTransform", "comp-network-transform"}, {"UICanvas", "comp-ui-canvas"},
-      {"UIElement", "comp-ui-element"}, {"UIScreen", "comp-ui-screen"}, {"SubtitleText", "comp-subtitle"}, {"UILook", "comp-ui-look"}, {"UIMotion", "comp-ui-motion"},
+      {"UIElement", "comp-ui-element"}, {"UIScreen", "comp-ui-screen"}, {"SubtitleText", "comp-subtitle"}, {"UILook", "comp-ui-look"}, {"UIMotion", "comp-ui-motion"}, {"UIFit", "comp-ui-fit"}, {"UIRange", "comp-ui-range"}, {"UIPress", "comp-ui-press"},
       {"GraphBehaviour", "comp-graph"}, {"LuaBehaviour", "comp-lua"},
       {"Decal", "comp-decal"}, {"NavSurface", "comp-nav-mesh"}, {"NavAgent", "comp-nav-agent"}, {"NavObstacle", "comp-nav-obstacle"},
       {"BehaviorTree", "comp-behavior-tree"}, {"AIPerception", "comp-ai-perception"}, {"AudioZone", "comp-audio-zone"},
