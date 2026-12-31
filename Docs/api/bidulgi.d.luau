@@ -208,6 +208,12 @@ export type MeshRenderer = {
   [string]: any,
 }
 
+export type MorphTargets = {
+  names: any,
+  values: any,
+  [string]: any,
+}
+
 export type NetworkObject = {
   relevancy: number,
   destroyWithOwner: boolean,

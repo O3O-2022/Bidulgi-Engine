@@ -224,6 +224,13 @@
 | `bakeLightmap` | 라이트맵 굽기 | bool | `false` |
 | `motionBlur` |  | bool | `true` |
 
+## MorphTargets
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `names` |  | vector | — |
+| `values` |  | vector | — |
+
 ## NetworkObject (네트워크 오브젝트)
 
 | 필드 | 한국어 | 타입 | 기본값 |

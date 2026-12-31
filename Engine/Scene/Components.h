@@ -454,6 +454,33 @@ struct AnimatorOp { // a script call waiting for the next animation update (not 
   std::string arg;    // PlayMontage: start section; SetNextSection: the section after `name`
 };
 
+// Blend shapes of a glTF model (queue ANIM-8): one weight per morph target, listed by name (the Scene view fills the names from
+// the object's model). 0 = the shape as modelled, 1 = the target fully applied; Animator clips that animate weights write here,
+// scripts call SetWeight("Smile", 0.7), the Sequencer keys `values` as an array track. Works with skinned and static meshes.
+BCLASS(Component)
+struct MorphTargets {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Tooltip = "The model's blend shapes (filled from its mesh)") std::vector<std::string> names;
+  BPROPERTY(Edit, Tooltip = "The weight of each blend shape, in the order of the names (0..1)") std::vector<float> values;
+  BFUNCTION(Callable) void SetWeight(std::string name, float weight) {
+    for (size_t i = 0; i < names.size(); ++i)
+      if (names[i] == name) {
+        if (values.size() <= i) values.resize(i + 1, 0.f);
+        values[i] = weight;
+        return;
+      }
+    names.push_back(std::move(name)); // not listed yet: the model may not have been seen so far
+    values.resize(names.size(), 0.f);
+    values.back() = weight;
+  }
+  BFUNCTION(Callable) float GetWeight(std::string name) const {
+    for (size_t i = 0; i < names.size() && i < values.size(); ++i)
+      if (names[i] == name) return values[i];
+    return 0.f;
+  }
+};
+
 BCLASS(Component)
 struct Animator {
   GENERATED_BODY()
