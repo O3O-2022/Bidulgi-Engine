@@ -970,8 +970,18 @@ float RaySun(float mapped) {
     vec4 da = textureLod(uDecalA, dUV, 0.0);
     if (da.a > 0.0) {
       base.rgb = mix(base.rgb, da.rgb, da.a);
-      vec4 dn = textureLod(uDecalN, dUV, 0.0);
-      if (dn.a > 0.0) N = normalize(mix(N, dn.rgb * 2.0 - 1.0, da.a));
+      vec4 dn = textureLod(uDecalN, dUV, 0.0); // rg: the tilted normal (octahedral) when a normal map painted it; b: roughness; a: 0.1 + 0.4 metallic, or 0.55 + 0.45 metallic with a normal
+      if (dn.a > 0.0) {
+        bool withN = dn.a > 0.52;
+        if (withN) {
+          vec2 e = dn.rg * 2.0 - 1.0;
+          vec3 dnv = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+          if (dnv.z < 0.0) dnv.xy = (1.0 - abs(dnv.yx)) * vec2(dnv.x >= 0.0 ? 1.0 : -1.0, dnv.y >= 0.0 ? 1.0 : -1.0);
+          N = normalize(mix(N, normalize(dnv), da.a));
+        }
+        surf.rough = mix(surf.rough, dn.b, da.a);
+        surf.metallic = mix(surf.metallic, withN ? (dn.a - 0.55) / 0.45 : (dn.a - 0.1) / 0.4, da.a);
+      }
     }
   }
   vec3 V = normalize(uCamPos.xyz - vWorld), L = normalize(uToLight.xyz), H = normalize(V + L);
@@ -1614,11 +1624,20 @@ void main() {
   float a = D.color.a * tex.a * angle * edge;
 #ifdef DECAL_NORMAL
   if (a <= 0.003 || D.params.z < 0.5) discard;
-  vec3 X = normalize(D.model[0].xyz), Y = normalize(D.model[1].xyz);
-  vec3 T = normalize(X - n * dot(n, X)), B = normalize(Y - n * dot(n, Y));
-  vec3 nt = texture(uNormalMap, tuv).xyz * 2.0 - 1.0;
-  nt.xy *= D.params.w;
-  oColor = vec4((normalize(T * nt.x + B * nt.y + n * max(nt.z, 0.05)) * 0.5 + 0.5), a);
+  int kind = int(D.params.z + 0.5); // 1: a normal map, 2: the material's roughness and metallic, 3: both
+  float metal = clamp(D.inv[1].w, 0.0, 1.0), rough = clamp(D.inv[0].w, 0.045, 1.0);
+  if ((kind & 1) != 0) {
+    vec3 X = normalize(D.model[0].xyz), Y = normalize(D.model[1].xyz);
+    vec3 T = normalize(X - n * dot(n, X)), B = normalize(Y - n * dot(n, Y));
+    vec3 nt = texture(uNormalMap, tuv).xyz * 2.0 - 1.0;
+    nt.xy *= D.params.w;
+    vec3 nw = normalize(T * nt.x + B * nt.y + n * max(nt.z, 0.05));
+    vec2 o = nw.xy / (abs(nw.x) + abs(nw.y) + abs(nw.z)); // octahedral
+    if (nw.z < 0.0) o = (1.0 - abs(o.yx)) * vec2(o.x >= 0.0 ? 1.0 : -1.0, o.y >= 0.0 ? 1.0 : -1.0);
+    oColor = vec4(o * 0.5 + 0.5, (kind & 2) != 0 ? rough : 0.5, 0.55 + 0.45 * ((kind & 2) != 0 ? metal : 0.0));
+  } else {
+    oColor = vec4(0.5, 0.5, rough, 0.1 + 0.4 * metal);
+  }
 #else
   if (a <= 0.003) discard;
   oColor = vec4(tex.rgb * D.color.rgb, a);
@@ -5141,6 +5160,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
 #endif
   stats_.decals = 0;
   if (decalOn && geoDrawn_) { // GFX-14
+    if (timing) Mark(timer, "before decals");
     if (!decalAlbedo_.Valid() || decalW_ != w || decalH_ != h) {
       rhi_->DestroyRenderTarget(decalAlbedo_);
       rhi_->DestroyRenderTarget(decalNormal_);
@@ -5160,10 +5180,12 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       const glm::mat4 inv = glm::inverse(d.model);
       std::memcpy(o, glm::value_ptr(d.model), 64);
       std::memcpy(o + 16, glm::value_ptr(inv), 64);
+      o[19] = d.roughness; // the inverse is affine: the w of its first two columns is free for the surface values (the shader reads xyz of the product)
+      o[23] = d.metallic;
       o[32] = d.color.r, o[33] = d.color.g, o[34] = d.color.b, o[35] = d.color.a;
       o[36] = std::cos(glm::radians(std::clamp(d.fadeAngle, 1.f, 89.f)));
       o[37] = d.baseMap.Valid() ? 1.f : 0.f;
-      o[38] = d.normalMap.Valid() ? 1.f : 0.f;
+      o[38] = (d.normalMap.Valid() ? 1.f : 0.f) + (d.paintSurface ? 2.f : 0.f);
       o[39] = d.normalScale;
     }
     rhi_->UpdateBuffer(decalData_, data.data(), data.size() * sizeof(float));
@@ -5182,8 +5204,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       while (k < order.size()) { // runs of decals with the same maps inside one uniform block
         const Decal3D& first = light.decals[order[k]];
         size_t e = k + 1;
-        while (e < order.size() && e / kDecalBlock == k / kDecalBlock && light.decals[order[e]].baseMap.id == first.baseMap.id && light.decals[order[e]].normalMap.id == first.normalMap.id) ++e;
-        if (pass == 0 || first.normalMap.Valid()) {
+        while (e < order.size() && e / kDecalBlock == k / kDecalBlock && light.decals[order[e]].baseMap.id == first.baseMap.id && light.decals[order[e]].normalMap.id == first.normalMap.id && light.decals[order[e]].paintSurface == first.paintSurface) ++e;
+        if (pass == 0 || first.normalMap.Valid() || first.paintSurface) {
           rhi_->BindUniformBufferRange(9, decalData_, (k / kDecalBlock) * blockBytes, blockBytes);
           rhi_->BindTexture(0, first.baseMap.Valid() ? first.baseMap : white_);
           rhi_->BindTexture(1, first.normalMap.Valid() ? first.normalMap : white_);
@@ -5197,6 +5219,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->BindTexture(23, rhi_->RenderTargetColor(decalAlbedo_));
     rhi_->BindTexture(24, rhi_->RenderTargetColor(decalNormal_));
     stats_.decals = (uint32_t)order.size();
+    if (timing) Mark(timer, "decals");
   }
   rhi_->BindTexture(8, ssaoOn ? rhi_->RenderTargetColor(aoRT_[0]) : white_);
   if (ssrOn) { // SSR: this frame's depth / normals, the previous frame's picture
