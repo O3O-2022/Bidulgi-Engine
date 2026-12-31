@@ -149,6 +149,7 @@ void RHI::BeginFrame(int32_t w, int32_t h, Color c) {
   }
   glBindFramebuffer(GL_FRAMEBUFFER, mainFbo_);
   glViewport(0, 0, w, h);
+  boundPipe_ = 0;
   glDepthMask(GL_TRUE); // glClear honours the depth write mask
   glClearColor(c.r, c.g, c.b, c.a);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -691,6 +692,7 @@ void RHI::BeginRenderTarget(RenderTargetHandle rt, Color c) {
   currentTarget_ = rt.id;
   glBindFramebuffer(GL_FRAMEBUFFER, t.samples > 1 ? t.msFbo : t.fbo);
   glViewport(0, 0, t.w, t.h);
+  boundPipe_ = 0; // (the depth mask is set for the clear)
   glDepthMask(GL_TRUE);
   if (t.depthTex && !t.color) { glClear(GL_DEPTH_BUFFER_BIT); return; } // depth only
   glClearColor(c.r, c.g, c.b, c.a);
@@ -706,6 +708,7 @@ void RHI::BeginRenderTargetKeep(RenderTargetHandle rt) {
 }
 
 void RHI::ClearDepthRect(int32_t x, int32_t y, int32_t w, int32_t h) {
+  boundPipe_ = 0;
   glDepthMask(GL_TRUE);
   glEnable(GL_SCISSOR_TEST);
   glScissor(x, y, w, h);
@@ -881,7 +884,10 @@ PipelineHandle RHI::CreatePipeline(const PipelineDesc& d) {
 #ifdef BDG_GLES
   EsShader evs = TranslateGlslToEs(d.vertexSource, 0, kEsOff), efs = TranslateGlslToEs(d.fragmentSource, 0, kEsOff);
   if (!evs.ok || !efs.ok) {
-    LogError("pipeline '{}': GLSL ES translation failed: {}", d.debugName, evs.ok ? efs.error : evs.error);
+    if (std::string_view(d.debugName).starts_with("particles (gpu")) // no compute shaders in WebGL2: such an effect is simulated on the CPU (same look), nothing is wrong
+      LogInfo("pipeline '{}': not built here (no compute shaders in WebGL2): the effect runs on the CPU", d.debugName);
+    else
+      LogError("pipeline '{}': GLSL ES translation failed: {}", d.debugName, evs.ok ? efs.error : evs.error);
     return {};
   }
   GLuint vs = CompileStage(GL_VERTEX_SHADER, evs.source.c_str(), d.debugName);
@@ -919,6 +925,7 @@ PipelineHandle RHI::CreatePipeline(const PipelineDesc& d) {
   }
   glObjectLabel(GL_PROGRAM, prog, -1, d.debugName);
 #ifdef BDG_GLES
+  boundPipe_ = 0;
   glUseProgram(prog); // layout(binding = N) is not in ES 3.0: the translator reports them, set here
   for (const EsShader* e : {&evs, &efs}) {
     for (const auto& [name, unit] : e->samplers)
@@ -998,6 +1005,7 @@ PipelineHandle RHI::CreateComputePipeline(const char* source, const char* debugN
 
 void RHI::Dispatch(PipelineHandle p, uint32_t x, uint32_t y, uint32_t z) {
   if (!p.Valid() || p.id >= pipelines_.size() || !pipelines_[p.id].program || !x || !y || !z) return;
+  boundPipe_ = 0;
   glUseProgram(pipelines_[p.id].program);
   glDispatchCompute(x, y, z);
 }
@@ -1007,6 +1015,7 @@ void RHI::ComputeBarrier() { glMemoryBarrier(GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT 
 
 void RHI::DestroyPipeline(PipelineHandle p) {
   if (!p.Valid() || p.id >= pipelines_.size()) return;
+  boundPipe_ = 0;
   PipelineGL& g = pipelines_[p.id];
   if (g.program) glDeleteProgram(g.program);
   if (g.vao) glDeleteVertexArrays(1, &g.vao);
@@ -1016,11 +1025,16 @@ void RHI::DestroyPipeline(PipelineHandle p) {
 const RHI::PipelineGL* RHI::Bind(PipelineHandle p, BufferHandle vertices) {
   if (!p.Valid() || p.id >= pipelines_.size() || !pipelines_[p.id].program) return nullptr;
   const PipelineGL& g = pipelines_[p.id];
-  glUseProgram(g.program);
 #ifdef BDG_GLES
+  glUseProgram(g.program);
   for (const auto& [slot, unit] : g.storage) SyncStorage(slot < 16 ? storageBound_[slot] : 0, (uint32_t)unit);
 #endif
   glVertexArrayVertexBuffer(g.vao, 0, vertices.id, 0, (GLsizei)g.stride);
+  if (boundPipe_ == p.id) return &g; // the same pipeline as the last draw: program, vertex array and fixed state are already set (a run of objects with alike pipelines)
+  boundPipe_ = p.id;
+#ifndef BDG_GLES
+  glUseProgram(g.program);
+#endif
   glBindVertexArray(g.vao);
   if (g.additive) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE); }
   else if (g.alphaBlend) { glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); }
