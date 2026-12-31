@@ -98,7 +98,7 @@ public:
   bool MouseButton(int button) const { return button >= 0 && button < 4 && mouse_[button]; }
   // For the game UI's input fields and scroll views (7-3): what was typed, Backspaces, Enter, wheel notches since
   // the last call (then cleared).
-  struct UIKeys { std::string text; int backspaces = 0; bool enter = false; float wheel = 0; int navX = 0, navY = 0; bool activate = false; }; // nav: arrows, d-pad, stick, Tab; activate: Enter, Space, pad A
+  struct UIKeys { std::string text; int backspaces = 0; bool enter = false; float wheel = 0; int navX = 0, navY = 0; bool activate = false, back = false; }; // nav: arrows, d-pad, stick, Tab; activate: Enter, Space, pad A
   UIKeys TakeUIKeys();
   bool UIActivateHeld() const;                 // Enter / Space / pad A is down now (game UI: hold to confirm)
   void SetVirtualStick(int stick, glm::vec2 v); // an on-screen joystick: acts as the pad's left (0) or right (1) stick

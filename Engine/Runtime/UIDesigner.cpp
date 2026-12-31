@@ -61,7 +61,7 @@ const std::vector<std::string>& UIDesigner::PaletteKinds() {
                                              "WrapBox", "Overlay", "Separator", "Spacer", "Gauge", "Throbber", "Spinner", "RichText", "Switcher", "Tabs",
                                              "Expander", "Split", "ScrollBar", "SizeBox", "ScaleBox", "SafeZone", "Mask",
                                              "SpinBox", "RangeSlider", "TextArea", "RadioGroup", "Selector", "RepeatButton", "HoldButton", "KeyBind",
-                                             "Joystick"};
+                                             "Joystick", "ListView", "TileView", "TreeView", "Menu", "Dialog", "HintBar", "Tooltip", "BlurPanel"};
   return k;
 }
 
@@ -93,6 +93,14 @@ std::string UIDesigner::AddElement(EditorModel& model, const std::string& kind, 
       {"HoldButton", 300, 80, R"(,"text":"Hold to confirm","fontSize":30)", "Button", "UIPress", R"({"holdTime":1})"},
       {"KeyBind", 260, 60, R"(,"text":"Jump","fontSize":30)"},
       {"Joystick", 220, 220, ""},
+      {"ListView", 360, 320, R"(,"fontSize":26)", nullptr, "UIList", R"({"items":"Item 1\nItem 2\nItem 3\nItem 4\nItem 5\nItem 6\nItem 7\nItem 8\nItem 9"})"},
+      {"TileView", 500, 320, R"(,"fontSize":24)", nullptr, "UIList", R"({"items":"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12","itemHeight":120})"},
+      {"TreeView", 360, 320, R"(,"fontSize":26)", nullptr, "UIList", R"({"items":"Weapons\n\tSword\n\tBow\nItems\n\tPotion"})"},
+      {"Menu", 240, 60, R"(,"text":"Menu","options":"New|Load|Quit","fontSize":30)"},
+      {"Dialog", 640, 300, R"(,"text":"Are you sure?","options":"Yes|No","fontSize":30)"},
+      {"HintBar", 560, 48, R"(,"options":"A:Select|B:Back","fontSize":24)", "Hints"},
+      {"Tooltip", 280, 72, R"(,"text":"Hover me")", "Button", "UIHint", R"({"tooltip":"Help text"})"},
+      {"BlurPanel", 480, 320, R"(,"color":[0.1,0.12,0.18,0.35],"cornerRadius":20)", "Panel", "UILook", R"({"backgroundBlur":16,"outlineWidth":1,"outlineColor":[1,1,1,0.2]})"},
       {"Separator", 400, 16, ""},
       {"Spacer", 100, 100, ""},
       {"Gauge", 160, 160, R"(,"value":0.7)", "ProgressBar", "UILook", R"({"fillShape":"Radial","roundCaps":true})"},
@@ -189,6 +197,13 @@ void UIDesigner::DrawKindIcon(UIContext& ui, const std::string& kind, float x, f
   if (kind == "RepeatButton" || kind == "HoldButton") { b.Rect(x, y + 2, 14, 7, c, 3); b.Rect(x + 1, y + 11, kind == "HoldButton" ? 8.f : 12.f, 2, c, 1); return; }
   if (kind == "KeyBind") { b.Rect(x + 1, y + 1, 12, 12, clear, 3, 1.5f, c); b.Rect(x + 5, y + 5, 4, 4, c, 1); return; }
   if (kind == "Joystick") { b.Rect(x, y, 14, 14, clear, 7, 1.5f, c); b.Rect(x + 4, y + 4, 6, 6, c, 3); return; }
+  if (kind == "ListView" || kind == "TreeView") { for (int k = 0; k < 3; ++k) b.Rect(x + (kind == "TreeView" && k ? 4.f : 1.f), y + 2 + k * 4.f, kind == "TreeView" && k ? 9.f : 12.f, 2, c); return; }
+  if (kind == "TileView") { for (int k = 0; k < 4; ++k) b.Rect(x + 1 + (k % 2) * 7.f, y + 1 + (k / 2) * 7.f, 5, 5, c, 1); return; }
+  if (kind == "Menu") { b.Rect(x, y + 1, 14, 4, c, 1); b.Rect(x + 2, y + 6, 10, 8, clear, 1, 1.5f, c); return; }
+  if (kind == "Dialog") { b.Rect(x, y + 1, 14, 12, clear, 2, 1.5f, c); b.Rect(x + 2, y + 9, 4, 2.5f, c, 1); b.Rect(x + 8, y + 9, 4, 2.5f, c, 1); return; }
+  if (kind == "HintBar") { b.Rect(x, y + 4, 6, 6, c, 3); b.Rect(x + 8, y + 6, 6, 2, c); return; }
+  if (kind == "Tooltip") { b.Rect(x, y + 1, 14, 8, clear, 2, 1.5f, c); b.Rect(x + 5, y + 10, 4, 3, c, 1); return; }
+  if (kind == "BlurPanel") { b.Rect(x, y + 1, 14, 12, {c.r, c.g, c.b, c.a * 0.35f}, 3, 1.5f, c); return; }
   if (kind == "Separator") { b.Rect(x, y + 6, 14, 2, c, 1); return; }
   if (kind == "Spacer") { b.Rect(x, y + 2, 2, 10, c); b.Rect(x + 12, y + 2, 2, 10, c); b.Rect(x + 3, y + 6, 8, 2, c); return; }
   if (kind == "Gauge" || kind == "Spinner") { b.Arc(x + 7, y + 7, 7, 2.5f, 0, kind == "Gauge" ? 4.4f : 4.7f, c, kind == "Spinner"); return; }
