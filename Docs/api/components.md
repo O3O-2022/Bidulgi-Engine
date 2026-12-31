@@ -146,6 +146,20 @@
 | `temperature` | 색온도 | float | `0` |
 | `tint` | 색조 | float | `0` |
 
+## Decal
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `material` |  | string | — |
+| `size` |  | vec3 | `1,1,0.5` |
+| `color` |  | color | `1,1,1,1` |
+| `opacity` |  | float | `1` |
+| `order` |  | int | `0` |
+| `fadeAngle` |  | float | `75` |
+| `normalScale` |  | float | `1` |
+| `lifetime` |  | float | `0` |
+| `fadeTime` |  | float | `1` |
+
 ## GameMode (게임 모드)
 
 | 필드 | 한국어 | 타입 | 기본값 |

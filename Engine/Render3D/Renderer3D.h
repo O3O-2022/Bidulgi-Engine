@@ -117,6 +117,16 @@ struct SkyBackground3D {
   float cloudBase = 1100.f, cloudThickness = 1500.f;
 };
 
+// Decals (GFX-14): a box that paints the surfaces inside it (colour, normal) along its local +Z axis.
+struct Decal3D {
+  glm::mat4 model{1.f};           // the box: unit cube scaled by the decal's size, placed
+  Color color{1, 1, 1, 1};        // multiplies the base map; alpha = opacity (fades included)
+  float fadeAngle = 75.f;         // degrees: surfaces turned further away than this from the decal's face fade out (no stretching at edges)
+  float normalScale = 1.f;
+  int32_t order = 0;              // higher is drawn over lower
+  TextureHandle baseMap, normalMap;
+};
+
 struct Light3D {
   glm::vec3 toLight{0.3f, 1.f, 0.5f};    // direction toward the light (normalised in the shader)
   Color color{1, 1, 1, 1};
@@ -138,6 +148,7 @@ struct Light3D {
   // Light shafts / god rays (E-7, Unreal's): sky seen around the sun streaks toward the camera, blocked by
   // geometry. 0 = off; the sun's colour and intensity tint them.
   float shafts = 0;
+  std::vector<Decal3D> decals;            // GFX-14
 };
 constexpr int kMaxLocalLights = 16;        // per-vertex lighting (low tier), uniform buffer
 constexpr int kMaxClusteredLights = 1024;  // per-pixel lighting, storage buffer (Forward+, 3-5b)
@@ -261,6 +272,7 @@ struct RenderStats {
   int localShadowSkipped = 0; // shadow-casting lights over the tier's limit (or off screen): lit without shadows
   bool taa = false;         // temporal anti-aliasing ran (round 6)
   bool taaHistory = false;  // ... and blended with an earlier frame (false right after a camera cut)
+  uint32_t decals = 0;      // GFX-14: decals painted
   bool rtGi = false;        // GFX-11: fine indirect light from rays replaced the probe light (and SSAO)
   bool rtReflect = false;   // GFX-10: reflections from rays were blended in
   bool ssr = false;         // screen-space reflections were traced (round 6; not on the first frame after a cut)
@@ -405,6 +417,10 @@ private:
     bool valid = false;
     uint32_t frame = 0, sceneAge = 0;
   };
+  PipelineHandle decalA_, decalN_;     // GFX-14: albedo and normal passes of the decal boxes (vertex pulling, no depth test: the prepass depth is read)
+  RenderTargetHandle decalAlbedo_, decalNormal_;
+  int32_t decalW_ = 0, decalH_ = 0;
+  BufferHandle decalFrame_, decalData_;
   std::unordered_map<uint32_t, RtState> rtRefl_, rtGi_; // the same stages for the reflections (GFX-10) and the fine indirect light (GFX-11)
   PipelineHandle rtAccum_, rtBlur_;
   BufferHandle rtUbo_;

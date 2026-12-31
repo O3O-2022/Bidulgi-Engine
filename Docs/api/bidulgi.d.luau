@@ -138,6 +138,19 @@ export type ColorGrading = {
   [string]: any,
 }
 
+export type Decal = {
+  material: string,
+  size: Vector3,
+  color: any,
+  opacity: number,
+  order: number,
+  fadeAngle: number,
+  normalScale: number,
+  lifetime: number,
+  fadeTime: number,
+  [string]: any,
+}
+
 export type GameMode = {
   playerPrefab: string,
   hostHasPlayer: boolean,
@@ -529,6 +542,7 @@ declare Game: {
   NextFrame: () -> any,
   Quit: () -> any,
   Spawn: (original: any, position: any, rotation: any, parent: any) -> any,
+  SpawnDecal: (position: any, normal: any, size: any, material: any, lifetime: any) -> any,
   Wait: (seconds: any) -> any,
   WaitForEvent: (name: any) -> any,
   WaitUntil: (condition: any) -> any,
