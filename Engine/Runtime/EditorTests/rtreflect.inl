@@ -27,9 +27,10 @@ struct Stage {
   bdg::Camera3D cam;
   bdg::Light3D light;
   bdg::QualitySettings q = bdg::QualityPreset(bdg::QualityTier::High);
-  explicit Stage(bdg::RHI& h) : rhi(h) {
+  int W = kW, H = kH;
+  explicit Stage(bdg::RHI& h, int w = kW, int hh = kH) : rhi(h), W(w), H(hh) {
     r.Init(rhi);
-    rt = rhi.CreateRenderTarget(kW, kH, 1);
+    rt = rhi.CreateRenderTarget(W, H, 1);
     q.dynamicGI = false;
     q.toneMap = false;
     q.bloom = false;
@@ -68,13 +69,13 @@ struct Stage {
   std::vector<uint8_t> Shot(int frames, bdg::DebugView view = bdg::DebugView::Reflections) {
     bdg::RenderExtras ex;
     ex.view = view;
-    for (int i = 0; i < frames; ++i) r.Render(rt, kW, kH, cam, light, items, {0, 0, 0, 1}, &ex, &q);
+    for (int i = 0; i < frames; ++i) r.Render(rt, W, H, cam, light, items, {0, 0, 0, 1}, &ex, &q);
     int32_t w = 0, h = 0;
     std::vector<uint8_t> px;
     rhi.ReadRenderTarget(rt, w, h, px);
     return px;
   }
-  glm::mat4 ViewProj() const { return cam.Projection((float)kW / kH) * cam.View(); }
+  glm::mat4 ViewProj() const { return cam.Projection((float)W / H) * cam.View(); }
 };
 
 // ReadRenderTarget gives the bottom row first; x, y here count from the top left like the picture

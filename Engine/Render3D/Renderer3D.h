@@ -124,6 +124,8 @@ struct Decal3D {
   float fadeAngle = 75.f;         // degrees: surfaces turned further away than this from the decal's face fade out (no stretching at edges)
   float normalScale = 1.f;
   int32_t order = 0;              // higher is drawn over lower
+  bool paintSurface = false;      // the material's roughness and metallic are mixed into the surface below too
+  float roughness = 0.5f, metallic = 0.f;
   TextureHandle baseMap, normalMap;
 };
 

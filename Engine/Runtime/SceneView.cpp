@@ -477,6 +477,9 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
           d.fadeAngle = dc.fadeAngle;
           d.normalScale = dc.normalScale * dm.normalScale;
           d.order = dc.order;
+          d.paintSurface = !dc.material.empty();
+          d.roughness = dm.roughness;
+          d.metallic = dm.metallic;
           d.baseMap = dm.baseMap;
           d.normalMap = dm.normalMap;
           light_.decals.push_back(d);
