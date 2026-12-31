@@ -2,6 +2,9 @@
 // by Engine.cpp after uidesigner.inl. The UI is drawn into a render target of its own, so a pixel is a reference pixel.
 #include "GameUI/GameUI.h"
 #include "GameUI/GameUIComponents.h"
+#include "GameUI/UIStyle.h"
+#include <fstream>
+#include <thread>
 #include "Core/Image.h"
 #include "Core/Utf8Path.h"
 
@@ -388,3 +391,86 @@ void InjectUIMotionTest(bdg_engine* e, int frame, float) {
 }
 void ReportUIMotionTest(bdg_engine*) { bdg::LogInfo("uimotion test: {}", uimotiontest::line); }
 BDG_EDITOR_TEST("BDG_UIMOTION_TEST", InjectUIMotionTest, ReportUIMotionTest)
+
+// BDG_UISTYLE_TEST=1 (GUI-3): a .uistyle file shared by elements (their own or a parent's), kind and class sections,
+// values set on the element win, a changed file is taken up, and the three built-in styles.
+namespace uistyletest {
+std::string line = "(not run)";
+}
+void InjectUIStyleTest(bdg_engine* e, int frame, float) {
+  using namespace gameuitest;
+  if (frame != 3 || !e->model) return;
+  e->model->NewScene(bdg::SceneTemplate::Empty);
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "bdg-uistyle-test";
+  std::filesystem::create_directories(dir);
+  auto write = [&](const char* text) {
+    std::ofstream(dir / "game.uistyle", std::ios::binary) << text;
+  };
+  write(R"({
+    // comments and a trailing comma are fine
+    "*":     { "UIElement": { "cornerRadius": 0 } },
+    "Panel": { "UIElement": { "color": [1,0,0,1] } },
+    "good":  { "UIElement": { "color": [0,1,0,1], }, },
+  })");
+  Stage st;
+  st.Open(e, 400, 200, bdg::PathToU8(dir));
+  auto panel = [](const char* extra) {
+    return std::format(R"({{"kind":"Panel","size":[60,60],"text":""{}}})", extra);
+  };
+  st.Build({{"box", R"({"kind":"Panel","position":[0,0],"size":[400,200],"cornerRadius":0,"text":""})", R"({"style":"game"})", ""},
+            {"a", panel(R"(,"position":[20,20])"), "", "box"},
+            {"b", panel(R"(,"position":[100,20])"), R"({"styleClass":"good"})", "box"},
+            {"c", panel(R"(,"position":[180,20],"color":[0,0,1,1])"), R"({"styleClass":"good"})", "box"},
+            {"d", panel(R"(,"position":[260,20])"), R"({"style":"pixel"})", "box"}});
+  std::string out;
+  auto check = [&](const char* name, bool ok) { out += std::format(" {}={}", name, ok ? 1 : 0); };
+  using C = std::array<int, 3>;
+  Picture p = st.Draw();
+  check("kind", p.At(50, 50) == C{255, 0, 0} && p.At(200, 150) == C{255, 0, 0}); // the parent's style reaches a child
+  check("class", p.At(130, 50) == C{0, 255, 0});
+  check("own", p.At(210, 50) == C{0, 0, 255});
+  const C pixelFill = p.At(290, 50);
+  check("builtin", pixelFill != C{255, 0, 0} && p.At(262, 50) != pixelFill); // its own style: a fill and a thick line
+  write(R"({ "Panel": { "UIElement": { "color": [1,1,0,1] } } })");
+  std::filesystem::last_write_time(dir / "game.uistyle", std::filesystem::file_time_type::clock::now() + std::chrono::seconds(2));
+  const int loads = st.ui.StyleLoads();
+  std::this_thread::sleep_for(std::chrono::milliseconds(300)); // the file is looked at a few times a second
+  p = st.Draw();
+  check("reload", p.At(50, 50) == C{255, 255, 0} && p.At(130, 50) == C{255, 255, 0} && p.At(210, 50) == C{0, 0, 255} && st.ui.StyleLoads() == loads + 1);
+  bool builtins = true;
+  for (const char* name : {"clean", "action", "pixel"}) {
+    bdg::UIStyles styles;
+    bdg::UIElement el;
+    el.kind = bdg::UIKind::Button;
+    bdg::UILook look;
+    bdg::UIMotion motion;
+    builtins = builtins && styles.Apply(name, "", "", el, look, motion) != 0 && styles.Loads() == 1 && el.color.a > 0;
+  }
+  check("three", builtins);
+  st.Close();
+  uistyletest::line = out.substr(1);
+
+  if (const char* dump = std::getenv("BDG_UISTYLE_DUMP")) { // the same screen in the three styles, side by side
+    Stage hud;
+    hud.Open(e, 420, 420, {});
+    std::vector<uint8_t> sheet((size_t)1260 * 420 * 4, 255);
+    int k = 0;
+    for (const char* name : {"clean", "action", "pixel"}) {
+      const std::string root = std::format(R"({{"style":"{}"}})", name);
+      hud.Build({{"bg", R"({"kind":"Panel","position":[20,20],"size":[380,380],"text":""})", root, ""},
+                 {"t", R"({"kind":"Text","position":[20,14],"size":[340,70],"text":"일시 정지","fontSize":40})", R"({"styleClass":"title"})", "bg"},
+                 {"hp", R"({"kind":"ProgressBar","position":[30,96],"size":[320,30],"value":0.65})", "", "bg"},
+                 {"v", R"({"kind":"Slider","position":[30,140],"size":[320,34],"value":0.4})", "", "bg"},
+                 {"m", R"({"kind":"Toggle","position":[30,184],"size":[320,40],"text":"진동","fontSize":24,"value":1})", "", "bg"},
+                 {"b1", R"({"kind":"Button","position":[60,236],"size":[260,54],"text":"이어 하기","fontSize":28})", "", "bg"},
+                 {"b2", R"({"kind":"Button","position":[60,304],"size":[260,54],"text":"타이틀로","fontSize":28})", R"({"styleClass":"danger"})", "bg"}});
+      const Picture pic = hud.Draw({0.3f, 0.42f, 0.46f, 1});
+      for (int y = 0; y < 420; ++y) std::memcpy(&sheet[((size_t)y * 1260 + (size_t)k * 420) * 4], &pic.px[(size_t)y * 420 * 4], 420 * 4);
+      ++k;
+    }
+    hud.Close();
+    bdg::WritePNG(dump, 1260, 420, sheet.data(), false);
+  }
+}
+void ReportUIStyleTest(bdg_engine*) { bdg::LogInfo("uistyle test: {}", uistyletest::line); }
+BDG_EDITOR_TEST("BDG_UISTYLE_TEST", InjectUIStyleTest, ReportUIStyleTest)

@@ -38,6 +38,7 @@
 - [세밀한 간접광 (광선, GFX-11)](features/fine-indirect-light.md): 픽셀마다 **코사인 광선**을 쏴서 가까운 빛과 가림은 광선으로, 먼 빛은 지금의 프로브로 셉니다. 켜면 SSAO를 대신합니다(광선이 맞은 면이 접촉 어둠을 이미 줍니다). **기본은 꺼짐**(`rtgi=0`)이고, 이유는 아래 "상태"에 적었습니다.
 - [멈춤 감시 (freeze watchdog)](features/freeze-watchdog.md): 에디터의 메인 루프가 **5초 넘게** 앞으로 가지 못하면 (그리고 일부러 기다리는 중이 아니면), 감시 스레드가 메인 스레드가 어디서 멈췄는지 호출 스택을 `Bidulgi.log`에 남깁니다.
 - [전역 조명 (GI) — 루멘을 넘어서는 목표](features/global-illumination.md): 가칭: **Halo GI**
+- [GPU가 그릴 물체 고르기 (GFX-15)](features/gpu-culling.md): 장면 패스의 **불투명 물체**를 컴퓨트 셰이더가 고르고(시야 절두체, 이전 프레임 깊이로 가려짐, 거리별 메시 단계), **간접 그리기**(`glDrawElementsIndirect`)로 그립니다. 물체가 5만 개일 때 CPU가 매 프레임 하던 일(모든 물체의 시야 검사, 같은…
 - [그래프 빠르게 만들기 (GX-2)](features/graph-build.md): [그림](../../prototype/v0.5/g2.jpg) · 기획: [ux-upgrades](../planning/ux-upgrades-2026-12.md#4-gx-2-빠르게-만들기-그림)
 - [실행이 보이는 그래프 (GX-1)](features/graph-debug.md): 플레이 중 그래프가 무엇을 했는지 보여 주는 기능입니다. **런타임 쪽**(기록 · 중단점 · 한 노드씩), **실행 기록 탭**, **그래프 편집기에 그리기**(GX-1b: 굵은 실행선, 선 위의 값, 중단점 점과 "왜" 메모, 볼 대상 고르기, 메모 상자)가 모두 들어갔습니다.
 - [그래프를 문장으로 보기 (GX-3)](features/graph-sentences.md): [그림](../../prototype/v0.5/g3.jpg) · 기획: [ux-upgrades](../planning/ux-upgrades-2026-12.md#6-gx-3-문장으로-보기-그림)

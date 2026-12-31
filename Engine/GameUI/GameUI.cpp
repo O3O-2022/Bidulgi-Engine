@@ -1,6 +1,7 @@
 #include "GameUI/GameUI.h"
 #include "GameUI/GameUIComponents.h"
 #include "GameUI/UIRuntime.h"
+#include "GameUI/UIStyle.h"
 #include "Core/Image.h"
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
@@ -136,21 +137,24 @@ GameUI::Anim* GameUI::Move(const std::string& id, const UIElement& e, const UIMo
   return &a;
 }
 
-GameUI::GameUI() = default;
+GameUI::GameUI() : styles_(std::make_unique<UIStyles>()) {}
 GameUI::~GameUI() = default;
+int GameUI::StyleLoads() const { return styles_->Loads(); }
 
 void GameUI::Layout(Scene& scene, const Rect& view) {
   layout_.clear();
+  styled_.clear();
+  styledLooks_.clear();
+  styledMotions_.clear();
   struct Canvas { std::vector<Item> items; int order; size_t index; };
   std::vector<Canvas> canvases;
   std::string canvasId;
   // children of a canvas (or of an element), placed inside `parent`; inside scroll views they are shifted by its
   // scroll and clipped to it
-  struct Fade { float alpha = 1; bool leaving = false; };
+  struct Fade { float alpha = 1; bool leaving = false; const std::string* style = nullptr; const UIElement* group = nullptr; }; // style: the nearest UILook.style above
   auto place = [&](auto&& self, const SceneObject& o, const Rect& parent, float s, bool clipped, const Rect& clip, Fade fade, std::vector<Item>& out) -> float {
     float bottom = 0; // the lowest child edge below the parent's top (reference pixels): a scroll view's content height
-    const Component* oc = const_cast<SceneObject&>(o).Find("UIElement"); // (Find is not const)
-    const UIElement* group = oc ? static_cast<const UIElement*>(oc->data) : nullptr;
+    const UIElement* group = fade.group; // the element whose children these are, as styled
     const UILayout layout = group ? group->layout : UILayout::None;
     float cursor = 0; // layout: where the next child goes (reference pixels from the padded edge)
     int slot = 0;     // grid: the next cell
@@ -158,10 +162,30 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
       SceneObject* c = scene.Find(id);
       if (!c) continue;
       Component* comp = c->Find("UIElement");
-      if (!comp) { bottom = std::max(bottom, self(self, *c, parent, s, clipped, clip, fade, out)); continue; } // a plain grouping object
+      if (!comp) { // a plain grouping object: no layout of its own
+        Fade plain = fade;
+        plain.group = nullptr;
+        bottom = std::max(bottom, self(self, *c, parent, s, clipped, clip, plain, out));
+        continue;
+      }
       auto* e = static_cast<UIElement*>(comp->data);
-      const Component* mc = animate ? c->Find("UIMotion") : nullptr;
+      const Component* lc = c->Find("UILook");
+      const UILook* look = lc ? static_cast<const UILook*>(lc->data) : &PlainLook();
+      const Component* mc = c->Find("UIMotion");
       const UIMotion* motion = mc ? static_cast<const UIMotion*>(mc->data) : nullptr;
+      UIElement* v = e;
+      Fade below = fade;
+      if (!look->style.empty()) below.style = &look->style;
+      if (below.style) { // a style: copies that take its values where the element says nothing
+        UIElement copy = *e;
+        UILook l = *look;
+        UIMotion m = motion ? *motion : UIMotion{};
+        const int took = styles_->Apply(*below.style, look->styleClass, assets, copy, l, m);
+        if (took & 1) v = &styled_.emplace_back(std::move(copy));
+        if (took & 2) look = &styledLooks_.emplace_back(std::move(l));
+        if (took & 4) motion = &styledMotions_.emplace_back(std::move(m));
+      }
+      if (!animate) motion = nullptr;
       const Anim* anim = motion ? Move(c->id, *e, *motion) : nullptr;
       if (!e->visible && !anim) continue; // hidden with its children
       Rect r;
@@ -169,11 +193,11 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
       if (laidOut) { // the parent's layout group places it
         const float pad = group->padding, gap = group->spacing;
         if (layout == UILayout::Horizontal) {
-          r = {parent.x + (pad + cursor) * s, parent.y + pad * s, e->size.x * s, e->size.y * s};
-          cursor += e->size.x + gap;
+          r = {parent.x + (pad + cursor) * s, parent.y + pad * s, v->size.x * s, v->size.y * s};
+          cursor += v->size.x + gap;
         } else if (layout == UILayout::Vertical) {
-          r = {parent.x + pad * s, parent.y + (pad + cursor) * s, e->size.x * s, e->size.y * s};
-          cursor += e->size.y + gap;
+          r = {parent.x + pad * s, parent.y + (pad + cursor) * s, v->size.x * s, v->size.y * s};
+          cursor += v->size.y + gap;
         } else { // grid: as many cells across as fit
           const Vec2 cell{std::max(group->cellSize.x, 1.f), std::max(group->cellSize.y, 1.f)};
           const int cols = std::max(1, (int)std::floor((parent.w / std::max(s, 1e-6f) - 2 * pad + gap) / (cell.x + gap)));
@@ -181,20 +205,19 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
           r = {parent.x + (pad + col * (cell.x + gap)) * s, parent.y + (pad + row * (cell.y + gap)) * s, cell.x * s, cell.y * s};
           ++slot;
         }
-      } else if (e->anchor == UIAnchor::Stretch) {
-        r = {parent.x + e->position.x * s, parent.y + e->position.y * s, parent.w - (e->position.x + e->size.x) * s,
-             parent.h - (e->position.y + e->size.y) * s};
+      } else if (v->anchor == UIAnchor::Stretch) {
+        r = {parent.x + v->position.x * s, parent.y + v->position.y * s, parent.w - (v->position.x + v->size.x) * s,
+             parent.h - (v->position.y + v->size.y) * s};
       } else {
-        const int a = (int)e->anchor;
+        const int a = (int)v->anchor;
         const float ax = (a % 3) * 0.5f, ay = (a / 3) * 0.5f;
-        r.w = e->size.x * s;
-        r.h = e->size.y * s;
-        r.x = parent.x + ax * parent.w + e->position.x * s - ax * r.w;
-        r.y = parent.y + ay * parent.h + e->position.y * s - ay * r.h;
+        r.w = v->size.x * s;
+        r.h = v->size.y * s;
+        r.x = parent.x + ax * parent.w + v->position.x * s - ax * r.w;
+        r.y = parent.y + ay * parent.h + v->position.y * s - ay * r.h;
       }
       bottom = std::max(bottom, (r.y + r.h - parent.y) / std::max(s, 1e-6f));
-      const Component* lc = c->Find("UILook");
-      Fade mine = fade;
+      Fade mine = below;
       Rect hit = r;
       float k = 1;
       if (anim) {
@@ -221,11 +244,12 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
         r = Scaled(r, size);
         k *= size;
       }
-      out.push_back({c->id, e, lc ? static_cast<const UILook*>(lc->data) : &PlainLook(), r, s * k, 0, o.id, canvasId, parent, clipped, clip, 0, laidOut,
+      out.push_back({c->id, e, v, look, r, s * k, 0, o.id, canvasId, parent, clipped, clip, 0, laidOut,
                      hit, mine.alpha, mine.leaving, motion, anim});
       const size_t self_ = out.size() - 1;
+      mine.group = v;
       const float cs = s * k; // what the children are laid out with
-      if (e->kind == UIKind::ScrollView) { // the content moves up by the scroll and is cut at the view's edges
+      if (v->kind == UIKind::ScrollView) { // the content moves up by the scroll and is cut at the view's edges
         Rect inner = r;
         inner.x -= e->scroll.x * cs;
         inner.y -= e->scroll.y * cs;
@@ -254,7 +278,9 @@ void GameUI::Layout(Scene& scene, const Rect& view) {
       const float m = std::clamp(cv->matchHeight, 0.f, 1.f), s = sx + (sy - sx) * m;
       Canvas c{{}, cv->order, canvases.size()};
       canvasId = o->id;
-      place(place, *o, view, s, false, Rect{}, Fade{}, c.items);
+      Fade top;
+      if (const Component* lc = o->Find("UILook"); lc && !static_cast<const UILook*>(lc->data)->style.empty()) top.style = &static_cast<const UILook*>(lc->data)->style;
+      place(place, *o, view, s, false, Rect{}, top, c.items);
       canvases.push_back(std::move(c));
       continue; // a canvas inside a canvas is not supported: its children belong to it
     }
@@ -479,6 +505,7 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
   dt_ = fixedDt >= 0 ? fixedDt : lastClock_ > 0 ? (float)std::min(now - lastClock_, 0.1) : 0.f;
   lastClock_ = now;
   if (!animate) anims_.clear();
+  assets = assetsDir;
   stepping_ = true;
   Layout(scene, view);
   stepping_ = false;
@@ -651,13 +678,16 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
     b.EndRamp();
   };
 
-  const Item* openDropdown = nullptr;
-  UIElement posed; // an element as its motion shows it this frame
+  Item openDropdown;
+  bool anyOpen = false;
+  UIElement posed, openElement; // an element as its motion shows it this frame
   for (const Item& placed : layout_) {
     Item i = placed;
+    i.e = i.v;
     if (const Anim* a = i.anim) {
       const UIMotion& m = *i.motion;
-      posed = *i.e;
+      posed = *i.v;
+      posed.hovered = placed.e->hovered, posed.pressed = placed.e->pressed;
       if (posed.kind == UIKind::ProgressBar) posed.value = a->shown;
       const Color base = posed.color.a > 0 ? posed.color : posed.kind == UIKind::Button || posed.kind == UIKind::Dropdown ? kButtonFill : Color{1, 1, 1, posed.kind == UIKind::Image ? 1.f : 0.f};
       Color c = base;
@@ -783,15 +813,15 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
         const float cx = i.r.x + i.r.w - 18 * s, cy = i.r.y + i.r.h * 0.5f;
         const float tri[4][2] = {{cx - 6 * s, cy - 3 * s}, {cx + 6 * s, cy - 3 * s}, {cx, cy + 4 * s}, {cx, cy + 4 * s}};
         b.Quad(tri, e.textColor);
-        if (e.open && i.object == openList_) openDropdown = &i;
+        if (e.open && i.object == openList_) openDropdown = i, openElement = e, openDropdown.e = &openElement, anyOpen = true;
         break;
       }
     }
     if (i.clipped) b.PopClip();
     b.Opacity(1);
   }
-  if (openDropdown) { // the open list over everything
-    const Item& i = *openDropdown;
+  if (anyOpen) { // the open list over everything
+    const Item& i = openDropdown;
     const std::vector<std::string> opts = Options(*i.e);
     const int at = (int)std::lround(i.e->value);
     for (int k = 0; k < (int)opts.size(); ++k) {
@@ -803,7 +833,7 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
   }
   if (!navFocus_.empty()) // where keyboard / gamepad navigation is
     for (const Item& i : layout_)
-      if (i.object == navFocus_ && i.r.w > 0 && i.e->visible && !i.leaving && i.alpha > 0.5f) b.Rect(i.r.x - 4 * i.scale, i.r.y - 4 * i.scale, i.r.w + 8 * i.scale, i.r.h + 8 * i.scale, {0, 0, 0, 0}, (i.e->cornerRadius + 4) * i.scale, 2 * i.scale, Color{1.f, 0.8f, 0.25f, 1.f});
+      if (i.object == navFocus_ && i.r.w > 0 && i.e->visible && !i.leaving && i.alpha > 0.5f) b.Rect(i.r.x - 4 * i.scale, i.r.y - 4 * i.scale, i.r.w + 8 * i.scale, i.r.h + 8 * i.scale, {0, 0, 0, 0}, (i.v->cornerRadius + 4) * i.scale, 2 * i.scale, Color{1.f, 0.8f, 0.25f, 1.f});
   b.PopClip();
 }
 

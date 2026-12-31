@@ -434,11 +434,9 @@ private:
     uint32_t buildFrames = 0; // while the traced scene is still being built a few meshes per frame
     double buildWorst = 0;    // the longest such step (CPU ms)
   };
-<<<<<<< HEAD
   bool GpuRays(); // ray tracing beside OpenGL (GFX-9), made at the first use; false when this machine cannot
   std::shared_ptr<rt::VulkanRT> vk_;
   bool vkTried_ = false;
-=======
   // GFX-15: the camera pass's opaque objects picked by a compute shader and drawn by indirect draws. The grouping (which objects share a
   // draw: mesh, pipeline, maps) and the world boxes are kept from frame to frame while their hashes stay the same.
   struct GpuGroup {
@@ -458,7 +456,6 @@ private:
   uint64_t objectsHash_ = 0; // the object constants in the GPU buffer were made from items with this hash (GFX-15: not made again while it stays)
   PipelineHandle gpuCull_;
   BufferHandle gpuCullUbo_;
->>>>>>> lane-a-3d
   PipelineHandle decalA_, decalN_;     // GFX-14: albedo and normal passes of the decal boxes (vertex pulling, no depth test: the prepass depth is read)
   RenderTargetHandle decalAlbedo_, decalNormal_;
   int32_t decalW_ = 0, decalH_ = 0;

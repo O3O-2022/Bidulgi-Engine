@@ -86,6 +86,8 @@ BCLASS(Component)
 struct UILook {
   GENERATED_BODY()
 public:
+  BPROPERTY(Edit, Header = "Style", Tooltip = "A .uistyle file (Assets-relative) or clean / action / pixel; empty = the one of the element it is inside. Values set here win") std::string style;
+  BPROPERTY(Edit, Tooltip = "A named section of the style (title, combo, danger, ...)") std::string styleClass;
   BPROPERTY(Edit, Header = "Box", Tooltip = "Background: blend from the colour to the gradient colour") bool gradient = false;
   BPROPERTY(Edit, ShowIf = "gradient") Color gradientColor{0, 0, 0, 1};
   BPROPERTY(Edit, ShowIf = "gradient", Range = "0,360", Tooltip = "Direction: 0 = left to right, 90 = top to bottom") float gradientAngle = 90.f;
