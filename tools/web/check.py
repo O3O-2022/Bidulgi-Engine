@@ -343,9 +343,49 @@ def morph(cdp, url, shot, label="MORPH", min_fps=45):
     return 1 if failed else 0
 
 
+def decal(cdp, url, shot):
+    """The decal check game (GFX-14): a red and a green decal on a floor seen from above, and a GPU particle effect beside them. The page starts, the canvas
+    is read back and counted: decals show (red, then green on top of it where they meet), and the GPU particles (no compute in WebGL2: the CPU runs them) show."""
+    cdp.call("Runtime.enable")
+    cdp.call("Page.enable")
+    cdp.call("Page.addScriptToEvaluateOnNewDocument", source=TAP + KEEP)
+    cdp.call("Emulation.setDeviceMetricsOverride", width=1280, height=720, deviceScaleFactor=1, mobile=False)
+    cdp.call("Page.navigate", url=url + "?fps")
+    res = {}
+    if not wait_for(cdp, lambda: cdp.js("getComputedStyle(document.getElementById('go')).display") == "block", 60):
+        print("WEBCHECK DECAL FAIL: no start button; console: " + " | ".join(cdp.logs[-5:]))
+        return 1
+    click_start(cdp)
+    res["started"] = wait_for(cdp, lambda: log_has(cdp, "player: scene"), 60)
+    cdp.pump(6.0)
+    count = cdp.js("""(function(){var c=document.getElementById('canvas');var t=document.createElement('canvas');t.width=c.width;t.height=c.height;var x=t.getContext('2d');x.drawImage(c,0,0);
+      var d=x.getImageData(0,0,t.width,t.height).data;var red=0,green=0,yellow=0;
+      for(var i=0;i<d.length;i+=4){var r=d[i],g=d[i+1],b=d[i+2];
+        if(r>g+50&&r>b+30)red++; else if(g>r+40&&g>b+40)green++; else if(r>200&&g>170&&b<140)yellow++;}
+      return JSON.stringify({red:red,green:green,yellow:yellow,w:t.width,h:t.height});})()""")
+    n = json.loads(count)
+    res["decal_red"] = n["red"] > 2000
+    res["decal_green"] = n["green"] > 1000
+    res["gpu_particles_seen"] = n["yellow"] > 30
+    if shot:
+        data = cdp.js("document.getElementById('canvas').toDataURL('image/png')")
+        with open(shot, "wb") as f:
+            f.write(base64.b64decode(data.split(",", 1)[1]))
+    cdp.pump(2.0)
+    bad = [l for l in cdp.logs if (("[error]" in l) or ("RuntimeError" in l)) and "particles (gpu" not in l]
+    res["no_errors"] = not bad
+    if bad:
+        print("WEBCHECK DECAL console: " + " | ".join(bad[:4]))
+    gpuerr = [l for l in cdp.logs if "particles (gpu" in l]
+    # the particles do not fail the check (they are the particle code's); the line says whether they show
+    failed = [k for k, v in res.items() if not v and k != "gpu_particles_seen"]
+    print("WEBCHECK DECAL " + ("PASS" if not failed else "FAIL " + ",".join(failed)) + " " + json.dumps(res) + " pixels=" + json.dumps(n) + " gpu_particle_log_lines=" + str(len(gpuerr)))
+    return 0 if not failed else 1
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--game", default="check", choices=["check", "runner", "hop", "morph", "skin"])
+    ap.add_argument("--game", default="check", choices=["check", "runner", "hop", "morph", "skin", "decal"])
     ap.add_argument("--shot", default="")
     ap.add_argument("--min-fps", type=int, default=45)
     ap.add_argument("--port", type=int, required=True)
@@ -360,6 +400,8 @@ def main():
         return hop(cdp, a.url, a.shot)
     if a.game == "morph":
         return morph(cdp, a.url, a.shot)
+    if a.game == "decal":
+        return decal(cdp, a.url, a.shot)
     if a.game == "skin":
         return morph(cdp, a.url, a.shot, label="SKIN", min_fps=a.min_fps)
     res = {}

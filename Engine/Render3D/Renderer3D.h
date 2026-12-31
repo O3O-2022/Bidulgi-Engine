@@ -342,6 +342,11 @@ public:
   uint32_t DrawsLastFrame() const { return draws_; }
   uint64_t TrianglesLastFrame() const { return triangles_; }
   const RenderStats& Stats() const { return stats_; }
+  // Tests (GFX-15): the objects the camera pass drew as (item index, level of detail). The CPU path keeps its list when `debugCullCapture` is set; the GPU path
+  // reads its lists back (waiting for the GPU), so the two can be compared as sets.
+  bool debugCullCapture = false;
+  std::vector<std::pair<uint32_t, uint8_t>> debugCpuOpaque;
+  bool GpuCullSurvivors(std::vector<std::pair<uint32_t, uint8_t>>& out);
   // Reflection probes (GI Tier 0). SetProbes replaces the list (unbaked probes are not used); BakeProbes captures
   // every probe from the current scene: each call adds one bounce of light. Returns how many were baked.
   void SetProbes(const std::vector<ReflectionProbe3D>& probes);

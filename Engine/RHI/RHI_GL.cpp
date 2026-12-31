@@ -778,6 +778,18 @@ bool RHI::FetchReadback(uint32_t slot, std::vector<float>& rgba, int32_t& w, int
   return got;
 }
 
+bool RHI::ReadBufferBlocking(BufferHandle buffer, size_t bytes, std::vector<uint32_t>& words) {
+#ifndef BDG_GLES
+  if (!buffer.Valid() || bytes == 0) return false;
+  glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
+  words.resize((bytes + 3) / 4);
+  glGetNamedBufferSubData(buffer.id, 0, (GLsizeiptr)bytes, words.data());
+  return true;
+#else
+  (void)buffer; (void)bytes; (void)words;
+  return false;
+#endif
+}
 uint32_t RHI::CreateBufferReadback() {
   for (size_t i = 0; i < bufReads_.size(); ++i)
     if (!bufReads_[i].used) { bufReads_[i] = {}; bufReads_[i].used = true; return (uint32_t)i + 1; }

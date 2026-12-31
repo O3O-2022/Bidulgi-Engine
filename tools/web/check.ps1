@@ -10,7 +10,7 @@ param(
   [string]$Bdg = '',
   [int]$Port = 8793,
   [double]$Max2dDiff = 5.0,
-  [string]$Game = '',     # 'webrunner': check Templates/webrunner instead (bdg new, web build, keys + touch + coins + saved best score); 'pixelhop': Templates/pixelhop (2D sprites and tilemap: the browser picture against the packaged desktop game's)
+  [string]$Game = '',     # 'decal': two decals and a GPU particle effect (GFX-14); 'webrunner': check Templates/webrunner instead (bdg new, web build, keys + touch + coins + saved best score); 'pixelhop': Templates/pixelhop (2D sprites and tilemap: the browser picture against the packaged desktop game's)
   [string]$Shot = ''      # webrunner / pixelhop: where to write a picture of the canvas (PNG)
 )
 $ErrorActionPreference = 'Stop'
@@ -97,6 +97,50 @@ if ($Game -eq 'skin') {
       Write-Host "WEBCHECK SKIN PICTURE: $cmp"
       if ($cmp -match 'FAIL') { $code = 1 }
     } else { Write-Host 'WEBCHECK SKIN PICTURE FAIL: a picture is missing'; $code = 1 }
+  } finally {
+    foreach ($p in $started) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch {} }
+  }
+  exit $code
+}
+
+if ($Game -eq 'decal') { # GFX-14: two decals on a floor and a GPU particle effect, in the real web player
+  try {
+    $dir = Join-Path $work 'Decal'
+    & $Bdg new $dir --template basic3d --name 'Decal' | Out-Null
+    New-Item -ItemType Directory (Join-Path $dir 'Assets/Effects') -Force | Out-Null
+    $vfx = @(
+      '{"vfx":"GpuCheck"}',
+      '{"emitter":"Sparks","max":300,"loop":true,"sim":"gpu"}',
+      '{"stage":"emitter-update","module":"SpawnRate","rate":80}',
+      '{"stage":"particle-spawn","module":"Lifetime","value":2}',
+      '{"stage":"particle-spawn","module":"Size","value":0.5}',
+      '{"stage":"particle-spawn","module":"Color","value":[1,0.9,0,1]}',
+      '{"stage":"render","module":"Sprite","blend":"additive","intensity":4}')
+    [System.IO.File]::WriteAllLines((Join-Path $dir 'Assets/Effects/GpuCheck.vfx'), $vfx, (New-Object System.Text.UTF8Encoding $false))
+    $scene = @(
+      '{"v":1,"defaults":"1.0","scene":"Decal","mode":"3d"}',
+      '{"id":"cam","name":"Main Camera","pos":[0,5,0],"rot":[-90,0,0],"Camera":{}}',
+      '{"id":"sun","name":"Sun","rot":[-45,-30,0],"Light":{"type":"Directional","intensity":3}}',
+      '{"id":"sky","name":"Sky","Sky":{}}',
+      '{"id":"ground","name":"Ground","pos":[0,-0.5,0],"scale":[20,1,20],"MeshRenderer":{"mesh":"Plane","material":"bdg:Grid"}}',
+      '{"id":"d1","name":"Decal","pos":[0.5,-0.5,0],"rot":[90,0,0],"Decal":{"material":"red","size":[3,3,1]}}',
+      '{"id":"d2","name":"Decal 2","pos":[2.5,-0.5,1.5],"rot":[90,0,0],"Decal":{"material":"green","size":[2,2,1],"order":1}}',
+      '{"id":"fx","name":"Particles","pos":[-3,0,0],"ParticleSystem":{"effect":"GpuCheck"}}')
+    [System.IO.File]::WriteAllLines((Join-Path $dir 'Scenes/Main.scene'), $scene, (New-Object System.Text.UTF8Encoding $false))
+    New-Item -ItemType Directory (Join-Path $dir 'ProjectSettings') -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $dir 'ProjectSettings/Project.json'), '{"description":{"name":"Decal","version":"0.1.0"},"maps":{"gameStartScene":"Scenes/Main.scene"},"display":{"width":1280,"height":720,"startQuality":"High"}}', (New-Object System.Text.UTF8Encoding $false))
+    Invoke-Bdg $dir @('build', '--platform', 'web') | Out-Null
+    $webPng = if ($Shot) { $Shot } else { Join-Path $work 'decal-web.png' }
+    $srv = Start-Process $Bdg -ArgumentList @('serve', (Join-Path $dir 'Builds/Web-Development'), '--port', $Port) -PassThru -WindowStyle Hidden
+    $started += $srv
+    $ch = Start-Process $Chrome -ArgumentList ($gpu + @('--remote-debugging-port=9333', "--user-data-dir=$(Join-Path $work 'chrome')", 'about:blank')) -PassThru
+    $started += $ch
+    Start-Sleep 3
+    $ErrorActionPreference = 'Continue'
+    $out = (& $python -I "$PSScriptRoot/check.py" --port 9333 --url "http://localhost:$Port/index.html" --game decal --shot $webPng 2>&1 | Out-String).Trim()
+    $ErrorActionPreference = 'Stop'
+    Write-Host $out
+    $code = if ($out -match '^WEBCHECK DECAL PASS') { 0 } else { 1 }
   } finally {
     foreach ($p in $started) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch {} }
   }
