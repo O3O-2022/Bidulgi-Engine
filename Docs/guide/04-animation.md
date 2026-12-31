@@ -17,7 +17,7 @@
 
 메뉴나 Details의 **새 몽타주 만들기** → `.montage`. **+섹션**으로 구간을 나누고 **섹션 반복**(`next`)으로 이어 붙입니다. Details에서 Clip, Slot, From Bone, Blend In/Out, Rate를 정합니다. Section 줄을 오른쪽 클릭해도 추가·반복·삭제가 됩니다.
 
-<img src="../images/anim-montage.jpg" width="100%" alt="몽타주 타임라인: 섹션과 Notify 트랙">
+<img src="../images/animation-montage.jpg" width="100%" alt="몽타주 타임라인: 섹션과 Notify 트랙">
 
 ## 3. Notify와 Notify State
 

@@ -4,9 +4,7 @@
 >
 > 따라 하기: [UI 디자이너 안내서](../guide/06-ui-designer.md)
 
-| | |
-|---|---|
-| <img src="../images/ui-designer.jpg" alt="UI Designer 작업 공간"> | <img src="../../docs-media/readme/settings.jpg" alt="UI 디자이너로 만든 게임 설정 메뉴"> |
+<img src="../images/ui-designer.jpg" width="100%" alt="UI Designer 작업 공간에서 연 설정 메뉴">
 
 
 **언리얼 UMG 방식**의 위젯 에셋을 만들고, 어디에 띄울지는 컴포넌트에서 고릅니다.

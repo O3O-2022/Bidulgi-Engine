@@ -6,7 +6,7 @@
 
 | | |
 |---|---|
-| <img src="../images/anim-montage.jpg" alt="몽타주 섹션과 Notify State 트랙"> | <img src="../images/animgraph.jpg" alt="Anim Graph 상태 머신"> |
+| <img src="../images/animation-montage.jpg" alt="몽타주 섹션과 Notify State 트랙"> | <img src="../images/animgraph.jpg" alt="Anim Graph 상태 머신"> |
 
 
 애니메이션은 두 축으로 나눕니다.
