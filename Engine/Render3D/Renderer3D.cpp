@@ -4122,7 +4122,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         for (int i = 0; i < 3; ++i) { // up to three sweeps, but a big scene (slow rays) stops after about 150 ms
           dynGI_->Update(light, all);
           ++sweeps;
-          if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > 150.0) break;
+          if (q.giTimeBudget && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > 150.0) break; // (without the budget: always three, the same on every PC)
         }
         if (sweeps < 3) giBoost_ = 30; // cut short: the light has bounced once or twice only, so quick sweeps first (a long history would keep it too dark for seconds)
         giSettle_ = 400; // then refined for a few seconds: more rays and a longer history
@@ -4130,7 +4130,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         DynamicGI::Settings fresh = gs;
         fresh.unseededOnly = true;
         // a moved grid has hundreds of new cells: some per frame, as many as fit in about 2.5 ms (all at once was a 150-240 ms hitch in Bistro)
-        fresh.probesPerUpdate = std::max(4, (int)(2500.f / std::max(giRayUs_ * (float)fresh.raysPerProbe, 1.f)));
+        fresh.probesPerUpdate = q.giTimeBudget ? std::max(4, (int)(2500.f / std::max(giRayUs_ * (float)fresh.raysPerProbe, 1.f))) : 32; // (a fixed share without the budget)
         const auto tf = std::chrono::steady_clock::now();
         const int fr = dynGI_->Update(light, fresh);
         if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: moved grid, {} new probes in {:.1f} ms", fr, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tf).count());
@@ -4194,6 +4194,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         volumeBuffer_ = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, volumeCapacity_ * 16, true);
       }
       rhi_->UpdateBuffer(volumeBuffer_, sh.data(), sh.size() * sizeof(float));
+      if (std::getenv("BDG_GI_HASH")) { // diagnostics: the grid's checksum per frame (two runs of the same scene must print the same lines)
+        uint64_t hsh = 1469598103934665603ull;
+        for (float v : sh) { uint32_t b; std::memcpy(&b, &v, 4); hsh = (hsh ^ b) * 1099511628211ull; }
+        LogInfo("gi hash {:016x} seeded {} rays {}", hsh, dynGI_->SeededProbes(), dynGI_->RaysTraced());
+      }
       volumeSH_ = sh; // the CPU lookups (AmbientAt, tests) see the same values
       const std::vector<float>& vis = dynGI_->Visibility();
       if (vis.size() * sizeof(float) > visCapacity_) {

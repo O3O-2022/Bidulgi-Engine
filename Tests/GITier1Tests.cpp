@@ -243,3 +243,39 @@ TEST_CASE("GI Tier 1: rays traced on a worker give the same grid as the same upd
   CHECK(a.RaysTraced() == b.RaysTraced());
   b.StartUpdate(sun, s); // a job still running when the object goes away is waited for
 }
+
+TEST_CASE("GI Tier 1: light and scene changed between worker updates, a renderer-like loop, and an object destroyed with a job running (ASan)") {
+  World w;
+  Room(w);
+  Light3D sun = Sun();
+  DynamicGI::Settings s;
+  s.probesPerUpdate = 3;
+  s.raysPerProbe = 64;
+  s.hysteresis = 0.8f;
+  for (int round = 0; round < 3; ++round) { // the grid is destroyed while a job runs, three times
+    auto gi = std::make_unique<DynamicGI>();
+    gi->Configure(Grid());
+    gi->SetScene(w.items);
+    DynamicGI::Settings all = s;
+    all.probesPerUpdate = (int)gi->Probes();
+    gi->Update(sun, all);
+    for (int i = 0; i < 8; ++i) {
+      gi->StartUpdate(sun, s);
+      sun.intensity = 1.f + (float)(i % 3); // the caller's light changes while the worker runs: the worker has its own copy
+      sun.locals.push_back({});
+      sun.locals.back().position = {2, 1, 0};
+      sun.locals.back().range = 4;
+      sun.locals.back().intensity = 2;
+      gi->Finish();
+      if (i == 4) { // the scene changes between jobs (nothing runs now)
+        w.items[1].model = glm::translate(w.items[1].model, glm::vec3(0.f, 0.f, 0.1f));
+        gi->SetScene(w.items);
+        gi->Scale(0.5f);
+      }
+      (void)gi->Irradiance({1, 1, 0}, {0, 1, 0}); // a reader after Finish
+    }
+    gi->StartUpdate(sun, s);
+    gi.reset(); // waits for the job
+  }
+  CHECK(true);
+}
