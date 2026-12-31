@@ -2395,6 +2395,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/netproject.inl" // N-5: a "멀티플레이 기본" project plays with two players
 #include "Runtime/EditorTests/sprites.inl"    // 2D-1: sprites (draw, pick, bounds, drop)
 #include "Runtime/EditorTests/tilemap.inl"    // 2D-4: tilemap brush, eraser, rectangle, palette
+#include "Runtime/EditorTests/morph.inl"      // ANIM-8: blend shapes (rest weights, weights, undo, cost)
 #include "Runtime/EditorTests/pixelhop.inl"   // 2D-5: the pixel hop template plays
 #include "Runtime/EditorTests/problems.inl"   // UX-2: the Problems tab
 #include "Runtime/EditorTests/ai.inl"         // 6-6: the AI panel (fake agent)

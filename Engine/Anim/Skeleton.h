@@ -23,6 +23,10 @@ struct Joint {
 struct Skeleton {
   std::vector<Joint> joints;
   int root = -1; // root motion joint: the topmost joint a skin uses (hips or root bone)
+  // ANIM-8: the model's morph targets (blend shapes) ride with the skeleton so the clips can animate their weights: the names
+  // and the weights the file starts with. A clip's Weight channel names its target by index (AnimChannel::joint).
+  std::vector<std::string> morphNames;
+  std::vector<float> morphRest;
   int Find(std::string_view name) const;
   bool Empty() const { return joints.empty(); }
 };
@@ -36,7 +40,7 @@ struct SkinVertex {
 SkinVertex MakeSkinVertex(const int* joints, const float* weights, int n);
 
 struct AnimChannel {
-  enum Path : uint8_t { Translation, Rotation, Scale };
+  enum Path : uint8_t { Translation, Rotation, Scale, Weight }; // Weight: a morph target (`joint` is its index), value in .x
   int joint = -1;
   Path path = Translation;
   bool step = false;              // hold each key (glTF STEP); otherwise linear (rotations: slerp)
@@ -54,6 +58,8 @@ struct AnimClip {
 struct LocalPose {
   std::vector<glm::vec3> t, s;
   std::vector<glm::quat> r;
+  std::vector<float> w;     // ANIM-8: morph target weights (the file's own at rest)
+  std::vector<char> wSet;   // 1 = a clip animated this weight (the others stay what the user set)
   size_t Size() const { return t.size(); }
 };
 

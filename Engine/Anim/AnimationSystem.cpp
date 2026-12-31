@@ -698,6 +698,14 @@ void AnimationSystem::Evaluate(Inst& in, Scene& scene, const std::string& id, bo
   if (ragOn) ApplyRagdoll(in, scene, id, *rag, pose, model, dt, physics);
   else if (rag) rag->liveWeight = 0.f, rag->liveBodies = 0, rag->livePartial = false;
   ModelToSkin(sk, model, in.pose.skin);
+  in.pose.morph = pose.w;      // ANIM-8: morph weights animated by the clips
+  in.pose.morphSet = pose.wSet;
+  if (!sk.morphNames.empty() && obj)
+    if (Component* mc = obj->Find("MorphTargets")) { // the component shows (and scripts read) what the clips drive
+      MorphTargets& mt = *static_cast<MorphTargets*>(mc->data);
+      for (size_t i = 0; i < pose.w.size() && i < pose.wSet.size() && i < sk.morphNames.size(); ++i)
+        if (pose.wSet[i]) mt.SetWeight(sk.morphNames[i], pose.w[i]);
+    }
   if (in.pose.mesh != in.mesh) in.pose.mesh = in.mesh;
   in.pose.serial = ++g_poseSerial; // never repeats, across play sessions too
 }
