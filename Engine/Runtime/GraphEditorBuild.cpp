@@ -334,6 +334,76 @@ bool GraphEditor::Linked(const std::string& newId, const LinkChoice& c, const st
   return false;
 }
 
+namespace {
+// `from` -> `to` where an expression reads the variable: a whole name, not inside '…' or "…", not the member of "a.b".
+std::string Renamed(const std::string& text, const std::string& from, const std::string& to) {
+  std::string out;
+  auto part = [](unsigned char c) { return std::isalnum(c) || c == '_' || c >= 0x80; };
+  char quote = 0;
+  for (size_t i = 0; i < text.size();) {
+    const unsigned char c = (unsigned char)text[i];
+    if (quote) {
+      if (c == quote) quote = 0;
+      out += text[i++];
+      continue;
+    }
+    if (c == '\'' || c == '"') {
+      quote = (char)c;
+      out += text[i++];
+      continue;
+    }
+    if (!part(c)) {
+      out += text[i++];
+      continue;
+    }
+    size_t j = i;
+    while (j < text.size() && part((unsigned char)text[j])) ++j;
+    const std::string word = text.substr(i, j - i);
+    out += word == from && !(i > 0 && text[i - 1] == '.') ? to : word;
+    i = j;
+  }
+  return out;
+}
+} // namespace
+
+bool GraphEditor::RenameVariable(EditorModel& model, const std::string& from, const std::string& to) {
+  GraphDoc* d = Doc();
+  if (!d || from == to || to.empty() || std::isdigit((unsigned char)to[0])) return false;
+  for (const char c : to)
+    if (!std::isalnum((unsigned char)c) && c != '_' && (unsigned char)c < 0x80) return false; // a name an expression can read
+  for (const char* r : kReserved)
+    if (to == r) return false;
+  if (d->graph->Find(to)) return false;
+  Graph g;
+  g.vars = d->graph->vars;
+  bool found = false;
+  for (GraphVarDecl& v : g.vars) {
+    if (v.name == to) return false;
+    if (v.name == from) v.name = to, found = true;
+  }
+  if (!found) return false;
+  std::set<std::string> gets; // Get nodes: their pin carries the name too, and others read them as "node.pin"
+  for (const GraphNode& n : d->graph->nodes)
+    if (n.op == "Expr" && n.raw.empty() && std::any_of(n.in.begin(), n.in.end(), [&](const GraphNodeIn& i) { return i.pin == from && i.text == from; })) gets.insert(n.id);
+  std::vector<std::pair<std::string, std::string>> edits;
+  for (const GraphNode& n : d->graph->nodes) {
+    if (!n.raw.empty() || n.op == "Note") continue;
+    GraphNode c = n;
+    bool changed = false;
+    for (GraphNodeIn& in : c.in) {
+      std::string text = n.op == "Set" && in.pin == "var" ? (in.text == from ? to : in.text) : Renamed(in.text, from, to);
+      for (const std::string& id : gets)
+        if (text == id + "." + from) text = id + "." + to;
+      if (gets.count(n.id) && in.pin == from) in.pin = to, changed = true;
+      if (text != in.text) in.text = text, changed = true;
+    }
+    if (changed) edits.emplace_back(n.id, Graph::NodeLine(c));
+  }
+  ApplyEdits(model, "rename variable " + from + " to " + to, edits, -1, GraphDocs::VarsJson(g));
+  if (selectedVar_ == from) selectedVar_ = to;
+  return true;
+}
+
 std::string GraphEditor::NewVariable(EditorModel& model, const std::string& node, const std::string& pin, LinkSide side, float gx, float gy) {
   GraphDoc* d = Doc();
   const GraphNode* target = d ? d->graph->Find(node) : nullptr;

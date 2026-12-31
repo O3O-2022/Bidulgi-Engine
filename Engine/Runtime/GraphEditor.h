@@ -53,6 +53,8 @@ public:
   std::string AddVariable(EditorModel& model);                                        // "var", a float, and picks it
   bool SetVariable(EditorModel& model, const std::string& name, const std::string& type, const std::string& defaultJson); // one undo step
   bool DeleteVariable(EditorModel& model, const std::string& name);                   // false while nodes use it
+  bool RenameVariable(EditorModel& model, const std::string& from, const std::string& to); // with every node and expression that reads it; one undo step
+  int DetailsClashes(const UIContext& ui) const; // Details lines wider than the panel (0; test hook)
   std::vector<std::string> VariableUsers(const std::string& name) const;
   std::string AddVariableNode(EditorModel& model, const std::string& name, bool set, float gx, float gy); // Get / Set
   const std::string& SelectedVariable() const { return selectedVar_; }
@@ -283,6 +285,8 @@ private:
   void OpenMoreMenu(UIContext& ui, EditorModel& model, float x, float y);
   void BuildDetails(EditorModel& model);
   Widget* details_ = nullptr;
+  UIContext* ui_ = nullptr; // Details is built with its text measures
+  float detailsW_ = 220;
   float drawMs_ = 0;
   std::string detailsKey_, shownNode_, selectedVar_, varDrag_;
   float listScroll_ = 0, listX_ = 0, listY_ = 0, listW_ = 0, listH_ = 0;

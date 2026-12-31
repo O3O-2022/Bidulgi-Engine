@@ -66,7 +66,7 @@ void InjectGraphDrawTest(bdg_engine* e, int frame, float scale) {
       std::ofstream f(bdg::PathU8(e->assets.Root() + "/Graphs/Guard.graph"), std::ios::binary);
       f << "{\"v\":1,\"vars\":{\"hp\":{\"type\":\"float\",\"default\":30},\"speed\":{\"type\":\"float\",\"default\":0}}}\n"
            R"({"id":"up","op":"Event.Update","pos":[0,0]})" "\n"
-           R"({"id":"dec","op":"Set","after":"up","in":{"var":"hp","value":"hp-1"},"pos":[240,0]})" "\n"
+           R"({"id":"dec","op":"Set","after":"up","in":{"var":"hp","value":"0*hp*hp*hp+0*hp+0*hp+hp-1"},"pos":[240,0]})" "\n"
            R"({"id":"low","op":"Op.<","in":{"a":"hp","b":20},"pos":[240,170]})" "\n"
            R"({"id":"mul","op":"Op.*","in":{"a":"hp","b":1.5},"pos":[480,250]})" "\n"
            R"({"id":"br","op":"Branch","after":"dec","in":{"cond":"low"},"true":"flee","false":"idle","pos":[480,0]})" "\n"
@@ -186,7 +186,7 @@ void InjectGraphDrawTest(bdg_engine* e, int frame, float scale) {
       const bdg::Widget* scene = e->editor->Find("scene");
       for (const char* id : {"file", "save", "find", "fit", "menu", "watch", "step", "continue"})
         if (!g.ControlCenter(id, x, y) || !scene || x > scene->x + scene->w) fit = 0;
-      clash += g.Clashes(*e->editor); // pin names, value boxes and output names on one row
+      clash += g.Clashes(*e->editor) + g.DetailsClashes(*e->editor); // pin rows; Details lines inside the panel
       if (beforeOnly) {
         bdg::LogInfo("graph draw test: before bp={} live={} chips={} why={}", bp, live, chips, why);
         next(9);

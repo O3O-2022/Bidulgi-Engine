@@ -15,6 +15,51 @@ const char* const kVarTypes[] = {"float", "int", "bool", "string", "vec3"};
 std::string VarDefault(const std::string& type) { return type == "bool" ? "false" : type == "string" ? "\"\"" : type == "vec3" ? "[0,0,0]" : "0"; }
 } // namespace
 
+namespace {
+// Labels do not wrap by themselves: cut at spaces (inside a long word: at any character) to fit `width`.
+std::string Wrapped(const UIContext& ui, const std::string& text, float size, float width) {
+  std::string out, line;
+  auto put = [&](const std::string& word, bool space) {
+    const std::string next = line.empty() ? word : line + (space ? " " : "") + word;
+    if (ui.Measure(size, next) <= width) { line = next; return; }
+    if (!line.empty()) out += line + "\n";
+    line.clear();
+    for (size_t a = 0; a < word.size();) { // a word wider than the line: character by character
+      size_t b = a + 1;
+      while (b < word.size() && ((unsigned char)word[b] & 0xC0) == 0x80) ++b;
+      const std::string one = word.substr(a, b - a);
+      if (!line.empty() && ui.Measure(size, line + one) > width) out += line + "\n", line.clear();
+      line += one;
+      a = b;
+    }
+  };
+  size_t a = 0;
+  while (a <= text.size()) {
+    size_t b = text.find(' ', a);
+    if (b == std::string::npos) b = text.size();
+    put(text.substr(a, b - a), true);
+    a = b + 1;
+  }
+  return out + line;
+}
+} // namespace
+
+int GraphEditor::DetailsClashes(const UIContext& ui) const {
+  if (!details_ || details_->w <= 0) return 0;
+  int count = 0;
+  for (const auto& c : details_->children) {
+    if (c->kind != WidgetKind::Label) continue;
+    const float size = c->fontSize > 0 ? c->fontSize : 13;
+    for (size_t a = 0; a <= c->text.size();) {
+      size_t b = c->text.find('\n', a);
+      if (b == std::string::npos) b = c->text.size();
+      if (c->x + ui.Measure(size, c->text.substr(a, b - a)) > details_->x + details_->w + 0.5f) ++count;
+      a = b + 1;
+    }
+  }
+  return count;
+}
+
 std::shared_ptr<DockState> GraphEditor::MakeLayout(const DockState& level) {
   auto d = std::make_shared<DockState>();
   d->titles = level.titles;
@@ -24,7 +69,10 @@ std::shared_ptr<DockState> GraphEditor::MakeLayout(const DockState& level) {
   d->minWidth["graph.details"] = 220.f;
   d->onHelp = level.onHelp;
   const int view = d->AddLeaf({"scene", "game"});
-  const int bottom = d->AddLeaf({"problems", "graphhistory", "graphsentence", "console", "project", "hierarchy", "buildlog", "history", "profiler", "runtimestate", "ai"});
+  const int bottom = d->AddLeaf({"problems", "graphhistory", "graphsentence", "console", "project"});
+  d->spill = "problems"; // Hierarchy, Build Log, Profiler ...: from the Window menu, they join these
+  for (const char* id : {"hierarchy", "buildlog", "history", "profiler", "runtimestate", "ai", "sequencer"})
+    if (!d->titles.count(id)) d->titles[id] = id;
   const int det = d->AddLeaf({"graph.details", "inspector", "settings"});
   const int centre = d->AddSplit(Axis::Column, 0.74f, view, bottom);
   d->AddSplit(Axis::Row, 0.78f, centre, det);
@@ -172,7 +220,9 @@ void GraphEditor::Tick(EditorModel& model, UIContext& ui, DockState& dock, bool 
     else if (d && d->material) dock.SelectPanel("inspector");
   }
   if (Widget* f = ui.Focused(); f && f->id.rfind("graph.d.", 0) == 0) return; // typing: rebuild after the edit
-  const std::string key = std::format("{}|{}|{}|{}|{}|{}", doc_, d ? d->rev : 0, picked, selected_.size(), selectedVar_, trace ? (int)trace->breakpoints.size() : 0);
+  ui_ = &ui;
+  detailsW_ = details_->w > 40 ? details_->w : 220;
+  const std::string key = std::format("{}|{}|{}|{}|{}|{}|{}", doc_, d ? d->rev : 0, picked, selected_.size(), selectedVar_, trace ? (int)trace->breakpoints.size() : 0, (int)detailsW_);
   if (key == detailsKey_) return;
   detailsKey_ = key;
   BuildDetails(model);
@@ -181,9 +231,10 @@ void GraphEditor::Tick(EditorModel& model, UIContext& ui, DockState& dock, bool 
 void GraphEditor::BuildDetails(EditorModel& model) {
   details_->children.clear();
   EditorModel* m = &model;
-  auto title = [&](const std::string& text) { details_->Add(MakeLabel(text)).fontSize = 15; };
+  const float room = std::max(120.f, detailsW_ - 22);
+  auto title = [&](const std::string& text) { details_->Add(MakeLabel(Wrapped(*ui_, text, 15, room))).fontSize = 15; };
   auto note = [&](const std::string& text) {
-    auto& l = details_->Add(MakeLabel(text));
+    auto& l = details_->Add(MakeLabel(Wrapped(*ui_, text, 12, room)));
     l.fontSize = 12;
     l.variant = 1;
   };
@@ -233,6 +284,8 @@ void GraphEditor::BuildDetails(EditorModel& model) {
         title(v.name);
         note("그래프 변수");
         const std::string name = v.name, type = v.type, def = v.defaultJson;
+        auto& r = details_->Add(MakeField("graph.d.var.name", "이름", name));
+        r.onCommit = [this, m, name](Widget& w) { RenameVariable(*m, name, w.text2); };
         auto& c = details_->Add(MakeCombo("graph.d.var.type", "형식", std::vector<std::string>(std::begin(kVarTypes), std::end(kVarTypes)), type));
         c.onChange = [this, m, name](Widget& w) { SetVariable(*m, name, w.text2, VarDefault(w.text2)); };
         auto& f = details_->Add(MakeField("graph.d.var.default", "처음 값", def));

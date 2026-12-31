@@ -25,11 +25,23 @@ void InjectGraphPerfTest(bdg_engine* e, int frame, float) {
     e->assets.Refresh();
     g.Open(*m, "Graphs/Big.graph");
   }
-  if (frame == 15) g.zoom = 1, g.panX = 20, g.panY = 20;
+  if (frame == 15) g.zoom = 1, g.panX = 20, g.panY = 20, g.SetListOpen(false); // the canvas alone
   if (frame >= 20 && frame < 40) close += g.DrawMs() / 20;
   if (frame == 30) clash = g.Clashes(*e->editor), shown = g.VisibleNodes();
   if (frame == 40) g.zoom = 0.2f;
   if (frame >= 45 && frame < 65) away += g.DrawMs() / 20;
+  if (frame == 67) { // a variable renamed: the nodes and expressions that read it follow, one undo step takes it all back
+    auto text = [&](const char* id, const char* pin) {
+      const bdg::GraphNode* n = g.Doc()->graph->Find(id);
+      const bdg::GraphNodeIn* in = n ? n->Input(pin) : nullptr;
+      return in ? in->text : std::string();
+    };
+    bool ok = g.RenameVariable(*m, "hp", "health") && text("n1", "cond") == "health<3" && text("n3", "var") == "health" && text("n3", "value") == "health-1" &&
+              g.Doc()->graph->vars.size() == 1 && g.Doc()->graph->vars[0].name == "health" && !g.RenameVariable(*m, "health", "time");
+    m->bus.Undo();
+    ok = ok && text("n1", "cond") == "hp<3" && text("n3", "var") == "hp" && g.Doc()->graph->vars[0].name == "hp";
+    bdg::LogInfo("graph perf test: rename={}", ok ? 1 : 0);
+  }
   if (frame == 66)
     bdg::LogInfo("graph perf test: clash={} shown={} of 600 close={:.2f}ms far={:.2f}ms ({} nodes drawn far)", clash, shown, close, away, g.VisibleNodes());
 }

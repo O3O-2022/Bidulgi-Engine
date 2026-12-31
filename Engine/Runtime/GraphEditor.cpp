@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <unordered_set>
 
 namespace bdg {
 
@@ -222,6 +223,7 @@ GraphEditor::Spec GraphEditor::MakeSpec(const GraphNode& n) const {
     s.execIn = true;
     s.execOut = {"then"};
     s.in = {"var", "value"};
+    if (const GraphNodeIn* v = n.Input("var"); v && !v->text.empty()) s.title = "Set " + v->text; // what it changes, from the title alone
   } else if (op == "Log") {
     s.kind = 1;
     s.execIn = true;
@@ -248,6 +250,9 @@ GraphEditor::Spec GraphEditor::MakeSpec(const GraphNode& n) const {
   } else if (op == "Expr") {
     s.kind = 3;
     s.plus = true;
+    if (const GraphDoc* d = Doc(); d && n.in.size() == 1 && n.in[0].pin == n.in[0].text)
+      for (const GraphVarDecl& v : d->graph->vars)
+        if (v.name == n.in[0].text) s.title = "Get " + v.name; // the node "내 그래프" drops
     for (const GraphNodeIn& i : n.in) s.in.push_back(i.pin);
     s.out = s.in;
   } else if (const GraphNodeDesc* d = FindGraphNode(lib_, op)) {
@@ -1242,8 +1247,8 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
     if (cx + bw > w.x + w.w - 6 && cx > w.x + 8) { cx = w.x + 8; rowY += kBar; }
     const float by = rowY + (kBar - bh) * 0.5f;
     const bool hot = bt.enabled && In(mouseX_, mouseY_, cx, by, bw, bh);
-    b.Rect(cx, by, bw, bh, bt.primary && bt.enabled ? t.C("selection") : hot ? t.C("raise-hover") : t.C("raise"), t.N("radius-sm", 3), 1, hot ? t.C("fg-faint") : t.C("line-strong"));
-    ui.Text(cx + 10, by + (bh - fs) * 0.5f - 1, fs, bt.enabled ? (bt.primary ? t.C("on-accent") : t.C("fg")) : t.C("fg-faint"), bt.text);
+    b.Rect(cx, by, bw, bh, bt.primary && bt.enabled ? t.C("selection") : hot ? t.C("raise-hover") : t.C("raise"), t.N("radius-sm", 3), 1, bt.primary && bt.enabled ? t.C("accent") : hot ? t.C("fg-faint") : t.C("line-strong"));
+    ui.Text(cx + 10, by + (bh - fs) * 0.5f - 1, fs, bt.enabled ? t.C("fg") : t.C("fg-dim"), bt.text); // (lit = something to save: light letters on the selection colour)
     controls_.push_back({bt.name, cx, by, bw, bh});
     cx += bw + 6;
   }
@@ -1345,9 +1350,21 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
       float lx = 1e9f, hx = -1e9f, ly = 1e9f, hy = -1e9f;
       for (const auto& [qx, qy] : sp) { lx = std::min(lx, qx); hx = std::max(hx, qx); ly = std::min(ly, qy); hy = std::max(hy, qy); }
       onScreen = hx >= viewX_ && lx <= viewX_ + viewW_ && hy >= viewY_ && ly <= viewY_ + viewH_;
-      if (onScreen) {
+      if (onScreen) { // only the runs inside the view: a long wire of a big graph is mostly outside it
         sp = nodestyle::RoundedPath(sp, 24.f * zoom);
-        nodestyle::Wire(b, sp, 0, thick, c);
+        std::vector<std::pair<float, float>> part;
+        for (size_t k = 1; k < sp.size(); ++k) {
+          const auto [ax, ay] = sp[k - 1];
+          const auto [bx, by] = sp[k];
+          if (std::max(ax, bx) >= viewX_ && std::min(ax, bx) <= viewX_ + viewW_ && std::max(ay, by) >= viewY_ && std::min(ay, by) <= viewY_ + viewH_) {
+            if (part.empty()) part.push_back(sp[k - 1]);
+            part.push_back(sp[k]);
+          } else if (!part.empty()) {
+            nodestyle::Wire(b, part, 0, thick, c);
+            part.clear();
+          }
+        }
+        if (!part.empty()) nodestyle::Wire(b, part, 0, thick, c);
       }
       wires_ += onScreen ? 1 : 0;
       if (live_ && !exec && onScreen && zoom >= 0.35f) { // the value that went along it, half way
@@ -1377,6 +1394,14 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
   if (const BtWorld* trees = d->behavior && model.playing ? BtWorld::Current() : nullptr) running_ = trees->RunningIn(doc_, model.Selected());
   const bool lod = !nodestyle::ShowLabels(zoom);
   const float nfs = std::max(6.f, nodestyle::LabelSize(ui, zoom));
+  // what is connected, looked up once: asking every node for every pin is slow in a big graph
+  std::unordered_set<std::string> ids, execFrom, readFrom;
+  if (!lod)
+    for (const GraphNode& m : d->graph->nodes) {
+      ids.insert(m.id);
+      if (!m.after.empty()) execFrom.insert(m.after);
+      for (const GraphNodeIn& in : m.in) readFrom.insert(in.text);
+    }
   for (const NL& l : vis_) {
     const GraphNode& n = *l.node;
     const Spec& s = *l.spec;
@@ -1400,6 +1425,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
       if (infoW > 0 && ui.Measure(ts, s.title) + infoW + 8 * zoom <= right - left) ui.Text(right - infoW, l.y + (header - is) * 0.5f, is, A(t.C("fg"), 0.6f), s.info);
       b.PopClip();
     }
+    if (lod) continue; // zoomed out: the box and its title; pins and values would be too small to read
     float px, py;
     const float dr = std::max(3.f, nodestyle::kPinSize * 0.5f * zoom);
     const Color grey{0x5a / 255.f, 0x5a / 255.f, 0x5a / 255.f, 1};
@@ -1414,9 +1440,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
     if (PinScreen(l, "", PartKind::ExecIn, px, py)) execDot(px, py, !n.after.empty());
     for (const std::string& p : s.execOut)
       if (PinScreen(l, p, PartKind::ExecOut, px, py)) {
-        bool linked = false;
-        for (const GraphNode& m : d->graph->nodes)
-          if (!m.after.empty() && m.after == (p == "then" ? n.id : n.id + "." + p)) linked = true;
+        bool linked = execFrom.count(p == "then" ? n.id : n.id + "." + p) > 0;
         for (const auto& [pin, id] : n.next) linked |= pin == p;
         const bool dim = live_ && live_->Ran(n.id) && !live_->Took(n.id, p); // GX-1b: the side not taken (Branch's False)
         execDot(px, py, linked, dim);
@@ -1424,9 +1448,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
       }
     for (size_t pi = 0; pi < s.out.size(); ++pi)
       if (const std::string& p = s.out[pi]; PinScreen(l, p, PartKind::OutDot, px, py)) {
-        bool linked = false;
-        for (const GraphNode& m : d->graph->nodes)
-          for (const GraphNodeIn& in : m.in) linked |= in.text == n.id ? (!s.out.empty() && s.out[0] == p) : in.text == n.id + "." + p;
+        const bool linked = readFrom.count(n.id + "." + p) > 0 || (!s.out.empty() && s.out[0] == p && readFrom.count(n.id) > 0);
         dataDot(px, py, linked, pi < s.outType.size() ? s.outType[pi] : "any");
         if (!lod && !(s.kind == 3 && s.plus) && !s.compact) ui.Text(px - dr - 6 - ui.Measure(nfs, p), py - nfs * 0.5f - 1, nfs, t.C("fg-dim"), p);
       }
@@ -1434,7 +1456,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
       const std::string& p = s.in[pi];
       if (!PinScreen(l, p, PartKind::InDot, px, py)) continue;
       const GraphNodeIn* in = n.Input(p);
-      const bool wired = in && d->graph->Find(in->text.substr(0, in->text.find('.'))) != nullptr;
+      const bool wired = in && ids.count(in->text.substr(0, in->text.find('.'))) > 0;
       dataDot(px, py, wired, pi < s.inType.size() ? s.inType[pi] : "any");
       if (!lod && !s.compact) ui.Text(l.x + kLabel * zoom, py - nfs * 0.5f - 1, nfs, t.C("fg-dim"), p);
       float left, right;
@@ -1442,6 +1464,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
       const float fx = l.x + left * zoom, fw = (right - left) * zoom;
       if (wired || lod) continue;
       const bool editing = edit_.active && edit_.node == n.id && edit_.pin == p;
+      symbols_.push_back({fx, py - kRow * 0.5f * zoom + 2, fw, (kRow - 4) * zoom}); // no value chip may cover it
       b.Rect(fx, py - kRow * 0.5f * zoom + 2, fw, (kRow - 4) * zoom, t.C("sunk"), 2 * zoom, 1, editing ? t.C("focus") : t.C("line-input"));
       b.PushClip(fx + 2, py - kRow * 0.5f * zoom, fw - 4, kRow * zoom);
       const std::string shown = editing ? edit_.text : in ? in->text : "";

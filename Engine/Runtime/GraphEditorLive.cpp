@@ -270,10 +270,15 @@ void GraphEditor::DrawLive(Batch2D& b, UIContext& ui, const Theme& t, float nfs)
         const std::string* v = live_->Value(n.id + "." + in.pin);
         float px, py;
         if (!v || !PinScreen(l, in.pin, PartKind::InDot, px, py)) continue;
-        // an operator node is small: its symbol sits right of the fields, so the value goes outside, left of the
-        // input dot (an expression input has no wire coming in there)
-        const float right = l.spec->compact ? l.x - std::max(4.f, 6.f * zoom) - 4 * zoom : l.x + l.w - 4 * zoom;
-        chip(right, py, "= " + GraphValueChip(*v, 10), false);
+        // outside the node, so that it never covers what is typed in the box: left of the input dot (an expression input
+        // has no wire coming in there), or right of the node when another node is in the way on the left
+        const std::string text = "= " + GraphValueChip(*v, 10);
+        const float w = ui.Measure(cfs, text) + 10 * std::max(0.6f, zoom), gap = 4 * std::max(0.6f, zoom);
+        auto free = [&](float x0) {
+          return std::none_of(vis_.begin(), vis_.end(), [&](const NL& o) { return o.node != l.node && x0 < o.x + o.w && o.x < x0 + w && py - cfs < o.y + o.h && o.y < py + cfs; });
+        };
+        const float left = l.x - gap - w, beside = l.x + l.w + gap;
+        chip((free(left) || !free(beside) ? left : beside) + w, py, text, false);
       }
     }
   // where the line waits: the node outlined, and a note under it with why

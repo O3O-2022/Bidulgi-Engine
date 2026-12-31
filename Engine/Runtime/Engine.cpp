@@ -1947,7 +1947,7 @@ void SetupMenuBar(bdg_engine* e) {
     } else if (name == "window") {
       static const struct { const char* id; const char* label; } panels[] = {
           {"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
-          {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"}, {"settings", "Project Settings"}, {"ai", "AI"}, {"vfx", "VFX"}};
+          {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}, {"settings", "Project Settings"}, {"ai", "AI"}, {"vfx", "VFX"}};
       std::vector<Item> open;
       for (auto& p : panels) {
         open.push_back({p.label, panel(p.id)});
@@ -2062,7 +2062,7 @@ void OpenPalette(bdg_engine* e, bool assetsFirst) {
   for (auto [id, label] : {std::pair{"hierarchy", "Hierarchy"}, {"scene", "Scene"}, {"game", "Game"}, {"inspector", "Details"}, {"project", "Project"},
                            {"console", "Console"}, {"buildlog", "Build Log"}, {"profiler", "Profiler"}, {"history", "History"},
                            {"settings", "Project Settings"}, {"runtimestate", "실행 중 상태"}, {"sequencer", "Sequencer"}, {"problems", "문제"}, {"graphhistory", "실행 기록"}, {"graphsentence", "문장으로 보기"}, {"ai", "AI"}})
-    if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock && dw->dock->FindLeaf(id) >= 0)
+    if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock && (dw->dock->FindLeaf(id) >= 0 || (!dw->dock->spill.empty() && dw->dock->titles.count(id))))
       commands.push_back({std::string("창 › ") + label + " 열기", panel(id)});
   commands.push_back({"창 › VFX 열기", [e] { OpenVfxTab(e); }});
   int wsIndex = 0;
@@ -2212,7 +2212,7 @@ void SwapGraphLayout(bdg_engine* e, bool enter) {
 // 7-2: the Sequencer panel has a tab beside Project in the Level layout (also in a layout saved before it existed).
 void EnsureSequencerTab(bdg_engine* e) {
   bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
-  if (!dw || !dw->dock || dw->dock->FindLeaf("anim.timeline") >= 0) return; // the Animation layout has its own
+  if (!dw || !dw->dock || dw->dock->FindLeaf("anim.timeline") >= 0 || dw->dock->FindLeaf("graph.details") >= 0) return; // those have their own
   bdg::DockState& d = *dw->dock;
   d.titles["sequencer"] = "Sequencer";
   if (d.FindLeaf("sequencer") >= 0) return;
@@ -2222,7 +2222,7 @@ void EnsureSequencerTab(bdg_engine* e) {
 // 7-3b: the "실행 중 상태" panel is a tab beside Profiler (also in a layout saved before it existed).
 void EnsureRuntimeStateTab(bdg_engine* e) {
   bdg::Widget* dw = e->editor ? e->editor->Find("dock") : nullptr;
-  if (!dw || !dw->dock || dw->dock->FindLeaf("anim.timeline") >= 0) return;
+  if (!dw || !dw->dock || dw->dock->FindLeaf("anim.timeline") >= 0 || dw->dock->FindLeaf("graph.details") >= 0) return;
   bdg::DockState& d = *dw->dock;
   d.titles["runtimestate"] = "실행 중 상태";
   if (d.FindLeaf("runtimestate") >= 0) return;
