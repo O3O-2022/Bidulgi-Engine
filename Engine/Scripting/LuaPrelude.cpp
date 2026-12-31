@@ -123,6 +123,13 @@ function Game.Spawn(original, position, rotation, parent)
   local name = type(original) == "string" and original or ""
   return obj(call("spawn", { source = src, name = name, position = position, rotation = rotation, parent = parent and parent.id or "" }))
 end
+-- GFX-14: a decal laid on a surface: Game.SpawnDecal(hit.point, hit.normal, 0.4, "M_BulletHole", 20). It fades and goes after `lifetime` seconds (0 = stays).
+function Game.SpawnDecal(position, normal, size, material, lifetime)
+  local life = lifetime or 0
+  local go = obj(call("decal.spawn", { position = position, normal = normal, size = size or 0.5, material = material or "", lifetime = life }))
+  if life > 0 then Game.Destroy(go, life + 1.0) end
+  return go
+end
 function Game.Destroy(go, after)
   if after and after > 0 then
     Game.After(after, function() call("destroy", { target = go.id }) end)
@@ -189,6 +196,39 @@ function Vfx.Play(effect, position, rotation, seed)
 end
 -- target: an effect from Vfx.Play, or an object with a ParticleSystem
 function Vfx.Set(target, name, value) call("vfx.set", { effect = target.id, name = name, value = value }) end
+
+-- AI-1: orders for a NavAgent; the object gets OnNavArrived / OnNavFailed
+Nav = {}
+function Nav.MoveTo(go, position) call("nav.moveto", { target = go.id, position = position }) end
+function Nav.Follow(go, other) call("nav.follow", { target = go.id, other = type(other) == "string" and other or other.id }) end
+function Nav.Stop(go) call("nav.stop", { target = go.id }) end
+function Nav.Status(go) return call("nav.status", { target = go.id }).status end
+function Nav.Remaining(go) return call("nav.remaining", { target = go.id }).remaining end
+-- the way between two points: a list of vectors, or nil when there is none
+function Nav.Path(from, to)
+  local r = call("nav.path", { from = from, to = to })
+  if not r.reachable then return nil end
+  local out = {}
+  for i, p in ipairs(r.points) do out[i] = tovec(p) end
+  return out, r.length
+end
+
+-- AI-2: the blackboard of a behavior tree, and the end of a "Script" task
+BT = {}
+function BT.Finish(go, success) call("bt.finish", { target = go.id, success = success ~= false }) end
+function BT.Set(go, key, value)
+  if type(value) == "table" and value.id then value = value.id end
+  call("bt.set", { target = go.id, key = key, value = value })
+end
+function BT.Get(go, key) return tovec(call("bt.get", { target = go.id, key = key }).value) end
+
+-- AI-3: noises enemies can hear, and what a perception knows
+AI = {}
+function AI.MakeNoise(position, loudness, source)
+  call("ai.noise", { position = position, loudness = loudness or 1, source = source and source.id or "" })
+end
+function AI.CanSee(go, other) return call("ai.cansee", { target = go.id, other = other.id }).value end
+function AI.Target(go) return obj(call("ai.target", { target = go.id }).value) end
 
 Physics = {}
 function Physics.Raycast(origin, direction, maxDistance, ...)
@@ -407,6 +447,18 @@ function __waitcount() return #waits end
 function Behaviour(class)
   class.__behaviour = true
   if class.StartCoroutine == nil then class.StartCoroutine = StartCoroutine end
+  if class.Get == nil then class.Get = function(self, typ) return self.gameObject:Get(typ) end end -- self:Get("Rigidbody")
+  if class.GetInChildren == nil then
+    class.GetInChildren = function(self, typ) -- this object first, then everything below it
+      local c = self.gameObject:Get(typ)
+      if c then return c end
+      for _, o in ipairs(self.gameObject:Children(true)) do
+        c = o:Get(typ)
+        if c then return c end
+      end
+      return nil
+    end
+  end
   return class
 end
 local function deepcopy(v)

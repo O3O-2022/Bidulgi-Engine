@@ -120,6 +120,9 @@ if ($log -notmatch 'rtshadow test: (ran=1 sharp=1 soft=1 skinned=1 leaf=1 ghost=
 # GFX-11 fine indirect light (rays, off by default): the picture agrees with the mean ray sample, differs without rays, settles after the sun dims, leaves no ghost where a box was
 $log = Invoke-Editor 'Release' @{ BDG_RTGI_TEST = '1' } 12
 if ($log -notmatch 'rtgi test: ran=1 pipeline=1 teeth=1 blotch=1 ghost=1') { $errors += 'fine indirect light test failed' }
+# GFX-14 decals: paint, nothing outside, no stretch at a wall, order, normal map, off = the picture of the start
+$log = Invoke-Editor 'Release' @{ BDG_DECAL_TEST = '1' } 12
+if ($log -notmatch 'decal test: ran=1 paint=1 outside=1 edge=1 order=1 normal=1 off=1 speed=1') { $errors += 'decal test failed' }
 # The cached shadow map (GFX-7): moving, turning the sun and scaling a caster must each refresh the shadow in the same frame
 $log = Invoke-Editor 'Release' @{ BDG_SHADOWCACHE_TEST = '1' } 74
 if ($log -notmatch 'shadowcache test: ran=1 cube=1 sun=1 scale=1 changed=1') { $errors += 'shadow cache test failed' }
@@ -221,6 +224,14 @@ if ($log -notmatch 'toolbar test: modes=1 grid=1 ctrl=1 rotate=1 wheel=1 popup=1
 # ... and the palette (a dragged Slider, a clicked Toggle; one undo step) and Preview (a click flips the toggle, put back after)
 $log = Invoke-Editor 'Release' @{ BDG_UIDESIGNER_TEST = '1' } 43
 if ($log -notmatch 'uidesigner test: tab=1 select=1 move=1 resize=1 snap=1 anchor=1 undo=1 resolution=1 palette=1 preview=1') { $errors += 'UI designer test failed' }
+# GUI-1 game UI looks (UILook): each property drawn off and on into a render target and compared pixel by pixel; a UILook
+# of defaults is the same picture as none
+$log = Invoke-Editor 'Release' @{ BDG_UILOOK_TEST = '1' } 6
+if ($log -notmatch 'uilook test: plain=1 gradient=1 angle=1 outline=1 shadow=1 shadowCut=1 corners=1 font=1 textOutline=1 textShadow=1 textGradient=1 fill=1 fillLeft=1 fillUp=1 fillGradient=1 fillImage=1 radial=1 radialBack=1 pie=1 arcStart=1 radialImage=1') { $errors += 'UI look test failed' }
+# GUI-2 game UI motion (UIMotion), fixed time steps: fade / slide / pop / going away, the same picture at 30 and 240 fps,
+# menus moving while the game is stopped, state colours and sizes, smooth values and the ghost bar
+$log = Invoke-Editor 'Release' @{ BDG_UIMOTION_TEST = '1' } 6
+if ($log -notmatch 'uimotion test: fade=1 framerate=1 slide=1 pop=1 disappear=1 paused=1 hover=1 pressed=1 selected=1 disabled=1 value=1 ghost=1') { $errors += 'UI motion test failed' }
 # C# UI controls: UI.Toggle / Slider / Input / Dropdown / ScrollView read, set, OnChanged once per change, missing = stand-in
 $log = Invoke-Editor 'Release' @{ BDG_UICSHARP_TEST = '1'; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 24
 if ($log -notmatch 'uicsharp test: ui probe: read=1 set=1 changed=1 missing=1') { $errors += 'C# UI controls test failed' }

@@ -3,6 +3,15 @@
 게임 스크립트(`Behaviour`를 상속한 클래스)에서 쓰는 공개 API입니다. 이름은 유니티와 비슷하게 맞췄습니다.
 이 파일은 `tools/gen_llms.py`가 `Scripting/Bidulgi.Scripting/*.cs`에서 만듭니다(주석 = 설명).
 
+## AI.cs
+
+
+### `public static class AI`
+
+- `public static void MakeNoise(Vector3 position, float loudness = 1f, GameObject? source = null)`
+- `public static bool CanSee(GameObject watcher, GameObject other)` — <summary>The watcher's perception sees the object right now.</summary>
+- `public static string Target(GameObject watcher)` — <summary>Id of the watcher's current target ("" = none).</summary>
+
 ## AnimNotify.cs
 
 
@@ -33,6 +42,24 @@ A playing sound. Stop() any time; Playing turns false when it ends.
 - `public static void SetGroupVolume(string group, float volume)`
 - `public static float GroupVolume(string group)`
 - `public static void StopAll()`
+
+## BT.cs
+
+
+### `public static class BT`
+
+- `public static void Finish(GameObject who, bool success = true)`
+- `public static void Set(GameObject who, string key, bool value)`
+- `public static void Set(GameObject who, string key, float value)`
+- `public static void Set(GameObject who, string key, string value)`
+- `public static void Set(GameObject who, string key, Vector3 value)`
+- `public static void Set(GameObject who, string key, GameObject value)`
+- `public static void Clear(GameObject who, string key)`
+- `public static JsonNode? Get(GameObject who, string key)` — <summary>The value as JSON (null: not set); the typed getters below are usually what you want.</summary>
+- `public static float GetFloat(GameObject who, string key)`
+- `public static bool GetBool(GameObject who, string key)`
+- `public static string GetString(GameObject who, string key)` — <summary>Text, or the id of an object value.</summary>
+- `public static Vector3 GetVector3(GameObject who, string key)`
 
 ## Behaviour.cs
 
@@ -164,6 +191,7 @@ The easy functions, usable from any code (Behaviour has the same ones as members
 - `public static GameObject FindNearest(string? name, Vector3 from, float radius = float.PositiveInfinity, GameObject? except = null)` — The nearest object named `name` ("" or null = any) within `radius` of `from`; GameObject.None when none.
 - `public static GameObject Spawn(GameObject original, Vector3? position = null, Vector3? rotation = null, GameObject? parent = null, string? name = null)` — ---- making and removing ---- A copy of `original` (with its children and C# behaviours, which wake up at the start of the next frame). Any object of the scene can be the template; for a prefab asset use Spawn("Prefabs/Enemy.prefab") below (6-1).
 - `public static GameObject Spawn(string name, Vector3? position = null, Vector3? rotation = null, GameObject? parent = null)` — A new empty object with a Transform, or with a .prefab path ("Prefabs/Enemy.prefab", "guid:...") an instance of it.
+- `public static GameObject SpawnDecal(Vector3 position, Vector3 normal, float size = 0.5f, string material = "", float lifetime = 0f)` — A decal (bullet hole, dirt, paint) laid on a surface: Game.SpawnDecal(hit.Point, hit.Normal, 0.4f, "M_BulletHole", 20). With a lifetime it fades and is removed after that many seconds; 0 stays.
 - `public static void Destroy(GameObject go, float after = 0)` — Removes the object and its children (after: seconds of game time later). Their behaviours get OnDisable and OnDestroy right away, and their timers, tweens and waits are cancelled.
 - `public static Timer After(float seconds, Action action)` — ---- time ---- Runs `action` once, `seconds` of game time from now. Cancelled when the calling behaviour is disabled or destroyed.
 - `public static Timer Every(float seconds, Action action, float? first = null)` — Runs `action` every `seconds` (the first time after `first` seconds; default: one interval). Cancel() stops it.
@@ -350,6 +378,18 @@ A job started with Jobs.Run: pass it as `after` to start another job when it is 
 - `public static void ParallelFor(int count, Action<int> body)`
 - `public static JobHandle Run(Action work, params JobHandle[] after)`
 - `public static void Wait(JobHandle job)` — Blocks until the job is done; rethrows what it threw.
+
+## Nav.cs
+
+
+### `public static class Nav`
+
+- `public static void MoveTo(GameObject who, Vector3 position)`
+- `public static void Follow(GameObject who, GameObject other)`
+- `public static void Stop(GameObject who)`
+- `public static string Status(GameObject who)` — <summary>"Idle", "Moving", "Arrived" or "Failed".</summary>
+- `public static float Remaining(GameObject who)` — <summary>Metres left along the path.</summary>
+- `public static bool TryPath(Vector3 from, Vector3 to, out List<Vector3> points)`
 
 ## Net.cs
 

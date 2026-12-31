@@ -98,6 +98,22 @@ TEST_CASE("ui screens: a .ui asset opens and closes by name; UIScreen opens one 
   rt.Begin(s, bus); // openOnStart
   CHECK(UIRuntime::IsOpen(s, "MainMenu") && s.ObjectCount() == 3);
   rt.End();
+  { // a screen whose element has a way out (UIMotion.disappear) goes after it played
+    Scene t;
+    CommandBus tbus(t);
+    const std::string root = UIRuntime::Open(t, tbus, "MainMenu", &err);
+    const std::string button = t.Find(root)->children.at(0);
+    auto* m = static_cast<UIMotion*>(t.AddComponent(button, UIMotion::StaticType()));
+    m->disappear = UIAnim::Fade;
+    m->duration = 0.25f;
+    CHECK(UIRuntime::Close(t, tbus, "MainMenu") && !UIRuntime::IsOpen(t, "MainMenu") && t.ObjectCount() == 2);
+    UIRuntime run;
+    run.Frame(t, tbus, 0.2);
+    CHECK(t.ObjectCount() == 2);
+    run.Frame(t, tbus, 0.1);
+    CHECK(t.ObjectCount() == 0);
+    run.End();
+  }
   SetPrefabLoader(nullptr);
   ClearPrefabCache();
 }

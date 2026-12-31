@@ -1,0 +1,390 @@
+// Scripted editor checks: the game UI's looks, motion and widgets (Docs/planning/game-ui-2026-12.md, lane E). Included
+// by Engine.cpp after uidesigner.inl. The UI is drawn into a render target of its own, so a pixel is a reference pixel.
+#include "GameUI/GameUI.h"
+#include "GameUI/GameUIComponents.h"
+#include "Core/Image.h"
+#include "Core/Utf8Path.h"
+
+namespace gameuitest {
+// A canvas of w x h with one object per element (name, UIElement JSON, UILook JSON or ""), drawn over `back`.
+struct El { std::string id, element, look, parent, motion = {}; };
+struct Picture {
+  int32_t w = 0, h = 0;
+  std::vector<uint8_t> px; // RGBA, top row first
+  std::array<int, 3> At(int x, int y) const {
+    const uint8_t* p = &px[((size_t)y * (size_t)w + (size_t)x) * 4];
+    return {p[0], p[1], p[2]};
+  }
+  int Count(int x0, int y0, int x1, int y1, std::array<int, 3> c, int tol = 40) const { // pixels close to a colour
+    int n = 0;
+    for (int y = y0; y < y1; ++y)
+      for (int x = x0; x < x1; ++x) {
+        const auto p = At(x, y);
+        n += std::abs(p[0] - c[0]) <= tol && std::abs(p[1] - c[1]) <= tol && std::abs(p[2] - c[2]) <= tol;
+      }
+    return n;
+  }
+  void Save(const std::string& path) const { bdg::WritePNG(path.c_str(), w, h, px.data(), false); }
+};
+
+struct Stage { // one render target, batch and GameUI reused for every picture of a check
+  bdg_engine* e = nullptr;
+  bdg::Batch2D batch;
+  bdg::GameUI ui;
+  bdg::RenderTargetHandle rt;
+  int32_t w = 0, h = 0;
+  std::string assets;
+  void Open(bdg_engine* engine, int32_t width, int32_t height, std::string assetsDir) {
+    e = engine;
+    w = width;
+    h = height;
+    assets = std::move(assetsDir);
+    batch.Init(e->rhi);
+    rt = e->rhi.CreateRenderTarget(w, h);
+  }
+  void Close() {
+    ui.Shutdown(e->rhi);
+    e->rhi.DestroyRenderTarget(rt);
+    batch.Shutdown();
+  }
+  // Puts the elements into the editor's (emptied) scene.
+  void Build(const std::vector<El>& els) {
+    bdg::EditorModel* m = e->model.get();
+    for (const std::string& id : std::vector<std::string>(m->scene.Roots())) gfxtest::Run(m, "del", id, "{}");
+    gfxtest::Run(m, "add", "", R"({"id":"gcan","name":"Canvas"})");
+    gfxtest::Run(m, "addcomp", "gcan", std::format(R"({{"type":"UICanvas","value":{{"referenceSize":[{},{}]}}}})", w, h));
+    for (const El& el : els) {
+      gfxtest::Run(m, "add", "", std::format(R"({{"id":"{}","name":"{}","parent":"{}"}})", el.id, el.id, el.parent.empty() ? "gcan" : el.parent));
+      gfxtest::Run(m, "addcomp", el.id, std::format(R"({{"type":"UIElement","value":{}}})", el.element));
+      if (!el.look.empty()) gfxtest::Run(m, "addcomp", el.id, std::format(R"({{"type":"UILook","value":{}}})", el.look));
+      if (!el.motion.empty()) gfxtest::Run(m, "addcomp", el.id, std::format(R"({{"type":"UIMotion","value":{}}})", el.motion));
+    }
+  }
+  Picture Draw(bdg::Color back = {0, 0, 0, 1}) {
+    Picture p;
+    e->rhi.BeginRenderTarget(rt, back);
+    batch.Begin(w, h);
+    bdg::Font* font = e->hasFont ? &e->font : nullptr;
+    if (font) batch.SetTextAtlas(font->Atlas());
+    ui.Draw(e->model->scene, batch, font, e->rhi, {0, 0, (float)w, (float)h}, assets);
+    batch.End();
+    e->rhi.EndRenderTarget();
+    std::vector<uint8_t> up;
+    e->rhi.ReadRenderTarget(rt, p.w, p.h, up);
+    p.px.resize(up.size());
+    for (int y = 0; y < p.h; ++y) std::memcpy(&p.px[(size_t)y * p.w * 4], &up[(size_t)(p.h - 1 - y) * p.w * 4], (size_t)p.w * 4);
+    for (size_t k = 3; k < p.px.size(); k += 4) p.px[k] = 255; // blending leaves alpha below 1: not part of the picture
+    return p;
+  }
+};
+} // namespace gameuitest
+
+// BDG_UILOOK_TEST=1 (GUI-1): every UILook property is drawn off and on and the pixels compared; an element with a UILook
+// of defaults is the same picture as one without. BDG_UILOOK_DUMP=<folder>: before.png / after.png of a small HUD.
+namespace uilooktest {
+std::string line = "(not run)";
+}
+void InjectUILookTest(bdg_engine* e, int frame, float) {
+  using namespace gameuitest;
+  using uilooktest::line;
+  if (frame != 3 || !e->model) return;
+  e->model->NewScene(bdg::SceneTemplate::Empty);
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() / "bdg-uilook-test";
+  std::filesystem::create_directories(dir);
+  { // a test image: left half red, right half blue
+    std::vector<uint8_t> img(64 * 64 * 4, 255);
+    for (int y = 0; y < 64; ++y)
+      for (int x = 0; x < 64; ++x) {
+        uint8_t* p = &img[(size_t)(y * 64 + x) * 4];
+        p[0] = x < 32 ? 255 : 0;
+        p[1] = 0;
+        p[2] = x < 32 ? 0 : 255;
+      }
+    bdg::WritePNG(bdg::PathToU8(dir / "half.png").c_str(), 64, 64, img.data(), false);
+  }
+  Stage st;
+  st.Open(e, 400, 200, bdg::PathToU8(dir));
+  // one element at (40, 40) sized 200 x 100 unless a case says otherwise
+  auto draw = [&](const std::string& element, const std::string& look) {
+    st.Build({{"g1", element, look, ""}});
+    return st.Draw();
+  };
+  const std::string panel = R"({"kind":"Panel","position":[40,40],"size":[200,100],"color":[1,0,0,1],"cornerRadius":0,"text":""})";
+  std::string out;
+  auto check = [&](const char* name, bool ok) { out += std::format(" {}={}", name, ok ? 1 : 0); };
+  const std::array<int, 3> red{255, 0, 0}, green{0, 255, 0}, black{0, 0, 0}, white{255, 255, 255}, blue{0, 0, 255};
+
+  const Picture off = draw(panel, "");
+  check("plain", off.At(45, 90) == red && off.At(234, 90) == red && draw(panel, "{}").px == off.px);
+  Picture p = draw(panel, R"({"gradient":true,"gradientColor":[0,1,0,1],"gradientAngle":0})");
+  check("gradient", p.At(42, 90)[0] > 240 && p.At(237, 90)[1] > 240 && std::abs(p.At(140, 90)[0] - 127) < 12);
+  p = draw(panel, R"({"gradient":true,"gradientColor":[0,1,0,1],"gradientAngle":90})");
+  check("angle", p.At(140, 42)[0] > 240 && p.At(140, 137)[1] > 240 && std::abs(p.At(45, 90)[0] - p.At(234, 90)[0]) < 4);
+  p = draw(panel, R"({"outlineWidth":6,"outlineColor":[1,1,1,1]})");
+  check("outline", p.At(43, 90) == white && p.At(140, 43) == white && p.At(140, 90) == red && off.At(43, 90) == red);
+  { // shadow below the box, on a grey ground
+    st.Build({{"g1", panel, "", ""}});
+    const Picture a = st.Draw({0.5f, 0.5f, 0.5f, 1});
+    st.Build({{"g1", panel, R"({"shadowColor":[0,0,0,1],"shadowOffset":[0,20],"shadowBlur":8})", ""}});
+    const Picture b = st.Draw({0.5f, 0.5f, 0.5f, 1});
+    check("shadow", a.At(140, 150)[0] > 120 && b.At(140, 150)[0] < 30 && b.At(140, 90) == red);
+    // a see-through box keeps its own shadow out of its inside
+    const std::string glass = R"({"kind":"Panel","position":[40,40],"size":[200,100],"color":[1,0,0,0.3],"cornerRadius":20,"text":""})";
+    st.Build({{"g1", glass, "", ""}});
+    const Picture c = st.Draw({0.5f, 0.5f, 0.5f, 1});
+    st.Build({{"g1", glass, R"({"shadowColor":[0,0,0,1],"shadowOffset":[0,20],"shadowBlur":8})", ""}});
+    const Picture d = st.Draw({0.5f, 0.5f, 0.5f, 1});
+    check("shadowCut", d.At(140, 90) == c.At(140, 90) && d.At(140, 130) == c.At(140, 130) && d.At(140, 150)[0] < 30);
+  }
+  p = draw(panel, R"({"corners":[40,0,0,0]})");
+  check("corners", p.At(43, 43) == black && p.At(236, 43) == red && p.At(43, 136) == red && off.At(43, 43) == red);
+
+  // text: white letters on black
+  const std::string label = R"({"kind":"Text","position":[40,40],"size":[300,100],"text":"HELLO 123","fontSize":60})";
+  const Picture textOff = draw(label, "");
+  p = draw(label, R"({"font":"C:/Windows/Fonts/consola.ttf"})");
+  check("font", p.px != textOff.px && p.Count(40, 40, 340, 140, white) > 200);
+  p = draw(label, R"({"textOutlineWidth":5,"textOutlineColor":[1,0,0,1]})");
+  check("textOutline", p.Count(40, 40, 340, 140, red) > 500 && textOff.Count(40, 40, 340, 140, red) == 0 && p.Count(40, 40, 340, 140, white) > 200);
+  p = draw(label, R"({"textShadowColor":[0,0,1,1],"textShadowOffset":[8,8]})");
+  check("textShadow", p.Count(40, 40, 360, 160, blue) > 300 && textOff.Count(40, 40, 360, 160, blue) == 0);
+  p = draw(label, R"({"textGradient":true,"textGradientColor":[0,1,0,1],"textGradientAngle":0})");
+  check("textGradient", p.Count(40, 40, 130, 140, white, 90) > 50 && p.Count(260, 40, 340, 140, green, 90) > 50 && p.Count(260, 40, 340, 140, white, 60) == 0);
+
+  // progress bars: 200 x 40 at (40, 40), half full, no padding
+  const std::string bar = R"({"kind":"ProgressBar","position":[40,40],"size":[200,40],"color":[0,0,1,1],"fillColor":[0,1,0,1],"value":0.5,"cornerRadius":0})";
+  p = draw(bar, R"({"fillPadding":0})");
+  check("fill", p.At(60, 60) == green && p.At(220, 60) == blue);
+  p = draw(bar, R"({"fillPadding":0,"fillShape":"Left"})");
+  check("fillLeft", p.At(60, 60) == blue && p.At(220, 60) == green);
+  p = draw(R"({"kind":"ProgressBar","position":[40,40],"size":[40,120],"color":[0,0,1,1],"fillColor":[0,1,0,1],"value":0.5,"cornerRadius":0})",
+           R"({"fillPadding":0,"fillShape":"Up"})");
+  check("fillUp", p.At(60, 50) == blue && p.At(60, 150) == green);
+  p = draw(bar, R"({"fillPadding":0,"fillGradient":true,"fillGradientColor":[1,0,0,1]})");
+  check("fillGradient", p.At(42, 60)[1] > 240 && std::abs(p.At(138, 60)[0] - 125) < 15 && p.At(220, 60) == blue);
+  p = draw(bar, R"({"fillPadding":0,"fillImage":"half.png"})"); // cut, not squeezed: red up to the half
+  check("fillImage", p.At(60, 60) == red && p.At(136, 60) == red && p.At(220, 60) == blue && p.At(142, 60) == blue);
+
+  // round gauge: 120 x 120 at (40, 40), centre (100, 100), ring 16
+  const std::string gauge = R"({"kind":"ProgressBar","position":[40,40],"size":[120,120],"color":[0,0,1,1],"fillColor":[0,1,0,1],"value":0.5})";
+  p = draw(gauge, R"({"fillShape":"Radial","thickness":16,"fillPadding":0})");
+  check("radial", p.At(152, 100) == green && p.At(48, 100) == blue && p.At(100, 100) == black);
+  p = draw(gauge, R"({"fillShape":"Radial","thickness":16,"fillPadding":0,"arcSweep":-360})");
+  check("radialBack", p.At(152, 100) == blue && p.At(48, 100) == green);
+  p = draw(gauge, R"({"fillShape":"Radial","thickness":0,"fillPadding":0})");
+  check("pie", p.At(120, 100) == green && p.At(80, 100) == blue);
+  p = draw(gauge, R"({"fillShape":"Radial","thickness":16,"fillPadding":0,"arcStart":180})");
+  check("arcStart", p.At(48, 100) == green && p.At(152, 100) == blue);
+  p = draw(gauge, R"({"fillShape":"Radial","thickness":16,"fillPadding":0,"fillImage":"half.png"})");
+  check("radialImage", p.At(152, 100) == blue && p.At(48, 100) == blue && p.Count(100, 40, 160, 160, blue) > 500);
+  st.Close();
+  line = out.substr(1);
+
+  if (const char* dumpDir = std::getenv("BDG_UILOOK_DUMP")) { // a small HUD without and with looks
+    Stage hud;
+    hud.Open(e, 1280, 720, bdg::PathToU8(dir));
+    struct H { const char* id; const char* element; const char* look; };
+    const H items[] = {
+        {"name", R"({"kind":"Text","position":[48,32],"size":[420,50],"text":"비둘기 검객","fontSize":38,"align":"Left"})",
+         R"({"textOutlineWidth":4,"textOutlineColor":[0.05,0.05,0.1,1],"textShadowColor":[0,0,0,0.6],"textShadowOffset":[0,4],"textShadowBlur":3})"},
+        {"hp", R"({"kind":"ProgressBar","position":[48,90],"size":[460,36],"color":[0.08,0.08,0.11,0.9],"fillColor":[0.95,0.25,0.3,1],"value":0.68,"cornerRadius":18})",
+         R"({"outlineWidth":3,"outlineColor":[1,1,1,0.85],"shadowColor":[0,0,0,0.55],"shadowOffset":[0,6],"fillGradient":true,"fillGradientColor":[1,0.72,0.2,1],"fillPadding":5})"},
+        {"mp", R"({"kind":"ProgressBar","position":[48,136],"size":[340,22],"color":[0.08,0.08,0.11,0.9],"fillColor":[0.2,0.5,1,1],"value":0.45,"cornerRadius":11})",
+         R"({"outlineWidth":2,"outlineColor":[1,1,1,0.5],"fillGradient":true,"fillGradientColor":[0.35,0.9,1,1]})"},
+        {"combo", R"({"kind":"Text","anchor":"TopRight","position":[-60,60],"size":[380,150],"text":"32 HIT","fontSize":104,"align":"Right"})",
+         R"({"textGradient":true,"textGradientColor":[1,0.42,0.05,1],"textOutlineWidth":7,"textOutlineColor":[0.25,0.04,0.02,1],"textShadowColor":[0,0,0,0.6],"textShadowOffset":[0,8],"textShadowBlur":6})"},
+        {"gauge", R"({"kind":"ProgressBar","anchor":"BottomLeft","position":[60,-50],"size":[150,150],"color":[0.08,0.08,0.11,0.85],"fillColor":[0.3,0.95,0.75,1],"value":0.72,"text":"72","fontSize":44})",
+         R"({"fillShape":"Radial","thickness":18,"roundCaps":true,"fillPadding":3,"fillGradient":true,"fillGradientColor":[0.25,0.55,1,1],"fillGradientAngle":90,"shadowColor":[0,0,0,0.5],"textOutlineWidth":3})"},
+        {"play", R"({"kind":"Button","anchor":"Bottom","position":[0,-150],"size":[360,84],"text":"이어 하기","fontSize":36,"color":[0.98,0.62,0.18,1],"cornerRadius":20})",
+         R"({"gradient":true,"gradientColor":[0.86,0.24,0.2,1],"outlineWidth":3,"outlineColor":[1,0.92,0.7,1],"shadowColor":[0,0,0,0.6],"shadowOffset":[0,10],"shadowBlur":16,"textOutlineWidth":3,"textOutlineColor":[0.35,0.08,0.05,1]})"},
+        {"quit", R"({"kind":"Button","anchor":"Bottom","position":[0,-48],"size":[360,84],"text":"나가기","fontSize":36,"color":[0.22,0.26,0.36,0.96],"cornerRadius":20})",
+         R"({"gradient":true,"gradientColor":[0.1,0.11,0.17,0.96],"outlineWidth":2,"outlineColor":[0.6,0.68,0.85,0.8],"shadowColor":[0,0,0,0.5],"shadowOffset":[0,8]})"},
+        {"card", R"({"kind":"Panel","anchor":"BottomRight","position":[-48,-48],"size":[320,170],"color":[0.1,0.12,0.18,0.94],"text":"회복 물약 x3\n스킬 준비 완료","fontSize":30,"cornerRadius":8})",
+         R"({"corners":[36,6,36,6],"outlineWidth":2,"outlineColor":[0.45,0.85,1,0.9],"shadowColor":[0,0.3,0.6,0.5],"shadowOffset":[0,0],"shadowBlur":30,"gradient":true,"gradientColor":[0.04,0.05,0.09,0.94]})"},
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+      std::vector<El> els;
+      for (const H& h : items) els.push_back({h.id, h.element, pass ? h.look : "", ""});
+      hud.Build(els);
+      hud.Draw({0.24f, 0.36f, 0.42f, 1}).Save(std::string(dumpDir) + (pass ? "/after.png" : "/before.png"));
+    }
+    hud.Close();
+  }
+}
+void ReportUILookTest(bdg_engine*) { bdg::LogInfo("uilook test: {}", uilooktest::line); }
+BDG_EDITOR_TEST("BDG_UILOOK_TEST", InjectUILookTest, ReportUILookTest)
+
+// BDG_UIMOTION_TEST=1 (GUI-2): state colours and sizes, appearing and going, smooth values and the ghost bar, the same
+// picture at the same time whatever the frame rate, and menus that move while the game is stopped.
+namespace uimotiontest {
+std::string line = "(not run)";
+}
+void InjectUIMotionTest(bdg_engine* e, int frame, float) {
+  using namespace gameuitest;
+  if (frame != 3 || !e->model) return;
+  e->model->NewScene(bdg::SceneTemplate::Empty);
+  Stage st;
+  st.Open(e, 400, 200, {});
+  auto element = [&](const char* id) -> bdg::UIElement* {
+    bdg::SceneObject* o = e->model->scene.Find(id);
+    bdg::Component* c = o ? o->Find("UIElement") : nullptr;
+    return c ? static_cast<bdg::UIElement*>(c->data) : nullptr;
+  };
+  auto build = [&](const std::string& el, const std::string& motion) { // a fresh start for the motion
+    st.ui.animate = false;
+    st.ui.fixedDt = 0;
+    st.Build({});
+    (void)st.Draw();
+    st.ui.animate = true;
+    st.ui.gameSpeed = 1;
+    st.Build({{"g1", el, "", "", motion}});
+    return st.Draw();
+  };
+  auto run = [&](float seconds, float fps = 60) { // that much time in steps of 1 / fps; the last picture
+    const int n = (int)std::lround(seconds * fps);
+    Picture p;
+    for (int k = 0; k < n; ++k) {
+      st.ui.fixedDt = seconds / (float)n;
+      p = st.Draw();
+    }
+    st.ui.fixedDt = 0;
+    return p;
+  };
+  std::string out;
+  auto check = [&](const char* name, bool ok) { out += std::format(" {}={}", name, ok ? 1 : 0); };
+  auto about = [](int v, int want, int tol = 12) { return std::abs(v - want) <= tol; };
+  const std::string panel = R"({"kind":"Panel","position":[100,50],"size":[200,100],"color":[1,0,0,1],"cornerRadius":0,"text":""})";
+
+  Picture p = build(panel, R"({"appear":"Fade","duration":0.4,"ease":"Linear"})");
+  const bool start = p.At(200, 100)[0] == 0;
+  p = run(0.2f);
+  const bool half = about(p.At(200, 100)[0], 127);
+  p = run(0.2f);
+  check("fade", start && half && p.At(200, 100)[0] == 255);
+
+  const std::string slide = R"({"appear":"FromLeft","duration":0.4,"distance":100,"ease":"Out"})";
+  build(panel, slide);
+  const Picture at30 = run(0.2f, 30);
+  build(panel, slide);
+  const Picture at240 = run(0.2f, 240);
+  check("framerate", at30.px == at240.px && at30.At(95, 100)[0] > 0 && at30.At(295, 100)[0] == 0);
+  p = run(0.25f, 30);
+  check("slide", p.At(101, 100)[0] == 255 && p.At(99, 100)[0] == 0 && p.At(299, 100)[0] == 255);
+
+  build(panel, R"({"appear":"Pop","duration":0.2})");
+  p = run(0.02f);
+  const bool small = p.At(103, 100)[0] == 0 && p.At(200, 100)[0] > 0;
+  p = run(0.3f);
+  check("pop", small && p.At(101, 100)[0] == 255);
+
+  build(panel, R"({"disappear":"Fade","duration":0.4,"ease":"Linear"})");
+  element("g1")->visible = false;
+  p = run(0.2f);
+  const bool fading = about(p.At(200, 100)[0], 127);
+  p = run(0.3f);
+  const bool gone = p.At(200, 100)[0] == 0;
+  element("g1")->visible = true;
+  p = run(0.1f);
+  check("disappear", fading && gone && p.At(200, 100)[0] == 255);
+
+  const std::string fade = R"({"appear":"Fade","duration":0.4,"ease":"Linear"})";
+  build(panel, fade);
+  st.ui.gameSpeed = 0; // the game is stopped: a menu still comes in
+  p = run(0.5f);
+  const bool menu = p.At(200, 100)[0] == 255;
+  build(panel, R"({"appear":"Fade","duration":0.4,"unscaledTime":false})");
+  st.ui.gameSpeed = 0;
+  p = run(0.5f);
+  const bool held = p.At(200, 100)[0] == 0;
+  st.ui.gameSpeed = 1;
+  p = run(0.5f);
+  check("paused", menu && held && p.At(200, 100)[0] == 255);
+
+  const std::string button = R"({"kind":"Button","position":[100,50],"size":[200,100],"color":[1,0,0,1],"cornerRadius":0,"text":""})";
+  build(button, R"({"hoverColor":[0,1,0,1],"pressedColor":[0,0,1,1],"hoverScale":1.2,"stateTime":0.1})");
+  const bdg::GameUI::Rect view{0, 0, 400, 200};
+  st.ui.Input(e->model->scene, view, 200, 100, false);
+  p = run(0.05f);
+  const bool between = p.At(200, 100)[0] > 40 && p.At(200, 100)[1] > 40;
+  p = run(0.1f);
+  const bool hovered = p.At(200, 100) == std::array<int, 3>{0, 255, 0} && p.At(85, 100)[1] == 255;
+  st.ui.Input(e->model->scene, view, 200, 100, true);
+  p = run(0.2f);
+  check("hover", between && hovered);
+  check("pressed", p.At(200, 100) == std::array<int, 3>{0, 0, 255});
+  st.ui.Input(e->model->scene, view, 0, 0, false);
+  build(button, R"({"disabledColor":[0.5,0.5,0.5,1],"selectedColor":[1,1,0,1],"selectedScale":1.1,"stateTime":0})");
+  st.ui.SetNavFocus("g1");
+  p = run(0.02f);
+  check("selected", p.At(200, 100) == std::array<int, 3>{255, 255, 0});
+  st.ui.SetNavFocus({});
+  element("g1")->interactable = false;
+  p = run(0.02f);
+  check("disabled", about(p.At(200, 100)[0], 127) && about(p.At(200, 100)[2], 127));
+
+  const std::string bar = R"({"kind":"ProgressBar","position":[100,50],"size":[200,40],"color":[0,0,1,1],"fillColor":[0,1,0,1],"value":1,"cornerRadius":0})";
+  build(bar, R"({"valueTime":0.4})");
+  element("g1")->value = 0.2f;
+  p = run(0.1f);
+  const bool moving = p.At(180, 70)[1] == 255; // a quarter of the time: eased to about 0.54 (x 207), not yet at 0.2
+  p = run(0.4f);
+  check("value", moving && p.At(180, 70)[2] == 255 && p.At(130, 70)[1] == 255);
+
+  build(bar, R"({"ghost":true,"ghostColor":[1,0,0,1],"ghostDelay":0.3,"ghostTime":0.2})");
+  element("g1")->value = 0.25f;
+  p = run(0.25f);
+  const bool waits = p.At(280, 70) == std::array<int, 3>{255, 0, 0} && p.At(130, 70)[1] == 255;
+  p = run(0.15f); // 0.1 s into the shrink: half of the lost part is gone
+  const bool shrinking = p.At(280, 70)[2] == 255 && p.At(200, 70)[0] == 255;
+  p = run(0.2f);
+  check("ghost", waits && shrinking && p.At(200, 70)[2] == 255);
+  st.Close();
+  uimotiontest::line = out.substr(1);
+  if (const char* dump = std::getenv("BDG_UIMOTION_DUMP")) {
+    Stage hud;
+    hud.Open(e, 640, 360, {});
+    const std::string btn = R"("kind":"Button","anchor":"Center","size":[260,58],"fontSize":28,"cornerRadius":14,"color":[0.98,0.55,0.18,1])";
+    const std::string look = R"({"gradient":true,"gradientColor":[0.8,0.2,0.2,1],"outlineWidth":2,"outlineColor":[1,0.92,0.7,1],"shadowColor":[0,0,0,0.5],"textOutlineWidth":2})";
+    auto mo = [](const char* kind, float delay) {
+      return std::format(R"({{"appear":"{}","duration":0.3,"delay":{},"distance":140,"ease":"Back"}})", kind, delay);
+    };
+    std::vector<El> els{
+        {"mtitle", R"({"kind":"Text","anchor":"Center","position":[0,-110],"size":[500,70],"text":"PAUSED","fontSize":56})",
+         R"({"textGradient":true,"textGradientColor":[1,0.5,0.1,1],"textOutlineWidth":4,"textOutlineColor":[0.2,0.05,0.02,1]})", "", mo("Pop", 0)},
+        {"mplay", "{" + btn + R"(,"position":[0,-20],"text":"이어 하기"})", look, "", mo("FromLeft", 0.0f)},
+        {"mopt", "{" + btn + R"(,"position":[0,52],"text":"설정"})", look, "", mo("FromLeft", 0.07f)},
+        {"mquit", "{" + btn + R"(,"position":[0,124],"text":"나가기"})", look, "", mo("FromLeft", 0.14f)},
+        {"mhp", R"({"kind":"ProgressBar","position":[20,18],"size":[250,20],"color":[0.08,0.08,0.11,0.9],"fillColor":[0.95,0.25,0.3,1],"value":0.9,"cornerRadius":10})",
+         R"({"outlineWidth":2,"outlineColor":[1,1,1,0.8]})", "", R"({"ghost":true,"ghostDelay":0.15,"ghostTime":0.2,"valueTime":0.08})"}};
+    hud.ui.animate = false;
+    hud.Build({});
+    (void)hud.Draw();
+    hud.ui.animate = true;
+    hud.Build(els);
+    const float times[4] = {0.f, 0.1f, 0.2f, 0.4f};
+    std::vector<uint8_t> sheet((size_t)640 * 2 * 360 * 2 * 4, 255);
+    float now = 0;
+    hud.ui.fixedDt = 0;
+    (void)hud.Draw();
+    if (bdg::SceneObject* o = e->model->scene.Find("mhp"))
+      static_cast<bdg::UIElement*>(o->Find("UIElement")->data)->value = 0.45f; // hit as the menu opens
+    for (int k = 0; k < 4; ++k) {
+      Picture pic;
+      const int steps = std::max(1, (int)std::lround((times[k] - now) * 120));
+      for (int n = 0; n < steps; ++n) {
+        hud.ui.fixedDt = (times[k] - now) / (float)steps;
+        pic = hud.Draw({0.16f, 0.24f, 0.3f, 1});
+      }
+      now = times[k];
+      for (int y = 0; y < 360; ++y)
+        std::memcpy(&sheet[(((size_t)(k / 2) * 360 + y) * 1280 + (size_t)(k % 2) * 640) * 4], &pic.px[(size_t)y * 640 * 4], 640 * 4);
+      for (int y = 0; y < 360; ++y) // a white line between the four
+        std::memset(&sheet[(((size_t)(k / 2) * 360 + y) * 1280 + (size_t)(k % 2) * 640) * 4], 255, 8);
+      std::memset(&sheet[((size_t)(k / 2) * 360 * 1280 + (size_t)(k % 2) * 640) * 4], 255, 640 * 4 * 2);
+    }
+    hud.Close();
+    bdg::WritePNG(dump, 1280, 720, sheet.data(), false);
+  }
+}
+void ReportUIMotionTest(bdg_engine*) { bdg::LogInfo("uimotion test: {}", uimotiontest::line); }
+BDG_EDITOR_TEST("BDG_UIMOTION_TEST", InjectUIMotionTest, ReportUIMotionTest)

@@ -1,4 +1,6 @@
 #include "Runtime/GraphEditor.h"
+#include "AI/BtGraphDoc.h"
+#include "AI/BtWorld.h"
 #include "Assets/AssetDatabase.h"
 #include "Core/Log.h"
 #include "Core/Utf8Path.h"
@@ -238,6 +240,15 @@ GraphEditor::Spec GraphEditor::MakeSpec(const GraphNode& n) const {
       for (const MatNodeSpec::In& i : ms->in) s.in.push_back(i.pin);
       s.out = {"out"};
     } else s.title = op;
+  } else if (IsBtOp(op)) { // a behavior tree node (the document is a .btree, AI/BtGraphDoc)
+    const BtNodeInfo* info = FindBtNode(op);
+    s.kind = IsBtComposite(op) ? 1 : 2;
+    s.title = info ? info->ko : op.substr(3);
+    s.info = n.id;
+    s.execIn = n.id != "root";
+    if (IsBtComposite(op)) s.execOut = {"then"};
+    if (info)
+      for (const auto& [pin, def] : info->in) s.in.push_back(pin);
   } else if (op == "Branch") {
     s.kind = 1;
     s.execIn = true;
@@ -574,6 +585,9 @@ GraphNode GraphEditor::FreshNode(const std::string& op) const {
     if (const MatNodeSpec* ms = FindMaterialNode(op.substr(4)))
       for (const MatNodeSpec::In& i : ms->in)
         if (i.type != MatType::Texture && !i.def.empty() && i.def != "uv" && i.def != "time") in(i.pin.c_str(), i.def.c_str());
+  } else if (IsBtOp(op)) {
+    if (const BtNodeInfo* info = FindBtNode(op))
+      for (const auto& [pin, def] : info->in) in(pin, def);
   } else if (op == "Branch") in("cond", "true");
   else if (op == "For") { in("from", "0"); in("to", "3"); }
   else if (op == "Set") { in("var", "x"); in("value", "0"); }
@@ -749,7 +763,7 @@ void GraphEditor::OpenAddMenu(UIContext& ui, EditorModel& model, float x, float 
   const float gx = (x - viewX_ - panX) / zoom, gy = (y - viewY_ - panY) / zoom;
   using Item = UIContext::MenuItem;
   std::vector<Item> items;
-  if (Doc()->material) { // a material graph: its nodes by category (the link search and the node list use the same catalog)
+  if (Doc()->material || Doc()->behavior) { // a material graph or a behavior tree: its nodes by category (the link search and the node list use the same catalog)
     std::string cat;
     for (const Entry& e : Catalog()) {
       if (e.category != cat) { cat = e.category; items.push_back({cat, {}, true, false, "", true}); }
@@ -775,7 +789,7 @@ void GraphEditor::OpenAddMenu(UIContext& ui, EditorModel& model, float x, float 
     items.push_back({"메모 상자", [this, &model, gx, gy] { selected_.clear(); AddNote(model, "메모", gx, gy); }, true, false, "C"});
   if (!boolOnly) {
     head("이벤트");
-    for (const char* op : {"Event.Start", "Event.Update", "Event.FixedUpdate", "Event.OnCollisionEnter", "Event.OnCollisionExit", "Event.OnTriggerEnter", "Event.OnTriggerExit"}) add(op, op);
+    for (const char* op : {"Event.Start", "Event.Update", "Event.FixedUpdate", "Event.OnCollisionEnter", "Event.OnCollisionExit", "Event.OnTriggerEnter", "Event.OnTriggerExit", "Event.OnNavArrived", "Event.OnNavFailed", "Event.OnTargetSeen", "Event.OnTargetLost", "Event.OnNoiseHeard"}) add(op, op);
     head("흐름");
     for (const char* op : {"Branch", "For", "Set", "Log"}) add(op, op);
   }
@@ -818,7 +832,8 @@ void GraphEditor::OpenFileMenu(UIContext& ui, EditorModel& model, float x, float
     for (const AssetRecord* r : model.assets->All()) {
       const std::string& p = r->path;
       const bool mat = p.size() > 9 && p.compare(p.size() - 9, 9, ".material") == 0; // a material is a graph too
-      if (!mat && (p.size() < 6 || p.compare(p.size() - 6, 6, ".graph") != 0 || (p.size() > 10 && p.compare(p.size() - 10, 10, ".animgraph") == 0))) continue;
+      const bool tree = p.size() > 6 && p.compare(p.size() - 6, 6, ".btree") == 0;    // and a behavior tree (AI-2)
+      if (!mat && !tree && (p.size() < 6 || p.compare(p.size() - 6, 6, ".graph") != 0 || (p.size() > 10 && p.compare(p.size() - 10, 10, ".animgraph") == 0))) continue;
       items.push_back({p, [this, &model, p] { Open(model, p); }, true, doc_ == p});
     }
     items.push_back({"새 그래프 만들기", [this, &model] {
@@ -826,6 +841,13 @@ void GraphEditor::OpenFileMenu(UIContext& ui, EditorModel& model, float x, float
       for (int i = 2; model.assets->ByPath(name); ++i) name = std::format("NewGraph{}.graph", i);
       if (!Open(model, name, true)) return;
       Doc()->rev = 1; // a new file: Save writes it
+      Doc()->savedRev = 0;
+    }});
+    items.push_back({"새 행동 트리 만들기", [this, &model] {
+      std::string name = "NewTree.btree";
+      for (int i = 2; model.assets->ByPath(name); ++i) name = std::format("NewTree{}.btree", i);
+      if (!Open(model, name, true)) return;
+      Doc()->rev = 1;
       Doc()->savedRev = 0;
     }});
   } else items.push_back({"열린 프로젝트가 없습니다", {}, false});
@@ -1370,6 +1392,8 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
       }
     }
   // nodes
+  running_.clear(); // while playing: the branch the tree of this file is running (the selected object's, else the first one's)
+  if (const BtWorld* trees = d->behavior && model.playing ? BtWorld::Current() : nullptr) running_ = trees->RunningIn(doc_, model.Selected());
   const bool lod = zoom < 0.45f;
   const float nfs = std::max(6.f, fs * zoom);
   for (const NL& l : vis_) {
@@ -1380,6 +1404,8 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
     b.Shadow(l.x, l.y + 2, l.w, l.h, {0, 0, 0, 0.35f}, rad, 8 * zoom);
     b.Rect(l.x, l.y, l.w, l.h, bad ? A(t.C("axis-x"), 0.22f) : t.C("raise"), rad, sel || hoverNodes_.count(n.id) ? 2.f : 1.f,
            sel ? t.C("focus") : hoverNodes_.count(n.id) ? t.C("fg-dim") : bad ? t.C("axis-x") : t.C("line-strong"));
+    if (d->behavior && std::find(running_.begin(), running_.end(), n.id) != running_.end()) // the running branch (AI-2)
+      b.Rect(l.x - 3, l.y - 3, l.w + 6, l.h + 6, {0, 0, 0, 0}, rad + 3, 2.5f, t.C("accent"));
     // colour choice A (the user's pick): the body stays grey, no kind dot or stripe; colour is on the pins and wires
     if (lod) {
       if (zoom > 0.28f) ui.Text(l.x + 6, l.y + 6 * zoom, nfs, t.C("fg"), s.title);
@@ -1439,7 +1465,7 @@ void GraphEditor::Draw(Widget& w, UIContext& ui, EditorModel& model) {
       else {
         const float tw = ui.Measure(nfs, shown);
         if (editing && tw > fw - 12) tx -= tw - (fw - 12); // the end stays in view
-        ui.Text(tx, py - nfs * 0.5f - 1, nfs, in && (in->expr.Ok() || d->material) ? t.C("fg") : t.C("axis-x"), shown);
+        ui.Text(tx, py - nfs * 0.5f - 1, nfs, in && (in->expr.Ok() || d->material || d->behavior) ? t.C("fg") : t.C("axis-x"), shown);
         if (editing) b.Rect(tx + tw + 1, py - nfs * 0.5f - 1, 1, nfs + 2, t.C("focus"));
       }
       b.PopClip();

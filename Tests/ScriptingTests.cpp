@@ -97,7 +97,7 @@ TEST_CASE("C# behaviours: lifecycle order, enable/disable, destroy, fixed steps,
 #else
   DotNetHost& host = DotNetHost::Instance();
   std::string err;
-  const int kSampleBehaviours = 16; // the Behaviour classes in Scripting/Bidulgi.Samples (PhysicsProbe 6-2, InputProbe 6-4, audio sample 6-3, PrefabSpawner 6-1, AnimProbe 7-1, GameApiProbe 6-5b, TerrainProbe round 6, NetProbe round 7, UIProbe round 7)
+  const int kSampleBehaviours = 18; // the Behaviour classes in Scripting/Bidulgi.Samples (PhysicsProbe 6-2, InputProbe 6-4, audio sample 6-3, PrefabSpawner 6-1, AnimProbe 7-1, GameApiProbe 6-5b, TerrainProbe round 6, NetProbe round 7, UIProbe round 7, NavProbe AI-1, BtProbe AI-2)
   CHECK(host.Start({}, &err));
   CHECK(host.LoadScripts(DotNetHost::DefaultManagedDir() + "/Bidulgi.Samples.dll", &err) == kSampleBehaviours);
   const TypeInfo* spinner = Registry::Instance().Find("Spinner");
@@ -259,4 +259,29 @@ not json
   CHECK(HandleScriptRequest(s, bus, R"({"op":"table","name":"Nothing"})").find(R"("ok":false)") != std::string::npos);
   SetDataFolders({});
   std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("decal.spawn lays a Decal on a surface: +Z looks into it, the size and material are kept (GFX-14)") {
+  Scene s;
+  CommandBus bus(s);
+  auto req = [&](const char* json) { return HandleScriptRequest(s, bus, json); };
+  for (const glm::vec3 n : {glm::vec3(0, 1, 0), glm::vec3(0, 0, 1), glm::normalize(glm::vec3(1, 1, 0)), glm::vec3(0, -1, 0)}) {
+    const std::string json = std::format(R"({{"op":"decal.spawn","position":[1,2,3],"normal":[{},{},{}],"size":0.4,"material":"M_Hole","lifetime":5}})", n.x, n.y, n.z);
+    const std::string r = req(json.c_str());
+    CHECK(r.find(R"("ok":true)") != std::string::npos);
+    const size_t q = r.find("\"value\":\"") + 9;
+    const std::string id = r.substr(q, r.find('"', q) - q);
+    SceneObject* o = s.Find(id);
+    if (!o) continue;
+    Component* c = o->Find("Decal");
+    if (!c) continue;
+    const Decal& d = *static_cast<const Decal*>(c->data);
+    CHECK(d.material == "M_Hole");
+    CHECK(d.size.x == 0.4f);
+    CHECK(d.lifetime == 5.f);
+    CHECK(s.WorldPosition(id).y == 2.f);
+    const glm::mat4 w = s.WorldMatrix(id);
+    const glm::vec3 z = glm::normalize(glm::vec3(w[2]));
+    CHECK(glm::dot(z, -n) > 0.999f); // the decal looks into the surface
+  }
 }

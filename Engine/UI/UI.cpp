@@ -721,7 +721,11 @@ void UIContext::DrawWidget(Widget& w) {
             const float sx = tx + Measure(fs, v.substr(a, s0 - a)), ex = tx + Measure(fs, v.substr(a, s1 - a));
             b.Rect(sx, iy + 3, ex - sx, ih - 6, t.C("selection"));
           }
-          Text(tx, ty, fs, t.C("fg"), v.substr(a, z - a));
+          std::string num = v.substr(a, z - a);
+          if (!focus) // while it is not being edited: fewer decimals instead of a cut-off number
+            for (int d = 5; d >= 0 && num.find('.') != std::string::npos && num.find('e') == std::string::npos && Measure(fs, num) > bx + bw - 3 - tx; --d)
+              num = std::format("{:.{}f}", std::strtod(num.c_str(), nullptr), d);
+          Text(tx, ty, fs, t.C("fg"), num);
           if (here) {
             auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
             const float cx = tx + Measure(fs, v.substr(a, w.cursor - a));

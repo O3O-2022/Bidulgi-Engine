@@ -16,6 +16,12 @@ public:
   bool Load(RHI& rhi, const char* path, int basePixelSize = 48);
   bool LoadMono(const char* path); // code font (e.g. Consolas); missing glyphs fall back to the main face
   void Shutdown();
+  bool AddFallback(const char* path); // glyphs the main face does not have (a game's font without Hangul) come from here
+
+  // Outline / shadow text (game UI): every glyph grown by `growPx` and softened by `softPx` around its shape.
+  float DrawStyled(Batch2D& batch, float x, float y, float sizePx, Color color, std::string_view utf8, float growPx, float softPx);
+  const std::string& Path() const { return path_; }
+  float DeviceScale() const { return deviceScale_; }
 
   // Draws UTF-8 text with its top-left at (x, y). Returns the advance width in pixels.
   float DrawText(Batch2D& batch, float x, float y, float sizePx, Color color, std::string_view utf8, bool mono = false);
@@ -44,6 +50,7 @@ private:
   void* library_ = nullptr; // FT_Library (kept out of the header)
   void* face_ = nullptr;    // FT_Face
   void* monoFace_ = nullptr;
+  void* fallbackFace_ = nullptr;
   int basePx_ = 48;
   float ascender_ = 0, lineHeight_ = 0;
   float ascEm_ = 0.95f, descEm_ = 0.25f, gapEm_ = 0; // face metrics in em (hhea)

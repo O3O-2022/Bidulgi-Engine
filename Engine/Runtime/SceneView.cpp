@@ -463,6 +463,28 @@ void SceneView::BuildItems(EditorModel& model, const AssetDatabase* assets) {
         ic.b = s.size.y;
         icons_.push_back(ic);
       }
+      if (c.type == &Decal::StaticType() && light_.decals.size() < 4032) { // GFX-14
+        const Decal& dc = *static_cast<const Decal*>(c.data);
+        static std::unordered_map<std::string, double> born; // when a timed decal was first seen (its lifetime counts from there)
+        float fade = 1.f;
+        if (dc.lifetime > 0.f) {
+          const double age = waterTime - born.try_emplace(id, waterTime).first->second;
+          fade = dc.fadeTime > 0.f ? std::clamp(1.f - (float)(age - dc.lifetime) / dc.fadeTime, 0.f, 1.f) : (age > dc.lifetime ? 0.f : 1.f);
+        }
+        if (fade > 0.f) {
+          Material3D dm;
+          if (!dc.material.empty()) dm = MaterialFor(dc.material);
+          Decal3D d;
+          d.model = world * glm::scale(glm::mat4(1.f), glm::abs(space::ToGlm(dc.size)));
+          d.color = {dm.baseColor.r * dc.color.r, dm.baseColor.g * dc.color.g, dm.baseColor.b * dc.color.b, dm.baseColor.a * dc.color.a * dc.opacity * fade};
+          d.fadeAngle = dc.fadeAngle;
+          d.normalScale = dc.normalScale * dm.normalScale;
+          d.order = dc.order;
+          d.baseMap = dm.baseMap;
+          d.normalMap = dm.normalMap;
+          light_.decals.push_back(d);
+        }
+      }
       if (c.type == &PostProcessVolume::StaticType()) { // E-6
         const PostProcessVolume& pv = *static_cast<const PostProcessVolume*>(c.data);
         PostVolume3D v;
@@ -2235,6 +2257,7 @@ void SceneView::Draw(Widget& w, UIContext& ui, const EditorModel* model) {
   b.PushClip(w.x, w.y, w.w, w.h);
   if (camera.twoD && showGrid) DrawGrid2D(b, t);
   if (model) DrawSelectionShapes(b, t, *model); // camera frustum, light range / cone / direction (E-3)
+  if (model && !camera.twoD) navView_.Draw(b, &ui, camera.ToCamera(), pw_, ph_, vx_, vy_, vw_, vh_, *model); // navigation mesh, paths (AI-1)
   if (model && model->playing) DebugDraw::Instance().Draw(b, &ui, camera.ToCamera(), pw_, ph_, vx_, vy_, vw_, vh_); // Debug.DrawLine ... (4-4b)
   if (model && model->tool == "terrain") // the brush ring (round 6)
     terrainTool_->Draw(b, *model, [this](const glm::vec3& p, float& x, float& y) { return ProjectUI(p, x, y); });

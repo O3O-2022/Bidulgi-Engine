@@ -1,5 +1,10 @@
 #include "Tasks/GameTasks.h"
 #include "Scripting/ScriptApi.h"
+#include "AI/BtWorld.h"
+#include "AI/NavComponents.h"
+#include "AI/SenseWorld.h"
+#include "AI/AiComponents.h"
+#include "AI/NavWorld.h"
 #include "Spline/SplineCurve.h"
 #include "GameUI/UIRuntime.h"
 #include "Debug/DebugDraw.h"
@@ -258,6 +263,100 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     for (const std::string& id : world->OverlapSphere(center, (float)number("radius", 1), yyjson_get_bool(yyjson_obj_get(r, "triggers"))))
       if (scene.Find(id)) ids.push_back(id);
     return Ok(IdList(ids));
+  }
+  if (op.rfind("ai.", 0) == 0) { // AI-3: noises and what a perception knows
+    SenseWorld* senses = SenseWorld::Current();
+    if (!senses) return Fail("perception is not running (it starts with Play)");
+    if (op == "ai.noise") {
+      glm::vec3 at;
+      if (!vec3("position", at)) return Fail("ai.noise: position is [x, y, z]");
+      senses->Noise(at, (float)number("loudness", 1), Str(r, "source"));
+      return Ok();
+    }
+    SceneObject* o = scene.Find(target);
+    Component* c = o ? o->Find("AIPerception") : nullptr;
+    if (!c) return Fail(op + ": the object has no AIPerception");
+    if (op == "ai.target") return Ok(std::format(R"({{"value":{}}})", Q(static_cast<AIPerception*>(c->data)->target)));
+    if (op == "ai.cansee") {
+      bool visible = false;
+      senses->Remembers(target, Str(r, "other"), visible);
+      return Ok(std::format(R"({{"value":{}}})", visible ? "true" : "false"));
+    }
+    return Fail(std::format("unknown op \"{}\"", op));
+  }
+  if (op.rfind("bt.", 0) == 0) { // AI-2: the blackboard of an object's behavior tree, and the end of a script task
+    BtWorld* trees = BtWorld::Current();
+    if (!trees) return Fail("behavior trees are not running (they start with Play)");
+    if (op == "bt.finish") {
+      yyjson_val* s = yyjson_obj_get(r, "success");
+      if (!trees->Finish(target, !s || (yyjson_is_bool(s) ? yyjson_get_bool(s) : yyjson_get_num(s) != 0)))
+        return Fail("bt.finish: the object runs no behavior tree");
+      return Ok();
+    }
+    const std::string key = Str(r, "key");
+    if (op == "bt.set") {
+      yyjson_val* v = yyjson_obj_get(r, "value");
+      bt::Value value = bt::Value::Of(std::string());
+      glm::vec3 at;
+      if (yyjson_is_bool(v)) value = bt::Value::Of(yyjson_get_bool(v));
+      else if (yyjson_is_num(v)) value = bt::Value::Of(yyjson_get_num(v));
+      else if (yyjson_is_str(v)) value = bt::Value::Of(std::string(yyjson_get_str(v)));
+      else if (vec3("value", at)) value = bt::Value::Of(at);
+      return trees->Set(target, key, value) ? Ok() : Fail("bt.set: the object runs no behavior tree");
+    }
+    if (op == "bt.get") {
+      bt::Value value;
+      if (!trees->Get(target, key, value)) return Fail("bt.get: the object runs no behavior tree");
+      using T = bt::Value::Type;
+      const std::string text = value.type == T::Bool ? (value.number != 0 ? "true" : "false")
+                               : value.type == T::Number ? std::format("{}", value.number)
+                               : value.type == T::Text ? Q(value.text)
+                               : value.type == T::Vec3 ? std::format("[{},{},{}]", value.vec.x, value.vec.y, value.vec.z) : std::string("null");
+      return Ok(std::format(R"({{"value":{}}})", text));
+    }
+    return Fail(std::format("unknown op \"{}\"", op));
+  }
+  if (op.rfind("nav.", 0) == 0) { // AI-1: orders for a NavAgent, and questions to the baked mesh
+    SceneObject* o = scene.Find(target);
+    Component* c = o ? o->Find("NavAgent") : nullptr;
+    NavAgent* agent = c ? static_cast<NavAgent*>(c->data) : nullptr;
+    const bool order = op == "nav.moveto" || op == "nav.follow" || op == "nav.stop";
+    if ((order || op == "nav.status" || op == "nav.remaining") && !agent) return Fail(op + ": the object has no NavAgent");
+    if (op == "nav.moveto") {
+      glm::vec3 to;
+      if (!vec3("position", to)) return Fail("nav.moveto: position is [x, y, z]");
+      agent->MoveTo({to.x, to.y, to.z});
+      return Ok();
+    }
+    if (op == "nav.follow") {
+      agent->Follow(Str(r, "other"));
+      return Ok();
+    }
+    if (op == "nav.stop") {
+      agent->Stop();
+      return Ok();
+    }
+    static const char* names[] = {"Idle", "Moving", "Arrived", "Failed"};
+    if (op == "nav.status") return Ok(std::format(R"({{"status":"{}"}})", names[int(agent->status)]));
+    if (op == "nav.remaining") return Ok(std::format(R"({{"remaining":{}}})", agent->remaining));
+    NavWorld* world = NavWorld::Current();
+    if (!world) return Fail("navigation is not running (it starts with Play)");
+    if (!world->Baked()) world->Bake(scene, nullptr);
+    if (op == "nav.path") { // the way between two points: {"reachable":true,"length":12.5,"points":[[x,y,z],...]}
+      glm::vec3 from, to;
+      if (!vec3("from", from) || !vec3("to", to)) return Fail("nav.path: from and to are [x, y, z]");
+      std::vector<glm::vec3> path;
+      world->Mesh().Refresh();
+      const bool ok = world->Mesh().FindPath(from, to, path);
+      std::string points;
+      float length = 0;
+      for (size_t i = 0; i < path.size(); ++i) {
+        points += std::format("{}[{},{},{}]", i ? "," : "", path[i].x, path[i].y, path[i].z);
+        if (i) length += glm::distance(path[i - 1], path[i]);
+      }
+      return Ok(std::format(R"({{"reachable":{},"length":{},"points":[{}]}})", ok ? "true" : "false", length, points));
+    }
+    return Fail(std::format("unknown op \"{}\"", op));
   }
   if (op.rfind("net.", 0) == 0) { // multiplayer (round 7): state, RPCs, players, starting / leaving a session
     NetWorld* net = NetWorld::Game();
@@ -524,6 +623,41 @@ std::string HandleScriptRequest(Scene& scene, CommandBus& bus, std::string_view 
     c.source = "script";
     std::string err;
     if (!bus.Execute(c, &err)) return Fail("spawn: " + (err.empty() ? std::string("could not create the object") : err));
+    return Ok(Q(id));
+  }
+  if (op == "decal.spawn") { // GFX-14: Decal.Spawn(position, normal, size, material, lifetime): an object with a Decal laid on a surface (its +Z looks into it)
+    auto vec = [&](const char* k, glm::vec3 def) {
+      yyjson_val* v = yyjson_obj_get(r, k);
+      if (yyjson_is_arr(v) && yyjson_arr_size(v) == 3) return glm::vec3((float)yyjson_get_num(yyjson_arr_get(v, 0)), (float)yyjson_get_num(yyjson_arr_get(v, 1)), (float)yyjson_get_num(yyjson_arr_get(v, 2)));
+      if (yyjson_is_num(v)) return glm::vec3((float)yyjson_get_num(v));
+      return def;
+    };
+    const glm::vec3 pos = vec("position", {0, 0, 0}), size = vec("size", {0.5f, 0.5f, 0.5f});
+    glm::vec3 n = vec("normal", {0, 1, 0});
+    n = glm::length(n) > 1e-4f ? glm::normalize(n) : glm::vec3(0, 1, 0);
+    const glm::vec3 z = -n, up = std::fabs(z.y) > 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
+    const glm::vec3 bx = glm::normalize(glm::cross(up, z)), by = glm::cross(z, bx);
+    const Vec3 e = space::QuatToEulerDegrees(glm::quat_cast(glm::mat3(bx, by, z)));
+    yyjson_val* lt = yyjson_obj_get(r, "lifetime");
+    const float lifetime = yyjson_is_num(lt) ? (float)yyjson_get_num(lt) : 0.f;
+    const std::string snap = std::format(R"({{"id":"","name":"Decal","parent":"","index":-1,"prefab":false,"components":[{{"type":"Transform","value":{{"position":[{},{},{}],"rotation":[{},{},{}]}}}},{{"type":"Decal","value":{{"material":{},"size":[{},{},{}],"lifetime":{}}}}}],"children":[]}})",
+                                         pos.x, pos.y, pos.z, e.x, e.y, e.z, Q(Str(r, "material")), size.x, size.y, size.z, lifetime);
+    std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> in(yyjson_read(snap.data(), snap.size(), 0), yyjson_doc_free);
+    std::unique_ptr<yyjson_mut_doc, decltype(&yyjson_mut_doc_free)> d(yyjson_doc_mut_copy(in.get(), nullptr), yyjson_mut_doc_free);
+    yyjson_mut_val* root = d ? yyjson_mut_doc_get_root(d.get()) : nullptr;
+    if (!root) return Fail("decal.spawn: could not make the object");
+    Renumber(scene, d.get(), root, "");
+    yyjson_mut_obj_put(root, yyjson_mut_strcpy(d.get(), "index"), yyjson_mut_sint(d.get(), -1));
+    const std::string id = yyjson_mut_get_str(yyjson_mut_obj_get(root, "id"));
+    char* text = yyjson_mut_val_write(root, 0, nullptr);
+    const std::string json = text ? text : "";
+    std::free(text);
+    Command c;
+    c.name = "add";
+    c.args = "{\"snapshot\":" + json + "}";
+    c.source = "script";
+    std::string err;
+    if (!bus.Execute(c, &err)) return Fail("decal.spawn: " + (err.empty() ? std::string("could not create the object") : err));
     return Ok(Q(id));
   }
   if (op != "name" && op != "rename" && op != "children" && op != "destroy" && op != "has" && op != "get" && op != "set" && op != "call" &&

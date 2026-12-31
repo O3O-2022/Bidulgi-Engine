@@ -756,6 +756,7 @@ void UIDesigner::Draw(Widget& w, UIContext& ui, EditorModel& model, Font* font, 
     for (const GameUI::Placed& p : placed_)
       if (UIElement* e = ElementOf(model, p.object)) e->hovered = e->pressed = false;
   }
+  game_.animate = preview; // the preview moves as the game does; editing shows everything at rest
   game_.Draw(model.scene, b, font, rhi, screen_, assetsDir);
   placed_ = game_.Placement();
   if (placed_.empty()) {

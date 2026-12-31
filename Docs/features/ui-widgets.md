@@ -109,6 +109,53 @@ UI.Image("crosshair").visible = aiming
 
 **남은 것**: UI 디자이너와 `.ui` 에셋·바인딩(`bind`), Flex/Grid 레이아웃, 9-slice, Toggle·Slider·InputField·Scroll, 키보드·패드로 버튼 고르기, 월드·카메라 공간 위젯, 현지화 키(`@loc`).
 
+## 꾸미기: `UILook` (GUI-1)
+
+UIElement가 있는 오브젝트에 **UILook** 컴포넌트를 더하면(Details > 컴포넌트 추가 > UI) 코드와 그림 없이 모양을 바꿉니다. 기본값은 UILook이 없을 때와 같은 그림이라, 필요한 값만 켜면 됩니다. Details, UI Designer, Lua, C#, 그래프에서 모두 바꿀 수 있습니다.
+
+| 묶음 | 필드 | 내용 |
+|---|---|---|
+| 상자 | `gradient` · `gradientColor` · `gradientAngle` | 배경색에서 두 번째 색으로. 0 = 왼쪽→오른쪽, 90 = 위→아래 |
+| | `outlineWidth` · `outlineColor` | 가장자리 안쪽의 선 |
+| | `shadowColor`(alpha 0 = 없음) · `shadowOffset` · `shadowBlur` | 부드러운 그림자(상자 안쪽은 도려내서 반투명 상자가 깨끗함) |
+| | `corners` | 왼쪽 위·오른쪽 위·오른쪽 아래·왼쪽 아래 둥글기. -1 = 요소의 `cornerRadius` |
+| 글자 | `font` | Assets 기준 `.ttf` / `.otf`. 그 글꼴에 없는 글자(한글 등)는 엔진 글꼴로 |
+| | `textOutlineWidth` · `textOutlineColor` | 글자 외곽선(글자 크기의 약 1/6까지) |
+| | `textShadowColor` · `textShadowOffset` · `textShadowBlur` | 글자 그림자 |
+| | `textGradient` · `textGradientColor` · `textGradientAngle` | 글자 두 색 |
+| 채움 (진행 막대) | `fillShape` | `Right`(기본)·`Left`·`Up`·`Down`·`Radial`(원형 게이지) |
+| | `fillImage` | 채워진 부분에 그릴 그림(늘리지 않고 잘라서). 요소의 `image`는 빈 바 |
+| | `fillGradient` · `fillGradientColor` · `fillGradientAngle` | 채움 두 색 (찬 만큼 드러남) |
+| | `fillPadding` | 테두리와 채움 사이. -1 = 기본 |
+| | `arcStart` · `arcSweep` · `thickness` · `roundCaps` | 원형: 시작 각(12시에서 시계 방향), 다 찼을 때 도는 각(음수 = 반대), 고리 두께(0 = 꽉 찬 원), 둥근 끝 |
+
+```jsonl
+{"id":"hp","name":"health","parent":"hud","UIElement":{"kind":"ProgressBar","position":[48,90],"size":[460,36],"fillColor":[0.95,0.25,0.3,1],"cornerRadius":18},
+ "UILook":{"outlineWidth":3,"outlineColor":[1,1,1,0.85],"shadowColor":[0,0,0,0.55],"fillGradient":true,"fillGradientColor":[1,0.72,0.2,1],"fillPadding":5}}
+```
+
+```lua
+Game.Find("combo"):Get("UILook").textOutlineWidth = 8
+```
+
+검사: `BDG_UILOOK_TEST`(속성마다 켠 그림과 끈 그림의 픽셀, 기본값 UILook = 없는 것).
+
+## 움직임: `UIMotion` (GUI-2)
+
+UIElement 오브젝트에 **UIMotion**을 더하면 코드 없이 움직입니다. 플레이 중(과 UI Designer 미리보기)에만 움직이고, 편집 중에는 다 나타난 모습으로 보입니다. 시간은 고정 길이라 프레임 속도가 달라도 같은 때에 끝납니다.
+
+| 묶음 | 필드 | 내용 |
+|---|---|---|
+| 상태 색 | `hoverColor`·`pressedColor`·`selectedColor`·`disabledColor` | 배경색을 바꿈. alpha 0 = 원래 모습(버튼의 기본 밝게·어둡게) |
+| 상태 크기 | `hoverScale`·`pressedScale`·`selectedScale`, `stateTime` | 선택 = 키보드·패드 초점. 커져도 누르는 영역은 그대로 |
+| 나타남·사라짐 | `appear`·`disappear` | `None`·`Fade`·`FromLeft`·`FromRight`·`FromTop`·`FromBottom`·`Pop`. 사라짐은 `visible = false`나 `UI.Close`(다 움직인 뒤에 지움) |
+| | `duration`·`delay`·`distance`·`ease` | `delay`를 조금씩 늘리면 버튼이 차례로 들어옴. `ease` = `Out`·`InOut`·`Back`(살짝 넘침)·`Linear` |
+| 값 | `valueTime` | 진행 막대가 새 값까지 가는 시간 |
+| | `ghost`·`ghostColor`·`ghostDelay`·`ghostTime` | 깎인 만큼 잠깐 남았다가 줄어드는 잔상 |
+| 시간 | `unscaledTime`(기본 켬) | 게임이 멈추거나 느려져도 메뉴는 그대로 움직임. 끄면 게임 시간을 따름 |
+
+검사: `BDG_UIMOTION_TEST`(시간을 정해 그린 픽셀, 30 fps와 240 fps가 같은 그림), 닫히는 화면은 단위 테스트.
+
 ## UI Designer 워크스페이스
 
 ```

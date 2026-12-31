@@ -294,6 +294,13 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 11. ~~**E-10 파티클 구조 설계**~~ (2026-11-25 설계안 [particles](features/particles.md) — **사용자 검토 대기**: 편집 방식·GPU 시기·첫 예제. 답을 받으면 M6의 VFX P-1부터) — 문서 먼저(에미터·모듈 스택, CPU/GPU 경로, 품질 단계별 예산), 사용자와 검토 후 구현
 12. 그 다음: M4 이후 순서. **사운드 큐**(언리얼식 노드: 랜덤·믹서·모듈레이터·감쇠)는 6-3 오디오에, **블렌드 스페이스**(언리얼식 1D/2D 격자·샘플 점 편집)는 7-1에 포함
 
+## ★ 적 AI (2026-12-31, 레인 D) — [engine-gaps-2026-12](planning/engine-gaps-2026-12.md) 2묶음
+
+- [x] **AI-1. 길찾기** — 직접 만든 격자 내비메시(경사·계단·키·너비, 여러 층), 경로 찾기와 부드럽게 만들기, `NavAgent`(서로 비켜 감), `NavObstacle`(다시 굽지 않고 막고 열기), 씬 뷰 표시, Lua·C#·그래프 `Nav.*`와 도착·실패 알림. 검사 `Tests/NavTests.cpp`, `BDG_NAV_TEST`. [features/navigation.md](features/navigation.md)
+- [x] **AI-2. 행동 트리** — `.btree`(JSONL), `BehaviorTree` 컴포넌트와 블랙보드, Selector·Sequence, 데코레이터(조건·abort·Loop·Cooldown·TimeLimit), 서비스, 이동·기다리기·애니메이션·바라보기, Lua·C# 작업, Graph 화면 편집과 실행 중 표시. 검사 `Tests/BehaviorTreeTests.cpp`, `BDG_BTREE_TEST`. [features/behavior-tree.md](features/behavior-tree.md)
+- [x] **AI-3. 감지(AIPerception)** — 시야(거리·각도·벽 가림·근접), 청각(`AI.MakeNoise`), 잊는 시간, 블랙보드 `target`·`seen`·`lastKnown`, Lua·C#·그래프. 검사 `Tests/PerceptionTests.cpp`, `BDG_SENSE_TEST`. [features/perception.md](features/perception.md)
+- [x] **적 AI 예제와 성능** — `Samples/EnemyAI`(순찰 → 추격 → 공격 → 놓침 → 복귀, 에디터와 `bdg build` PC 빌드), 적 50명 길찾기·트리·감지 합계 평균 0.23 ms(99% 0.69 ms, Release 에디터, 다른 작업이 없을 때 3회 중 가장 느린 값). 검사 `BDG_ENEMYAI_TEST`, `BDG_AIPERF_TEST`
+
 ## 완료된 것 (요약)
 
 | 항목 | 결과 | 커밋 |

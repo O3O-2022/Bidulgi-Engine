@@ -38,7 +38,9 @@ void InjectSpriteTest(bdg_engine* e, int frame, float) {
     };
     float fx = 0, fy = 0, lx = 0, ly = 0;
     const bool haveFront = centreOf("front", fx, fy), haveLone = centreOf("lone", lx, ly);
+    const int icons = std::exchange(sv->iconSize, 0); // the sun's icon may cover the sprites in a small view, and rightly wins
     const std::string over = haveFront ? sv->Pick(*m, fx, fy) : "?", alone = haveLone ? sv->Pick(*m, lx, ly) : "?";
+    sv->iconSize = icons;
     pick = over == "front" && alone == "lone" ? "1" : std::format("0(overlap {} lone {})", over, alone);
     glm::vec3 lo{0}, hi{0};
     bounds = "0";

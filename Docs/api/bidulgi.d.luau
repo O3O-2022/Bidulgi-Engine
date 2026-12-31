@@ -7,6 +7,19 @@ export type Behaviour = { [string]: any }
 declare function Behaviour<T>(class: T): T
 declare Vector3: { new: (x: number?, y: number?, z: number?) -> Vector3, zero: Vector3, one: Vector3, up: Vector3, forward: Vector3, right: Vector3 }
 
+export type AIPerception = {
+  targets: string,
+  sightRange: number,
+  sightAngle: number,
+  nearRange: number,
+  eyeHeight: number,
+  targetHeight: number,
+  hearingRange: number,
+  forgetTime: number,
+  interval: number,
+  [string]: any,
+}
+
 export type Animator = {
   graph: string,
   clip: string,
@@ -67,6 +80,12 @@ export type AudioSource = {
   maxDistance: number,
   rolloff: any,
   rolloffFactor: number,
+  [string]: any,
+}
+
+export type BehaviorTree = {
+  tree: string,
+  enabled: boolean,
   [string]: any,
 }
 
@@ -138,6 +157,19 @@ export type ColorGrading = {
   [string]: any,
 }
 
+export type Decal = {
+  material: string,
+  size: Vector3,
+  color: any,
+  opacity: number,
+  order: number,
+  fadeAngle: number,
+  normalScale: number,
+  lifetime: number,
+  fadeTime: number,
+  [string]: any,
+}
+
 export type GameMode = {
   playerPrefab: string,
   hostHasPlayer: boolean,
@@ -195,6 +227,37 @@ export type MeshRenderer = {
   material: string,
   bakeLightmap: boolean,
   motionBlur: boolean,
+  [string]: any,
+}
+
+export type NavAgent = {
+  speed: number,
+  acceleration: number,
+  stoppingDistance: number,
+  radius: number,
+  avoidance: boolean,
+  faceMovement: boolean,
+  turnSpeed: number,
+  [string]: any,
+}
+
+export type NavObstacle = {
+  shape: any,
+  center: Vector3,
+  size: Vector3,
+  radius: number,
+  height: number,
+  [string]: any,
+}
+
+export type NavSurface = {
+  cellSize: number,
+  agentRadius: number,
+  agentHeight: number,
+  maxSlope: number,
+  stepHeight: number,
+  showMesh: boolean,
+  showPaths: boolean,
   [string]: any,
 }
 
@@ -496,6 +559,62 @@ export type UIElement = {
   [string]: any,
 }
 
+export type UILook = {
+  gradient: boolean,
+  gradientColor: any,
+  gradientAngle: number,
+  outlineWidth: number,
+  outlineColor: any,
+  shadowColor: any,
+  shadowOffset: Vector3,
+  shadowBlur: number,
+  corners: any,
+  font: string,
+  textGradient: boolean,
+  textGradientColor: any,
+  textGradientAngle: number,
+  textOutlineWidth: number,
+  textOutlineColor: any,
+  textShadowColor: any,
+  textShadowOffset: Vector3,
+  textShadowBlur: number,
+  fillShape: any,
+  fillImage: string,
+  fillGradient: boolean,
+  fillGradientColor: any,
+  fillGradientAngle: number,
+  fillPadding: number,
+  arcStart: number,
+  arcSweep: number,
+  thickness: number,
+  roundCaps: boolean,
+  [string]: any,
+}
+
+export type UIMotion = {
+  hoverColor: any,
+  pressedColor: any,
+  selectedColor: any,
+  disabledColor: any,
+  hoverScale: number,
+  pressedScale: number,
+  selectedScale: number,
+  stateTime: number,
+  appear: any,
+  disappear: any,
+  duration: number,
+  delay: number,
+  distance: number,
+  ease: any,
+  valueTime: number,
+  ghost: boolean,
+  ghostColor: any,
+  ghostDelay: number,
+  ghostTime: number,
+  unscaledTime: boolean,
+  [string]: any,
+}
+
 export type UIScreen = {
   screen: string,
   openOnStart: boolean,
@@ -540,6 +659,7 @@ declare Game: {
   NextFrame: () -> any,
   Quit: () -> any,
   Spawn: (original: any, position: any, rotation: any, parent: any) -> any,
+  SpawnDecal: (position: any, normal: any, size: any, material: any, lifetime: any) -> any,
   Wait: (seconds: any) -> any,
   WaitForEvent: (name: any) -> any,
   WaitUntil: (condition: any) -> any,

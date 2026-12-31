@@ -21,6 +21,43 @@ $env:BDG_JOBS_SHUFFLE = '12345'
 $log = Invoke-Editor 'Release' @{ BDG_TASKS_TEST = '1'; BDG_ASSETS = "$tk/Assets" } 140
 Remove-Item Env:BDG_JOBS_SHUFFLE
 if ($log -notmatch 'tasks test: lua=1 graph=1 cpp=1 paused=1 cancel=1 event=1 worker=1 threadcheck=1 stopped=1 errors=0') { $errors += 'waiting / jobs test failed (shuffle mode)' }
+# AI-1 navigation: a baked mesh in the Scene view; a door closes and the Lua agent goes round, no way = OnNavFailed,
+# opened = straight back; a physics character and a graph follower walk; a C# NavProbe arrives
+$nv = Join-Path $env:RUNNER_TEMP 'bdg-nav'
+Remove-Item -Recurse -Force $nv -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$nv/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_NAV_TEST = '1'; BDG_ASSETS = "$nv/Assets" } 2500
+if ($log -notmatch 'nav test: view=1 around=1 arrived=1 failed=1 reopened=1 physics=1 follow=1 csharp=1 lua_errors=0') { $errors += 'navigation test failed' }
+if ($log -match '(nav test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# AI-2 behavior trees: the .btree in the graph editor (no errors, add + undo), patrol -> target interrupts -> Lua Attack
+# task -> lost = patrol again, the running branch marked, a C# task
+$bt = Join-Path $env:RUNNER_TEMP 'bdg-btree'
+Remove-Item -Recurse -Force $bt -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$bt/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_BTREE_TEST = '1'; BDG_ASSETS = "$bt/Assets" } 1500
+if ($log -notmatch 'btree test: view=1 patrol=1 interrupt=1 attack=1 marked=1 back=1 csharp=1 lua_errors=0') { $errors += 'behavior tree test failed' }
+if ($log -match '(btree test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# AI-3 perception: not seen behind a wall or turned away, seen and chased, forgotten out of range, a noise walked to
+$sn = Join-Path $env:RUNNER_TEMP 'bdg-sense'
+Remove-Item -Recurse -Force $sn -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$sn/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_SENSE_TEST = '1'; BDG_ASSETS = "$sn/Assets" } 1500
+if ($log -notmatch 'sense test: wall=1 angle=1 seen=1 chase=1 lost=1 heard=1 search=1 csharp=1 lua_errors=0') { $errors += 'perception test failed' }
+if ($log -match '(sense test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+# The enemy AI together: the sample (Samples/EnemyAI) plays patrol -> chase -> attack -> lost -> patrol again;
+# fifty enemies with paths, trees and senses take under 2 ms a frame
+$ea = Join-Path $env:RUNNER_TEMP 'bdg-enemyai'
+Remove-Item -Recurse -Force $ea -ErrorAction SilentlyContinue
+Copy-Item -Recurse "$PWD/Samples/EnemyAI" $ea
+$log = Invoke-Editor 'Release' @{ BDG_ENEMYAI_TEST = '1'; BDG_ASSETS = "$ea/Assets" } 4000
+if ($log -notmatch 'enemy ai test: patrol=1 chase=1 attack=1 lost=1 back=1 frames=\d+ lua_errors=0') { $errors += 'enemy AI sample test failed' }
+if ($log -match '(enemy ai test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
+$ap = Join-Path $env:RUNNER_TEMP 'bdg-aiperf'
+Remove-Item -Recurse -Force $ap -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$ap/Assets" | Out-Null
+$log = Invoke-Editor 'Release' @{ BDG_AIPERF_TEST = '1'; BDG_ASSETS = "$ap/Assets" } 1300
+if ($log -notmatch 'ai perf test: enemies=50 [^\r\n]* under2ms=1') { $errors += '50 enemy AI time test failed' }
+if ($log -match '(ai perf test: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 # Packages: Package Manager panel adds a package folder, its prefab shows in Project (read-only), Embed makes it editable
 foreach ($pkScale in @('1', $narrowScale)) {
   $pk = Join-Path $env:RUNNER_TEMP 'bdg-pkg'

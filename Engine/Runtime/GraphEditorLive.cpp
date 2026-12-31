@@ -61,6 +61,7 @@ Color GraphEditor::TypeColor(const std::string& type) {
 
 std::string GraphEditor::PinType(const GraphNode& n, const std::string& pin, bool input) const {
   const std::string& op = n.op;
+  if (op.rfind("Bt.", 0) == 0) return "any"; // behavior tree values
   if (IsMaterialOp(op)) { // material graph: numbers, vectors (colours, uv), textures (a parameter's name)
     if (op == "Mat.Particle") return pin == "Size" ? "number" : "vector";
     if (op == "Mat.Output") return pin == "BaseColor" || pin == "Emissive" || pin == "Normal" || pin == "SubsurfaceColor" || pin == "SheenColor" ? "vector" : "number";

@@ -61,6 +61,9 @@
 #include "Assets/MaterialFile.h"
 #include "Build/Build.h"
 #include "Project/ProjectSettings.h"
+#include "AI/AiComponents.h"
+#include "AI/BtComponents.h"
+#include "AI/NavComponents.h"
 #include "Runtime/EditorTests/Registry.h"
 #include "Tilemap/TilemapData.h"
 #include "Runtime/ProjectSettingsPanel.h"
@@ -2226,6 +2229,8 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   if (e->play.Playing() && in.gameFocused)
     GameViewUI().Input(e->model->scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate});
   const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
+  GameViewUI().animate = e->play.Playing();
+  GameViewUI().gameSpeed = e->play.Paused() ? 0.f : e->play.TimeScale();
   GameViewUI().Draw(e->model->scene, ui.Batch(), e->hasFont ? &e->font : nullptr, e->rhi, r, assets);
   if (e->play.Playing() && e->sceneView) { // Debug.Draw* shapes over the game's picture (4-4b)
     bdg::Camera3D cam;
@@ -2379,6 +2384,10 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/animgraph.inl" // 7-1: the Anim Graph editor
 #include "Runtime/EditorTests/hub.inl"      // 1.0: the project hub, the first-run tutorial
 #include "Runtime/EditorTests/spline.inl"   // 6-5c: spline tools
+#include "Runtime/EditorTests/nav.inl"      // AI-1: navigation
+#include "Runtime/EditorTests/btree.inl"    // AI-2: behavior trees
+#include "Runtime/EditorTests/senses.inl"   // AI-3: sight and hearing
+#include "Runtime/EditorTests/enemyai.inl"  // AI: the sample game, 50 enemies
 #include "Runtime/EditorTests/tasks.inl"    // 4-6b / 4-6c: waiting (C++, Lua, graphs), jobs, thread check
 #include "Runtime/EditorTests/packages.inl" // packages: Package Manager panel, read-only package assets, embed
 #include "Runtime/EditorTests/physanim.inl" // 7-1b: foot placement on a slope, ragdoll from Lua, spring bones
@@ -2405,6 +2414,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/arealights.inl"  // GFX-4: area lights, contact shadows
 #include "Runtime/EditorTests/rtreflect.inl"  // GFX-10: reflections from rays
 #include "Runtime/EditorTests/rtshadow.inl"   // GFX-13: sun shadows by ray
+#include "Runtime/EditorTests/decal.inl"      // GFX-14: decals
 #include "Runtime/EditorTests/parallax.inl"  // GFX-6: parallax surfaces
 #include "Runtime/EditorTests/motionblur.inl"  // GFX-5: motion blur
 #include "Runtime/EditorTests/upscale.inl"     // GFX-8: temporal upscaling
@@ -2416,6 +2426,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/quickbar.inl"     // UX-1: quick actions
 #include "Runtime/EditorTests/graphics.inl"  // lane A: round 6 graphics (TAA, SSR, volumetric fog, GI Tier 1)
 #include "Runtime/EditorTests/uidesigner.inl" // lane A: the UI designer (7-3)
+#include "Runtime/EditorTests/gameui.inl"     // lane E: game UI looks, motion, styles, widgets
 #include "Runtime/EditorTests/editor_review.inl" // lane A: UI review fixes (menu bar, ...)
 
 extern "C" {
@@ -2456,6 +2467,7 @@ void UseEngineFolder() {
 
 bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
   UseEngineFolder(); // before the first log line: Bidulgi.log opens in the working folder
+  if (const char* log = std::getenv("BDG_LOG")) bdg::SetLogFile(log); // two scripted editors in one folder: one log each
   if (!desc || !out) { bdg::LogWarn("bdg_engine_create: desc and out must not be null"); return BDG_ERR_INVALID_ARG; }
   *out = nullptr;
   bdg::LogInfo("Bidulgi Engine {}", bdg_version_string());

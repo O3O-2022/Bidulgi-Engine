@@ -13,6 +13,7 @@
 #include <chrono>
 #include "Core/Log.h"
 #include <algorithm>
+#include <numeric>
 #include <chrono>
 #include <unordered_set>
 #include <cmath>
@@ -49,6 +50,7 @@ const char* kFrameUBO = R"(layout(std140, binding = 1) uniform Frame3D {
   vec4 uCloud; vec4 uCloud2;                     // clouds (GFX-1): wind offset x, z, coverage, steps; base, thickness, density, -
   vec4 uRt;                                      // reflections from rays (GFX-10): x = on
   vec4 uRtSun;                                   // the sun by ray (GFX-13): x = on
+  vec4 uDecal;                                   // decals (GFX-14): x = the decal images are there
 };
 )";
 // Sky colour along a direction; blur widens the horizon (rough reflections). Used by the sky pass and shading.
@@ -538,11 +540,13 @@ layout(binding = 7) uniform sampler2D uLightmap;
 layout(binding = 8) uniform sampler2D uSSAO; // screen-space ambient occlusion, half resolution (3-5b)
 layout(binding = 10) uniform sampler2D uGeoSSR;   // SSR (round 6): this frame's prepass (normal, view depth)
 layout(binding = 11) uniform sampler2D uPrevColor; // SSR: the previous frame's resolved HDR picture
+layout(binding = 23) uniform sampler2D uDecalA;    // GFX-14: decal albedo (rgb) and coverage (a), full size
+layout(binding = 24) uniform sampler2D uDecalN;    // GFX-14: decal normal (rgb * 0.5 + 0.5) where a decal has a normal map
 layout(binding = 22) uniform sampler2D uRtGi;      // GFX-11: indirect light from rays, half size (rgb, a = how much to trust it)
 layout(binding = 21) uniform sampler2D uRtRefl;    // GFX-10: reflections from rays, half size (rgb, a = how much to trust it)
 #ifndef GL_ES
-layout(binding = 23) uniform sampler2D uRtSunLit;  // GFX-13: the sun seen by ray (a = the share that sees it)
-layout(binding = 24) uniform sampler2D uRtSunInfo; // ... and (y) the depth of the surface each ray looked at
+layout(binding = 25) uniform sampler2D uRtSunLit;  // GFX-13: the sun seen by ray (a = the share that sees it)
+layout(binding = 26) uniform sampler2D uRtSunInfo; // ... and (y) the depth of the surface each ray looked at
 #endif
 #SSR_FN
 #VIEW_FN
@@ -961,6 +965,15 @@ float RaySun(float mapped) {
   } else if (gParallax && view != 12)
     N = gParN;
 
+  if (uDecal.x > 0.5 && view == 0 && uParams.w < 1.5) { // GFX-14: what the decals painted here (opaque surfaces)
+    vec2 dUV = gl_FragCoord.xy * uScreen.zw;
+    vec4 da = textureLod(uDecalA, dUV, 0.0);
+    if (da.a > 0.0) {
+      base.rgb = mix(base.rgb, da.rgb, da.a);
+      vec4 dn = textureLod(uDecalN, dUV, 0.0);
+      if (dn.a > 0.0) N = normalize(mix(N, dn.rgb * 2.0 - 1.0, da.a));
+    }
+  }
   vec3 V = normalize(uCamPos.xyz - vWorld), L = normalize(uToLight.xyz), H = normalize(V + L);
   float NoV = max(dot(N, V), 1e-4), NoL = max(dot(N, L), 0.0), NoH = max(dot(N, H), 0.0), VoH = max(dot(V, H), 0.0);
   float metallic = surf.metallic, rough = surf.rough;
@@ -1475,6 +1488,63 @@ void main() {
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
   oColor = vec4(n, dot(vWorld - uCamPos.xyz, uCamFwd.xyz));
+}
+)";
+// Decals (GFX-14). One box per decal, 36 vertices pulled by gl_VertexID (decal = id / 36). The fragment reads the prepass (world normal,
+// view depth), puts the surface point into the decal's space and paints it when it is inside the box and not turned too far from the decal's
+// face. The albedo pass writes colour + coverage, the normal pass the tilted normal; a later decal replaces an earlier one where it paints.
+constexpr int kDecalBlock = 96, kMaxDecals = 4032; // decals per uniform block (15 360 bytes, a multiple of the 256-byte offset alignment), and the most drawn
+const char* kDecalVS = R"(#version 450 core
+layout(std140, binding = 8) uniform DecalFrame { mat4 uViewProj; mat4 uInvVP; vec4 uPos; vec4 uFwd; };
+struct Decal { mat4 model; mat4 inv; vec4 color; vec4 params; }; // params: cos of the fade angle, base map, normal map, normal scale
+layout(std140, binding = 9) uniform DecalData { Decal uD[96]; };
+flat out int vId;
+const vec3 kCorner[8] = vec3[](vec3(-0.5, -0.5, -0.5), vec3(0.5, -0.5, -0.5), vec3(0.5, 0.5, -0.5), vec3(-0.5, 0.5, -0.5),
+                               vec3(-0.5, -0.5, 0.5), vec3(0.5, -0.5, 0.5), vec3(0.5, 0.5, 0.5), vec3(-0.5, 0.5, 0.5));
+const int kIdx[36] = int[](0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 6, 2, 3, 7, 6, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5);
+void main() {
+  int d = (gl_VertexID / 36) % 96;
+  vId = d;
+  gl_Position = uViewProj * uD[d].model * vec4(kCorner[kIdx[gl_VertexID % 36]], 1.0);
+}
+)";
+const char* kDecalFS = R"(#version 450 core
+layout(std140, binding = 8) uniform DecalFrame { mat4 uViewProj; mat4 uInvVP; vec4 uPos; vec4 uFwd; };
+struct Decal { mat4 model; mat4 inv; vec4 color; vec4 params; };
+layout(std140, binding = 9) uniform DecalData { Decal uD[96]; };
+layout(binding = 0) uniform sampler2D uBase;
+layout(binding = 1) uniform sampler2D uNormalMap;
+layout(binding = 2) uniform sampler2D uGeo;
+flat in int vId;
+out vec4 oColor;
+void main() {
+  Decal D = uD[vId];
+  vec2 uv = gl_FragCoord.xy / vec2(textureSize(uGeo, 0));
+  vec4 g = textureLod(uGeo, uv, 0.0);
+  if (g.w > 60000.0) discard;
+  vec4 wp = uInvVP * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+  vec3 ray = normalize(wp.xyz / wp.w - uPos.xyz);
+  vec3 P = uPos.xyz + ray * (g.w / dot(ray, uFwd.xyz));
+  vec3 lp = (D.inv * vec4(P, 1.0)).xyz;
+  if (any(greaterThan(abs(lp), vec3(0.5)))) discard;
+  vec3 n = normalize(g.xyz);
+  float facing = dot(n, -normalize(D.model[2].xyz)); // 1 when the surface faces the decal squarely
+  float angle = smoothstep(D.params.x, D.params.x + 0.12, facing);
+  float edge = smoothstep(0.5, 0.38, abs(lp.z));      // soft where the box ends in depth
+  vec2 tuv = vec2(lp.x + 0.5, 0.5 - lp.y);
+  vec4 tex = D.params.y > 0.5 ? texture(uBase, tuv) : vec4(1.0);
+  float a = D.color.a * tex.a * angle * edge;
+#ifdef DECAL_NORMAL
+  if (a <= 0.003 || D.params.z < 0.5) discard;
+  vec3 X = normalize(D.model[0].xyz), Y = normalize(D.model[1].xyz);
+  vec3 T = normalize(X - n * dot(n, X)), B = normalize(Y - n * dot(n, Y));
+  vec3 nt = texture(uNormalMap, tuv).xyz * 2.0 - 1.0;
+  nt.xy *= D.params.w;
+  oColor = vec4((normalize(T * nt.x + B * nt.y + n * max(nt.z, 0.05)) * 0.5 + 0.5), a);
+#else
+  if (a <= 0.003) discard;
+  oColor = vec4(tex.rgb * D.color.rgb, a);
+#endif
 }
 )";
 // Reflections from rays (GFX-10): the accumulation of the half-size ray image. A pixel the tracer wrote this frame (|alpha| = the
@@ -2291,6 +2361,7 @@ struct FrameData {
   float cloud[4], cloud2[4];
   float rt[4];
   float rtSun[4];
+  float decal[4];
 };
 struct SsaoData { float ao[4], ao2[4]; };
 struct WaterData { float rect[4], size[4], w[4][4], ws[4][4], shallow[4], deep[4], misc[4]; };
@@ -2674,6 +2745,25 @@ bool Renderer3D::Init(RHI& rhi) {
   pp.debugName = "rtreflect.blur";
   rtBlur_ = rhi.CreatePipeline(pp);
   rtUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(float) * (16 * 2 + 4 * 4), true);
+  { // decals (GFX-14): boxes pulled by vertex id, no depth test (the prepass is read), written over what is there
+    PipelineDesc dd;
+    dd.vertexSource = kDecalVS;
+    dd.attrCount = 0;
+    dd.stride = 4;
+    dd.depthTest = false;
+    dd.depthWrite = false;
+    dd.alphaBlend = false;
+    dd.cull = CullMode::None;
+    const std::string albedoFS = kDecalFS, normalFS = std::string(kDecalFS).insert(std::strlen("#version 450 core\n"), "#define DECAL_NORMAL\n");
+    dd.fragmentSource = albedoFS.c_str();
+    dd.debugName = "decal.albedo";
+    decalA_ = rhi.CreatePipeline(dd);
+    dd.fragmentSource = normalFS.c_str();
+    dd.debugName = "decal.normal";
+    decalN_ = rhi.CreatePipeline(dd);
+    decalFrame_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(float) * (16 * 2 + 4 * 2), true);
+    decalData_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, (size_t)kDecalBlock * 40 * sizeof(float) * (kMaxDecals / kDecalBlock), true);
+  }
   if (!rtDenoise_.Init(rhi, pp)) return false;
   if (!ssao_.Valid() || !aoBlur_.Valid() || !occReduce_.Valid() || !rtAccum_.Valid() || !rtBlur_.Valid()) return false;
   ssaoUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(SsaoData), true);
@@ -2847,6 +2937,10 @@ void Renderer3D::Shutdown() {
   rhi_->DestroyBuffer(clusterBuffer_);
   for (PipelineHandle p : {prepass_, prepassTwo_, ssao_, aoBlur_, occReduce_, rtAccum_, rtBlur_}) rhi_->DestroyPipeline(p);
   rhi_->DestroyBuffer(rtUbo_);
+  for (PipelineHandle p : {decalA_, decalN_}) rhi_->DestroyPipeline(p);
+  for (RenderTargetHandle t : {decalAlbedo_, decalNormal_}) rhi_->DestroyRenderTarget(t);
+  rhi_->DestroyBuffer(decalFrame_);
+  rhi_->DestroyBuffer(decalData_);
   for (auto* stages : {&rtRefl_, &rtGi_}) for (auto& [id, st] : *stages) {
     rhi_->DestroyTexture(st.rays);
 #ifndef __EMSCRIPTEN__
@@ -3348,6 +3442,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   if (rtShadowOn) rtShadowOn = GpuRays();
   // Fine indirect light (GFX-11): a ray per pixel at half size; the probes still give what is far. It replaces SSAO where it runs.
   const bool rtGiOn = q.rtGi > 0 && rtAccum_.Valid() && rtBlur_.Valid() && q.lighting == LightingMode::Pixel && (view == DebugView::Lit || view == DebugView::Indirect) && !(extras && extras->linearOutput);
+  // Decals (GFX-14): painted into two full-size images before the scene pass, which reads them (per-pixel lighting, a camera's lit picture).
+  const bool decalOn = !light.decals.empty() && decalA_.Valid() && decalN_.Valid() && q.lighting == LightingMode::Pixel && view == DebugView::Lit && !(extras && extras->linearOutput);
   // Contact shadows (GFX-4): High and up, for the sun or lights that ask.
   bool contactOn = q.contactSteps > 0 && q.lighting == LightingMode::Pixel && view == DebugView::Lit && !(extras && extras->linearOutput);
   if (contactOn) {
@@ -3633,6 +3729,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   f.rtSun[0] = rtShadowOn ? 1.f : 0.f;
   f.rt[1] = std::getenv("BDG_RTREFLECT_ALPHA") ? 1.f : 0.f;
   f.rt[2] = rtGiOn ? 1.f : 0.f;
+  f.decal[0] = decalOn ? 1.f : 0.f;
   f.rt[3] = rtGiOn && std::getenv("BDG_RTGI_VIEW") ? (float)std::atoi(std::getenv("BDG_RTGI_VIEW")) : 0.f; // debugging: 1 = how much the rays are trusted, 2 = the rays alone
   f.ssr[0] = ssrOn && temporal && temporal->valid ? 1.f : 0.f;
   f.ssr[1] = std::max(q.ssrDistance, 1.f);
@@ -4463,7 +4560,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   // Water (GFX-2): the full look on the Medium tier and up in a camera's lit picture, a flat tinted sheet otherwise.
   const bool waterDraw = !light.waters.empty() && view == DebugView::Lit;
   const bool waterFull = waterDraw && q.water && q.lighting == LightingMode::Pixel && !(extras && extras->linearOutput);
-  if (waterFull || blurOn || contactOn || ssaoOn || dofOn || shaftsOn || ssrOn || rtOn || rtGiOn || rtShadowOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
+  if (waterFull || blurOn || contactOn || ssaoOn || dofOn || shaftsOn || ssrOn || rtOn || rtGiOn || rtShadowOn || decalOn || volFogOn || (extras && extras->needDepth)) { // SSAO (3-5b): normals and depth of the opaque objects, occlusion at half size, blurred twice
     const int aw = std::max(w / 2, 1), ah = std::max(h / 2, 1);
     if (!geoRT_.Valid() || geoW_ != w || geoH_ != h) {
       for (RenderTargetHandle t : {geoRT_, aoRT_[0], aoRT_[1]}) rhi_->DestroyRenderTarget(t);
@@ -4732,7 +4829,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   if (stats_.rtGi) rtStage(true);
   stats_.rtShadow = false;
 #ifndef __EMSCRIPTEN__
-  if (rtShadowOn && geoDrawn_) { // GFX-13: a ray to the sun per pixel, denoised; the scene pass reads it at texture units 23 (with 24: the depth it looked at)
+  if (rtShadowOn && geoDrawn_) { // GFX-13: a ray to the sun per pixel, denoised; the scene pass reads it at texture units 25 (with 26: the depth it looked at)
     const auto start = std::chrono::steady_clock::now();
     RtState& rs = rtShadows_[rt.id];
     const glm::vec3 fwdNow = glm::normalize(cam.target - cam.position);
@@ -4761,8 +4858,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       const glm::mat4 invVP = rf.invViewProj;
       const TextureHandle lit = rtDenoise_.Run(rs.denoise, rs.shared, rhi_->RenderTargetColor(geoRT_), sw, sh,
                                                {invVP, rs.valid ? rs.prevVP : vp0, cam.position, fwdNow, rs.prevPos, rs.prevFwd}, rs.valid, fullscreen_);
-      rhi_->BindTexture(23, lit);
-      rhi_->BindTexture(24, rtDenoise_.Info(rs.denoise));
+      rhi_->BindTexture(25, lit);
+      rhi_->BindTexture(26, rtDenoise_.Info(rs.denoise));
       stats_.rtShadow = true;
       draws_ += 5;
     }
@@ -4775,6 +4872,65 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     if (timing) Mark(timer, "rt shadows");
   }
 #endif
+  stats_.decals = 0;
+  if (decalOn && geoDrawn_) { // GFX-14
+    if (!decalAlbedo_.Valid() || decalW_ != w || decalH_ != h) {
+      rhi_->DestroyRenderTarget(decalAlbedo_);
+      rhi_->DestroyRenderTarget(decalNormal_);
+      decalAlbedo_ = rhi_->CreateRenderTargetEx(w, h, 1, true, false);
+      decalNormal_ = rhi_->CreateRenderTargetEx(w, h, 1, true, false);
+      decalW_ = w;
+      decalH_ = h;
+    }
+    std::vector<size_t> order(std::min<size_t>(light.decals.size(), (size_t)kMaxDecals));
+    std::iota(order.begin(), order.end(), size_t{0});
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return light.decals[a].order < light.decals[b].order; });
+    const size_t blocks = (order.size() + kDecalBlock - 1) / kDecalBlock;
+    std::vector<float> data(blocks * kDecalBlock * 40, 0.f);
+    for (size_t k = 0; k < order.size(); ++k) {
+      const Decal3D& d = light.decals[order[k]];
+      float* o = &data[k * 40];
+      const glm::mat4 inv = glm::inverse(d.model);
+      std::memcpy(o, glm::value_ptr(d.model), 64);
+      std::memcpy(o + 16, glm::value_ptr(inv), 64);
+      o[32] = d.color.r, o[33] = d.color.g, o[34] = d.color.b, o[35] = d.color.a;
+      o[36] = std::cos(glm::radians(std::clamp(d.fadeAngle, 1.f, 89.f)));
+      o[37] = d.baseMap.Valid() ? 1.f : 0.f;
+      o[38] = d.normalMap.Valid() ? 1.f : 0.f;
+      o[39] = d.normalScale;
+    }
+    rhi_->UpdateBuffer(decalData_, data.data(), data.size() * sizeof(float));
+    struct DecalFrame { float viewProj[16], invVP[16], pos[4], fwd[4]; } df{};
+    std::memcpy(df.viewProj, glm::value_ptr(vp0), 64);
+    std::memcpy(df.invVP, glm::value_ptr(glm::inverse(vp0)), 64);
+    Put(df.pos, cam.position);
+    Put(df.fwd, glm::normalize(cam.target - cam.position));
+    rhi_->UpdateBuffer(decalFrame_, &df, sizeof(df));
+    rhi_->BindUniformBuffer(8, decalFrame_);
+    const size_t blockBytes = (size_t)kDecalBlock * 40 * sizeof(float);
+    for (int pass = 0; pass < 2; ++pass) { // 0: albedo and coverage, 1: normals (only decals with a normal map)
+      rhi_->BeginRenderTarget(pass == 0 ? decalAlbedo_ : decalNormal_, {0, 0, 0, 0});
+      rhi_->BindTexture(2, rhi_->RenderTargetColor(geoRT_));
+      size_t k = 0;
+      while (k < order.size()) { // runs of decals with the same maps inside one uniform block
+        const Decal3D& first = light.decals[order[k]];
+        size_t e = k + 1;
+        while (e < order.size() && e / kDecalBlock == k / kDecalBlock && light.decals[order[e]].baseMap.id == first.baseMap.id && light.decals[order[e]].normalMap.id == first.normalMap.id) ++e;
+        if (pass == 0 || first.normalMap.Valid()) {
+          rhi_->BindUniformBufferRange(9, decalData_, (k / kDecalBlock) * blockBytes, blockBytes);
+          rhi_->BindTexture(0, first.baseMap.Valid() ? first.baseMap : white_);
+          rhi_->BindTexture(1, first.normalMap.Valid() ? first.normalMap : white_);
+          rhi_->Draw(pass == 0 ? decalA_ : decalN_, fullscreen_, (uint32_t)(36 * (e - k)), (uint32_t)(36 * k));
+          ++draws_;
+        }
+        k = e;
+      }
+      rhi_->EndRenderTarget();
+    }
+    rhi_->BindTexture(23, rhi_->RenderTargetColor(decalAlbedo_));
+    rhi_->BindTexture(24, rhi_->RenderTargetColor(decalNormal_));
+    stats_.decals = (uint32_t)order.size();
+  }
   rhi_->BindTexture(8, ssaoOn ? rhi_->RenderTargetColor(aoRT_[0]) : white_);
   if (ssrOn) { // SSR: this frame's depth / normals, the previous frame's picture
     rhi_->BindTexture(10, rhi_->RenderTargetColor(geoRT_));

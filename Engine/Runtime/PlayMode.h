@@ -6,6 +6,9 @@
 // playing (set commands still done at Stop) are offered afterwards: KeepPending() applies them to the edited
 // world through commands, as one undo step; DiscardPending() forgets them. What the game itself changes
 // (behaviours such as Rotator) is never kept.
+#include "AI/BtWorld.h"
+#include "AI/NavWorld.h"
+#include "AI/SenseWorld.h"
 #include "Anim/AnimationSystem.h"
 #include "Anim/NotifyRunner.h"
 #include "Sequencer/SequencePlayback.h"
@@ -70,6 +73,10 @@ public:
   NetWorld& Net() { return net_; }
   const NetWorld& Net() const { return net_; }
   const PhysicsWorld& Physics() const { return physics_; }
+  const NavWorld& Nav() const { return nav_; } // AI-1: agents and the baked mesh
+  const BtWorld& Trees() const { return trees_; } // AI-2: behavior trees
+  const SenseWorld& Senses() const { return senses_; } // AI-3
+  float AiMs() const { return aiMs_; } // navigation, trees and senses of the last frame, their script events included
   struct PhysicsCounts { uint64_t collisionEnter = 0, collisionExit = 0, triggerEnter = 0, triggerExit = 0; };
   const PhysicsCounts& PhysicsEvents() const { return physicsCounts_; } // since Start
 
@@ -97,6 +104,11 @@ private:
   PhysicsCounts physicsCounts_;
   double physicsAcc_ = 0;   // fixed-step clock when no C# runs
   void StepPhysics(EditorModel& m, double step);
+  void TickNav(EditorModel& m, float dt);
+  NavWorld nav_;            // AI-1
+  BtWorld trees_;           // AI-2
+  SenseWorld senses_;       // AI-3
+  float aiMs_ = 0;
   AudioRunner audio_;       // AudioSource / AudioListener (6-3)
   AnimationSystem anim_;    // 7-1
   NotifyRunner notify_;     // lane C: notify sounds, effects, script calls
