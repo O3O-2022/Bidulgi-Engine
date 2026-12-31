@@ -1062,6 +1062,7 @@ float RaySun(float mapped) {
     env = mix(env, rtr.rgb, rtr.a * (1.0 - smoothstep(0.55, 0.65, rough)));
   }
   if (uSsr.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // (under a coat the march is the coat's) // screen-space reflection where the ray finds the picture; the probe elsewhere
+    if (uRt.x > 0.5 && rough < 0.1) gSsrJitter = 0.0; // the march's noise would speckle the sharp reflection the rays laid under it
     vec4 ssr = TraceSSR(vWorld, ng, R, rough);
     env = mix(env, ssr.rgb, ssr.a);
   }
