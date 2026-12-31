@@ -222,7 +222,11 @@ if ($log -notmatch 'uidesigner test: tab=1 select=1 move=1 resize=1 snap=1 ancho
 # GUI-1 game UI looks (UILook): each property drawn off and on into a render target and compared pixel by pixel; a UILook
 # of defaults is the same picture as none
 $log = Invoke-Editor 'Release' @{ BDG_UILOOK_TEST = '1' } 6
-if ($log -notmatch 'uilook test: plain=1 gradient=1 angle=1 outline=1 shadow=1 corners=1 font=1 textOutline=1 textShadow=1 textGradient=1 fill=1 fillLeft=1 fillUp=1 fillGradient=1 fillImage=1 radial=1 radialBack=1 pie=1 arcStart=1 radialImage=1') { $errors += 'UI look test failed' }
+if ($log -notmatch 'uilook test: plain=1 gradient=1 angle=1 outline=1 shadow=1 shadowCut=1 corners=1 font=1 textOutline=1 textShadow=1 textGradient=1 fill=1 fillLeft=1 fillUp=1 fillGradient=1 fillImage=1 radial=1 radialBack=1 pie=1 arcStart=1 radialImage=1') { $errors += 'UI look test failed' }
+# GUI-2 game UI motion (UIMotion), fixed time steps: fade / slide / pop / going away, the same picture at 30 and 240 fps,
+# menus moving while the game is stopped, state colours and sizes, smooth values and the ghost bar
+$log = Invoke-Editor 'Release' @{ BDG_UIMOTION_TEST = '1' } 6
+if ($log -notmatch 'uimotion test: fade=1 framerate=1 slide=1 pop=1 disappear=1 paused=1 hover=1 pressed=1 selected=1 disabled=1 value=1 ghost=1') { $errors += 'UI motion test failed' }
 # C# UI controls: UI.Toggle / Slider / Input / Dropdown / ScrollView read, set, OnChanged once per change, missing = stand-in
 $log = Invoke-Editor 'Release' @{ BDG_UICSHARP_TEST = '1'; BDG_SCRIPT_ASSEMBLIES = "$PWD/build/Release/Managed/Bidulgi.Samples.dll" } 24
 if ($log -notmatch 'uicsharp test: ui probe: read=1 set=1 changed=1 missing=1') { $errors += 'C# UI controls test failed' }

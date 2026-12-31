@@ -25,6 +25,10 @@ BENUM()
 enum class UILayout { None, Horizontal, Vertical, Grid };
 BENUM()
 enum class UIFillShape { Right, Left, Up, Down, Radial };
+BENUM()
+enum class UIAnim { None, Fade, FromLeft, FromRight, FromTop, FromBottom, Pop };
+BENUM()
+enum class UIEase { Out, InOut, Back, Linear };
 
 BCLASS(Component)
 struct UICanvas {
@@ -110,6 +114,34 @@ public:
   BPROPERTY(Edit, ShowIf = "fillShape == Radial", Range = "-360,360", Tooltip = "How far round it goes when full; negative = the other way") float arcSweep = 360.f;
   BPROPERTY(Edit, ShowIf = "fillShape == Radial", Range = "0,400", Tooltip = "Ring thickness (reference pixels); 0 = a full pie") float thickness = 18.f;
   BPROPERTY(Edit, ShowIf = "fillShape == Radial") bool roundCaps = false;
+};
+
+// Motion (GUI-2), on the same object as a UIElement: colours and sizes per state, how it appears and goes, and a bar
+// that follows its value smoothly. It runs while playing (and in the UI Designer's preview).
+BCLASS(Component)
+struct UIMotion {
+  GENERATED_BODY()
+public:
+  BPROPERTY(Edit, Header = "State colours", Tooltip = "Background while the pointer is over it; alpha 0 = as usual") Color hoverColor{0, 0, 0, 0};
+  BPROPERTY(Edit, Tooltip = "While held down") Color pressedColor{0, 0, 0, 0};
+  BPROPERTY(Edit, Tooltip = "While the keyboard / gamepad focus is on it") Color selectedColor{0, 0, 0, 0};
+  BPROPERTY(Edit, Tooltip = "While not interactable") Color disabledColor{0, 0, 0, 0};
+  BPROPERTY(Edit, Header = "State sizes", Range = "0.5,2") float hoverScale = 1.f;
+  BPROPERTY(Edit, Range = "0.5,2") float pressedScale = 1.f;
+  BPROPERTY(Edit, Range = "0.5,2") float selectedScale = 1.f;
+  BPROPERTY(Edit, Range = "0,2", Tooltip = "Seconds to change between states") float stateTime = 0.1f;
+  BPROPERTY(Edit, Header = "Appear / go", Tooltip = "When it becomes visible (a screen opening, visible = true)") UIAnim appear = UIAnim::None;
+  BPROPERTY(Edit, Tooltip = "When it is hidden or its screen closes") UIAnim disappear = UIAnim::None;
+  BPROPERTY(Edit, Range = "0,5", Tooltip = "Seconds") float duration = 0.25f;
+  BPROPERTY(Edit, Range = "0,10", Tooltip = "Seconds before it appears (stagger the buttons of a menu)") float delay = 0.f;
+  BPROPERTY(Edit, Range = "0,2000", Tooltip = "How far it slides in (reference pixels)") float distance = 80.f;
+  BPROPERTY(Edit) UIEase ease = UIEase::Out;
+  BPROPERTY(Edit, Header = "Value", Range = "0,5", Tooltip = "Bar: seconds to reach a new value; 0 = at once") float valueTime = 0.f;
+  BPROPERTY(Edit, Tooltip = "Bar: the lost part stays for a moment, then shrinks (a fighting game's health bar)") bool ghost = false;
+  BPROPERTY(Edit, ShowIf = "ghost") Color ghostColor{1, 1, 1, 0.85f};
+  BPROPERTY(Edit, ShowIf = "ghost", Range = "0,5") float ghostDelay = 0.5f;
+  BPROPERTY(Edit, ShowIf = "ghost", Range = "0,5") float ghostTime = 0.35f;
+  BPROPERTY(Edit, Header = "Time", Tooltip = "Moves while the game is paused or slowed (menus); off = follows the game's time") bool unscaledTime = true;
 };
 
 // A UI screen that opens when play starts: the .ui asset (a UI prefab) named by `screen`. UI.Open / UI.Close do it by name

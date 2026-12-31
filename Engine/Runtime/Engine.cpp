@@ -2229,6 +2229,8 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   if (e->play.Playing() && in.gameFocused)
     GameViewUI().Input(e->model->scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate});
   const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
+  GameViewUI().animate = e->play.Playing();
+  GameViewUI().gameSpeed = e->play.Paused() ? 0.f : e->play.TimeScale();
   GameViewUI().Draw(e->model->scene, ui.Batch(), e->hasFont ? &e->font : nullptr, e->rhi, r, assets);
   if (e->play.Playing() && e->sceneView) { // Debug.Draw* shapes over the game's picture (4-4b)
     bdg::Camera3D cam;

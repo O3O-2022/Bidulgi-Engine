@@ -641,6 +641,31 @@
 | `thickness` |  | float | `18` |
 | `roundCaps` |  | bool | `false` |
 
+## UIMotion
+
+| 필드 | 한국어 | 타입 | 기본값 |
+|---|---|---|---|
+| `hoverColor` |  | color | `0,0,0,0` |
+| `pressedColor` |  | color | `0,0,0,0` |
+| `selectedColor` |  | color | `0,0,0,0` |
+| `disabledColor` |  | color | `0,0,0,0` |
+| `hoverScale` |  | float | `1` |
+| `pressedScale` |  | float | `1` |
+| `selectedScale` |  | float | `1` |
+| `stateTime` |  | float | `0.1` |
+| `appear` |  | UIAnim | `None` |
+| `disappear` |  | UIAnim | `None` |
+| `duration` |  | float | `0.25` |
+| `delay` |  | float | `0` |
+| `distance` |  | float | `80` |
+| `ease` |  | UIEase | `Out` |
+| `valueTime` |  | float | `0` |
+| `ghost` |  | bool | `false` |
+| `ghostColor` |  | color | `1,1,1,0.85` |
+| `ghostDelay` |  | float | `0.5` |
+| `ghostTime` |  | float | `0.35` |
+| `unscaledTime` |  | bool | `true` |
+
 ## UIScreen
 
 | 필드 | 한국어 | 타입 | 기본값 |

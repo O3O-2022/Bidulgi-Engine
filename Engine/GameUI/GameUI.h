@@ -23,11 +23,16 @@ class Batch2D;
 class Font;
 struct UIElement;
 struct UILook;
+struct UIMotion;
 
 class GameUI {
 public:
   GameUI();
   ~GameUI();
+  // Motion (UIMotion). Off (the editor while not playing): everything is drawn at rest.
+  bool animate = true;
+  float gameSpeed = 1.f;  // the game's time next to real time: 0 while paused (elements with unscaledTime off stop)
+  float fixedDt = -1.f;   // seconds per Draw; < 0 = measured with a clock (tests and fixed-frame runs give it)
   struct Rect { float x = 0, y = 0, w = 0, h = 0; };
   // One frame of input for the UI: the mouse, and what the keyboard / wheel gave since the last frame.
   struct Pointer {
@@ -69,6 +74,16 @@ public:
   static void NineSlice(const Rect& r, float border, float slicePx, int texW, int texH, Rect out[9], float uv[9][4]);
 
 private:
+  // Where an element's motion is.
+  struct Anim {
+    uint64_t seen = 0;                 // the last Draw that had it (gone for a Draw: it appears again)
+    float t = 0, out = 0, from = 1;    // seconds since shown / hidden, how far it was when it began to go
+    bool hiding = false, started = false;
+    float hover = 0, press = 0, select = 0, off = 0; // state weights 0..1
+    float shown = 0, start = 0, target = 0, valueT = 0;
+    float ghost = 0, ghostFrom = 0, wait = 0, ghostT = 0;
+    float Presence(const UIMotion& m) const;
+  };
   struct Item {
     std::string object;
     UIElement* e = nullptr;
@@ -82,6 +97,11 @@ private:
     Rect clip;
     float contentH = 0;         // scroll views: how tall their content is (reference pixels)
     bool laidOut = false;       // placed by the parent's layout group
+    Rect hit;                   // where the pointer finds it (r without the state's size change)
+    float alpha = 1;            // its own and its parents' fading
+    bool leaving = false;       // on its way out: drawn, not touched
+    const UIMotion* motion = nullptr;
+    const Anim* anim = nullptr;
   };
   const Item* Hit(float x, float y, bool controlsOnly) const;
   std::vector<std::string> Options(const UIElement& e) const;
@@ -99,6 +119,12 @@ private:
   void Navigate(Scene& scene, const Pointer& p);
   bool wasDown_ = false;
   int clicks_ = 0;
+  std::map<std::string, Anim> anims_;
+  uint64_t frame_ = 1;      // Draw count
+  bool stepping_ = false;   // the Layout inside Draw moves the motion on
+  float dt_ = 0;
+  double lastClock_ = 0;
+  Anim* Move(const std::string& id, const UIElement& e, const UIMotion& m);
 };
 
 } // namespace bdg

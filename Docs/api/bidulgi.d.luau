@@ -591,6 +591,30 @@ export type UILook = {
   [string]: any,
 }
 
+export type UIMotion = {
+  hoverColor: any,
+  pressedColor: any,
+  selectedColor: any,
+  disabledColor: any,
+  hoverScale: number,
+  pressedScale: number,
+  selectedScale: number,
+  stateTime: number,
+  appear: any,
+  disappear: any,
+  duration: number,
+  delay: number,
+  distance: number,
+  ease: any,
+  valueTime: number,
+  ghost: boolean,
+  ghostColor: any,
+  ghostDelay: number,
+  ghostTime: number,
+  unscaledTime: boolean,
+  [string]: any,
+}
+
 export type UIScreen = {
   screen: string,
   openOnStart: boolean,

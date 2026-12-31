@@ -486,6 +486,8 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
       const bdg::InputSystem::UIKeys keys = in.TakeUIKeys(); // typed text, Backspace, Enter, wheel
       if (in.gameFocused)
         gameUi.Input(model.scene, r, {in.MousePosition().x, in.MousePosition().y, in.MouseButton(1), keys.wheel, keys.text, keys.backspaces, keys.enter, keys.navX, keys.navY, keys.activate});
+      gameUi.gameSpeed = play.Paused() ? 0.f : play.TimeScale();
+      if (maxFrames > 0) gameUi.fixedDt = (float)dt; // automated runs: the same motion on every machine
       gameUi.Draw(model.scene, batch, haveFont ? &font : nullptr, rhi, r, U(content / "Assets"));
     }
     if (bdg::DebugDraw::Instance().enabled) { // Debug.Draw* lines, only when asked for (--debug-draw, BDG_DEBUG_DRAW=1)
