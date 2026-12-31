@@ -4,7 +4,7 @@
 >
 > 따라 하기: [Graph 안내서](../guide/05-graph.md)
 
-<img src="../images/graph.jpg" width="100%" alt="Graph 작업 공간: Health.Damage 노드와 식 노드">
+<img src="../images/graph-running.jpg" width="100%" alt="플레이 중인 Graph 작업 공간: 지나간 선과 실제 값">
 
 
 목표: **언리얼 블루프린트의 문제를 고친, 훨씬 빠른 차세대 그래프.**

@@ -15,7 +15,7 @@
 
 </div>
 
-<!-- 사진 필요 [editor-main]: 에디터 전체 화면. Level 작업 공간, FPS 템플릿, 물체를 골라 기즈모가 보이게. 새 아이콘. 1920x1080 -->
+<img src="Docs/images/editor-main.jpg" width="100%" alt="비둘기 에디터: FPS 템플릿을 열고 상자를 고른 모습">
 
 ## 🐦 1분 요약
 
@@ -23,8 +23,9 @@
 
 | | |
 |---|---|
-| **지금 됩니다** | 3D·2D 게임 만들기, C#·Graph·Lua 스크립트, 애니메이션·시퀀서·UI 디자이너, 물리·소리·파티클, 멀티플레이, **Windows exe와 웹(브라우저)으로 내보내기** |
-| **아직 안 됩니다** | 타일맵, 그림(스프라이트)으로 된 2D 템플릿, 광선 추적으로 그리는 반사와 간접광, Android |
+| **지금 됩니다** | 3D·2D 게임 만들기, C#·Graph·Lua 스크립트, 애니메이션·시퀀서·게임 UI, 물리·소리·파티클, 적 AI, 멀티플레이, **Windows exe와 웹(브라우저)으로 내보내기** |
+| **아직 안 됩니다** | Android로 내보내기, C# 게임을 웹으로 내보내기, 여러 명이 함께 편집하기 |
+| **실제 기기 확인 전** | 게임패드, 터치 기기, 노치가 있는 휴대폰. 게임 UI의 패드·터치 검사는 입력을 흉내 내서 했습니다 |
 | **필요한 PC** | 에디터는 Windows. 그래픽은 OpenGL 4.5 |
 | **라이선스** | 엔진은 MIT, 로열티 없음. 템플릿 코드는 0BSD, 템플릿 에셋은 CC0 |
 
@@ -60,14 +61,15 @@ cmake --build build --config Release
 .\Bin\bdg.exe build --project MyGame
 ```
 
-<!-- 사진 필요 [hub-new-project]: 프로젝트 허브의 새 프로젝트 화면. 템플릿 카드가 모두 보이게, 개인 폴더 경로가 보이지 않게. 1920x1080 -->
+<img src="Docs/images/hub-new-project.jpg" width="100%" alt="프로젝트 허브의 새 프로젝트 화면과 템플릿 9개">
 
 | 템플릿 | 내용 |
 |---|---|
 | `empty` · `basic3d` · `basic2d` | 빈 장면, 3D와 2D의 출발점 |
 | `fps` | 1인칭 사격장: 총, 표적, 점수, 메뉴 |
 | `thirdperson` | 3인칭 캐릭터: 블렌드, 발 IK, 따라오는 카메라 |
-| `platformer2d` | Box2D 플랫포머. 그림 대신 도형을 씁니다 |
+| `platformer2d` | 도형으로 만든 Box2D 플랫포머 |
+| `pixelhop` | 그림과 타일맵으로 만든 2D 게임(Lua). Windows와 웹 양쪽으로 나갑니다 |
 | `arena` | 2~4명 멀티플레이 |
 | `webrunner` | Lua로 만든 작은 게임. Windows와 웹 양쪽으로 나갑니다 |
 
@@ -85,11 +87,9 @@ cmake --build build --config Release
 
 | | |
 |---|---|
-| <img src="docs-media/readme/bistro-street.jpg" alt="Bistro 거리의 식당"> | <img src="docs-media/readme/bistro-tree.jpg" alt="Bistro 광장의 나무와 그림자"> |
+| <img src="Docs/images/bistro-street.jpg" alt="Bistro 거리의 식당"> | <img src="Docs/images/bistro-tree.jpg" alt="Bistro 광장의 나무와 그림자"> |
 
-<sub>장면: Amazon Lumberyard Bistro. 아래 2026년 12월 업그레이드 **이전**에 찍은 사진입니다.</sub>
-
-<!-- 사진 필요 [bistro-street], [bistro-tree]: 업그레이드 뒤의 Bistro 같은 자리, 품질 높음 또는 최고, 게임 화면(격자·아이콘 없이). 받으면 위의 "이전" 문장도 지웁니다. Sponza는 쓰지 않습니다 -->
+<sub>장면: Amazon Lumberyard Bistro. 광선 추적은 끄고 찍었습니다.</sub>
 
 OpenGL 4.5 포워드+ PBR 렌더러입니다. 품질은 최소부터 최고까지 5단계입니다. 2026년 12월에 여덟 가지를 더했습니다.
 
@@ -106,17 +106,22 @@ OpenGL 4.5 포워드+ PBR 렌더러입니다. 품질은 최소부터 최고까�
 
 그 밖에 캐스케이드 그림자, SSAO, SSR, TAA, 볼류메트릭 포그, 포스트 프로세스 볼륨, 지형과 풀·나무가 있습니다. [전역 조명](Docs/features/global-illumination.md)은 라이트맵과 프로브로 동작합니다.
 
-**광선 추적은 바탕만 있습니다.** Vulkan으로 장면을 추적하는 부분까지 끝났고, 화면에는 아직 쓰이지 않습니다([설명](Docs/features/ray-tracing.md)).
+더 최근에 들어온 것도 있습니다.
 
-<!-- 사진 필요 [sky-clouds]: 하늘과 구름, 해질녘(timeOfDay 18시 무렵), 게임 화면 -->
-<!-- 사진 필요 [water]: Water 컴포넌트의 물가 거품과 반사, 게임 화면 -->
-<!-- 사진 필요 [materials]: 클리어코트·피부·천·이방성 공을 나란히, 사각 조명 아래 -->
+- **[데칼](Docs/features/decals.md)**: 총알 자국이나 얼룩을 표면에 입힙니다. 스크립트 한 줄로 만들 수 있습니다.
+- **[GPU 컬링](Docs/features/gpu-culling.md)**: 같은 물체가 아주 많은 장면에서 저절로 켜져, 그릴 물체를 GPU가 고릅니다.
+- **광선 추적**: [해 그림자](Docs/features/ray-shadows.md), [반사](Docs/features/ray-reflections.md), [간접광](Docs/features/fine-indirect-light.md)을 광선으로 계산합니다. **기본은 꺼져 있고** Project Settings의 Display에서 켭니다. Vulkan 광선 추적이 되는 그래픽 카드가 필요하며, 안 되는 PC와 웹에서는 켜도 기존 방식으로 그립니다.
+
+| | | |
+|---|---|---|
+| <img src="Docs/images/sky-clouds.jpg" alt="해질녘 하늘과 구름"> | <img src="Docs/images/water.jpg" alt="물가 거품과 물에 뜬 상자"> | <img src="Docs/images/materials.jpg" alt="클리어코트, 피부, 천, 이방성 공"> |
+| 하늘과 구름 | 물 | 클리어코트, 피부, 천, 이방성 |
 
 ### 2D
 
-이미지를 씬 뷰로 끌어다 놓으면 **스프라이트**가 됩니다. 앞뒤 순서, 뒤집기, 색, 픽셀 아트 설정이 있고, 스프라이트 시트를 칸으로 잘라 `SpriteAnimator`로 재생합니다. 원근 없는 **2D 카메라**와 씬 뷰의 2D 보기, Box2D 물리도 있습니다. 타일맵은 아직 없습니다. [2D / 3D 통합](Docs/features/2d-3d.md)
+이미지를 씬 뷰로 끌어다 놓으면 **스프라이트**가 됩니다. 앞뒤 순서, 뒤집기, 색, 픽셀 아트 설정이 있고, 스프라이트 시트를 칸으로 잘라 `SpriteAnimator`로 재생합니다. 원근 없는 **2D 카메라**와 씬 뷰의 2D 보기, Box2D 물리도 있습니다. **타일맵**은 씬 뷰에서 붓으로 칠하고, 막힌 칸의 충돌은 저절로 만들어집니다. [2D / 3D 통합](Docs/features/2d-3d.md)
 
-<!-- 사진 필요 [sprites-2d]: 씬 뷰 2D 보기에서 스프라이트를 고른 모습, Inspector에 Sprite와 SpriteAnimator -->
+<img src="Docs/images/sprites-2d.jpg" width="100%" alt="2D 보기에서 비둘기 스프라이트를 고른 모습">
 
 ### 게임 코드
 
@@ -147,32 +152,53 @@ function M.OnResume(self) UI.Close("PauseMenu") end
 
 **Graph**는 노드를 잇는 비주얼 스크립팅입니다. 실행 중에 지나간 선과 실제 값이 보이고, 중단점을 걸고, 그래프를 문장으로 읽을 수 있습니다. [Graph 안내서](Docs/guide/05-graph.md)
 
-<!-- 사진 필요 [graph-running]: 플레이 중 Graph 편집기. 지나간 선과 실제 값이 보이게 -->
+<img src="Docs/images/graph-running.jpg" width="100%" alt="플레이 중인 그래프: 지나간 선과 실제 값">
 
 ### 애니메이션과 연출
 
-- **애니메이션**: 관절 키 레이어, 몽타주, Notify와 Notify State, Anim Graph(상태 머신), IK, 래그돌. [안내서](Docs/guide/04-animation.md)
+- **애니메이션**: 관절 키 레이어, 몽타주, Notify와 Notify State, Anim Graph(상태 머신), IK, 래그돌, 표정을 만드는 [형상 키](Docs/features/animation.md)(glTF와 FBX의 블렌드 셰이프). [안내서](Docs/guide/04-animation.md)
 - **시퀀서**: 물체, 카메라, 소리, 이벤트 트랙으로 컷신을 만듭니다. [안내서](Docs/guide/07-sequencer-spline.md)
 - **스플라인**: 곡선을 따라 길을 깔고, 물체를 놓고, 움직입니다.
 
-<!-- 사진 필요 [animation-montage]: Animation 작업 공간, 몽타주와 Notify State가 있는 타임라인 -->
-<!-- 사진 필요 [anim-graph]: Anim Graph 상태 머신, 3인칭 템플릿의 Hero.animgraph -->
-<!-- 사진 필요 [sequencer]: Sequencer 탭, 카메라 컷과 트랜스폼 트랙 -->
+| | |
+|---|---|
+| <img src="Docs/images/animation-montage.jpg" alt="몽타주 타임라인의 Notify와 Notify State"> | <img src="Docs/images/anim-graph.jpg" alt="3인칭 템플릿의 Anim Graph"> |
+| **몽타주**와 Notify State | **Anim Graph** |
 
-### 게임 UI, 멀티플레이, 도구
+<img src="Docs/images/sequencer.jpg" width="100%" alt="Sequencer 탭의 트랜스폼, 카메라 컷, 이벤트 트랙">
 
-- **UI 디자이너**: 메뉴와 HUD를 화면에서 배치하고 버튼을 스크립트에 잇습니다. 템플릿에는 설정 메뉴와 저장 칸이 들어 있습니다. [안내서](Docs/guide/06-ui-designer.md)
-- **게임 기능**: Jolt·Box2D 물리, 입력 액션(패드 포함), 3D 소리, 파티클, 프리팹, 저장과 불러오기
+### 적 AI
+
+- **[길찾기](Docs/features/navigation.md)**: 콜라이더와 지형에서 걸을 수 있는 바닥을 구하고, `NavAgent`가 서로 비켜 가며 걷습니다. 문처럼 움직이는 장애물도 됩니다.
+- **[행동 트리](Docs/features/behavior-tree.md)**: 순찰, 추격, 공격 같은 행동을 `.btree` 텍스트 파일로 만들고 Graph 화면에서 편집합니다.
+- **[감지](Docs/features/perception.md)**: 거리, 각도, 벽을 따지는 시야와 소리를 듣는 청각, 잊는 시간이 있습니다.
+
+<img src="Docs/images/behavior-tree.jpg" width="100%" alt="플레이 중인 행동 트리: 실행 중인 가지에 테두리">
+
+### 게임 UI
+
+**UI 디자이너**에서 메뉴와 HUD를 배치하고 버튼을 스크립트에 잇습니다. [안내서](Docs/guide/06-ui-designer.md) · [위젯 설명](Docs/features/ui-widgets.md)
+
+- **완성품 화면**: 타이틀, 일시 정지, 설정, 가방, 대화, 결과, 체력, 보스, 콤보를 끌어다 놓습니다.
+- **스타일**: 깔끔함, 액션, 픽셀 세 가지가 들어 있고, `.uistyle` 파일로 직접 만들 수 있습니다.
+- **목록**: 목록, 타일, 트리는 보이는 줄만 만들어서 항목이 많아도 가볍습니다.
+- **노치 여백**: HUD를 화면의 안전 영역 안에 둡니다.
+- **[OnGUI](Docs/features/on-gui.md)**: Lua나 C# 코드 몇 줄로 디버그 창과 버튼을 띄웁니다.
+
+<img src="Docs/images/ui-designer.jpg" width="100%" alt="UI Designer에서 연 설정 메뉴">
+
+### 게임 기능과 도구
+
+- **게임 기능**: Jolt·Box2D 물리, 입력 액션, 파티클, 프리팹, 저장과 불러오기
+- **[소리](Docs/features/audio.md)**: 3D 소리와 믹서 그룹. 벽 뒤 소리는 먹먹해지고, 방 크기에 따라 울림이 달라집니다
 - **멀티플레이**: 서버가 정답을 갖는 복제, RPC, 이동 예측, 리슨·전용 서버. 에디터에서 최대 4명을 한꺼번에 띄워 시험합니다. [설명](Docs/features/multiplayer.md)
 - **디버깅**: 콘솔, 디버그 그리기, 실행 중 상태와 조건 멈춤, 프로파일러. [안내서](Docs/guide/08-debugging.md)
 - **패키지**: 폴더나 git 주소로 에셋과 스크립트를 나눠 씁니다. [안내서](Docs/guide/09-packages.md)
 - **한글**: 에디터와 게임 UI에 한글이 나오고, 에디터에서 조합 중인 글자도 바로 보입니다.
 
-<!-- 사진 필요 [ui-designer]: UI Designer 작업 공간에서 일시정지 또는 설정 메뉴를 연 모습 -->
-
 ### 웹으로 내보내기
 
-Lua와 Graph로 만든 게임은 브라우저(WebGL2)에서 돕니다. **C#과 C++ 모듈은 웹에서 돌지 않으며**, 빌드가 해당 파일 이름을 알려 주고 멈춥니다. 볼류메트릭 포그처럼 웹에서 꺼지는 그래픽 기능도 있습니다.
+Lua와 Graph로 만든 게임은 브라우저(WebGL2)에서 돕니다. **C#과 C++ 모듈은 웹에서 돌지 않으며**, 빌드가 해당 파일 이름을 알려 주고 멈춥니다. 볼류메트릭 포그와 광선 추적처럼 웹에서 꺼지는 그래픽 기능도 있습니다.
 
 웹 플레이어를 한 번 빌드해 둬야 합니다. Emscripten SDK 7.0.5와 Ninja가 필요합니다.
 
@@ -185,7 +211,7 @@ Lua와 Graph로 만든 게임은 브라우저(WebGL2)에서 돕니다. **C#과 C
 
 자세한 준비 방법은 [웹 내보내기](Docs/architecture/web-export.md)에 있습니다.
 
-<!-- 사진 필요 [web-runner]: 브라우저 창에서 도는 webrunner 게임, 주소 표시줄은 localhost만 -->
+<img src="Docs/images/web-runner.jpg" width="100%" alt="Chrome에서 도는 webrunner 게임">
 
 ## 🤖 bdg CLI와 AI
 
@@ -207,8 +233,10 @@ Lua와 Graph로 만든 게임은 브라우저(WebGL2)에서 돕니다. **C#과 C
 | 분야 | 끝난 것 | 남은 것 |
 |---|---|---|
 | **에디터와 데이터** | 명령 버스, JSONL 장면, 프리팹, 허브, 패키지, Python 에디터 도구 | 여러 명이 함께 편집하기 |
-| **그래픽** | PBR, 전역 조명 기본 단계, 2026년 12월 업그레이드 8가지, 광선 추적 바탕 | 화면 밖 반사, 세밀한 간접광 |
-| **2D** | 스프라이트, 2D 카메라, 그림 애니메이션, Box2D | 타일맵, 그림으로 된 2D 템플릿 |
+| **그래픽** | PBR, 전역 조명 기본 단계, 2026년 12월 업그레이드 8가지, 데칼, GPU 컬링, 광선 그림자·반사·간접광(기본 꺼짐) | 큰 세계를 나눠 불러오기 |
+| **2D** | 스프라이트, 2D 카메라, 그림 애니메이션, 타일맵, Box2D | |
+| **적 AI와 소리** | 길찾기, 행동 트리, 감지, 소리 가림과 울림 | |
+| **게임 UI** | 디자이너, 완성품 화면, 스타일, OnGUI | 실제 게임패드·터치 기기 확인 |
 | **게임 코드** | C#, Graph, Lua, C++ 모듈 | 게임 모드(mod) 지원 |
 | **멀티플레이** | 복제, RPC, 예측, 전용 서버 | LAN 방 찾기, 롤백 넷코드 |
 | **플랫폼** | Windows, 웹 | Android (보류) |

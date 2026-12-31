@@ -28,4 +28,4 @@ game-engine cpp20 game-development opengl jsonl text-based visual-scripting csha
 
 ## Social preview (선택)
 
-`docs-media/readme/bistro-street.jpg`를 Settings › Social preview에 올리면 링크 미리보기가 깔끔해집니다 (1280×640 권장).
+`Docs/images/bistro-street.jpg`를 Settings › Social preview에 올리면 링크 미리보기가 깔끔해집니다 (1280×640 권장).

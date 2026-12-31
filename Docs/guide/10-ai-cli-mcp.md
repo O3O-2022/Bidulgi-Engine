@@ -47,13 +47,13 @@ Claude Code는 프로젝트의 `.mcp.json`, Claude Desktop은 `claude_desktop_co
 
 에디터가 그 프로젝트를 열고 있으면 장면 도구는 에디터의 명령 버스로 갑니다. 고친 내용이 에디터에 바로 보이고 제목에 ●가 붙습니다(저장은 사람이). 플레이 중에는 거절됩니다("Stop한 뒤 다시").
 
-<img src="../images/editor.jpg" width="100%" alt="에디터: 제목 줄의 MyGame · Main.scene">
+<img src="../images/editor-main.jpg" width="100%" alt="에디터: 제목 줄의 MyGame · Main.scene">
 
 ## 5. AI에게 프로젝트 알려 주기
 
 `bdg new`로 만든 프로젝트에는 `AGENTS.md`가 있습니다: 파일 지도, "요청 → 바꿀 것" 표(예: "총을 샷건으로" → `Weapon.weapon = "shotgun"`), 규칙, 확인 순서(`bdg build --check` → `bdg build`). 엔진 전체 레퍼런스는 [`Docs/llms.txt`](../llms.txt)(MCP 리소스 `bidulgi://docs/llms.txt`).
 
-<img src="../images/editor.jpg" width="100%" alt="Project 패널에 보이는 AGENTS.md">
+<img src="../images/editor-main.jpg" width="100%" alt="FPS 템플릿을 연 에디터">
 
 ## 더 알아보기
 

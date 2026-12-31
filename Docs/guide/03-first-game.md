@@ -11,11 +11,11 @@ FPS 템플릿에 물체를 놓고, 스크립트를 붙이고, 메뉴 화면을 �
 **GameObject** 메뉴(묶음별 하위 메뉴)나 Hierarchy의 **+** 로 물체를 만들고, **W/E/R** 로 옮기고 돌리고 크기를 바꿉니다. Project의 프리팹을 장면으로 끌어 놓아도 됩니다.
 장면은 `Scenes/Main.scene` 한 파일(JSONL, 한 줄에 물체 하나)로 저장됩니다(**Ctrl+S**).
 
-<img src="../images/editor.jpg" width="100%" alt="Level 작업 공간: 상자와 표적이 놓인 FPS 장면">
+<img src="../images/editor-main.jpg" width="100%" alt="Level 작업 공간: 상자와 표적이 놓인 FPS 장면">
 
 ## 2. 스크립트 붙이기 — Lua 또는 C#
 
-**Assets > 새 Lua 스크립트**(`NewBehaviour.lua`) 또는 **Assets > 새 C# 스크립트**(`NewBehaviour.cs`)를 만들고, 파일을 Hierarchy 줄·Scene 물체·Inspector에 끌어 놓으면 붙습니다(**Component > 컴포넌트 추가…** 도 됨).
+**Assets > 새 Lua 스크립트**(`NewBehaviour.lua`) 또는 **Assets > 새 C# 스크립트**(`NewBehaviour.cs`)를 만들고, 파일을 Hierarchy 줄·Scene 물체·Details에 끌어 놓으면 붙습니다(**Component > 컴포넌트 추가…** 도 됨).
 
 FPS 템플릿에 들어 있는 실제 스크립트 일부입니다.
 
@@ -54,7 +54,7 @@ C#은 고친 뒤 `dotnet build Game.csproj` 하면 에디터가 다시 읽습니
 FPS 템플릿에는 `Assets/UI/MainMenu.ui`·`PauseMenu.ui`·`SaveMenu.ui`·`SettingsMenu.ui`와 그 버튼을 처리하는 `Assets/Game/Menus.lua`가 들어 있습니다. 버튼의 `onClick`이 `"Menus:OnResume"`이면 `Menus.lua`의 `M.OnResume`이 불립니다.
 **UI Designer** 탭에서 열어 글자·위치를 고칩니다. 플레이 중 **P**(패드 Start)가 일시정지 메뉴입니다. 자세한 건 [UI 디자이너 안내서](06-ui-designer.md).
 
-<img src="../../docs-media/readme/settings.jpg" width="100%" alt="UI 디자이너로 만든 설정 메뉴: 품질, 해상도, 키, 음량, 언어, 자막">
+<img src="../images/ui-designer.jpg" width="100%" alt="UI Designer에서 연 설정 메뉴">
 
 ## 5. 플레이로 확인
 
