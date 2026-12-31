@@ -678,6 +678,7 @@
 | `knobOutlineColor` |  | color | `1,1,1,1` |
 | `knobDiamond` |  | bool | `false` |
 | `font` |  | string | — |
+| `textWeight` |  | float | `0` |
 | `textGradient` |  | bool | `false` |
 | `textGradientColor` |  | color | `1,0.6,0.1,1` |
 | `textGradientAngle` |  | float | `90` |

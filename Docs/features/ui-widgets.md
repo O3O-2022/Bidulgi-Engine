@@ -120,7 +120,8 @@ UIElement가 있는 오브젝트에 **UILook** 컴포넌트를 더하면(Details
 | | `shadowColor`(alpha 0 = 없음) · `shadowOffset` · `shadowBlur` | 부드러운 그림자(상자 안쪽은 도려내서 반투명 상자가 깨끗함) |
 | | `corners` | 왼쪽 위·오른쪽 위·오른쪽 아래·왼쪽 아래 둥글기. -1 = 요소의 `cornerRadius` |
 | 글자 | `font` | Assets 기준 `.ttf` / `.otf`. 그 글꼴에 없는 글자(한글 등)는 엔진 글꼴로 |
-| | `textOutlineWidth` · `textOutlineColor` | 글자 외곽선(글자 크기의 약 1/6까지) |
+| | `textWeight` | 굵은 글자(글자를 사방으로 키움, 16px 이하에서는 0, 클수록 더 굵게까지) |
+| | `textOutlineWidth` · `textOutlineColor` | 글자 외곽선(작은 글자에서 뭉개지지 않게 글자 크기의 6%까지) |
 | | `textShadowColor` · `textShadowOffset` · `textShadowBlur` | 글자 그림자 |
 | | `textGradient` · `textGradientColor` · `textGradientAngle` | 글자 두 색 |
 | 손잡이·체크 상자 | `knobColor` · `knobCorner`(-1 = 둥근 손잡이, 0 = 네모) · `knobOutlineWidth` · `knobOutlineColor` | 슬라이더 손잡이·트랙과 토글 상자. 기본값은 원래 모습 |
@@ -253,7 +254,9 @@ UI Designer 팔레트 아래쪽에서 끌어다 놓습니다. 그림 파일 없�
 - `UICanvas.backOpens`: 메뉴가 없을 때 Escape·패드 B로 그 캔버스를 띄움.
 - `UIMotion.bump`(글자·값이 바뀌면 통 튐), `shake`(값이 줄면 흔들림).
 
-검사: `BDG_UIPARTS_TEST`(9종을 마우스·패드로 끝까지, 1280x720·1920x1080·세로에서 잘림 없음).
+검사: `BDG_UIPARTS_TEST`(9종을 마우스·패드로 끝까지, 1280x720·1920x1080·세로에서 잘림 없음), `BDG_UIPAUSE_TEST`(일시 정지 중 물리·C#·Lua가 멈추고 뒤에 다시 돎).
+
+**확인하지 못한 것:** 실제 게임패드와 터치 기기에서는 시험하지 않았습니다. 패드·터치 검사는 모두 입력을 코드로 만들어 넣은 것입니다.
 
 ## UI Designer 워크스페이스
 

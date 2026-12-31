@@ -24,6 +24,76 @@ std::vector<std::string> Choices(const std::string& s) {
   }
   return out;
 }
+// The built-in item pictures (shape:name), drawn with the batch's own shapes into a square.
+void ShapeIcon(Batch2D& b, const std::string& name, float x, float y, float d, float a) {
+  auto c = [&](float r, float g, float bl) { return Color{r, g, bl, a}; };
+  auto rect = [&](float rx, float ry, float rw, float rh, Color col, float radius) { b.Rect(x + rx * d, y + ry * d, rw * d, rh * d, col, radius * d); };
+  auto quad = [&](float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, Color col) {
+    const float q[4][2] = {{x + x0 * d, y + y0 * d}, {x + x1 * d, y + y1 * d}, {x + x2 * d, y + y2 * d}, {x + x3 * d, y + y3 * d}};
+    b.Quad(q, col);
+  };
+  auto line = [&](float x0, float y0, float x1, float y1, float t, Color col) { b.Line(x + x0 * d, y + y0 * d, x + x1 * d, y + y1 * d, t * d, col); };
+  if (name == "potion" || name == "mana") {
+    const Color liquid = name == "potion" ? c(0.93f, 0.2f, 0.28f) : c(0.22f, 0.55f, 1.f);
+    rect(0.4f, 0.08f, 0.2f, 0.26f, c(0.8f, 0.86f, 0.92f), 0.03f);
+    rect(0.2f, 0.3f, 0.6f, 0.62f, c(0.8f, 0.86f, 0.92f), 0.3f);
+    rect(0.26f, 0.48f, 0.48f, 0.38f, liquid, 0.19f);
+    rect(0.34f, 0.04f, 0.32f, 0.08f, c(0.6f, 0.42f, 0.25f), 0.02f);
+    rect(0.33f, 0.52f, 0.09f, 0.16f, c(1, 1, 1), 0.045f);
+  } else if (name == "bomb") {
+    rect(0.16f, 0.28f, 0.62f, 0.62f, c(0.22f, 0.24f, 0.3f), 0.31f);
+    rect(0.52f, 0.2f, 0.18f, 0.18f, c(0.4f, 0.43f, 0.5f), 0.04f);
+    line(0.65f, 0.24f, 0.82f, 0.08f, 0.05f, c(0.8f, 0.65f, 0.4f));
+    rect(0.76f, 0.02f, 0.16f, 0.16f, c(1.f, 0.72f, 0.15f), 0.08f);
+    rect(0.28f, 0.4f, 0.14f, 0.14f, c(0.75f, 0.8f, 0.9f), 0.07f);
+  } else if (name == "key") {
+    const Color gold = c(1.f, 0.78f, 0.2f);
+    b.Arc(x + 0.32f * d, y + 0.34f * d, 0.24f * d, 0.1f * d, 0, 6.2831853f, gold);
+    line(0.46f, 0.48f, 0.86f, 0.88f, 0.12f, gold);
+    line(0.68f, 0.7f, 0.8f, 0.58f, 0.1f, gold);
+    line(0.8f, 0.82f, 0.92f, 0.7f, 0.1f, gold);
+  } else if (name == "map") {
+    quad(0.08f, 0.18f, 0.36f, 0.08f, 0.36f, 0.82f, 0.08f, 0.92f, c(0.93f, 0.84f, 0.6f));
+    quad(0.36f, 0.08f, 0.64f, 0.18f, 0.64f, 0.92f, 0.36f, 0.82f, c(0.8f, 0.7f, 0.47f));
+    quad(0.64f, 0.18f, 0.92f, 0.08f, 0.92f, 0.82f, 0.64f, 0.92f, c(0.93f, 0.84f, 0.6f));
+    line(0.18f, 0.7f, 0.46f, 0.44f, 0.035f, c(0.7f, 0.2f, 0.15f));
+    line(0.46f, 0.44f, 0.72f, 0.54f, 0.035f, c(0.7f, 0.2f, 0.15f));
+    line(0.7f, 0.3f, 0.82f, 0.42f, 0.05f, c(0.7f, 0.2f, 0.15f));
+    line(0.82f, 0.3f, 0.7f, 0.42f, 0.05f, c(0.7f, 0.2f, 0.15f));
+  } else if (name == "torch") {
+    line(0.5f, 0.45f, 0.5f, 0.94f, 0.13f, c(0.6f, 0.42f, 0.25f));
+    rect(0.3f, 0.06f, 0.4f, 0.46f, c(1.f, 0.45f, 0.08f), 0.2f);
+    rect(0.39f, 0.2f, 0.22f, 0.28f, c(1.f, 0.85f, 0.25f), 0.11f);
+    rect(0.36f, 0.45f, 0.28f, 0.1f, c(0.4f, 0.43f, 0.5f), 0.02f);
+  } else if (name == "gem") {
+    quad(0.3f, 0.14f, 0.7f, 0.14f, 0.9f, 0.4f, 0.1f, 0.4f, c(0.6f, 0.95f, 0.9f));
+    quad(0.1f, 0.4f, 0.9f, 0.4f, 0.5f, 0.9f, 0.5f, 0.9f, c(0.15f, 0.72f, 0.7f));
+  } else if (name == "sword") {
+    line(0.82f, 0.14f, 0.34f, 0.62f, 0.13f, c(0.82f, 0.87f, 0.94f));
+    line(0.22f, 0.5f, 0.48f, 0.76f, 0.09f, c(1.f, 0.78f, 0.2f));
+    line(0.32f, 0.66f, 0.14f, 0.84f, 0.11f, c(0.6f, 0.42f, 0.25f));
+  } else if (name == "shield") {
+    quad(0.16f, 0.14f, 0.84f, 0.14f, 0.84f, 0.5f, 0.16f, 0.5f, c(0.3f, 0.45f, 0.75f));
+    quad(0.16f, 0.5f, 0.84f, 0.5f, 0.5f, 0.92f, 0.5f, 0.92f, c(0.3f, 0.45f, 0.75f));
+    line(0.5f, 0.2f, 0.5f, 0.72f, 0.09f, c(1.f, 0.8f, 0.3f));
+    line(0.28f, 0.38f, 0.72f, 0.38f, 0.09f, c(1.f, 0.8f, 0.3f));
+  } else if (name == "coin") {
+    rect(0.14f, 0.14f, 0.72f, 0.72f, c(0.9f, 0.62f, 0.08f), 0.36f);
+    rect(0.23f, 0.23f, 0.54f, 0.54f, c(1.f, 0.83f, 0.25f), 0.27f);
+    rect(0.45f, 0.33f, 0.1f, 0.34f, c(0.9f, 0.62f, 0.08f), 0.02f);
+  } else { // unknown name: a plain tile
+    rect(0.2f, 0.2f, 0.6f, 0.6f, c(0.6f, 0.65f, 0.75f), 0.1f);
+  }
+}
+struct Entry { std::string name, icon, count; };
+Entry Parsed(const std::string& line) {
+  Entry e;
+  const size_t a = line.find('|'), b = a == std::string::npos ? a : line.find('|', a + 1);
+  e.name = line.substr(0, a);
+  if (a != std::string::npos) e.icon = line.substr(a + 1, b == std::string::npos ? b : b - a - 1);
+  if (b != std::string::npos) e.count = line.substr(b + 1);
+  return e;
+}
 } // namespace
 
 GameUI::ListCache& GameUI::ListFor(const std::string& id, const UIList& list) {
@@ -107,8 +177,30 @@ void GameUI::DrawList(const Item& i) {
     const Color ink = on ? uistyle::Readable(e.textColor, e.fillColor) : e.textColor;
     UILook letters = L;
     if (ink.r != e.textColor.r) letters.textOutlineWidth = 0, letters.textShadowColor.a = 0;
-    paint.Text(letters, s, e.fontSize, {left, row.y, row.x + row.w - left, row.h}, c.source.substr(from, len),
-               e.kind == UIKind::TileView ? UITextAlign::Center : UITextAlign::Left, ink);
+    const Entry item = Parsed(c.source.substr(from, len));
+    auto icon = [&](float x, float y, float d) {
+      if (item.icon.rfind("shape:", 0) == 0) ShapeIcon(b, item.icon.substr(6), x, y, d, 1.f);
+      else if (const UIPaint::Image& im = paint.ImageFor(item.icon); im.t.Valid()) b.Image(x, y, d, d, im.t);
+    };
+    if (e.kind == UIKind::TileView) {
+      if (item.icon.empty()) {
+        paint.Text(letters, s, e.fontSize, {left, row.y, row.x + row.w - left, row.h}, item.name, UITextAlign::Center, ink);
+      } else { // the picture over the name, the count in the picture's corner
+        const float label = e.fontSize * s * 1.35f, d = std::max(std::min(row.h - label - 8 * s, row.w - 16 * s), 1.f);
+        const float ix = row.x + (row.w - d) * 0.5f, iy = row.y + (row.h - label - d) * 0.5f;
+        icon(ix, iy, d);
+        paint.Text(letters, s, e.fontSize, {row.x, row.y + row.h - label - 2 * s, row.w, label}, item.name, UITextAlign::Center, ink);
+        if (!item.count.empty()) paint.Text(letters, s, e.fontSize * 0.9f, {row.x, iy + d - label * 0.7f, row.w - 8 * s, label}, item.count, UITextAlign::Right, ink);
+      }
+    } else {
+      if (!item.icon.empty()) {
+        const float d = row.h - 6 * s;
+        icon(left + 4 * s, row.y + 3 * s, d);
+        left += d + 8 * s;
+      }
+      paint.Text(letters, s, e.fontSize, {left, row.y, row.x + row.w - left, row.h}, item.name, UITextAlign::Left, ink);
+      if (!item.count.empty()) paint.Text(letters, s, e.fontSize, {left, row.y, row.x + row.w - left - 8 * s, row.h}, item.count, UITextAlign::Right, ink);
+    }
   }
   b.PopClip();
   const float viewH = i.r.h / std::max(s, 1e-6f);
