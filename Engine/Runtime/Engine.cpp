@@ -62,6 +62,7 @@
 #include "Build/Build.h"
 #include "Project/ProjectSettings.h"
 #include "Runtime/EditorTests/Registry.h"
+#include "Tilemap/TilemapData.h"
 #include "Runtime/ProjectSettingsPanel.h"
 #include "Scene/Components.h"
 #include "Assets/AssetDatabase.h"
@@ -1197,7 +1198,7 @@ void SetupShortcuts(bdg_engine* e) {
   s.Register("graph.continue", "Graph: Continue", [e] { GraphContinue(e); });
   s.Register("scene.dropToGround", "Drop to Ground", [e] { DropToGround(e, false); }); // UX-1
   s.Register("scene.alignToSlope", "Align to Ground Slope", [e] { DropToGround(e, true); });
-  for (const char* t : {"view", "select", "move", "rotate", "scale", "measure", "blockout", "terrain", "spline"})
+  for (const char* t : {"view", "select", "move", "rotate", "scale", "measure", "blockout", "terrain", "spline", "tilemap"})
     s.Register(std::string("tool.") + t, std::string("Tool: ") + t, [m, t] { m->tool = t; bdg::LogInfo("tool: {}", t); });
   s.Register("view.focus", "Focus Selected", [e, m] { if (e->sceneView) e->sceneView->FrameSmooth(*m); });
   s.Register("view.gallery", "Component Gallery", [e] { e->showGallery = !e->showGallery; });
@@ -2384,6 +2385,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/cppreload.inl" // 4-6: a game C++ module edited, broken and fixed while playing
 #include "Runtime/EditorTests/netproject.inl" // N-5: a "멀티플레이 기본" project plays with two players
 #include "Runtime/EditorTests/sprites.inl"    // 2D-1: sprites (draw, pick, bounds, drop)
+#include "Runtime/EditorTests/tilemap.inl"    // 2D-4: tilemap brush, eraser, rectangle, palette
 #include "Runtime/EditorTests/problems.inl"   // UX-2: the Problems tab
 #include "Runtime/EditorTests/ai.inl"         // 6-6: the AI panel (fake agent)
 #include "Runtime/EditorTests/drawer.inl"     // UX-3: asset drawer, Details views

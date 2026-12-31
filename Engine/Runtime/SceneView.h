@@ -1,5 +1,6 @@
 #pragma once
 #include "Render2D/SpriteRenderer.h"
+#include "Tilemap/TileTool.h"
 // Scene view (queue 3-2): the open scene drawn in 3D inside the Scene panel. The view renders into its own
 // target (Renderer3D) and the panel shows it as an image with overlays (camera chips, stats, light/camera icons,
 // axis widget). Editor camera: Alt + left drag orbits, middle drag pans, wheel zooms, right drag looks around
@@ -246,6 +247,7 @@ public:
   TerrainView& Terrains() const { return *terrain_; }
   TerrainTool& TerrainBrushTool() const { return *terrainTool_; }
   SplineTool& SplineEditTool() const { return *splineTool_; } // 6-5c
+  TileTool& TilemapTool() const { return *tileTool_; }          // 2D-4
   std::function<bool(float, float, const std::string&, glm::vec3&)> SplineSurface(const EditorModel& model, const Widget& v) const;
 
 private:
@@ -285,6 +287,7 @@ private:
   std::shared_ptr<TerrainView> terrain_; // round 6
   std::shared_ptr<TerrainTool> terrainTool_;
   std::shared_ptr<SplineTool> splineTool_; // 6-5c
+  std::shared_ptr<TileTool> tileTool_;     // 2D-4
   MaterialLibrary* materials_ = nullptr;
   RenderTargetHandle rt_;
   int32_t pw_ = 0, ph_ = 0;
