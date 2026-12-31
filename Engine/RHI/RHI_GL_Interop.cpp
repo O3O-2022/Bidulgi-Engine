@@ -138,20 +138,22 @@ void RHI::WaitSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32
   Gl().wait(s.id, 0, nullptr, count, ids, layouts);
 }
 
-bool RHI::ReadTexture(TextureHandle t, int32_t w, int32_t h, std::vector<float>& rgba) {
+bool RHI::ReadTexture(TextureHandle t, int32_t w, int32_t h, std::vector<float>& rgba, int32_t level) {
   if (!t.Valid() || w < 1 || h < 1) return false;
   while (glGetError() != GL_NO_ERROR) {}
   rgba.assign((size_t)w * h * 4, 0.f);
   glPixelStorei(GL_PACK_ALIGNMENT, 4);
-  glGetTextureImage(t.id, 0, GL_RGBA, GL_FLOAT, (GLsizei)(rgba.size() * sizeof(float)), rgba.data());
+  glGetTextureImage(t.id, level, GL_RGBA, GL_FLOAT, (GLsizei)(rgba.size() * sizeof(float)), rgba.data());
   return glGetError() == GL_NO_ERROR;
 }
 
-bool RHI::TextureSize(TextureHandle t, int32_t& w, int32_t& h) const {
+bool RHI::TextureSize(TextureHandle t, int32_t& w, int32_t& h, int32_t level) const {
   w = h = 0;
   if (!t.Valid()) return false;
-  glGetTextureLevelParameteriv(t.id, 0, GL_TEXTURE_WIDTH, &w);
-  glGetTextureLevelParameteriv(t.id, 0, GL_TEXTURE_HEIGHT, &h);
+  while (glGetError() != GL_NO_ERROR) {}
+  glGetTextureLevelParameteriv(t.id, level, GL_TEXTURE_WIDTH, &w);
+  glGetTextureLevelParameteriv(t.id, level, GL_TEXTURE_HEIGHT, &h);
+  while (glGetError() != GL_NO_ERROR) {}
   return w > 0 && h > 0;
 }
 #else
@@ -164,7 +166,7 @@ void RHI::DestroySemaphore(SemaphoreHandle) {}
 void RHI::SignalSemaphore(SemaphoreHandle, const TextureHandle*, uint32_t) {}
 void RHI::WaitSemaphore(SemaphoreHandle, const TextureHandle*, uint32_t) {}
 void RHI::Flush() {}
-bool RHI::ReadTexture(TextureHandle, int32_t, int32_t, std::vector<float>&) { return false; }
-bool RHI::TextureSize(TextureHandle, int32_t&, int32_t&) const { return false; }
+bool RHI::ReadTexture(TextureHandle, int32_t, int32_t, std::vector<float>&, int32_t) { return false; }
+bool RHI::TextureSize(TextureHandle, int32_t&, int32_t&, int32_t) const { return false; }
 #endif
 } // namespace bdg

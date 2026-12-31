@@ -188,8 +188,8 @@ public:
   void SignalSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count);
   void WaitSemaphore(SemaphoreHandle s, const TextureHandle* textures, uint32_t count);
   void Flush(); // hands the commands so far to the GPU now (another API waits on them)
-  bool ReadTexture(TextureHandle t, int32_t w, int32_t h, std::vector<float>& rgba); // level 0 of a 2D texture
-  bool TextureSize(TextureHandle t, int32_t& w, int32_t& h) const;                  // of level 0
+  bool ReadTexture(TextureHandle t, int32_t w, int32_t h, std::vector<float>& rgba, int32_t level = 0); // one level of a 2D texture
+  bool TextureSize(TextureHandle t, int32_t& w, int32_t& h, int32_t level = 0) const; // false for a level it does not have                  // of level 0
 
 private:
   struct PipelineGL { uint32_t program = 0, vao = 0, stride = 0; bool alphaBlend = false, additive = false, wireframe = false, depthTest = false, depthWrite = true; CullMode cull = CullMode::None; float biasC = 0, biasS = 0; uint32_t instanceStride = 0;

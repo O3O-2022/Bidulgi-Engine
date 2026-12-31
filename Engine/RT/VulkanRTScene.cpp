@@ -99,13 +99,17 @@ glm::vec3 VulkanRT::Impl::Mean(TextureHandle t) {
   return means[t.id] = c;
 }
 
-// The alpha of a base map, at most 128 x 128 texels (nearest of the full picture), one byte each.
+// The alpha of a base map, at most 128 x 128 texels (nearest of a small mip level: reading a 4k picture back would
+// stall a frame), one byte each.
 VulkanRT::Impl::Alpha VulkanRT::Impl::Coverage(TextureHandle t) {
   if (auto it = alphaOf.find(t.id); it != alphaOf.end()) return it->second;
   Alpha a; // size 0: solid
   std::vector<float> px;
   int32_t w = 0, h = 0;
-  if (rhi->TextureSize(t, w, h) && w > 0 && h > 0 && (int64_t)w * h <= 8192 * 8192 && rhi->ReadTexture(t, w, h, px)) {
+  int32_t level = 0;
+  rhi->TextureSize(t, w, h);
+  for (int32_t lw = 0, lh = 0; std::max(w, h) > 256 && rhi->TextureSize(t, lw, lh, level + 1); ++level) w = lw, h = lh;
+  if (w > 0 && h > 0 && (int64_t)w * h <= 8192 * 8192 && rhi->ReadTexture(t, w, h, px, level)) {
     const int32_t gw = std::min(w, 128), gh = std::min(h, 128);
     a.offset = (uint32_t)alphaBytes.size();
     a.size = (uint32_t)gw | ((uint32_t)gh << 16);

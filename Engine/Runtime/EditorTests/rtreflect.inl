@@ -13,6 +13,7 @@ struct Out {
   double floorErr = -1, wallErr = -1, offErr = -1, roughDiff = -1, edgeStep = -1;
   int floorN = 0, wallN = 0, offscreen = 0;
   double ms = -1, gpuMs = -1;
+  std::vector<uint8_t> floorPicture, wallPicture;
   int gpu = 0; // the ray tracing GPU: the same checks passed on it (-1: there is none here)
 };
 Out out;
@@ -196,7 +197,10 @@ bool Check(bdg::RHI& rhi, bool cpu, Out& res) {
   const std::vector<uint8_t> floorOff = s.Shot(2);
   s.q.rtReflect = 60;
   const std::vector<uint8_t> floorOn = s.Shot(8);
-  if (!cpu && !s.r.Stats().rtReflectGpu) return false;
+  if (!cpu && !s.r.Stats().rtReflectGpu) { // no ray tracing here: the setting must then leave the picture alone
+    res.off = floorOn == floorOff;
+    return false;
+  }
   Save(floorOn, "floor-on");
   Save(floorOff, "floor-off");
   CompareMirror(s, rf, floorOn, res.floorErr, res.floorN, res.offscreen, "floor-expected");
@@ -205,12 +209,14 @@ bool Check(bdg::RHI& rhi, bool cpu, Out& res) {
   CompareMirror(s, rf, floorOff, offErr, offN, offScr);
   // wall: looking at it, a box behind the camera
   s.cam.target = {0, 1.2f, -8.f};
+  res.floorPicture = floorOn;
   s.q.rtReflect = 0;
   const std::vector<uint8_t> wallOff = s.Shot(2);
   s.q.rtReflect = 60;
   const std::vector<uint8_t> wallOn = s.Shot(8);
   Save(wallOn, "wall-on");
   Save(wallOff, "wall-off");
+  res.wallPicture = wallOn;
   int wallScr = 0;
   CompareMirror(s, rf, wallOn, res.wallErr, res.wallN, wallScr, "wall-expected");
   res.offscreen += wallScr;
@@ -269,10 +275,23 @@ void Run(bdg::RHI& rhi) {
   Check(rhi, true, out);
   Out g;
   if (!Check(rhi, false, g)) {
-    out.gpu = -1;
+    out.gpu = g.off ? -1 : 0;
     return;
   }
-  out.gpu = g.floorOk && g.wallOk && g.rough && g.off && g.edge;
+  const double floorApart = MeanDiff(out.floorPicture, g.floorPicture, 0, 0, kW, kH), wallApart = MeanDiff(out.wallPicture, g.wallPicture, 0, 0, kW, kH);
+  out.gpu = g.floorOk && g.wallOk && g.rough && g.off && g.edge && floorApart < 0.005 && wallApart < 0.005;
+  auto apart = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    int n = 0, worst = 0;
+    for (size_t i = 0; i < a.size(); i += 4) {
+      int d = 0;
+      for (size_t c = 0; c < 3; ++c) d = std::max(d, std::abs((int)a[i + c] - (int)b[i + c]));
+      n += d > 0;
+      worst = std::max(worst, d);
+    }
+    return std::to_string(n) + " pixels, at most " + std::to_string(worst) + "/255";
+  };
+  bdg::LogInfo("rtreflect test: ray tracing GPU against the CPU source, whole picture: mean difference floor {:.5f}, wall {:.5f}; floor differs in {}, wall in {}", floorApart, wallApart,
+               apart(out.floorPicture, g.floorPicture), apart(out.wallPicture, g.wallPicture));
   bdg::LogInfo("rtreflect test: ray tracing GPU: floor={} wall={} rough={} off={} edge={}; error floor {:.4f}, wall {:.4f}, edge step {:.4f}; the rays add {:.1f} ms a frame, dispatch {:.3f} ms",
                g.floorOk, g.wallOk, g.rough, g.off, g.edge, g.floorErr, g.wallErr, g.edgeStep, g.ms, g.gpuMs);
 }

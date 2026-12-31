@@ -4502,6 +4502,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   }
   gPhases.Mark("local shadows, fog, geo, ssao");
   if (rtOn && geoDrawn_) { // GFX-10: trace the next rows, accumulate, blur; the scene pass reads the result at texture unit 21 (20 is the height map)
+    const auto rtStart = std::chrono::steady_clock::now();
     RtState& rs = rtRefl_[rt.id];
     const int hw = std::max(w / 2, 1), hh = std::max(h / 2, 1);
     const glm::vec3 fwdNow = glm::normalize(cam.target - cam.position);
@@ -4604,6 +4605,13 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         stats_.rtReflectGpu = vk_->Reflect({rs.shared, hw, hh, rs.sharedId}, rf);
       stats_.rtReflectMs = vk_->Stats().reflectMs;
       stats_.rtPending = vk_->Stats().pending;
+      const double step = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rtStart).count();
+      if (stats_.rtPending) ++rs.buildFrames, rs.buildWorst = std::max(rs.buildWorst, step);
+      else if (rs.buildFrames) {
+        LogInfo("ray traced scene built over {} frames, longest step {:.0f} ms", rs.buildFrames + 1, std::max(rs.buildWorst, step));
+        rs.buildFrames = 0;
+        rs.buildWorst = 0;
+      }
     } else
 #endif
     {
@@ -4651,6 +4659,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     ++rs.frame;
     rhi_->BindTexture(21, rhi_->RenderTargetColor(rs.blur));
     stats_.rtReflect = true;
+    stats_.rtReflectCpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rtStart).count();
+    if (timing) Mark(timer, "rt reflections");
   } else {
     stats_.rtReflect = false;
   }

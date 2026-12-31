@@ -264,6 +264,7 @@ struct RenderStats {
   bool rtReflect = false;   // GFX-10: reflections from rays were blended in
   bool rtReflectGpu = false; // ... and the rays ran on the ray tracing GPU
   double rtReflectMs = -1;   // GPU time of a recent ray dispatch
+  double rtReflectCpuMs = 0; // CPU time of the reflection step (scene, rays, accumulation)
   uint32_t rtPending = 0;    // meshes not in the traced scene yet (built a few per frame)
   bool ssr = false;         // screen-space reflections were traced (round 6; not on the first frame after a cut)
   bool volumetricFog = false; // the froxel fog ran (round 6)
@@ -411,6 +412,8 @@ private:
     uint32_t frame = 0, sceneAge = 0;
     TextureHandle shared; // the same image written by the ray tracing GPU (an rt::SharedImage)
     uint32_t sharedId = 0;
+    uint32_t buildFrames = 0; // while the traced scene is still being built a few meshes per frame
+    double buildWorst = 0;    // the longest such step (CPU ms)
   };
   bool GpuRays(); // ray tracing beside OpenGL (GFX-9), made at the first use; false when this machine cannot
   std::shared_ptr<rt::VulkanRT> vk_;
