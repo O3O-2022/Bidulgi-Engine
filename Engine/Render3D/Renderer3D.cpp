@@ -2877,6 +2877,12 @@ bool Renderer3D::Init(RHI& rhi) {
   pp.debugName = "rtreflect.blur";
   rtBlur_ = rhi.CreatePipeline(pp);
   rtUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(float) * (16 * 2 + 4 * 4), true);
+  { // a software rasteriser draws on the CPU inside the calls: the automatic GPU culling is for real GPUs
+    std::string n = rhi.gpuName;
+    for (char& c : n) c = (char)std::tolower((unsigned char)c);
+    softwareGl_ = n.find("llvmpipe") != std::string::npos || n.find("softpipe") != std::string::npos || n.find("swrast") != std::string::npos || n.find("software") != std::string::npos ||
+                  n.find("warp") != std::string::npos || n.find("basic render") != std::string::npos;
+  }
   if (rhi.SupportsCompute()) { // GPU culling (GFX-15)
     gpuShadowCull_ = std::make_shared<GpuShadowCull>();
     if (!gpuShadowCull_->Create(rhi)) gpuShadowCull_.reset();
@@ -4231,7 +4237,12 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   };
   // GFX-15: the camera pass's opaque objects can be picked on the GPU (levels of detail, occlusion and motion vectors included); not with material graphs,
   // skinned or "sharp" objects while motion vectors are made, or a debug view
-  const bool gpuWant = q.gpuCull && gpuCull_.Valid() && rhi_->SupportsCompute() && q.culling && q.instancing && view == DebugView::Lit && !(extras && extras->linearOutput) &&
+  bool gpuAutoOk = q.gpuCull == 1;
+  if (q.gpuCull == 2) { // automatic: from 1000 objects, unless a trial found too many runs for the objects (each run costs a draw call whether or not anything in it is seen)
+    gpuAutoOk = !softwareGl_ && items.size() >= 1000 && gpuAutoSkip_ <= 0;
+    if (gpuAutoSkip_ > 0) --gpuAutoSkip_;
+  }
+  const bool gpuWant = gpuAutoOk && gpuCull_.Valid() && rhi_->SupportsCompute() && q.culling && q.instancing && view == DebugView::Lit && !(extras && extras->linearOutput) &&
                        !(extras && extras->wireframe);
   std::vector<glm::vec3> worldLo(items.size()), worldHi(items.size());
   std::vector<bool> drawable(items.size(), false);
@@ -4523,6 +4534,14 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         }
       }
     }
+  }
+  if (gpuMode && q.gpuCull == 2 && gg.runs.size() * 16 > items.size()) { // not worth it: the objects mostly differ (Bistro: 1 600 objects, 3 000 runs), so the empty draws cost more than the culling saves
+    gpuMode = false;
+    gpuAutoSkip_ = 120;
+    gg.layoutHash = 0;
+    blendList.clear();
+    computeBounds();
+    computeLods();
   }
   if (!gpuMode)
   for (size_t i = 0; i < items.size(); ++i) {

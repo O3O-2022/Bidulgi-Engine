@@ -125,7 +125,7 @@ $log = Invoke-Editor 'Release' @{ BDG_DECAL_TEST = '1' } 12
 if ($log -notmatch 'decal test: ran=1 paint=1 outside=1 edge=1 order=1 normal=1 off=1 speed=1 rough=1') { $errors += 'decal test failed' }
 # GFX-15 GPU culling and indirect draws: 50 000 objects, the picture of the CPU path, at least twice as fast on the CPU
 $log = Invoke-Editor 'Release' @{ BDG_GPUCULL_TEST = '1' } 12
-if ($log -notmatch 'gpucull test: ran=1 used=1 same=1 moving=1 fast=1 counts=1 recolor=1 sets=1') { $errors += 'GPU culling test failed' }
+if ($log -notmatch 'gpucull test: ran=1 used=1 same=1 moving=1 fast=1 counts=1 recolor=1 sets=1 auto=1') { $errors += 'GPU culling test failed' }
 # The cached shadow map (GFX-7): moving, turning the sun and scaling a caster must each refresh the shadow in the same frame
 $log = Invoke-Editor 'Release' @{ BDG_SHADOWCACHE_TEST = '1' } 74
 if ($log -notmatch 'shadowcache test: ran=1 cube=1 sun=1 scale=1 changed=1') { $errors += 'shadow cache test failed' }

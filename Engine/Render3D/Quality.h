@@ -102,7 +102,7 @@ struct QualitySettings {
   int rtShadow = 0;           // GFX-13: the sun's shadows on opaque surfaces by ray (0 = the shadow map, 1 = a ray per 2 x 2 pixels, 2 = per pixel); needs the ray tracing GPU
   float rtSunSize = 0.5f;     // GFX-13: angular radius of the sun in degrees: how soft shadows get with distance
   bool rtReflectCpu = false;  // trace those rays on the CPU instead of the ray tracing GPU (checks; without one the effect is off)
-  bool gpuCull = false;       // GFX-15: the opaque objects of the scene pass are picked by a compute shader (frustum, last frame's depth) and drawn by indirect draws; needs GL 4.3, never on the web
+  int gpuCull = 2;            // GFX-15: 0 off, 1 on, 2 automatic (on for a scene of 1000 objects or more whose objects mostly share meshes and materials, on a real GPU); the opaque objects of the scene pass are picked by a compute shader (frustum, last frame's depth) and drawn by indirect draws; needs GL 4.3, never on the web. Was: the opaque objects of the scene pass are picked by a compute shader (frustum, last frame's depth) and drawn by indirect draws; needs GL 4.3, never on the web
   bool occlusionCull = false; // GFX-7: objects hidden behind others in the previous frames' depth are not drawn (read back a frame late, tested on the CPU)
   bool shadowStagger = false; // the far cascades are redrawn every 2nd and 3rd frame while the camera moves slowly
   bool shadowCache = true;      // GFX-7: the shadow map is not drawn again while the cascades and the casters stay as they were (same picture)
