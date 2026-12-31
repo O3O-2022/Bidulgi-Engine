@@ -277,7 +277,8 @@ struct RenderStats {
   bool taa = false;         // temporal anti-aliasing ran (round 6)
   bool taaHistory = false;  // ... and blended with an earlier frame (false right after a camera cut)
   uint32_t decals = 0;
-  bool gpuCull = false;     // GFX-15: the opaque objects were picked on the GPU and drawn indirectly      // GFX-14: decals painted
+  bool gpuCull = false;     // GFX-15: the opaque objects were picked on the GPU and drawn indirectly
+  uint32_t gpuCullLag = 0;  // frames the counts (objects, triangles) of the GPU culling are late: they are read back without stalling      // GFX-14: decals painted
   bool rtGi = false;        // GFX-11: fine indirect light from rays replaced the probe light (and SSAO)
   bool rtGiGpu = false;     // ... and the rays ran on the ray tracing GPU
   bool rtReflect = false;   // GFX-10: reflections from rays were blended in
@@ -295,6 +296,7 @@ struct RenderStats {
 
 class DynamicGI;
 class RtReflect;
+class GpuShadowCull;
 namespace rt {
 class VulkanRT;
 }
@@ -453,6 +455,11 @@ private:
     TextureHandle occTex; // the newest depth picture for the occlusion test
     int32_t occW = 0, occH = 0;
     uint64_t occFrame = 0;
+    float minY = 0.f;          // the lowest world box among the objects with one (shadow sweeps), kept with the boxes
+    uint64_t objKey = 0;       // hash of everything this frame's object constants are made from (see objectsHash_)
+    uint32_t reads[3] = {};    // buffer readbacks of the run counts, three in flight
+    uint32_t readNext = 0;
+    uint64_t shownObjects = 0, shownTriangles = 0; // the newest counts that have arrived (a frame or two late)
     bool prevIsCurrent = false; // the buffer of last frame's placements holds this frame's too (nothing moved for two frames): it is not written again
   };
   GpuGroup gpuCam_, gpuShadow_;
@@ -469,6 +476,7 @@ private:
   std::unordered_map<uint32_t, RtState> rtShadows_; // GFX-13: the sun by ray, full size
   BufferHandle rtUbo_;
   std::shared_ptr<RtReflect> rtReflect_;
+  std::shared_ptr<GpuShadowCull> gpuShadowCull_; // GFX-15: the shadow casters of each cascade picked on the GPU
   int32_t shadowSize_ = 0, shadowTiles_ = 0;
   glm::mat4 shadowTileVP_[4];     // the matrix each cascade tile was last drawn with (the far tiles are redrawn every 2nd and 3rd frame)
   int shadowTileAge_[4] = {};

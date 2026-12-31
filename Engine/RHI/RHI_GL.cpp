@@ -778,6 +778,64 @@ bool RHI::FetchReadback(uint32_t slot, std::vector<float>& rgba, int32_t& w, int
   return got;
 }
 
+uint32_t RHI::CreateBufferReadback() {
+  for (size_t i = 0; i < bufReads_.size(); ++i)
+    if (!bufReads_[i].used) { bufReads_[i] = {}; bufReads_[i].used = true; return (uint32_t)i + 1; }
+  bufReads_.push_back({});
+  bufReads_.back().used = true;
+  return (uint32_t)bufReads_.size();
+}
+void RHI::DestroyBufferReadback(uint32_t slot) {
+  if (slot == 0 || slot > bufReads_.size()) return;
+  BufReadGL& r = bufReads_[slot - 1];
+#ifndef BDG_GLES
+  if (r.fence) glDeleteSync(static_cast<GLsync>(r.fence));
+  if (r.buf) { GLuint b = r.buf; glDeleteBuffers(1, &b); }
+#endif
+  r = {};
+}
+bool RHI::StartBufferReadback(uint32_t slot, BufferHandle buffer, size_t bytes) {
+#ifndef BDG_GLES
+  if (slot == 0 || slot > bufReads_.size() || !buffer.Valid() || bytes == 0) return false;
+  BufReadGL& r = bufReads_[slot - 1];
+  if (r.busy) return false;
+  if (r.capacity < bytes) {
+    if (r.buf) { GLuint b = r.buf; glDeleteBuffers(1, &b); }
+    GLuint b = 0;
+    glCreateBuffers(1, &b);
+    glNamedBufferStorage(b, (GLsizeiptr)bytes, nullptr, GL_CLIENT_STORAGE_BIT);
+    r.buf = b;
+    r.capacity = bytes;
+  }
+  glCopyNamedBufferSubData(buffer.id, r.buf, 0, 0, (GLsizeiptr)bytes);
+  r.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+  r.bytes = bytes;
+  r.busy = true;
+  return true;
+#else
+  (void)slot; (void)buffer; (void)bytes;
+  return false;
+#endif
+}
+bool RHI::FetchBufferReadback(uint32_t slot, std::vector<uint32_t>& words) {
+#ifndef BDG_GLES
+  if (slot == 0 || slot > bufReads_.size()) return false;
+  BufReadGL& r = bufReads_[slot - 1];
+  if (!r.busy) return false;
+  const GLenum st = glClientWaitSync(static_cast<GLsync>(r.fence), 0, 0);
+  if (st != GL_ALREADY_SIGNALED && st != GL_CONDITION_SATISFIED) return false;
+  glDeleteSync(static_cast<GLsync>(r.fence));
+  r.fence = nullptr;
+  r.busy = false;
+  words.resize(r.bytes / 4);
+  glGetNamedBufferSubData(r.buf, 0, (GLsizeiptr)r.bytes, words.data());
+  return true;
+#else
+  (void)slot; (void)words;
+  return false;
+#endif
+}
+
 void RHI::EndRenderTarget() {
   if (currentTarget_ && currentTarget_ < targets_.size()) {
     const TargetGL& t = targets_[currentTarget_];

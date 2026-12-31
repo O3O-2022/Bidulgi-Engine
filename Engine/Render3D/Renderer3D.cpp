@@ -1,6 +1,7 @@
 #include <meshoptimizer.h>
 #include "Render3D/Renderer3D.h"
 #include "Render3D/RtReflect.h"
+#include "Render3D/GpuShadowCull.h"
 #ifndef __EMSCRIPTEN__
 #include "RT/RtDraws.h"
 #endif
@@ -13,6 +14,9 @@
 #include <chrono>
 #include "Core/Log.h"
 #include <algorithm>
+#ifndef __EMSCRIPTEN__
+#include <execution>
+#endif
 #include <numeric>
 #include <chrono>
 #include <unordered_set>
@@ -2874,6 +2878,8 @@ bool Renderer3D::Init(RHI& rhi) {
   rtBlur_ = rhi.CreatePipeline(pp);
   rtUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, sizeof(float) * (16 * 2 + 4 * 4), true);
   if (rhi.SupportsCompute()) { // GPU culling (GFX-15)
+    gpuShadowCull_ = std::make_shared<GpuShadowCull>();
+    if (!gpuShadowCull_->Create(rhi)) gpuShadowCull_.reset();
     gpuCull_ = rhi.CreateComputePipeline(kGpuCullCS, "cull.camera");
     gpuCullUbo_ = rhi.CreateBuffer(BufferUsage::Uniform, nullptr, 256, true);
   }
@@ -3069,9 +3075,12 @@ void Renderer3D::Shutdown() {
   rhi_->DestroyBuffer(clusterBuffer_);
   for (PipelineHandle p : {prepass_, prepassTwo_, ssao_, aoBlur_, occReduce_, rtAccum_, rtBlur_}) rhi_->DestroyPipeline(p);
   rhi_->DestroyBuffer(rtUbo_);
+  if (gpuShadowCull_) gpuShadowCull_->Destroy(*rhi_);
+  gpuShadowCull_.reset();
   for (PipelineHandle p : {decalA_, decalN_, gpuCull_}) rhi_->DestroyPipeline(p);
   for (BufferHandle b : {gpuCam_.bounds, gpuCam_.commands, gpuCam_.ids, gpuCam_.table, gpuCam_.state, gpuCullUbo_}) rhi_->DestroyBuffer(b);
   rhi_->DestroyTexture(gpuCam_.occTex);
+  for (uint32_t slot : gpuCam_.reads) rhi_->DestroyBufferReadback(slot);
   gpuCam_ = {};
   for (RenderTargetHandle t : {decalAlbedo_, decalNormal_}) rhi_->DestroyRenderTarget(t);
   rhi_->DestroyBuffer(decalFrame_);
@@ -4204,20 +4213,21 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     return std::make_tuple((uint32_t)0, (uintptr_t)items[i].mesh, masked ? m.baseMap.id : 0u, (uint32_t)0, (uint32_t)0, (uint32_t)0,
                            (uint32_t)0, (uint32_t)lodOf[i]); // same shape as runKey
   };
-  std::vector<glm::vec3> worldLo(items.size()), worldHi(items.size());
-  std::vector<bool> drawable(items.size(), false);
-  for (size_t i = 0; i < items.size(); ++i) {
-    const Mesh3D* m = items[i].mesh;
-    if (!m || !m->indexCount) continue;
-    drawable[i] = true;
-    TransformBounds(items[i].model, m->boundsMin, m->boundsMax, worldLo[i], worldHi[i]);
-  }
-  uint64_t trianglesSaved = 0;
-  uint32_t lodCounts[4] = {};
   // GFX-15: the camera pass's opaque objects can be picked on the GPU (levels of detail, occlusion and motion vectors included); not with material graphs,
   // skinned or "sharp" objects while motion vectors are made, or a debug view
   const bool gpuWant = q.gpuCull && gpuCull_.Valid() && rhi_->SupportsCompute() && q.culling && q.instancing && view == DebugView::Lit && !(extras && extras->linearOutput) &&
                        !(extras && extras->wireframe);
+  std::vector<glm::vec3> worldLo(items.size()), worldHi(items.size());
+  std::vector<bool> drawable(items.size(), false);
+  auto computeBounds = [&]() {
+    for (size_t i = 0; i < items.size(); ++i)
+      if (drawable[i]) TransformBounds(items[i].model, items[i].mesh->boundsMin, items[i].mesh->boundsMax, worldLo[i], worldHi[i]);
+  };
+  for (size_t i = 0; i < items.size(); ++i) drawable[i] = items[i].mesh && items[i].mesh->indexCount;
+  if (!gpuWant) computeBounds(); // (the GPU path needs the world boxes only when something moved)
+  uint64_t trianglesSaved = 0;
+  uint32_t lodCounts[4] = {};
+  // (gpuWant: above, with the world boxes)
   auto computeLods = [&]() {
   if (q.lodPixelError > 0.f) { // levels of detail: the coarsest one whose error stays under the pixel budget, with hysteresis
     const float pxPerUnit = cam.orthoSize > 0.f ? (float)h / (2.f * cam.orthoSize) : (float)h / (2.f * std::tan(glm::radians(cam.fovY) * 0.5f));
@@ -4332,28 +4342,79 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   float pxPerUnitGpu = 0.f;
   if (gpuMode) {
     pxPerUnitGpu = cam.orthoSize > 0.f ? (float)h / (2.f * cam.orthoSize) : (float)h / (2.f * std::tan(glm::radians(cam.fovY) * 0.5f));
-    uint64_t lh = 1469598103934665603ull, dh = lh;
-    auto mix = [](uint64_t h, uint64_t v) { return (h ^ v) * 1099511628211ull; };
-    for (size_t i = 0; i < items.size() && gpuMode; ++i) {
-      if (!drawable[i]) { lh = mix(lh, 0xdeadull); continue; }
-      const Material3D& m = items[i].material;
-      if (m.alpha == Material3D::Alpha::Blend) { lh = mix(lh, 0xb1e4dull); blendList.push_back(i); continue; }
-      if (m.graph || (velocityOn && (items[i].mesh->poseSerial || items[i].sharp))) { gpuMode = false; break; }
-      const Mesh3D* mesh = items[i].mesh;
-      lh = mix(lh, (uint64_t)(uintptr_t)mesh);
-      lh = mix(lh, (uint64_t)pipeOf(m).id | ((uint64_t)m.baseMap.id << 32));
-      lh = mix(lh, (uint64_t)m.metalRoughMap.id | ((uint64_t)m.normalMap.id << 32));
-      lh = mix(lh, (uint64_t)m.occlusionMap.id | ((uint64_t)m.emissiveMap.id << 32));
-      lh = mix(lh, (uint64_t)m.heightMap.id | ((uint64_t)(mesh->boundsMin != mesh->boundsMax) << 32) | ((uint64_t)mesh->lods.size() << 40));
-      const uint64_t* wd = (const uint64_t*)&items[i].model;
-      for (int k = 0; k < 8; ++k) dh = mix(dh, wd[k]);
+    constexpr uint64_t K = 1099511628211ull, S0 = 1469598103934665603ull;
+    auto pf = [](float x, float y) { uint32_t a, b; std::memcpy(&a, &x, 4); std::memcpy(&b, &y, 4); return ((uint64_t)a << 32) | b; };
+    // the pass over the items, in chunks on all cores: each chunk's hashes (four chains each: the multiplies overlap) and its blended objects; the chunks are folded in order
+    struct Chunk { uint64_t L[4], D[4], M[4]; std::vector<size_t> blend; bool bad = false; };
+    constexpr size_t kChunk = 4096;
+    const size_t chunkCount = (items.size() + kChunk - 1) / kChunk;
+    std::vector<Chunk> chunks(chunkCount);
+    std::vector<size_t> chunkIds(chunkCount);
+    std::iota(chunkIds.begin(), chunkIds.end(), size_t{0});
+    auto hashChunk = [&](size_t c) {
+      Chunk& ch = chunks[c];
+      for (int k = 0; k < 4; ++k) ch.L[k] = ch.D[k] = ch.M[k] = S0 + (uint64_t)k;
+      uint32_t ln = 0, dn = 0, mn = 0;
+      auto ml = [&](uint64_t v) { ch.L[ln & 3] = (ch.L[ln & 3] ^ v) * K; ++ln; };
+      auto md = [&](uint64_t v) { ch.D[dn & 3] = (ch.D[dn & 3] ^ v) * K; ++dn; };
+      auto mm = [&](uint64_t v) { ch.M[mn & 3] = (ch.M[mn & 3] ^ v) * K; ++mn; };
+      for (size_t i = c * kChunk, e = std::min(items.size(), (c + 1) * kChunk); i < e; ++i) {
+        if (!drawable[i]) { ml(0xdeadull); continue; }
+        const Material3D& m = items[i].material;
+        if (m.alpha == Material3D::Alpha::Blend) { ml(0xb1e4dull); ch.blend.push_back(i); continue; }
+        if (m.graph || (velocityOn && (items[i].mesh->poseSerial || items[i].sharp))) { ch.bad = true; return; }
+        const Mesh3D* mesh = items[i].mesh;
+        ml((uint64_t)(uintptr_t)mesh);
+        ml((uint64_t)pipeOf(m).id | ((uint64_t)m.baseMap.id << 32));
+        ml((uint64_t)m.metalRoughMap.id | ((uint64_t)m.normalMap.id << 32));
+        ml((uint64_t)m.occlusionMap.id | ((uint64_t)m.emissiveMap.id << 32));
+        ml((uint64_t)m.heightMap.id | ((uint64_t)(mesh->boundsMin != mesh->boundsMax) << 32) | ((uint64_t)mesh->lods.size() << 40));
+        const uint64_t* wd = (const uint64_t*)&items[i].model;
+        for (int k = 0; k < 8; ++k) md(wd[k]);
+        // what the object constants are made of besides the placement
+        mm(pf(m.baseColor.r, m.baseColor.g)); mm(pf(m.baseColor.b, m.baseColor.a)); mm(pf(m.metallic, m.roughness));
+        mm(pf(m.emissive.r, m.emissive.g)); mm(pf(m.emissive.b, m.normalScale)); mm(pf(m.occlusionStrength, m.alphaCutoff));
+        mm(pf(m.anisotropyAngle, m.heightScale)); mm(pf(m.clearCoat, m.clearCoatRoughness)); mm(pf(m.subsurface, m.sheen));
+        mm(pf(m.sheenColor.r, m.sheenColor.g)); mm(pf(m.sheenColor.b, m.sheenRoughness)); mm(pf(m.subsurfaceColor.r, m.subsurfaceColor.g));
+        mm(pf(m.subsurfaceColor.b, m.anisotropy));
+        mm((uint64_t)m.unlit | ((uint64_t)m.alpha << 1) | ((uint64_t)items[i].sharp << 4) | ((uint64_t)items[i].lod << 8) | ((uint64_t)(usesLightmap.empty() ? 0 : usesLightmap[i]) << 16));
+      }
+    };
+#ifdef __EMSCRIPTEN__
+    std::for_each(chunkIds.begin(), chunkIds.end(), hashChunk);
+#else
+    std::for_each(std::execution::par, chunkIds.begin(), chunkIds.end(), hashChunk);
+#endif
+    uint64_t lh = S0, dh = S0, mh = S0;
+    for (const Chunk& ch : chunks) {
+      if (ch.bad) gpuMode = false;
+      for (int k = 0; k < 4; ++k) { lh = (lh ^ ch.L[k]) * K; dh = (dh ^ ch.D[k]) * K; mh = (mh ^ ch.M[k]) * K; }
+      blendList.insert(blendList.end(), ch.blend.begin(), ch.blend.end());
     }
+    uint64_t objKey = (mh * K ^ (lh * K ^ dh)) * K;
+    for (int pi = 0; pi < bakedProbes_; ++pi) { // the baked probe an object takes its sky from
+      objKey = (objKey ^ pf(probes_[pi].boxMin.x, probes_[pi].boxMin.y)) * K;
+      objKey = (objKey ^ pf(probes_[pi].boxMax.x, probes_[pi].boxMax.y)) * K;
+      objKey = (objKey ^ pf(probes_[pi].boxMin.z, probes_[pi].boxMax.z)) * K;
+    }
+    gg.objKey = objKey;
     if (!gpuMode) {
       blendList.clear();
-      computeLods(); // the CPU lists after all
+      computeBounds(); // the CPU lists after all
+      computeLods();
     } else {
       const bool regroup = lh != gg.layoutHash || items.size() != gg.items;
       gpuModelsSame = !regroup && dh == gg.dataHash;
+      const bool needBounds = regroup || dh != gg.dataHash || gg.objKey != objectsHash_ || !tileVP.empty() || (f.shadow[0] > 0.5f && !(gpuShadowCull_ && gpuShadowCull_->Ready()));
+      if (needBounds) {
+        computeBounds();
+        gg.minY = 1e30f;
+        for (size_t i = 0; i < items.size(); ++i)
+          if (drawable[i] && items[i].mesh->boundsMin != items[i].mesh->boundsMax) gg.minY = std::min(gg.minY, worldLo[i].y);
+      } else if (extras) {
+        for (size_t i : extras->outlined) // (the selection outline tests its few objects)
+          if (i < items.size() && drawable[i]) TransformBounds(items[i].model, items[i].mesh->boundsMin, items[i].mesh->boundsMax, worldLo[i], worldHi[i]);
+      }
       if (regroup) { // the sort the CPU path does every frame, once; every group gets a run for each level of detail its mesh has
         std::vector<size_t> list;
         for (size_t i = 0; i < items.size(); ++i)
@@ -4466,6 +4527,10 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   // shadow pass: opaque and masked objects inside the light's frustum
   std::vector<Run> shadowRuns[4];
   size_t shadowCulled = 0;
+  const bool gpuShadow = gpuMode && f.shadow[0] > 0.5f && gpuShadowCull_ && gpuShadowCull_->Ready(); // GFX-15: the cascades' casters are picked on the GPU
+  bool gpuSweep = false;
+  float gpuMinY = 0.f;
+  glm::vec4 gpuCamPlanes[6] = {};
   glm::vec3 sliceLo[4], sliceHi[4]; // the camera frustum slice each cascade receives shadows on (world box)
   std::vector<glm::vec3> sweptLo, sweptHi;
   std::vector<uint8_t> shadowReaches; // GFX-7: can the caster's shadow fall on anything the camera sees? (swept down to the lowest ground)
@@ -4473,13 +4538,20 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     const glm::vec3 L = glm::normalize(light.toLight);
     if (L.y > 0.05f) {
       float minY = 1e30f;
-      for (size_t i = 0; i < items.size(); ++i)
-        if (drawable[i] && items[i].mesh->boundsMin != items[i].mesh->boundsMax) minY = std::min(minY, worldLo[i].y);
-      shadowReaches.assign(items.size(), 1);
-      sweptLo.assign(items.size(), glm::vec3(0.f));
-      sweptHi.assign(items.size(), glm::vec3(0.f));
+      if (gpuShadow) minY = gg.minY;
+      else
+        for (size_t i = 0; i < items.size(); ++i)
+          if (drawable[i] && items[i].mesh->boundsMin != items[i].mesh->boundsMax) minY = std::min(minY, worldLo[i].y);
+      if (!gpuShadow) {
+        shadowReaches.assign(items.size(), 1);
+        sweptLo.assign(items.size(), glm::vec3(0.f));
+        sweptHi.assign(items.size(), glm::vec3(0.f));
+      }
+      gpuSweep = true;
+      gpuMinY = minY;
       const glm::mat4 invVP = glm::inverse(vp0); // without the TAA jitter: the casters kept must not change from frame to frame (the shadow cache)
       const Frustum camFrustum0 = Frustum::FromMatrix(vp0);
+      for (int k = 0; k < 6; ++k) gpuCamPlanes[k] = camFrustum0.planes[k];
       const glm::vec3 fwd = glm::normalize(cam.target - cam.position);
       for (int c = 0; c < cascades; ++c) { // slice c: view depth from the last split (0 for the first) to this one
         const float d0 = c == 0 ? 0.f : f.cascadeSplit[c - 1], d1 = f.cascadeSplit[c];
@@ -4499,7 +4571,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         sliceLo[c] -= glm::vec3(1.f);
         sliceHi[c] += glm::vec3(1.f);
       }
-      for (size_t i = 0; i < items.size(); ++i) {
+      for (size_t i = 0; i < items.size() && !gpuShadow; ++i) {
         if (!drawable[i] || items[i].mesh->boundsMin == items[i].mesh->boundsMax) continue;
         const float len = std::clamp((worldHi[i].y - minY) / L.y, 0.f, 150.f);
         const glm::vec3 off = -L * len;
@@ -4509,9 +4581,36 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       }
     }
   }
+  if (gpuShadow) { // GFX-15: the caster groups once (while the list keeps its layout), the world boxes when something moved, the picking every frame
+    GpuShadowCull& gs = *gpuShadowCull_;
+    if (gs.LayoutHash() != gg.layoutHash || gs.Items() != items.size()) {
+      std::vector<size_t> casters, groupFirst;
+      for (size_t i = 0; i < items.size(); ++i)
+        if (drawable[i] && items[i].material.alpha != Material3D::Alpha::Blend) casters.push_back(i);
+      std::stable_sort(casters.begin(), casters.end(), [&](size_t x, size_t y) { return shadowKey(x) < shadowKey(y); });
+      for (size_t k = 0; k < casters.size(); ++k)
+        if (k == 0 || !(shadowKey(casters[k]) == shadowKey(casters[k - 1]))) groupFirst.push_back(k);
+      gs.Build(*rhi_, items, casters, groupFirst, worldLo, worldHi, gg.layoutHash);
+    }
+    if (gs.DataHash() != gg.dataHash) gs.Upload(*rhi_, items, worldLo, worldHi, gg.dataHash);
+  }
   if (f.shadow[0] > 0.5f) {
     for (int c = 0; c < cascades; ++c) {
       if (tileReuse[c]) { shadowRuns[c].clear(); continue; } // this tile keeps its last picture
+      if (gpuShadow) {
+        GpuShadowCull::Params gp;
+        const Frustum lf = Frustum::FromMatrix(cascadeVP_[c]);
+        for (int k = 0; k < 6; ++k) { gp.planes[k] = lf.planes[k]; gp.camPlanes[k] = gpuCamPlanes[k]; }
+        gp.culling = q.culling;
+        gp.smallFactor = q.shadowSmallCull ? f.cascadeInfo[c][2] : 0.f;
+        gp.sweep = gpuSweep;
+        gp.toLight = glm::normalize(light.toLight);
+        gp.minY = gpuMinY;
+        gp.sliceLo = sliceLo[c];
+        gp.sliceHi = sliceHi[c];
+        gpuShadowCull_->Cull(*rhi_, c, gp);
+        continue;
+      }
       const Frustum lightFrustum = Frustum::FromMatrix(cascadeVP_[c]);
       std::vector<size_t> casters;
       for (size_t i = 0; i < items.size(); ++i) {
@@ -4526,6 +4625,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       shadowRuns[c] = buildRuns(casters, shadowKey, true);
     }
   }
+  if (gpuShadow) rhi_->ComputeBarrier();
   gPhases.Mark("cascade culling, runs");
   // point / spot shadow tiles (3-4b): opaque and masked objects inside each tile's frustum (cone or cube face)
   std::vector<std::vector<Run>> localRuns(tileVP.size());
@@ -4545,6 +4645,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   if (items.size() > objectCapacity_) {
     rhi_->DestroyBuffer(objectBuffer_);
     objectCapacity_ = std::max<size_t>(items.size(), 256) * 2;
+    objectsHash_ = 0; // (a new buffer: nothing in it)
     objectBuffer_ = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, objectCapacity_ * sizeof(ObjectData), true);
   }
   if (indexStream.size() > indexCapacity_) {
@@ -4587,14 +4688,28 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->BindTexture(0, useOcc ? gg.occTex : white_);
     rhi_->Dispatch(gpuCull_, (uint32_t)((items.size() + 63) / 64));
     rhi_->ComputeBarrier();
+    // the counts of the run (objects kept, triangles) read back without waiting: they arrive a frame or two late
+    for (uint32_t& slot : gg.reads) if (!slot) slot = rhi_->CreateBufferReadback();
+    std::vector<uint32_t> got;
+    for (uint32_t k = 0; k < 3; ++k) {
+      if (!rhi_->FetchBufferReadback(gg.reads[k], got) || got.size() < gg.runs.size() * 5) continue;
+      uint64_t objs = 0, tris = 0;
+      for (size_t r = 0; r < gg.runs.size(); ++r) { objs += got[r * 5 + 1]; tris += (uint64_t)got[r * 5] / 3 * got[r * 5 + 1]; }
+      gg.shownObjects = objs;
+      gg.shownTriangles = tris;
+    }
+    if (rhi_->StartBufferReadback(gg.reads[gg.readNext % 3], gg.commands, gg.runs.size() * 20)) ++gg.readNext;
   }
   stats_.gpuCull = gpuMode;
   gPhases.Mark("culling, runs");
-  std::vector<ObjectData> objects(items.size());
+  // GFX-15: the object constants (placement, material, probe) are made again only when something they come from changed; the buffer keeps them
+  const bool objSkip = gpuMode && gg.objKey == objectsHash_ && objectsHash_ != 0;
+  objectsHash_ = gpuMode ? gg.objKey : 0;
+  std::vector<ObjectData> objects(objSkip ? 0 : items.size());
   std::vector<float> matBlock(4, 0.f); // graph materials' parameters (storage buffer 12): per object [time, parameters...] in vec4 slots
   static const auto matClock0 = std::chrono::steady_clock::now();
   const float matTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - matClock0).count();
-  for (size_t k = 0; k < items.size(); ++k) {
+  for (size_t k = 0; k < items.size() && !objSkip; ++k) {
     if (!drawable[k]) continue;
     const DrawItem3D& it = items[k];
     ObjectData& o = objects[k];
@@ -4743,6 +4858,15 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     const uint64_t keyCascades = key;
     fold(&q.shadowMapSize, sizeof(q.shadowMapSize));
     fold(&skinSerial_, sizeof(skinSerial_));
+    if (gpuShadow) { // the casters are picked on the GPU: the key is what the picking depends on
+      fold(&gg.layoutHash, sizeof(gg.layoutHash));
+      fold(&gg.dataHash, sizeof(gg.dataHash));
+      fold(&gpuMinY, sizeof(gpuMinY));
+      fold(&gpuSweep, sizeof(gpuSweep));
+      fold(gpuCamPlanes, sizeof(gpuCamPlanes));
+      fold(&light.toLight, sizeof(light.toLight));
+      for (const GpuShadowCull::Run& r : gpuShadowCull_->Runs()) fold(&items[r.item].mesh->contentHash, sizeof(items[r.item].mesh->contentHash));
+    }
     for (int c = 0; c < cascades; ++c)
       for (const Run& r : shadowRuns[c]) {
         fold(&r.count, sizeof(r.count));
@@ -4781,6 +4905,16 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rhi_->SetViewport(c * q.shadowMapSize, 0, q.shadowMapSize, q.shadowMapSize);
       rhi_->UpdateBuffer(shadowPassUbo_, glm::value_ptr(cascadeVP_[c]), sizeof(float) * 16);
       rhi_->BindUniformBuffer(2, shadowPassUbo_);
+      if (gpuShadow) {
+        const std::vector<GpuShadowCull::Run>& gr = gpuShadowCull_->Runs();
+        for (size_t r = 0; r < gr.size(); ++r) {
+          const Mesh3D& mesh = *items[gr[r].item].mesh;
+          const Material3D& m = items[gr[r].item].material;
+          rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_);
+          rhi_->DrawIndexedIndirect(shadowPipe_, mesh.vertices, mesh.indices, gpuShadowCull_->Ids(c), gpuShadowCull_->Commands(c), (uint32_t)r);
+          ++draws_;
+        }
+      } else
       for (const Run& r : shadowRuns[c]) { // alike casters in one draw too
         const Material3D& m = items[r.item].material;
         if (const GraphPipes* g = graphOf(m); g && m.alpha == Material3D::Alpha::Mask) { bindGraphTex(m); drawRun(g->shadow, r); }
@@ -4834,6 +4968,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   stats_.graphMaterials = graphCount;
   stats_.graphPending = graphWaiting;
   stats_.gpuCull = gpuMode;
+  stats_.gpuCullLag = gpuMode ? 2 : 0;
   stats_.occluded = occludedCount;
   stats_.trianglesSaved = trianglesSaved;
   std::memcpy(stats_.lodCounts, lodCounts, sizeof(lodCounts));
@@ -5319,7 +5454,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     if (!(gpuMode && r < opaqueRuns)) triangles_ += (uint64_t)((lodOf[runs[r].item] ? items[runs[r].item].mesh->lods[lodOf[runs[r].item] - 1].indexCount : items[runs[r].item].mesh->indexCount) / 3) * runs[r].count;
   }
   stats_.sceneDraws = sceneDraws;
-  stats_.objects = opaqueList.size() + blendList.size();
+  stats_.objects = opaqueList.size() + blendList.size() + (gpuMode ? gg.shownObjects : 0); // (GPU culling: what the newest readback said)
+  if (gpuMode) triangles_ += gg.shownTriangles;
   stats_.culled = culled;
   stats_.shadowCulled = shadowCulled;
   stats_.lightmapped = 0;
