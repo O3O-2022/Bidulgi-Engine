@@ -106,7 +106,7 @@ void InjectMorphTest(bdg_engine* e, int frame, float) {
     clip = driven ? "1" : "0";
     clip2 = driven2 ? "1" : "0";
     const auto* f = morph("fbx"); // an FBX blend shape deformer: the names, the rest weight (DeformPercent 50)
-    fbx = f && f->names == std::vector<std::string>{"Smile", "Wide"} && f->values.size() == 2 && std::fabs(f->values[0] - 0.5f) < 1e-4f ? "1" : std::format("0({} names)", f ? f->names.size() : 0);
+    fbx = f && f->names == std::vector<std::string>{"Smile", "Wide", "Fold"} && f->values.size() == 3 && std::fabs(f->values[0] - 0.5f) < 1e-4f ? "1" : std::format("0({} names)", f ? f->names.size() : 0);
   }
 }
 void ReportMorphTest(bdg_engine*) {

@@ -64,6 +64,15 @@ Objects:  {
 			a: 0.5,0,0,0.5,0,0
 		}
 	}
+	Geometry: 3002, "Geometry::Fold", "Shape" {
+		Version: 100
+		Indexes: *2 {
+			a: 2,3
+		}
+		Vertices: *6 {
+			a: 0,0,0.5,0,0,0.5
+		}
+	}
 	Deformer: 4000, "Deformer::Blend", "BlendShape" {
 		Version: 100
 	}
@@ -81,6 +90,13 @@ Objects:  {
 			a: 100
 		}
 	}
+	Deformer: 5002, "SubDeformer::Fold", "BlendShapeChannel" {
+		Version: 100
+		DeformPercent: 0
+		FullWeights: *1 {
+			a: 100
+		}
+	}
 }
 Connections:  {
 	C: "OO",2000,0
@@ -88,6 +104,8 @@ Connections:  {
 	C: "OO",4000,1000
 	C: "OO",5000,4000
 	C: "OO",5001,4000
+	C: "OO",5002,4000
 	C: "OO",3000,5000
 	C: "OO",3001,5001
+	C: "OO",3002,5002
 }
