@@ -6,7 +6,9 @@
 // An asset can be named four ways, and all count: its project path ("Textures/Rock_D.png"), its file name
 // ("Knight.glb", how MeshRenderer.mesh names models), "guid:<guid>" or the bare GUID, and - for materials - the
 // file stem ("M_Rock", how MeshRenderer.material and .matinst parents name them). JSON documents (.scene,
-// .material, .matinst, .prefab, .json) are matched on whole string values; scripts on quoted strings.
+// .material, .matinst, .prefab, .json, .ui, .graph, ... every asset that is text) are matched on whole string values;
+// scripts on quoted strings. Also counted: the files a model loads (its textures, .mtl, .bin), the clips of a used
+// model (.anim, .animedit), and Data/, ProjectSettings/, Input/, Native/ and scripts outside Assets.
 //
 // Unused = not reachable from a root: scenes, scripts and open documents are roots; what they name is used, and
 // so is what those assets name in turn (a scene -> a material -> its textures).

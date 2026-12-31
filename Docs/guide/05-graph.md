@@ -8,7 +8,7 @@
 
 **Graph** 탭을 누르고 위쪽 **그래프 선택…** 에서 프로젝트의 `.graph`를 고르거나 **새 그래프 만들기**(`NewGraph.graph`, `NewGraph2.graph` …). 저장은 **저장** 버튼이나 Ctrl+S, 되돌리기는 Ctrl+Z.
 
-<img src="../images/graph.jpg" width="100%" alt="Graph 작업 공간: 그래프 이름, 저장·정렬·맞추기 버튼">
+<img src="../images/graph-running.jpg" width="100%" alt="플레이 중인 Graph 작업 공간: 지나간 선이 굵게 보이고 값이 표시됨">
 
 ## 2. 노드 놓고 잇기
 

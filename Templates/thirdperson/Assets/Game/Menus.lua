@@ -7,6 +7,8 @@ local MODES = { "Windowed", "Borderless", "Fullscreen" }
 local LIMITS = { 0, 30, 60, 120, 144, 240 }
 local LANGS = { "ko", "en" }
 local BLIND = { "None", "Protanopia", "Deuteranopia", "Tritanopia" }
+local RAY_MODES = { "Default", "On", "Off" }
+local RAYS = { rayshadows = "graphics.rayShadows", rayreflections = "graphics.rayReflections", rayindirect = "graphics.rayIndirect" }
 local ACTIONS = { "Jump", "Sprint", "Wave", "Pause" }
 local ACTION_KO = { Jump = "점프", Sprint = "달리기", Fire = "쏘기", Reload = "재장전", Wave = "손 흔들기", Pause = "일시정지 메뉴" }
 
@@ -50,11 +52,17 @@ function M.OnQuit(self) Game.Quit() end
 function M.RefreshSettings(self)
   el("Dropdown", "set_quality").value = index(QUALITY, Settings.Get("graphics.quality") ) - 1
   local res = Settings.Resolutions()
+  self.resolutions = res -- the list shown: it starts with the window's size, which choosing changes
   el("Dropdown", "set_resolution").options = table.concat(res, "|")
   el("Dropdown", "set_resolution").value = index(res, Settings.Get("graphics.resolution")) - 1
   el("Dropdown", "set_windowmode").value = index(MODES, Settings.Get("graphics.windowMode")) - 1
   el("Toggle", "set_vsync").value = Settings.Get("graphics.vsync") and 1 or 0
   el("Dropdown", "set_framelimit").value = index(LIMITS, Settings.Get("graphics.frameLimit")) - 1
+  for name, key in pairs(RAYS) do
+    local box = el("Dropdown", "set_" .. name)
+    box.value = index(RAY_MODES, Settings.Get(key)) - 1
+    box.interactable = Settings.IsSupported(key) -- grey on a GPU without ray tracing
+  end
   el("Slider", "set_master").value = Settings.Get("audio.master")
   el("Slider", "set_music").value = Settings.Get("audio.music")
   el("Slider", "set_effects").value = Settings.Get("audio.effects")
@@ -83,7 +91,10 @@ end
 local function pick(info, list) return list[math.floor(info.value + 0.5) + 1] or list[1] end
 
 function M.OnQuality(self, info) setStr("graphics.quality", pick(info, QUALITY)) end
-function M.OnResolution(self, info) setStr("graphics.resolution", pick(info, Settings.Resolutions())) end
+function M.OnResolution(self, info) setStr("graphics.resolution", pick(info, self.resolutions or Settings.Resolutions())) end
+for name, key in pairs(RAYS) do
+  M["On_" .. name] = function(self, info) setStr(key, pick(info, RAY_MODES)) end
+end
 function M.OnWindowMode(self, info) setStr("graphics.windowMode", pick(info, MODES)) end
 function M.OnVsync(self, info)
   if Settings.Get("graphics.vsync") ~= (info.value >= 0.5) then

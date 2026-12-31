@@ -2,7 +2,9 @@
 """Draws the pictures of the "pixelhop" template by code (no downloads, no copied art) with the standard library only:
    python tools/gen_pixelhop.py
 Writes Templates/pixelhop/Assets/Sprites/*.png, Scenes/Main.scene and Templates/thumbnails/pixelhop.png. Deterministic: the same files every run."""
-import math, os, struct, zlib
+import math, os, struct, sys, zlib
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gen_ui_parts import parts as PARTS
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "Templates", "pixelhop", "Assets", "Sprites")
@@ -177,12 +179,27 @@ def make_scene(path):
     for i, (x, y) in enumerate(COINS):
         lines.append(j({"id": "coin%d" % (i + 1), "name": "coin%d" % (i + 1), "pos": [x, y, 0], "Sprite": {"image": "Sprites/coin_px.png", "pixelsPerUnit": 16, "columns": 4, "order": 5},
                         "SpriteAnimator": {"clips": [{"name": "Spin", "first": 0, "last": 3, "fps": 8}], "clip": "Spin"}}))
-    lines.append(j({"id": "hud", "name": "HUD", "UICanvas": {}}))
-    lines.append(j({"id": "ui_score", "name": "score", "parent": "hud", "UIElement": {"kind": "Text", "anchor": "TopLeft", "position": [40, 28], "size": [360, 70], "text": "점수 0", "fontSize": 46, "align": "Left", "color": [0, 0, 0, 0.35], "cornerRadius": 12}}))
-    lines.append(j({"id": "ui_best", "name": "best", "parent": "hud", "UIElement": {"kind": "Text", "anchor": "TopRight", "position": [-40, 28], "size": [360, 70], "text": "최고 0", "fontSize": 46, "align": "Right", "color": [0, 0, 0, 0.35], "cornerRadius": 12}}))
-    lines.append(j({"id": "ui_left", "name": "btnLeft", "parent": "hud", "UIElement": {"kind": "Button", "anchor": "BottomLeft", "position": [40, -40], "size": [150, 110], "text": "◀", "fontSize": 56}}))
-    lines.append(j({"id": "ui_right", "name": "btnRight", "parent": "hud", "UIElement": {"kind": "Button", "anchor": "BottomLeft", "position": [210, -40], "size": [150, 110], "text": "▶", "fontSize": 56}}))
-    lines.append(j({"id": "ui_jump", "name": "btnJump", "parent": "hud", "UIElement": {"kind": "Button", "anchor": "BottomRight", "position": [-40, -40], "size": [220, 110], "text": "점프", "fontSize": 48}}))
+    lines.append(j({"id": "hud", "name": "HUD", "UICanvas": {"matchHeight": 0.5, "backOpens": "PauseMenu"}, "UILook": {"style": "pixel"}}))
+    lines.append(j({"id": "ui_safe", "name": "safeArea", "parent": "hud", "UIElement": {"kind": "Spacer", "anchor": "Stretch", "position": [0, 0], "size": [0, 0]}, "UIFit": {"safeArea": True}}))
+    lines.append(j({"id": "ui_score", "name": "score", "parent": "ui_safe", "UIElement": {"kind": "Panel", "anchor": "TopLeft", "position": [40, 32], "size": [300, 84], "text": "점수 0", "fontSize": 46}, "UIMotion": {"bump": 0.2, "appear": "FromTop", "duration": 0.3}}))
+    lines.append(j({"id": "ui_best", "name": "best", "parent": "ui_safe", "UIElement": {"kind": "Panel", "anchor": "TopRight", "position": [-40, 32], "size": [300, 84], "text": "최고 0", "fontSize": 46}, "UIMotion": {"bump": 0.2, "appear": "FromTop", "duration": 0.3}}))
+    lines.append(j({"id": "ui_left", "name": "btnLeft", "parent": "ui_safe", "UIElement": {"kind": "Button", "anchor": "BottomLeft", "position": [40, -40], "size": [150, 110], "text": "◀", "fontSize": 56}}))
+    lines.append(j({"id": "ui_right", "name": "btnRight", "parent": "ui_safe", "UIElement": {"kind": "Button", "anchor": "BottomLeft", "position": [210, -40], "size": [150, 110], "text": "▶", "fontSize": 56}}))
+    lines.append(j({"id": "ui_jump", "name": "btnJump", "parent": "ui_safe", "UIElement": {"kind": "Button", "anchor": "BottomRight", "position": [-40, -40], "size": [220, 110], "text": "점프", "fontSize": 48}}))
+    lines.append(j({"id": "ui_pause", "name": "btnPause", "parent": "ui_safe", "UIElement": {"kind": "Button", "anchor": "Top", "position": [0, 32], "size": [110, 84], "text": "II", "fontSize": 44, "onClick": "show:PauseMenu"}}))
+    # the pause and settings screens are the finished parts (tools/gen_ui_parts.py) in the pixel style
+    for part in ("PauseMenu", "SettingsScreen"):
+        for item in PARTS[part]:
+            o = json.loads(json.dumps(item))
+            o["id"] = part + "_" + o["id"]
+            if o["parent"]:
+                o["parent"] = part + "_" + o["parent"]
+            else:
+                o["UILook"] = {"style": "pixel"}
+                del o["parent"]
+            if o["name"] == "pauseQuit":
+                o["UIElement"].update(text="끝내기", onClick="quit")
+            lines.append(j(o))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")

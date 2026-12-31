@@ -290,6 +290,17 @@ std::vector<std::string> GameSettings::Conflicts(const std::string& action, cons
   return InputSystem::Instance().ActionsUsingKey(key, action);
 }
 
-std::vector<std::string> GameSettings::Resolutions() { return {"1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160"}; }
+namespace {
+std::string screenSize;
+}
+void GameSettings::SetScreenSize(int width, int height) { screenSize = width > 0 && height > 0 ? std::format("{}x{}", width, height) : std::string(); }
+std::vector<std::string> GameSettings::Resolutions() {
+  std::vector<std::string> list = {"1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160"};
+  if (!screenSize.empty()) { // a menu with no setting yet shows its first entry: what is on screen now
+    std::erase(list, screenSize);
+    list.insert(list.begin(), screenSize);
+  }
+  return list;
+}
 
 } // namespace bdg

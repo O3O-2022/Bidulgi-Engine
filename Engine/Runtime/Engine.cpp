@@ -2246,6 +2246,8 @@ void DrawGameViewUI(bdg_engine* e, bdg::Widget& w, bdg::UIContext& ui) {
   if (live)
     GameViewUI().Input(e->model->scene, r, bdg::GamePointer(in, keys, held));
   const std::string assets = e->assetsOpen ? e->assets.Root() : bdg::PathToU8((std::filesystem::current_path() / "Assets"));
+  bdg::SafeInsets(GameViewUI().safeInset); // BDG_SAFE_AREA (a device preset places the UI inside its safe area already)
+  if (live) bdg::GameSettings::SetScreenSize((int)r.w, (int)r.h); // Settings.Resolutions() starts with it
   GameViewUI().animate = e->play.Playing();
   GameViewUI().gameSpeed = e->play.Paused() ? 0.f : e->play.TimeScale();
   GameViewUI().backdrop = {e->sceneView ? e->sceneView->GameColor() : bdg::TextureHandle{}, gf.aspect > 0 ? bdg::GameUI::Rect{gf.x, gf.y, gf.w, gf.h} : r, true};
@@ -2779,7 +2781,9 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
         if (bdg::Widget* tabs = e->editor->Find("ws.tabs")) tabs->selectedIndex = std::clamp(std::atoi(ws), 0, (int)tabs->items.size() - 1);
       if (bdg::Widget* game = e->editor->Find("game")) // the scene from its camera (3-6)
         game->onDraw = [e](bdg::Widget& w, bdg::UIContext& ui) {
-          e->sceneView->DrawGame(w, ui, e->play.Playing() ? e->play.Time() : -1.0);
+          e->sceneView->DrawGame(w, ui);
+          if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) // beside the Game tab, not over the game's HUD
+            dw->dock->notes["game"] = e->play.Playing() ? std::format("▶ Playing  {:.1f} s", e->play.Time()) : std::string("press Play");
           DrawGameViewUI(e, w, ui); // the game's own UI over it (7-3)
         };
       if (bdg::Widget* b = e->editor->Find("tool.play")) b->onClick = [e](bdg::Widget&) { TogglePlay(e); };

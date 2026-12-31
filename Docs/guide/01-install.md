@@ -18,14 +18,14 @@ cmake --build build --config Release
 
 프로젝트 없이 켜면 **프로젝트 허브**가 열립니다. 왼쪽에 **프로젝트**(최근 목록·**열기…**), **새 프로젝트**, **프로젝트 없이 계속**이 있고 아래에 엔진 버전이 보입니다.
 
-<img src="../images/hub-new.jpg" width="100%" alt="프로젝트 허브: 왼쪽 메뉴와 새 프로젝트 화면">
+<img src="../images/hub-new-project.jpg" width="100%" alt="프로젝트 허브: 왼쪽 메뉴와 새 프로젝트 화면">
 
 ## 2. 템플릿 고르기
 
-**새 프로젝트**를 누르면 템플릿 카드 7개가 나옵니다: 빈 프로젝트, 기본 3D, 기본 2D, 1인칭 슈팅, 3인칭 액션, 2D 플랫포머, 멀티플레이 아레나.
+**새 프로젝트**를 누르면 템플릿 카드 9개가 나옵니다: 빈 프로젝트, 기본 3D, 기본 2D, 1인칭 슈팅, 3인칭 액션, 2D 플랫포머, 픽셀 점프, 웹 러너, 멀티플레이 아레나.
 이 안내서는 **1인칭 슈팅**으로 따라 합니다. 게임 템플릿은 바로 플레이할 수 있는 작은 게임입니다.
 
-<img src="../images/hub-cards.jpg" width="100%" alt="템플릿 카드 7개, 1인칭 슈팅이 선택됨">
+<img src="../images/hub-cards.jpg" width="100%" alt="템플릿 카드 9개, 1인칭 슈팅이 선택됨">
 
 ## 3. 이름·위치 정하고 만들기
 
@@ -38,7 +38,7 @@ cmake --build build --config Release
 처음 한 번은 **6단계 튜토리얼**이 나옵니다(카메라 움직이기 → 물체 고르기 → 물체 추가 → 플레이 → 저장). 하라는 동작을 하면 저절로 넘어가고, **다음**·**건너뛰기**로 넘길 수도 있습니다.
 허브로 돌아가려면 **File > 프로젝트 허브**.
 
-<img src="../images/editor.jpg" width="100%" alt="FPS 템플릿이 열린 에디터">
+<img src="../images/editor-main.jpg" width="100%" alt="FPS 템플릿이 열린 에디터">
 
 ## 5. 플레이
 
@@ -54,7 +54,7 @@ cmake --build build --config Release
 허브 대신 `bdg`로도 만듭니다. 만든 폴더를 허브의 **열기…** 로 엽니다.
 
 ```powershell
-.\Bin\bdg.exe new MyGame --template fps   # basic3d · basic2d · empty · fps · platformer2d · thirdperson · arena
+.\Bin\bdg.exe new MyGame --template fps   # basic3d · basic2d · empty · fps · platformer2d · thirdperson · arena · webrunner · pixelhop
 ```
 
 <img src="../../docs-media/svg/cli-demo.svg" width="100%" alt="bdg new, query, set --dry-run, shot을 차례로 실행하는 터미널">

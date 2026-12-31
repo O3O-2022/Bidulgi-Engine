@@ -74,6 +74,14 @@ float SeeThroughShare(const ImportedTexture& t) {
   return n ? (float)clear / (float)n : 0.f;
 }
 
+// Where a texture named `name` is looked for, in order: as written (from the model's folder), then the file name
+// alone next to the model (a path from the artist's machine).
+std::vector<fs::path> TexturePlaces(const std::string& name, const fs::path& dir) {
+  fs::path p = U8(name);
+  if (p.is_relative()) p = dir / p;
+  return {p, dir / U8(name).filename()};
+}
+
 // A texture of the file: embedded bytes, else the file next to the model, else the path written in the file.
 bool LoadTexture(const ufbx_texture* t, const fs::path& dir, ImportedTexture& out) {
   out.name = Str(t->relative_filename).empty() ? Str(t->filename) : Str(t->relative_filename);
@@ -82,10 +90,11 @@ bool LoadTexture(const ufbx_texture* t, const fs::path& dir, ImportedTexture& ou
   std::error_code ec;
   for (const std::string& cand : {Str(t->relative_filename), Str(t->filename), Str(t->absolute_filename)}) {
     if (cand.empty()) continue;
-    fs::path p = U8(cand);
-    if (p.is_relative()) p = dir / p;
-    if (!fs::exists(p, ec)) p = dir / U8(cand).filename(); // a path from the artist's machine: try the name here
-    if (fs::exists(p, ec) && ReadFileBytes(p, bytes) && TakeImage(bytes.data(), bytes.size(), out.name, out)) return true;
+    for (const fs::path& p : TexturePlaces(cand, dir)) {
+      if (!fs::exists(p, ec)) continue;
+      if (ReadFileBytes(p, bytes) && TakeImage(bytes.data(), bytes.size(), out.name, out)) return true;
+      break;
+    }
   }
   return false;
 }
@@ -497,6 +506,43 @@ std::vector<std::string> ModelDependencies(const fs::path& path) {
     });
   }
   return out;
+}
+
+bool ModelFiles(const fs::path& path, std::vector<fs::path>& out) {
+  const std::string e = Lower(path.extension().string());
+  const fs::path dir = path.parent_path();
+  std::error_code ec;
+  auto add = [&](const fs::path& p) {
+    if (fs::is_regular_file(p, ec)) out.push_back(p.lexically_normal());
+  };
+  if (e == ".gltf" || e == ".glb") {
+    std::vector<std::string> uris;
+    if (!GltfUris(path, uris)) return false;
+    for (const std::string& u : uris) add(dir / U8(u));
+    return true;
+  }
+  if (e != ".fbx" && e != ".obj") return false;
+  ufbx_load_opts opts = {};
+  opts.ignore_geometry = true;
+  opts.ignore_animation = true;
+  opts.ignore_embedded = true;
+  opts.load_external_files = true; // OBJ .mtl
+  opts.ignore_missing_external_files = true;
+  ufbx_error err;
+  const std::u8string u8 = path.u8string();
+  ufbx_scene* scene = ufbx_load_file_len((const char*)u8.data(), u8.size(), &opts, &err);
+  if (!scene) return false;
+  for (const ufbx_texture* t : scene->textures)
+    for (const std::string& name : {Str(t->relative_filename), Str(t->filename), Str(t->absolute_filename)}) {
+      if (name.empty()) continue;
+      for (const fs::path& p : TexturePlaces(name, dir)) add(p);
+    }
+  ufbx_free_scene(scene);
+  if (e == ".obj") {
+    for (const std::string& d : ModelDependencies(path)) add(dir / U8(d)); // mtllib and the map_ lines
+    add(fs::path(path).replace_extension(".mtl"));                         // ufbx also finds it by the model's name
+  }
+  return true;
 }
 
 } // namespace bdg

@@ -3,6 +3,7 @@
 #include "Core/Image.h"
 #include "Core/Log.h"
 #include <yyjson.h>
+#include <cstring>
 #include <algorithm>
 #include <format>
 #include <fstream>
@@ -55,11 +56,16 @@ std::string UniqueFileName(const fs::path& dir, const std::string& fileName) {
   }
 }
 
-std::vector<std::string> GltfDependencies(const fs::path& gltf) {
-  std::vector<std::string> out;
-  const std::string text = ReadText(gltf);
+bool GltfUris(const fs::path& gltf, std::vector<std::string>& out) {
+  std::string text = ReadText(gltf);
+  if (text.size() >= 20 && text.compare(0, 4, "glTF") == 0) { // .glb: the JSON is its first chunk
+    uint32_t length = 0;
+    std::memcpy(&length, text.data() + 12, 4);
+    text = text.substr(20, length);
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\0')) text.pop_back();
+  }
   yyjson_doc* doc = yyjson_read(text.data(), text.size(), 0);
-  if (!doc) return out;
+  if (!doc) return false;
   yyjson_val* root = yyjson_doc_get_root(doc);
   for (const char* group : {"buffers", "images"}) {
     size_t i, n;
@@ -68,12 +74,19 @@ std::vector<std::string> GltfDependencies(const fs::path& gltf) {
       const char* uri = yyjson_get_str(yyjson_obj_get(item, "uri"));
       if (!uri) continue;
       std::string u = UriDecode(uri);
-      if (u.starts_with("data:") || u.find("://") != std::string::npos || u.starts_with("/") || (u.size() > 1 && u[1] == ':')) continue;
+      if (u.starts_with("data:") || u.find("://") != std::string::npos) continue;
       std::replace(u.begin(), u.end(), '\\', '/');
       if (std::find(out.begin(), out.end(), u) == out.end()) out.push_back(u);
     }
   }
   yyjson_doc_free(doc);
+  return true;
+}
+
+std::vector<std::string> GltfDependencies(const fs::path& gltf) {
+  std::vector<std::string> out;
+  GltfUris(gltf, out);
+  std::erase_if(out, [](const std::string& u) { return u.starts_with("/") || (u.size() > 1 && u[1] == ':'); }); // relative only
   return out;
 }
 

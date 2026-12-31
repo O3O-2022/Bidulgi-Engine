@@ -58,6 +58,7 @@ public:
 
   // Display modes the game can offer ("1920x1080", ...), the current one first.
   static std::vector<std::string> Resolutions();
+  static void SetScreenSize(int width, int height); // the host's window now: listed first by Resolutions()
 
 private:
   GameSettings();

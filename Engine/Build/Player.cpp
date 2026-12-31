@@ -520,6 +520,8 @@ extern "C" int bdg_player_main(int argc, const char* const* argv) {
       }
       gameUi.gameSpeed = play.Paused() ? 0.f : play.TimeScale();
       if (maxFrames > 0) gameUi.fixedDt = (float)dt; // automated runs: the same motion on every machine
+      bdg::SafeInsets(gameUi.safeInset);
+      bdg::GameSettings::SetScreenSize((int)r.w, (int)r.h); // Settings.Resolutions() starts with it
       gameUi.backdrop = {view->GameColor(), r, true}; // UILook.backgroundBlur
       gameUi.Draw(model.scene, batch, haveFont ? &font : nullptr, rhi, r, U(content / "Assets"));
       gui.Draw(batch, haveFont ? &font : nullptr, &rhi, U(content / "Assets"));

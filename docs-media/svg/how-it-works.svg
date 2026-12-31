@@ -25,7 +25,7 @@ text{font-family:'Segoe UI','Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR'
 <g><rect x="40" y="40" width="260" height="80" rx="14" fill="#161b23" stroke="#2a3240"/>
 <rect class="srcHi" style="animation-delay:0.0s" x="40" y="40" width="260" height="80" rx="14" fill="none" stroke="#4b8ee6" stroke-width="2"/>
 <circle cx="76" cy="80" r="14" fill="#4b8ee6" opacity=".9"/>
-<text x="102" y="76" class="h">에디터 UI</text><text x="102" y="100" class="s">Inspector · 기즈모 · 단축키</text></g><path d="M300 80 C 380 80, 400 200, 470 200" class="wire"/><path d="M300 80 C 380 80, 400 200, 470 200" class="pulse" stroke="#4b8ee6" style="animation-delay:0.0s"/><g><rect x="40" y="160" width="260" height="80" rx="14" fill="#161b23" stroke="#2a3240"/>
+<text x="102" y="76" class="h">에디터 UI</text><text x="102" y="100" class="s">Details · 기즈모 · 단축키</text></g><path d="M300 80 C 380 80, 400 200, 470 200" class="wire"/><path d="M300 80 C 380 80, 400 200, 470 200" class="pulse" stroke="#4b8ee6" style="animation-delay:0.0s"/><g><rect x="40" y="160" width="260" height="80" rx="14" fill="#161b23" stroke="#2a3240"/>
 <rect class="srcHi" style="animation-delay:2.0s" x="40" y="160" width="260" height="80" rx="14" fill="none" stroke="#f59e32" stroke-width="2"/>
 <circle cx="76" cy="200" r="14" fill="#f59e32" opacity=".9"/>
 <text x="102" y="196" class="h">bdg CLI</text><text x="102" y="220" class="s">bdg set · add · build · --json</text></g><path d="M300 200 C 380 200, 400 200, 470 200" class="wire"/><path d="M300 200 C 380 200, 400 200, 470 200" class="pulse" stroke="#f59e32" style="animation-delay:2.0s"/><g><rect x="40" y="280" width="260" height="80" rx="14" fill="#161b23" stroke="#2a3240"/>

@@ -9,7 +9,7 @@ using edtest_rtreflect::kW;
 using edtest_rtreflect::kH;
 using edtest_rtreflect::MeanDiff;
 struct Out {
-  int ran = 0, same = 0, moving = 0, fast = 0, used = 0, counts = 0, recolor = 0, sets = 0, setMismatch = 0, lodMismatch = 0, listed = 0;
+  int ran = 0, same = 0, moving = 0, fast = 0, used = 0, counts = 0, recolor = 0, sets = 0, autoOn = 0, autoOk = 0, setMismatch = 0, lodMismatch = 0, listed = 0;
   std::string firstOnly, diffBox;
   int diffPx = 0;
   double offMs = -1, onMs = -1, sameDiff = -1, movingDiff = -1, worstPx = -1, recolorDiff = -1, gpuOffMs = -1, gpuOnMs = -1;
@@ -151,6 +151,13 @@ void Run(bdg::RHI& rhi) {
     out.recolorDiff = MeanDiff(a, b, 0, 0, kW, kH);
     out.recolor = out.recolorDiff < (std::getenv("BDG_GPUCULL_TAA") ? 0.01 : 0.001) ? 1 : 0;
   }
+  { // automatic (the default): a scene of this size with this few runs goes the GPU way on a real GPU, and the CPU way on a software rasteriser
+    s.q.gpuCull = 2;
+    s.Shot(5, bdg::DebugView::Lit);
+    out.autoOn = s.r.Stats().gpuCull ? 1 : 0;
+    out.autoOk = out.autoOn == (edtest_rtreflect::SoftwareRenderer(rhi) ? 0 : 1) ? 1 : 0;
+    s.q.gpuCull = 1;
+  }
   out.sets = out.setMismatch == 0 && out.listed > 100 ? 1 : 0;
   // the picture: on a real GPU the two are the same to a rounding; a software rasteriser may show a few pixels (same objects, other level of detail at an edge)
   if (!out.same && edtest_rtreflect::SoftwareRenderer(rhi) && out.sets && out.lodMismatch * 100 <= out.listed && out.sameDiff < 0.01 && out.movingDiff < 0.01) { out.same = 1; out.moving = 1; }
@@ -164,7 +171,7 @@ void InjectGpuCullTest(bdg_engine* e, int frame, float) {
 }
 void ReportGpuCullTest(bdg_engine*) {
   const auto& o = edtest_gpucull::out;
-  bdg::LogInfo("gpucull test: ran={} used={} same={} moving={} fast={} counts={} recolor={} sets={}", o.ran, o.used, o.same, o.moving, o.fast, o.counts, o.recolor, o.sets);
+  bdg::LogInfo("gpucull test: ran={} used={} same={} moving={} fast={} counts={} recolor={} sets={} auto={}", o.ran, o.used, o.same, o.moving, o.fast, o.counts, o.recolor, o.sets, o.autoOk);
   bdg::LogInfo("gpucull test: survivors against the CPU lists over {} listed objects: {} only in one of them (first: {}), {} at another level of detail; picture diff {:.5f}, moving {:.5f}; {} pixels differ by more than 6 ({})", o.listed, o.setMismatch, o.firstOnly, o.lodMismatch, o.sameDiff, o.movingDiff, o.diffPx, o.diffBox);
   bdg::LogInfo("gpucull test: counts from the GPU path {} objects, {} triangles (CPU path: {} objects); recolored picture diff {:.5f}", o.objects, o.triangles, o.offObjects, o.recolorDiff);
   bdg::LogInfo("gpucull test: CPU per Render call, {} objects: off {:.2f} ms ({} draws), on {:.2f} ms ({} draws); GPU time of the passes off {:.2f} ms, on {:.2f} ms; picture diff {:.5f}, moving cameras {:.5f}", o.objectsMade, o.offMs, o.draws[0], o.onMs, o.draws[1], o.gpuOffMs, o.gpuOnMs, o.sameDiff, o.movingDiff);

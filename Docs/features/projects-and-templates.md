@@ -4,7 +4,7 @@
 >
 > 따라 하기: [설치와 첫 프로젝트 안내서](../guide/01-install.md)
 
-<img src="../images/hub-new.jpg" width="100%" alt="프로젝트 허브의 새 프로젝트 화면과 템플릿 카드">
+<img src="../images/hub-new-project.jpg" width="100%" alt="프로젝트 허브의 새 프로젝트 화면과 템플릿 카드">
 
 
 작성 2026-11-21.

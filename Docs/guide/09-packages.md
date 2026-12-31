@@ -36,7 +36,7 @@ bdg pkg why com.test.crate                 # 왜 들어왔는지
 
 줄을 골라 **업데이트**·**제거**, 전부는 **모두 업데이트**. 명령줄은 `bdg pkg update [이름]`, `bdg pkg remove <이름>`. 내 폴더를 패키지 파일로 묶으려면 `bdg pkg pack [폴더]` → `<이름>-<버전>.bdgpkg`. 모든 `pkg` 명령은 `--json`·`--offline`을 받습니다.
 
-<img src="../images/packages.jpg" width="100%" alt="Package Manager의 상태 줄: 변경 없음, lock.json과 같음">
+<img src="../images/packages.jpg" width="100%" alt="Package Manager: 설치한 패키지와 출처">
 
 ## 더 알아보기
 

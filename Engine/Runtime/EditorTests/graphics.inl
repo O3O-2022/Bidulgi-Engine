@@ -1470,6 +1470,7 @@ int cpuN = 0;
 const bool path = std::getenv("BDG_PERFPATH") != nullptr; // fly the camera 0.15 m and 0.5 degrees per frame (frames 100..219), no cached shadow map
 const int last_ = path ? 220 : 140;
 std::map<std::string, std::pair<double, int>> passSum; // GPU ms per pass summed over the frames 100..139
+std::vector<std::pair<std::string, std::pair<double, int>>> phaseSum; // BDG_CPU_PROFILE: CPU ms of the phases of a Render call, in order, summed over the same frames
 std::chrono::steady_clock::time_point last;
 }
 void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
@@ -1502,6 +1503,24 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
     gpuWorst = std::max(gpuWorst, g);
     ++cpuN;
     for (const auto& p : sv->LastStats().passes) { auto& a = passSum[p.name]; a.first += p.ms; ++a.second; }
+    { // " name value; name value; ...": the CPU phases of the last Render call (needs BDG_CPU_PROFILE=1)
+      const std::string ph = bdg::RenderCpuPhases();
+      size_t at = 0;
+      while (at < ph.size()) {
+        size_t semi = ph.find(';', at);
+        if (semi == std::string::npos) semi = ph.size();
+        const std::string item = ph.substr(at, semi - at);
+        const size_t sp = item.rfind(' ');
+        if (sp != std::string::npos && sp > 1) {
+          const std::string name = item.substr(item.find_first_not_of(' '), sp - item.find_first_not_of(' '));
+          auto it = std::find_if(phaseSum.begin(), phaseSum.end(), [&](const auto& x) { return x.first == name; });
+          if (it == phaseSum.end()) { phaseSum.push_back({name, {0.0, 0}}); it = phaseSum.end() - 1; }
+          it->second.first += std::atof(item.c_str() + sp + 1);
+          ++it->second.second;
+        }
+        at = semi + 1;
+      }
+    }
   }
   if (frame == last_) {
     if (const char* png = std::getenv("BDG_PERFSCENE_PNG")) { const gfxtest::Shot shot = gfxtest::Grab(e); bdg::WritePNG(png, shot.w, shot.h, shot.px.data(), true); }
@@ -1517,6 +1536,7 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
       avg += a.first / std::max(a.second, 1);
     }
     bdg::LogInfo("perfscene: mean GPU {:.1f} ms", avg);
+    for (const auto& [name, a] : phaseSum) bdg::LogInfo("perfscene: CPU phase {:<34} {:.2f} ms (mean of {} frames)", name, a.first / std::max(a.second, 1), a.second);
     if (s.rtReflect)
       bdg::LogInfo("perfscene: reflections from rays: {}, CPU {:.2f} ms, ray dispatch {:.3f} ms, {} meshes still to build", s.rtReflectGpu ? "ray tracing GPU" : "CPU rays",
                    s.rtReflectCpuMs, s.rtReflectMs, s.rtPending);

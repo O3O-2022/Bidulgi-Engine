@@ -166,7 +166,7 @@ jobs:
   asan:
     name: Unit tests + fuzzing under AddressSanitizer
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
 

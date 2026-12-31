@@ -18,5 +18,9 @@ bool ImportFbxObj(const std::filesystem::path& path, ImportedModel& out, std::st
 // The files a model names by relative path (glTF buffers and images, OBJ .mtl and its texture maps), '/'
 // separators; what dragging the model into a project copies along (2-5d).
 std::vector<std::string> ModelDependencies(const std::filesystem::path& path);
+// Every file on disk a model loads or may load: FBX / OBJ textures (found as the importer finds them: next to the
+// model, the path written in the file, the file name alone), OBJ .mtl, glTF / GLB external buffers and images.
+// False = the file could not be read, so what it names is unknown.
+bool ModelFiles(const std::filesystem::path& path, std::vector<std::filesystem::path>& out);
 
 } // namespace bdg

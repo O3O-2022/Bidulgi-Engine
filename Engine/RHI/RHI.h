@@ -219,6 +219,7 @@ private:
   std::vector<ReadbackGL> readbacks_;
   struct BufReadGL { uint32_t buf = 0; void* fence = nullptr; size_t bytes = 0, capacity = 0; bool busy = false, used = false; };
   std::vector<BufReadGL> bufReads_;
+  uint32_t boundPipe_ = 0; // the pipeline whose program and fixed state (blend, depth, cull ...) the GL context has now: Bind skips what is already so (0: unknown)
   bool nvxMemory_ = false;
   bool offscreenFrame_ = false;
   uint32_t mainFbo_ = 0, mainColor_ = 0, mainDepth_ = 0; // offscreen frame (0 = the window)

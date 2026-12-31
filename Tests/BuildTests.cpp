@@ -248,3 +248,67 @@ TEST_CASE("build: a model's levels of detail are made into the pack, under the n
   CHECK(pak.Open(S(d / "Out" / "Content" / "game.bpak"), &err));
   CHECK(!im.primitives.empty() && pak.Find(".cache/lods/" + LodFileName(im.primitives[0].mesh)) != nullptr);
 }
+
+// The default build strips unused assets: what is named only inside a model, a UI screen, a graph, an effect or a data
+// file is used too, and what nothing names is still left out.
+TEST_CASE("build: assets named only inside models and other documents are packed, unused ones are left out") {
+  const fs::path d = Fresh("bdg_build_refs");
+  const fs::path proj = d / "Game";
+  const fs::path a = proj / "Assets";
+  std::vector<uint8_t> px(4 * 4 * 4, 200);
+  auto png = [&](const fs::path& p) {
+    fs::create_directories(p.parent_path());
+    CHECK(WritePNG(S(p).c_str(), 4, 4, px.data(), false));
+  };
+  // an ASCII FBX whose texture paths are the artist's machine's: found by the path next to it, or by file name alone
+  Write(a / "Models" / "house.fbx",
+        "; FBX 7.4.0 project file\nFBXHeaderExtension:  {\n\tFBXVersion: 7400\n}\nObjects:  {\n"
+        "\tTexture: 1001, \"Texture::wall\", \"\" {\n\t\tFileName: \"D:/artist/tex/wall.png\"\n\t\tRelativeFilename: \"tex\\wall.png\"\n\t}\n"
+        "\tTexture: 1002, \"Texture::roof\", \"\" {\n\t\tFileName: \"D:/artist/roof.png\"\n\t\tRelativeFilename: \"D:/artist/roof.png\"\n\t}\n}\n");
+  png(a / "Models" / "tex" / "wall.png");
+  png(a / "Models" / "roof.png");
+  Write(a / "Models" / "rock.obj", "mtllib rock.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nusemtl stone\nf 1/1 2/1 3/1\n");
+  Write(a / "Models" / "rock.mtl", "newmtl stone\nmap_Kd rock_d.png\n");
+  png(a / "Models" / "rock_d.png");
+  Write(a / "Models" / "cup.gltf", R"({"asset":{"version":"2.0"},"buffers":[{"uri":"cup.bin","byteLength":4}],"images":[{"uri":"cup%20d.png"}]})");
+  Write(a / "Models" / "cup.bin", "1234");
+  png(a / "Models" / "cup d.png");
+  png(a / "UI" / "frame.png");
+  Write(a / "UI" / "Hud.ui", "{\"v\":1,\"prefab\":\"Hud\"}\n{\"id\":\"root\",\"name\":\"Hud\",\"UIElement\":{\"image\":\"UI/frame.png\"}}\n");
+  Write(a / "Audio" / "hit.wav", "RIFF");
+  Write(a / "Audio" / "step.wav", "RIFF2");
+  Write(a / "Audio" / "data.wav", "RIFF3");
+  Write(a / "Logic" / "Door.graph", "{\"v\":1}\n{\"id\":\"p\",\"op\":\"Api.Audio.Play\",\"in\":{\"clip\":\"'Audio/hit.wav'\"}}\n");
+  Write(a / "Fx" / "Dust.vfx", "{\n  \"texture\": \"Assets\\\\Fx\\\\dust.png\"\n}\n"); // indented JSON, Windows path
+  png(a / "Fx" / "dust.png");
+  Write(a / "Audio" / "Steps.lua", "-- unused script names still count\nlocal s = 'Audio/step.wav'\n");
+  Write(proj / "Data" / "Sounds.csv", "id,clip\nboom,Audio/data.wav\n");
+  png(a / "Unused" / "nobody.png");
+  Write(a / "Unused" / "Old.gltf", R"({"asset":{"version":"2.0"},"images":[{"uri":"old.png"}]})");
+  png(a / "Unused" / "old.png");
+  Write(proj / "Scenes" / "Main.scene",
+        "{\"v\":1,\"defaults\":\"1.0\",\"scene\":\"Main\",\"mode\":\"3d\"}\n"
+        "{\"id\":\"cam\",\"name\":\"Main Camera\",\"pos\":[0,0,5],\"Camera\":{}}\n"
+        "{\"id\":\"h\",\"name\":\"House\",\"MeshRenderer\":{\"mesh\":\"Models/house.fbx\"}}\n"
+        "{\"id\":\"r\",\"name\":\"Rock\",\"MeshRenderer\":{\"mesh\":\"rock.obj\"}}\n"
+        "{\"id\":\"c\",\"name\":\"Cup\",\"MeshRenderer\":{\"mesh\":\"Models/cup.gltf\"}}\n"
+        "{\"id\":\"g\",\"name\":\"Door\",\"GraphBehaviour\":{\"graph\":\"Logic/Door.graph\"}}\n");
+  Write(proj / "Data" / "Screens.csv", "id,file\nhud,UI/Hud.ui\ndust,Fx/Dust.vfx\n");
+  BuildOptions o;
+  o.project = S(proj);
+  o.output = S(d / "Out");
+  const BuildResult r = BuildGame(o);
+  for (const BuildProblem& p : r.problems) std::printf("  %s\n", p.Line().c_str());
+  PakReader pak;
+  std::string err;
+  CHECK(pak.Open(S(d / "Out" / "Content" / "game.bpak"), &err));
+  for (const char* used : {"Models/house.fbx", "Models/tex/wall.png", "Models/roof.png", "Models/rock.mtl", "Models/rock_d.png", "Models/cup.bin",
+                           "Models/cup d.png", "UI/frame.png", "Audio/hit.wav", "Audio/step.wav", "Audio/data.wav", "Fx/dust.png"}) {
+    if (!pak.Find(std::string("Assets/") + used)) std::printf("  left out: %s\n", used);
+    CHECK(pak.Find(std::string("Assets/") + used) != nullptr);
+  }
+  for (const char* unused : {"Unused/nobody.png", "Unused/Old.gltf", "Unused/old.png"}) CHECK(pak.Find(std::string("Assets/") + unused) == nullptr);
+  pak.Close();
+  std::error_code ec;
+  fs::remove_all(d, ec);
+}

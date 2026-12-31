@@ -10,8 +10,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 ACTION_KO = {'Jump': '점프', 'Sprint': '달리기', 'Fire': '쏘기', 'Reload': '재장전', 'Wave': '손 흔들기', 'Pause': '일시정지 메뉴'}
 TEMPLATES = {
-    'fps': {'actions': ['Jump', 'Sprint', 'Fire', 'Reload', 'Pause'], 'main_menu': True},
-    'thirdperson': {'actions': ['Jump', 'Sprint', 'Wave', 'Pause'], 'main_menu': False},
+    'fps': {'actions': ['Jump', 'Sprint', 'Fire', 'Reload', 'Pause'], 'main_menu': True, 'style': 'clean'},
+    'thirdperson': {'actions': ['Jump', 'Sprint', 'Wave', 'Pause'], 'main_menu': False, 'style': 'action'},
 }
 PANEL = [0.12, 0.14, 0.2, 0.96]
 BTN = [0.3, 0.3, 0.38, 1]
@@ -19,14 +19,44 @@ GOOD = [0.25, 0.55, 0.35, 1]
 GOLD = [1, 0.85, 0.5, 1]
 
 
+STYLE = None  # the .uistyle of the template being written (None: the menus' own flat colours)
+
+
 class Screen:
-    def __init__(self, name, order):
-        self.lines = [{"v": 1, "defaults": "1.0", "prefab": name}, {"id": "root", "name": name, "UICanvas": {"order": order}}]
+    def __init__(self, name, order, match=0.5):
+        root = {"id": "root", "name": name, "UICanvas": {"order": order}}
+        if STYLE:
+            root["UICanvas"]["matchHeight"] = match  # fits a portrait screen too
+            root["UILook"] = {"style": STYLE}
+        self.lines = [{"v": 1, "defaults": "1.0", "prefab": name}, root]
 
     def add(self, id, name, parent, kind, **f):
         el = {"kind": kind}
         el.update(f)
-        self.lines.append({"id": id, "parent": "@" + parent, "name": name, "UIElement": el})
+        if kind == 'Dropdown':
+            el.setdefault('value', 0)  # the element's own default (1) is past a one-entry list
+        line = {"id": id, "parent": "@" + parent, "name": name, "UIElement": el}
+        if STYLE:
+            if id == 'shade':
+                el['kind'] = 'Image'  # a plain dim: no panel look
+            elif kind == 'Panel' and el.get('color') == [0, 0, 0, 0]:
+                el['kind'] = 'Spacer'  # a page that only holds its children
+                del el['color']
+            elif kind == 'Panel' and el.get('color') == PANEL:
+                del el['color'], el['cornerRadius']
+                line["UIMotion"] = {"appear": "Pop", "duration": 0.22}
+            elif kind == 'Button':
+                if el.get('color') not in (GOOD, BTN):
+                    line["UILook"] = {"styleClass": "danger"}
+                el.pop('color', None)
+                el.pop('cornerRadius', None)
+                if id in ('quit',):
+                    line["UILook"] = {"styleClass": "danger"}
+                line["UIMotion"] = {"hoverScale": 1.05, "selectedScale": 1.05, "pressedScale": 0.96}
+            elif kind == 'Text' and el.get('textColor') == GOLD:
+                del el['textColor']
+                line["UILook"] = {"styleClass": "title"}
+        self.lines.append(line)
 
     def text(self, id, parent, x, y, w, h, text, size=32, align='Left', color=None):
         self.add(id, id, parent, 'Text', anchor='TopLeft', position=[x, y], size=[w, h], text=text, fontSize=size, align=align, textColor=color or [1, 1, 1, 1])
@@ -59,7 +89,7 @@ def pause_menu(main_menu):
 
 
 def settings_menu(actions):
-    s = Screen('SettingsMenu', 12)
+    s = Screen('SettingsMenu', 12, 0.25)
     s.add('shade', 'shade', 'root', 'Panel', anchor='Stretch', position=[0, 0], size=[0, 0], color=[0, 0, 0, 0.6])
     s.add('box', 'set_box', 'root', 'Panel', anchor='Center', size=[1160, 860], color=PANEL, cornerRadius=18)
     s.text('t', 'box', 40, 24, 600, 70, '설정', 52, color=GOLD)
@@ -76,6 +106,7 @@ def settings_menu(actions):
         s.text(f'{parent}_l{i}', parent, 10, row(i) + 8, 400, 48, text, 32)
 
     # graphics
+    row = lambda i: 4 + i * 64  # noqa: E731  (eight lines in this tab)
     g = tab('graphics')
     label(g, 0, '화질')
     s.add('set_quality', 'set_quality', g, 'Dropdown', anchor='TopLeft', position=[440, row(0)], size=[420, 56], options='자동|최소|낮음|보통|높음|최고', onChanged='Menus:OnQuality', fontSize=30)
@@ -87,6 +118,10 @@ def settings_menu(actions):
     s.add('set_vsync', 'set_vsync', g, 'Toggle', anchor='TopLeft', position=[440, row(3)], size=[200, 56], text='', value=1, onChanged='Menus:OnVsync', fontSize=30)
     label(g, 4, '프레임 제한')
     s.add('set_framelimit', 'set_framelimit', g, 'Dropdown', anchor='TopLeft', position=[440, row(4)], size=[420, 56], options='제한 없음|30|60|120|144|240', onChanged='Menus:OnFrameLimit', fontSize=30)
+    for i, (key, ko) in enumerate([('rayshadows', '광선 그림자'), ('rayreflections', '광선 반사'), ('rayindirect', '광선 간접광')]):
+        label(g, 5 + i, ko)
+        s.add('set_' + key, 'set_' + key, g, 'Dropdown', anchor='TopLeft', position=[440, row(5 + i)], size=[420, 56], options='프로젝트 설정|켬|끔', onChanged='Menus:On_' + key, fontSize=30)
+    row = lambda i: 20 + i * 84  # noqa: E731
     # audio
     a = tab('audio')
     for i, (key, ko) in enumerate([('master', '전체 음량'), ('music', '음악'), ('effects', '효과음'), ('voice', '음성')]):
@@ -123,7 +158,7 @@ def settings_menu(actions):
 
 
 def save_menu():
-    s = Screen('SaveMenu', 12)
+    s = Screen('SaveMenu', 12, 0.25)  # a wide window: follow the width more
     s.add('shade', 'shade', 'root', 'Panel', anchor='Stretch', position=[0, 0], size=[0, 0], color=[0, 0, 0, 0.6])
     s.add('box', 'save_box', 'root', 'Panel', anchor='Center', size=[1200, 760], color=PANEL, cornerRadius=18)
     s.text('t', 'box', 40, 24, 700, 70, '저장 / 불러오기', 52, color=GOLD)
@@ -148,6 +183,8 @@ local MODES = { "Windowed", "Borderless", "Fullscreen" }
 local LIMITS = { 0, 30, 60, 120, 144, 240 }
 local LANGS = { "ko", "en" }
 local BLIND = { "None", "Protanopia", "Deuteranopia", "Tritanopia" }
+local RAY_MODES = { "Default", "On", "Off" }
+local RAYS = { rayshadows = "graphics.rayShadows", rayreflections = "graphics.rayReflections", rayindirect = "graphics.rayIndirect" }
 local ACTIONS = __ACTIONS__
 local ACTION_KO = { Jump = "점프", Sprint = "달리기", Fire = "쏘기", Reload = "재장전", Wave = "손 흔들기", Pause = "일시정지 메뉴" }
 
@@ -191,11 +228,17 @@ function M.OnQuit(self) Game.Quit() end
 function M.RefreshSettings(self)
   el("Dropdown", "set_quality").value = index(QUALITY, Settings.Get("graphics.quality") ) - 1
   local res = Settings.Resolutions()
+  self.resolutions = res -- the list shown: it starts with the window's size, which choosing changes
   el("Dropdown", "set_resolution").options = table.concat(res, "|")
   el("Dropdown", "set_resolution").value = index(res, Settings.Get("graphics.resolution")) - 1
   el("Dropdown", "set_windowmode").value = index(MODES, Settings.Get("graphics.windowMode")) - 1
   el("Toggle", "set_vsync").value = Settings.Get("graphics.vsync") and 1 or 0
   el("Dropdown", "set_framelimit").value = index(LIMITS, Settings.Get("graphics.frameLimit")) - 1
+  for name, key in pairs(RAYS) do
+    local box = el("Dropdown", "set_" .. name)
+    box.value = index(RAY_MODES, Settings.Get(key)) - 1
+    box.interactable = Settings.IsSupported(key) -- grey on a GPU without ray tracing
+  end
   el("Slider", "set_master").value = Settings.Get("audio.master")
   el("Slider", "set_music").value = Settings.Get("audio.music")
   el("Slider", "set_effects").value = Settings.Get("audio.effects")
@@ -224,7 +267,10 @@ end
 local function pick(info, list) return list[math.floor(info.value + 0.5) + 1] or list[1] end
 
 function M.OnQuality(self, info) setStr("graphics.quality", pick(info, QUALITY)) end
-function M.OnResolution(self, info) setStr("graphics.resolution", pick(info, Settings.Resolutions())) end
+function M.OnResolution(self, info) setStr("graphics.resolution", pick(info, self.resolutions or Settings.Resolutions())) end
+for name, key in pairs(RAYS) do
+  M["On_" .. name] = function(self, info) setStr(key, pick(info, RAY_MODES)) end
+end
 function M.OnWindowMode(self, info) setStr("graphics.windowMode", pick(info, MODES)) end
 function M.OnVsync(self, info)
   if Settings.Get("graphics.vsync") ~= (info.value >= 0.5) then
@@ -341,7 +387,9 @@ return M
 
 
 def main():
+    global STYLE
     for tname, t in TEMPLATES.items():
+        STYLE = t.get('style')
         d = os.path.join(ROOT, 'Templates', tname, 'Assets')
         pause_menu(t['main_menu']).dump(os.path.join(d, 'UI', 'PauseMenu.ui'))
         settings_menu(t['actions']).dump(os.path.join(d, 'UI', 'SettingsMenu.ui'))

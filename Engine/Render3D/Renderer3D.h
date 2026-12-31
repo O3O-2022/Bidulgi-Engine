@@ -478,6 +478,8 @@ private:
     bool prevIsCurrent = false; // the buffer of last frame's placements holds this frame's too (nothing moved for two frames): it is not written again
   };
   GpuGroup gpuCam_, gpuShadow_;
+  int gpuAutoSkip_ = 0;     // frames the automatic GPU culling stays off after finding the scene a poor fit (many runs, few objects each)
+  bool softwareGl_ = false; // the GL renderer is a software rasteriser (llvmpipe, WARP): the automatic GPU culling stays off
   uint64_t objectsHash_ = 0; // the object constants in the GPU buffer were made from items with this hash (GFX-15: not made again while it stays)
   PipelineHandle gpuCull_;
   BufferHandle gpuCullUbo_;

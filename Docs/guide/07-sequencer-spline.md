@@ -12,7 +12,7 @@ Level 작업 공간 아래 **Sequencer** 탭. 도구줄: 시퀀스 드롭다운(
 
 ## 2. 트랙과 키
 
-**+ 트랙**: Transform, 필드…, 애니메이션, 소리, 이펙트, 이벤트, 카메라 컷, 하위 시퀀스. 물체를 고르고 뷰포트나 Inspector에서 바꾼 뒤 **K**를 누르면 키가 들어갑니다(Transform 트랙이 없으면 생김).
+**+ 트랙**: Transform, 필드…, 애니메이션, 소리, 이펙트, 이벤트, 카메라 컷, 하위 시퀀스. 물체를 고르고 뷰포트나 Details에서 바꾼 뒤 **K**를 누르면 키가 들어갑니다(Transform 트랙이 없으면 생김).
 줄을 오른쪽 클릭해 구간·키 추가, 트랙 이름을 오른쪽 클릭해 음소거·삭제. Ctrl+휠 확대, Shift+휠 이동. 미리 보기로 바뀐 값은 닫기·플레이·저장 때 원래대로 돌아갑니다.
 
 <img src="../images/sequencer.jpg" width="100%" alt="키와 이벤트 구간, 오른쪽 Details에 Event 이름">
@@ -35,7 +35,7 @@ Level 작업 공간 아래 **Sequencer** 탭. 도구줄: 시퀀스 드롭다운(
 - **SplineScatter**: `배치` 버튼. `spacing`, `sideOffset`, `randomOffset`, `randomYaw`, `align`, `scale`, `seed` (최대 500개)
 - **SplineFollower**: `spline`, `speed`, `mode` Once/Loop/PingPong, `align`, `startAt`, `heightOffset`
 
-<img src="../images/spline.jpg" width="100%" alt="SplineMesh로 깔린 길과 Inspector의 Spline 설정">
+<img src="../images/spline.jpg" width="100%" alt="SplineMesh로 깔린 길과 Details의 Spline 설정">
 
 ## 6. 카메라 경로
 

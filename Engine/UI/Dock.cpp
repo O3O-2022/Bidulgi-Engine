@@ -425,6 +425,22 @@ void UIContext::DrawDock(Widget& w) {
       b.Rect(h.x, h.y, h.w, h.h, hot ? t.C("raise-hover") : t.C("raise"), 10, 1, t.C("line"));
       Text(h.x + (h.w - Measure(fs, "?")) * 0.5f, h.y + (h.h - fs) * 0.5f - 1, fs, hot ? t.C("fg") : t.C("fg-dim"), "?");
     }
+    if (n.sel >= 0 && n.sel < (int)n.tabs.size()) { // the selected panel's note, in the bar's free right part
+      const auto note = d.notes.find(n.tabs[n.sel]);
+      const auto rt = d.tabRects.find(n.tabs[n.sel]);
+      if (note != d.notes.end() && !note->second.empty() && rt != d.tabRects.end()) {
+        float used = 0;
+        for (const std::string& t2 : n.tabs)
+          if (const auto r2 = d.tabRects.find(t2); r2 != d.tabRects.end()) used = std::max(used, r2->second.x + r2->second.w);
+        const DockRect help = d.HelpRect(i);
+        const float nfs = t.FontSize("overlay", 11), nw = Measure(nfs, note->second) + 16;
+        const float right = help.w > 0 ? help.x - 8 : used + nw + 8, x = right - nw, y = rt->second.y + (rt->second.h - 18) * 0.5f;
+        if (x >= used + 4) {
+          b.Rect(x, y, nw, 18, t.C("panel"), 9, 1, t.C("line"));
+          Text(x + 8, y + (18 - nfs) * 0.5f - 1, nfs, t.C("fg-dim"), note->second);
+        }
+      }
+    }
     for (int k = 0; k < (int)n.tabs.size(); ++k) {
       auto rt = d.tabRects.find(n.tabs[k]);
       if (rt == d.tabRects.end()) continue;
