@@ -2,6 +2,7 @@
 #include "Core/Log.h"
 #include "Core/Reflection.h"
 #include "GameUI/GameUIComponents.h"
+#include "GameUI/UIStyle.h"
 #include "Scripting/GameSettings.h"
 #include "Scene/Prefab.h"
 #include "Scene/Scene.h"
@@ -104,17 +105,28 @@ bool UIRuntime::Close(Scene& scene, CommandBus& bus, const std::string& name) {
   if (!scene.Find(id)) return false;
   // elements that have a way out (UIMotion.disappear) play it; the screen goes when the longest one is done
   float longest = 0;
-  std::vector<std::string> stack{id};
+  static UIStyles styles; // the way out may come from a style (the element's or one above it)
+  std::vector<std::pair<std::string, std::string>> stack{{id, {}}};
   while (!stack.empty()) {
-    SceneObject* o = scene.Find(stack.back());
+    const std::string object = stack.back().first;
+    std::string style = stack.back().second;
     stack.pop_back();
+    SceneObject* o = scene.Find(object);
     if (!o) continue;
-    stack.insert(stack.end(), o->children.begin(), o->children.end());
+    Component* lc = o->Find("UILook");
+    UILook look = lc ? *static_cast<const UILook*>(lc->data) : UILook{};
+    const std::string styleClass = look.styleClass;
+    if (!look.style.empty()) style = look.style;
+    for (const std::string& child : o->children) stack.push_back({child, style});
     Component* e = o->Find("UIElement");
-    Component* m = e ? o->Find("UIMotion") : nullptr;
-    if (!m) continue;
-    const UIMotion& motion = *static_cast<const UIMotion*>(m->data);
+    if (!e) continue;
     UIElement& element = *static_cast<UIElement*>(e->data);
+    Component* m = o->Find("UIMotion");
+    UIMotion motion = m ? *static_cast<const UIMotion*>(m->data) : UIMotion{};
+    if (!style.empty()) {
+      UIElement copy = element;
+      styles.Apply(style, styleClass, UIStyles::AssetsDir(), copy, look, motion);
+    }
     if (motion.disappear == UIAnim::None || motion.duration <= 0 || !element.visible) continue;
     element.visible = false;
     longest = std::max(longest, motion.duration);

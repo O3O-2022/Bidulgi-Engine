@@ -41,8 +41,10 @@ const char* kAction = R"JSON({
                    "UILook": { "outlineWidth": 3, "outlineColor": [1,0.95,0.85,0.95], "shadowColor": [0,0,0,0.55], "shadowOffset": [0,6],
                                "fillGradient": true, "fillGradientColor": [1,0.66,0.12,1], "fillPadding": 5 },
                    "UIMotion": { "ghost": true, "ghostDelay": 0.45, "ghostTime": 0.3, "valueTime": 0.1 } },
-  "Slider":      { "UIElement": { "fillColor": [1,0.55,0.12,1] } },
-  "Toggle":      { "UIElement": { "fillColor": [1,0.55,0.12,1] } },
+  "Slider":      { "UIElement": { "fillColor": [1,0.55,0.12,1] },
+                   "UILook": { "knobColor": [1,0.66,0.16,1], "knobCorner": 7, "knobOutlineWidth": 3, "knobOutlineColor": [1,0.93,0.72,1] } },
+  "Toggle":      { "UIElement": { "fillColor": [1,0.55,0.12,1] },
+                   "UILook": { "knobCorner": 3, "knobOutlineWidth": 3, "knobOutlineColor": [1,0.72,0.25,1] } },
   "Dropdown":    { "UIElement": { "color": [0.2,0.1,0.12,0.95], "cornerRadius": 4 }, "UILook": { "outlineWidth": 2, "outlineColor": [1,0.72,0.25,0.9] } },
   "title":       { "UIElement": { "fontSize": 84 },
                    "UILook": { "textGradient": true, "textGradientColor": [1,0.5,0.08,1], "textOutlineWidth": 6, "textShadowOffset": [0,8], "textShadowBlur": 6 } },
@@ -60,8 +62,10 @@ const char* kPixel = R"JSON({
                    "UIMotion": { "pressedScale": 0.96, "stateTime": 0 } },
   "ProgressBar": { "UIElement": { "color": [0.1,0.1,0.16,1], "fillColor": [0.9,0.3,0.28,1], "cornerRadius": 0 },
                    "UILook": { "outlineWidth": 4, "outlineColor": [0.95,0.95,0.9,1], "fillPadding": 7 } },
-  "Slider":      { "UIElement": { "fillColor": [0.95,0.75,0.25,1] } },
-  "Toggle":      { "UIElement": { "fillColor": [0.24,0.55,0.34,1] } },
+  "Slider":      { "UIElement": { "fillColor": [0.95,0.75,0.25,1] },
+                   "UILook": { "knobColor": [0.95,0.75,0.25,1], "knobCorner": 0, "knobOutlineWidth": 4, "knobOutlineColor": [0.95,0.95,0.9,1] } },
+  "Toggle":      { "UIElement": { "fillColor": [0.24,0.55,0.34,1] },
+                   "UILook": { "knobCorner": 0, "knobOutlineWidth": 4, "knobOutlineColor": [0.95,0.95,0.9,1] } },
   "InputField":  { "UIElement": { "cornerRadius": 0 } },
   "Dropdown":    { "UIElement": { "color": [0.2,0.22,0.36,1], "cornerRadius": 0 }, "UILook": { "outlineWidth": 4, "outlineColor": [0.95,0.95,0.9,1] } },
   "title":       { "UIElement": { "fontSize": 72 }, "UILook": { "textShadowOffset": [5,5] } },
@@ -153,6 +157,12 @@ struct UIStyles::Sheet {
     return merged.emplace(key, std::move(all)).first->second;
   }
 };
+
+namespace {
+std::string g_assetsDir;
+}
+void UIStyles::SetAssetsDir(const std::string& dir) { g_assetsDir = dir; }
+const std::string& UIStyles::AssetsDir() { return g_assetsDir; }
 
 UIStyles::UIStyles() = default;
 UIStyles::~UIStyles() = default;

@@ -123,6 +123,7 @@ UIElement가 있는 오브젝트에 **UILook** 컴포넌트를 더하면(Details
 | | `textOutlineWidth` · `textOutlineColor` | 글자 외곽선(글자 크기의 약 1/6까지) |
 | | `textShadowColor` · `textShadowOffset` · `textShadowBlur` | 글자 그림자 |
 | | `textGradient` · `textGradientColor` · `textGradientAngle` | 글자 두 색 |
+| 손잡이·체크 상자 | `knobColor` · `knobCorner`(-1 = 둥근 손잡이, 0 = 네모) · `knobOutlineWidth` · `knobOutlineColor` | 슬라이더 손잡이·트랙과 토글 상자. 기본값은 원래 모습 |
 | 채움 (진행 막대) | `fillShape` | `Right`(기본)·`Left`·`Up`·`Down`·`Radial`(원형 게이지) |
 | | `fillImage` | 채워진 부분에 그릴 그림(늘리지 않고 잘라서). 요소의 `image`는 빈 바 |
 | | `fillGradient` · `fillGradientColor` · `fillGradientAngle` | 채움 두 색 (찬 만큼 드러남) |
@@ -174,7 +175,7 @@ UIElement 오브젝트에 **UIMotion**을 더하면 코드 없이 움직입니�
 - **요소에서 고친 값(기본값이 아닌 값)이 우선**입니다. 기본값으로 되돌리면 다시 스타일을 따릅니다.
 - `kind`·`text`·`value`·`bind`·`onClick`·`visible`처럼 요소 자체를 정하는 값은 스타일에 넣을 수 없습니다(경고).
 - 내장 3종에는 `title`·`danger`(액션은 `combo`도) 클래스가 있습니다. 내장을 고치려면 `Engine/GameUI/UIStyle.cpp`의 글을 복사해 파일로 두고 그 경로를 고르거나, 프로젝트 Assets에 같은 이름(`action.uistyle`)으로 둡니다.
-- 한계: 스타일로 준 `disappear`는 화면을 닫을 때(`UI.Close`) 기다려 주지 않습니다(`visible = false`에는 적용).
+- 스타일로 준 `disappear`도 `UI.Close`가 다 움직일 때까지 기다립니다.
 
 검사: `BDG_UISTYLE_TEST`(상속, 종류·클래스, 요소 값 우선, 핫 리로드, 내장 3종).
 

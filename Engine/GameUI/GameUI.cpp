@@ -458,6 +458,7 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
   lastClock_ = now;
   if (!animate) anims_.clear();
   assets = assetsDir;
+  UIStyles::SetAssetsDir(assetsDir);
   stepping_ = true;
   Layout(scene, view);
   stepping_ = false;
@@ -624,7 +625,11 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
         box(i, i.r, e.color, rad);
         const float side = std::min(i.r.h - 8 * s, 40 * s), bx = i.r.x + 4 * s, by = i.r.y + (i.r.h - side) * 0.5f;
         const bool on = e.value >= 0.5f;
-        b.Rect(bx, by, side, side, on ? e.fillColor : kFieldFill, 4 * s, (e.hovered ? 2.5f : 1.5f) * s, Color{1, 1, 1, e.hovered ? 0.8f : 0.5f});
+        const UILook& L = *i.look;
+        const Color off = L.knobColor.a > 0 ? L.knobColor : kFieldFill;
+        const float corner = L.knobCorner < 0 ? 4 * s : L.knobCorner * s;
+        if (L.knobOutlineWidth < 0) b.Rect(bx, by, side, side, on ? e.fillColor : off, corner, (e.hovered ? 2.5f : 1.5f) * s, Color{1, 1, 1, e.hovered ? 0.8f : 0.5f});
+        else b.Rect(bx, by, side, side, on ? e.fillColor : off, corner, (L.knobOutlineWidth + (e.hovered ? 1.f : 0.f)) * s, L.knobOutlineColor);
         if (on) {
           b.Line(bx + side * 0.22f, by + side * 0.52f, bx + side * 0.42f, by + side * 0.72f, 3 * s, Color{1, 1, 1, 1});
           b.Line(bx + side * 0.42f, by + side * 0.72f, bx + side * 0.78f, by + side * 0.3f, 3 * s, Color{1, 1, 1, 1});
@@ -636,12 +641,16 @@ void GameUI::Draw(Scene& scene, Batch2D& b, Font* font, RHI& rhi, const Rect& vi
         const UILook& L = *i.look;
         const float v = std::clamp(e.value, 0.f, 1.f), th = std::max(6 * s, i.r.h * 0.2f), ty = i.r.y + (i.r.h - th) * 0.5f;
         const float knob = std::min(i.r.h, 34 * s), kx = i.r.x + knob * 0.5f + (i.r.w - knob) * v;
-        box(i, {i.r.x, ty, i.r.w, th}, e.color.a > 0 ? e.color : kBarFill, th * 0.5f);
+        const float track = L.knobCorner < 0 ? th * 0.5f : std::min(L.knobCorner * s, th * 0.5f);
+        box(i, {i.r.x, ty, i.r.w, th}, e.color.a > 0 ? e.color : kBarFill, track);
         if (L.fillGradient) b.Ramp(i.r.x, ty, i.r.w, th, L.fillGradientColor, L.fillGradientAngle);
-        b.Rect(i.r.x, ty, kx - i.r.x, th, e.fillColor, th * 0.5f);
+        b.Rect(i.r.x, ty, kx - i.r.x, th, e.fillColor, track);
         b.EndRamp();
-        b.Rect(kx - knob * 0.5f, i.r.y + (i.r.h - knob) * 0.5f, knob, knob, e.pressed ? Shade(Color{1, 1, 1, 1}, 0.8f) : Color{1, 1, 1, 1}, knob * 0.5f,
-               e.hovered ? 2 * s : 0, kAccent);
+        const Color face = L.knobColor.a > 0 ? L.knobColor : Color{1, 1, 1, 1};
+        const bool usual = L.knobOutlineWidth < 0;
+        b.Rect(kx - knob * 0.5f, i.r.y + (i.r.h - knob) * 0.5f, knob, knob, e.pressed ? Shade(face, 0.8f) : face,
+               L.knobCorner < 0 ? knob * 0.5f : std::min(L.knobCorner * s, knob * 0.5f),
+               usual ? (e.hovered ? 2 * s : 0) : (L.knobOutlineWidth + (e.hovered ? 1.f : 0.f)) * s, usual ? kAccent : L.knobOutlineColor);
         break;
       }
       case UIKind::InputField: { // a field, its text (or the placeholder) and a caret while focused

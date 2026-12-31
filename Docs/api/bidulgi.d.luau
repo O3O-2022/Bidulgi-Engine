@@ -576,6 +576,8 @@ export type UIElement = {
 }
 
 export type UILook = {
+  style: string,
+  styleClass: string,
   gradient: boolean,
   gradientColor: any,
   gradientAngle: number,
@@ -585,6 +587,10 @@ export type UILook = {
   shadowOffset: Vector3,
   shadowBlur: number,
   corners: any,
+  knobColor: any,
+  knobCorner: number,
+  knobOutlineWidth: number,
+  knobOutlineColor: any,
   font: string,
   textGradient: boolean,
   textGradientColor: any,
