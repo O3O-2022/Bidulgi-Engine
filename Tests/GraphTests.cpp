@@ -7,6 +7,7 @@
 #include "Graph/GraphDoc.h"
 #include "Graph/GraphRoute.h"
 #include "Graph/GraphRunner.h"
+#include "Graph/GraphTrace.h"
 #include "Scene/Components.h"
 #include "Scene/SampleComponents.h"
 #include "bdg_test.h"
@@ -583,6 +584,36 @@ TEST_CASE("graph functions: the file keeps them; a graph without any is written 
   CHECK(Graph::Parse(plain)->Write() == plain);
 }
 
+TEST_CASE("graph functions: inputs and outputs, a call after a call, defaults") {
+  Fixture f;
+  f.files["fn.graph"] = kFn;
+  f.Attach("fn.graph");
+  f.runner.Begin(f.scene, f.bus, nullptr);
+  f.runner.Frame(f.scene, f.bus, 0.016);
+  // 0 + 5 = 5 kept in got; then +1 (the default) = 6; got = 5*100 + 6
+  CHECK(f.runner.VarsJson("hero") == R"({"got":506,"total":6})");
+}
+
+TEST_CASE("graph functions: a wait inside goes on, and only the Return continues the caller") {
+  Fixture f;
+  f.files["w.graph"] =
+      R"({"v":1,"vars":{"n":{"type":"float","default":0}},"functions":{"Later":{"in":{},"out":{}}}})" "\n"
+      R"({"id":"go","op":"Event.Start"})" "\n"
+      R"({"id":"c","op":"Call.Later","after":"go"})" "\n"
+      R"({"id":"after","op":"Set","after":"c","in":{"var":"n","value":"n+10"}})" "\n"
+      R"({"id":"in","op":"Fn.Entry","fn":"Later"})" "\n"
+      R"({"id":"w","op":"Api.Game.Wait","fn":"Later","after":"in","in":{"seconds":0.1}})" "\n"
+      R"({"id":"one","op":"Set","fn":"Later","after":"w","in":{"var":"n","value":"n+1"}})" "\n"
+      R"({"id":"ret","op":"Fn.Return","fn":"Later","after":"one"})" "\n";
+  f.Attach("w.graph");
+  f.runner.Begin(f.scene, f.bus, nullptr);
+  f.runner.Frame(f.scene, f.bus, 0.05);
+  CHECK(f.runner.VarsJson("hero") == R"({"n":0})" && f.runner.Waiting() == 1);
+  f.runner.Frame(f.scene, f.bus, 0.05);
+  f.runner.Frame(f.scene, f.bus, 0.05);
+  CHECK(f.runner.VarsJson("hero") == R"({"n":11})" && f.runner.Waiting() == 0);
+}
+
 TEST_CASE("graph functions: a function that reaches itself is refused; lines do not cross functions") {
   const auto g = Graph::Parse(
       R"({"v":1,"functions":{"A":{"in":{},"out":{}},"B":{"in":{},"out":{}}}})" "\n"
@@ -598,6 +629,42 @@ TEST_CASE("graph functions: a function that reaches itself is refused; lines do 
   CHECK(!g->Find("cross")->error.empty());
   CHECK(g->Find("c")->error.empty());
   CHECK(g->Expanded()->nodes.size() < 30); // the refused calls are not opened up
+}
+
+TEST_CASE("graph functions: a breakpoint inside a function holds the line, F10 steps on, the trace names the file's nodes") {
+  Fixture f;
+  f.files["fn.graph"] = kFn;
+  f.Attach("fn.graph");
+  GraphTrace trace;
+  trace.object = "hero";
+  trace.breakpoints.insert("add");
+  f.runner.trace = &trace;
+  f.runner.Begin(f.scene, f.bus, nullptr);
+  f.runner.Frame(f.scene, f.bus, 0.016);
+  CHECK(f.runner.Held() == 1 && trace.StoppedAt() == "add");
+  CHECK(f.runner.VarsJson("hero") == R"({"got":0,"total":0})");
+  trace.breakpoints.clear();
+  f.runner.Continue(f.scene, f.bus);
+  CHECK(f.runner.Held() == 0 && f.runner.VarsJson("hero") == R"({"got":506,"total":6})");
+}
+
+TEST_CASE("graph functions: a local hides the graph variable of the same name and starts over at every call") {
+  Fixture f;
+  f.files["l.graph"] =
+      R"({"v":1,"vars":{"n":{"type":"float","default":100},"seen":{"type":"float","default":0}},"functions":{"Count":{"in":{},"out":{},"locals":{"n":{"type":"float","default":0}}}}})" "\n"
+      R"({"id":"go","op":"Event.Start"})" "\n"
+      R"({"id":"a","op":"Call.Count","after":"go"})" "\n"
+      R"({"id":"b","op":"Call.Count","after":"a"})" "\n"
+      R"({"id":"in","op":"Fn.Entry","fn":"Count"})" "\n"
+      R"({"id":"inc","op":"Set","fn":"Count","after":"in","in":{"var":"n","value":"n+1"}})" "\n"
+      R"({"id":"tell","op":"Set","fn":"Count","after":"inc","in":{"var":"seen","value":"seen*10+n"}})" "\n"
+      R"({"id":"ret","op":"Fn.Return","fn":"Count","after":"tell"})" "\n";
+  f.Attach("l.graph");
+  f.runner.Begin(f.scene, f.bus, nullptr);
+  f.runner.Frame(f.scene, f.bus, 0.016);
+  CHECK(f.runner.VarsJson("hero") == R"({"n":100,"seen":11})");
+  const auto g = Graph::Parse(f.files["l.graph"]);
+  CHECK(Graph::Parse(g->Write())->functions[0].locals.size() == 1);
 }
 
 TEST_CASE("graph functions: calls nested too deep stop with a message instead of growing without end") {
