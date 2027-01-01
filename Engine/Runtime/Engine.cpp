@@ -3523,8 +3523,8 @@ bdg_result bdg_engine_run(bdg_engine* e) {
           const int wsNow = Workspace(e);
           if (wsNow != e->lastWorkspace && e->lastWorkspace == 1) SwapGraphLayout(e, false); // first back to the level's, whatever comes next
           if (wsNow != e->lastWorkspace && (wsNow == 2 || e->lastWorkspace == 2)) SwapAnimLayout(e, wsNow == 2); // lane C
-          else if (wsNow == 2 && e->animShownMode >= 0 && e->animShownMode != (int)e->animEditor.workMode) ShowAnimMode(e, false); // the mode changed
           if (wsNow != e->lastWorkspace && wsNow == 1) SwapGraphLayout(e, true);
+          if (wsNow == 2 && wsNow == e->lastWorkspace && e->animShownMode >= 0 && e->animShownMode != (int)e->animEditor.workMode) ShowAnimMode(e, false); // the mode changed
           if (wsNow != e->lastWorkspace)
             if (bdg::Widget* dw = e->editor->Find("dock"); dw && dw->dock) {
               if (wsNow != 0) dw->dock->SelectPanel("scene");

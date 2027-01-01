@@ -7,7 +7,7 @@
 // to 몽타주, and in 애님 그래프 the preview runs the graph: a variable value set in Details (Speed) moves its state machine
 // to Run, "내 그래프" lists the machines and the variables.
 namespace animmodestest {
-std::string skeleton = "-", animation = "-", montage = "-", graph = "-", assets = "-", preview = "-", mine = "-", chips = "-";
+std::string skeleton = "-", animation = "-", montage = "-", graph = "-", assets = "-", preview = "-", mine = "-", chips = "-", overlap = "-", arranged = "-", pushed = "-";
 int phase = 0, phaseFrame = 0, sub = 0;
 std::string graphPath;
 bool selected = false; // the Speed variable was picked in "내 그래프" (Details shows it)
@@ -83,7 +83,7 @@ void InjectAnimModesTest(bdg_engine* e, int frame, float scale) {
     phaseFrame = frame;
     return;
   }
-  static const int shot = std::getenv("BDG_ANIMMODES_SHOT") ? std::atoi(std::getenv("BDG_ANIMMODES_SHOT")) : 0; // hold on that mode (1 스켈레톤, 4 애니메이션, 2 몽타주, 3 애님 그래프) for a picture
+  static const int shot = std::getenv("BDG_ANIMMODES_SHOT") ? std::atoi(std::getenv("BDG_ANIMMODES_SHOT")) : 0; // hold on that mode (1 스켈레톤, 4 애니메이션, 2 몽타주, 3 애님 그래프, 5 포즈 그래프, 6 겹침, 7 정렬 뒤, 8 겹치게 추가한 뒤) for a picture
   const int since = frame - phaseFrame;
   float x = 0, y = 0;
   switch (phase) {
@@ -145,6 +145,13 @@ void InjectAnimModesTest(bdg_engine* e, int frame, float scale) {
           ag.EditTransition(*m, tr, t);
         }
         ag.OpenMachine(-1);
+        // the longest node titles and the wires between them: Slot -> Output Pose, Layered Blend per Bone (nothing is cut)
+        using Op = bdg::AnimGraphDef::PoseNode::Op;
+        const int lay = ag.AddNode(*m, Op::Layered, 260.f, 140.f);
+        const int slot = ag.AddNode(*m, Op::Slot, 520.f, 140.f);
+        ag.Connect(*m, 0, lay, 0);
+        ag.Connect(*m, lay, slot, 0);
+        if (auto d = ag.Doc()) ag.Connect(*m, slot, d->OutputNode(), 0);
       }
       if (since == 3) {
         if (ed.ControlCenter("mode.graph", x, y)) click(x, y);
@@ -196,14 +203,54 @@ void InjectAnimModesTest(bdg_engine* e, int frame, float scale) {
       }
       if (sub == 3) {
         if (shot == 3) return;
+        if (shot == 5) { ag.OpenMachine(-1); return; } // the AnimGraph (pose graph) for a picture
+        next();
+        ag.OpenMachine(-1);
+      }
+      break;
+    case 6: { // nodes over each other: a saved graph with one hides behind another fails Fits; 정렬 (Arrange) spreads them; adding pushes
+      auto d = ag.Doc();
+      const int out = d ? d->OutputNode() : -1;
+      if (!d || out < 0) { next(); break; }
+      if ((shot == 6 && since >= 5) || (shot == 7 && since >= 9) || (shot == 8 && since >= 13)) return; // pictures: overlapped, arranged, adding over the Output
+      if (since == 1) { // Layered Blend per Bone onto the Output Pose (what the old picture showed)
+        for (size_t i = 0; i < d->pose.size(); ++i)
+          if (d->pose[i].op == bdg::AnimGraphDef::PoseNode::Op::Layered) {
+            bdg::AnimGraphDef::PoseNode n = d->pose[i];
+            n.x = d->pose[out].x + 10, n.y = d->pose[out].y + 5;
+            ag.EditNode(*m, (int)i, n);
+          }
+      }
+      if (since == 5) {
+        std::string why;
+        overlap = !ag.Fits(&why) && why.find("over each other") != std::string::npos ? "1" : "0";
+        if (overlap == "0") bdg::LogWarn("animmodes test: overlapping nodes were not noticed ({})", why);
+        if (ag.ControlCenter("arrange", x, y)) click(x, y); else ag.Arrange(*m);
+      }
+      if (since == 9) {
+        std::string why;
+        arranged = ag.Fits(&why) ? "1" : "0";
+        if (arranged == "0") bdg::LogWarn("animmodes test: after 정렬: {}", why);
+        // adding a node where another one is pushes it (and what follows) to the right: no overlap
+        auto d2 = ag.Doc();
+        if (d2) {
+          const float ox = d2->pose[d2->OutputNode()].x, oy = d2->pose[d2->OutputNode()].y;
+          ag.AddNode(*m, bdg::AnimGraphDef::PoseNode::Op::Slot, ox, oy);
+        }
+      }
+      if (since == 13) {
+        std::string why;
+        pushed = ag.Fits(&why) ? "1" : "0";
+        if (pushed == "0") bdg::LogWarn("animmodes test: after adding over the Output: {}", why);
         next();
       }
       break;
+    }
     default: break;
   }
 }
 void ReportAnimModesTest(bdg_engine*) {
   using namespace animmodestest;
-  bdg::LogInfo("animmodes test: skeleton={} chips={} animation={} assets={} montage={} graph={} mine={} preview={}", skeleton, chips, animation, assets, montage, graph, mine, preview);
+  bdg::LogInfo("animmodes test: skeleton={} chips={} animation={} assets={} montage={} graph={} mine={} preview={} overlap={} arranged={} pushed={}", skeleton, chips, animation, assets, montage, graph, mine, preview, overlap, arranged, pushed);
 }
 BDG_EDITOR_TEST("BDG_ANIMMODES_TEST", InjectAnimModesTest, ReportAnimModesTest)
