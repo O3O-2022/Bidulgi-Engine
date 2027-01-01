@@ -429,10 +429,11 @@ struct GraphExec : GraphSlotEnv {
   }
 
   // ---- execution ----
+  static const std::string& Shown(const PNode& n) { return n.src->traceAs.empty() ? n.src->id : n.src->traceAs; } // the file's node
   bool Chain(int from, Pin pin) {
     const PNode& f = p.nodes[(size_t)from];
     for (int n : f.next[pin]) {
-      if (tr) tr->Edge(f.src->id, kPinName[pin], p.nodes[(size_t)n].src->id);
+      if (tr && !p.nodes[(size_t)n].src->hidden) tr->Edge(Shown(f), kPinName[pin], Shown(p.nodes[(size_t)n]));
       if (!Exec(n)) return false;
     }
     return true;
@@ -457,14 +458,14 @@ struct GraphExec : GraphSlotEnv {
     if (stop) return false;
     const PNode& n = p.nodes[(size_t)index];
     if (!n.src->error.empty()) return true; // shown red in the editor, skipped here
-    if (tr) { // GX-1: a breakpoint (or the next node after an F10 step) holds this line; the run's other lines go on
+    if (tr && !n.src->hidden) { // GX-1: a breakpoint (or the next node after an F10 step) holds this line; the run's other lines go on
       if (index == skip) skip = -1;
-      else if (step || tr->breakpoints.count(n.src->id)) {
+      else if (step || tr->breakpoints.count(Shown(n))) {
         Hold(index);
-        tr->Stop(n.src->id);
+        tr->Stop(Shown(n));
         return true;
       }
-      tr->Node(n.src->id);
+      tr->Node(Shown(n));
     }
     if (++steps > r.maxSteps) {
       error = std::format("more than {} nodes in one run (a loop that does not end?)", r.maxSteps);
@@ -486,7 +487,7 @@ struct GraphExec : GraphSlotEnv {
           const GValue iv = GValue::Num((double)i);
           SetResult(n, 0, iv);
           SetResult(n, 1, iv);
-          if (tr) tr->Value(n.outName[1], iv.ToJson());
+          if (tr) tr->Value(n.src->traceAs.empty() ? n.outName[1] : Shown(n) + ".index", iv.ToJson());
           if (!Chain(index, kBody)) return false;
         }
         return Chain(index, kThen);
@@ -547,8 +548,8 @@ namespace {
 std::shared_ptr<const GraphRunner::Prog> Translate(const std::shared_ptr<Graph>& g, const std::vector<GraphNodeDesc>& lib) {
   auto prog = std::make_shared<GraphRunner::Prog>();
   GraphRunner::Prog& p = *prog;
-  p.graph = g;
-  const Graph& gr = *g;
+  p.graph = g->functions.empty() ? g : g->Expanded(); // calls run as copies of their function
+  const Graph& gr = *p.graph;
   std::map<std::string, int> index;
   for (size_t i = 0; i < gr.nodes.size(); ++i) index.emplace(gr.nodes[i].id, (int)i); // the first of a duplicate id (Graph::Find)
   // variables: declared ones and the ones a Set names
@@ -579,7 +580,7 @@ std::shared_ptr<const GraphRunner::Prog> Translate(const std::shared_ptr<Graph>&
     else if (n.op == "For") pn.x = XKind::For;
     else if (n.op == "Set") pn.x = XKind::Set;
     else if (n.op == "Log") pn.x = XKind::Log;
-    else if (IsGraphValueOp(n.op) || IsGraphEventOp(n.op)) pn.x = XKind::Then;
+    else if (IsGraphValueOp(n.op) || IsGraphEventOp(n.op) || n.op == "Fn.Pass") pn.x = XKind::Then;
     else if (api && api->request.rfind("wait.", 0) == 0) {
       pn.x = XKind::Wait;
       pn.wait = api->request == "wait.time" ? Wait::Time : api->request == "wait.event" ? Wait::Event : api->request == "wait.until" ? Wait::Until : Wait::Other;
@@ -594,7 +595,7 @@ std::shared_ptr<const GraphRunner::Prog> Translate(const std::shared_ptr<Graph>&
     auto add = [&](const std::string& pin) {
       PIn in;
       in.pin = &pin;
-      in.full = n.id + "." + pin;
+      in.full = (n.traceAs.empty() ? n.id : n.traceAs) + "." + pin;
       if (const GraphNodeIn* x = n.Input(pin)) in.root = -1, in.root = x->expr.Ok() ? 0 : -1; // lowered below
       pn.in.push_back(std::move(in));
     };
@@ -951,7 +952,7 @@ std::string GraphRunner::VarsJson(const std::string& object) const {
     std::string o = "{";
     if (i.prog)
       for (size_t k = 0; k < i.prog->varNames.size(); ++k)
-        if (i.hasVar[k]) o += std::format("{}\"{}\":{}", o.size() > 1 ? "," : "", i.prog->varNames[k], i.vars[k].ToJson());
+        if (i.hasVar[k] && i.prog->varNames[k].find("__") == std::string::npos) o += std::format("{}\"{}\":{}", o.size() > 1 ? "," : "", i.prog->varNames[k], i.vars[k].ToJson());
     return o + "}";
   }
   return "{}";

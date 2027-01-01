@@ -334,6 +334,76 @@ bool GraphEditor::Linked(const std::string& newId, const LinkChoice& c, const st
   return false;
 }
 
+namespace {
+// `from` -> `to` where an expression reads the variable: a whole name, not inside '…' or "…", not the member of "a.b".
+std::string Renamed(const std::string& text, const std::string& from, const std::string& to) {
+  std::string out;
+  auto part = [](unsigned char c) { return std::isalnum(c) || c == '_' || c >= 0x80; };
+  char quote = 0;
+  for (size_t i = 0; i < text.size();) {
+    const unsigned char c = (unsigned char)text[i];
+    if (quote) {
+      if (c == quote) quote = 0;
+      out += text[i++];
+      continue;
+    }
+    if (c == '\'' || c == '"') {
+      quote = (char)c;
+      out += text[i++];
+      continue;
+    }
+    if (!part(c)) {
+      out += text[i++];
+      continue;
+    }
+    size_t j = i;
+    while (j < text.size() && part((unsigned char)text[j])) ++j;
+    const std::string word = text.substr(i, j - i);
+    out += word == from && !(i > 0 && text[i - 1] == '.') ? to : word;
+    i = j;
+  }
+  return out;
+}
+} // namespace
+
+bool GraphEditor::RenameVariable(EditorModel& model, const std::string& from, const std::string& to) {
+  GraphDoc* d = Doc();
+  if (!d || from == to || to.empty() || std::isdigit((unsigned char)to[0])) return false;
+  for (const char c : to)
+    if (!std::isalnum((unsigned char)c) && c != '_' && (unsigned char)c < 0x80) return false; // a name an expression can read
+  for (const char* r : kReserved)
+    if (to == r) return false;
+  if (d->graph->Find(to)) return false;
+  Graph g;
+  g.vars = d->graph->vars;
+  bool found = false;
+  for (GraphVarDecl& v : g.vars) {
+    if (v.name == to) return false;
+    if (v.name == from) v.name = to, found = true;
+  }
+  if (!found) return false;
+  std::set<std::string> gets; // Get nodes: their pin carries the name too, and others read them as "node.pin"
+  for (const GraphNode& n : d->graph->nodes)
+    if (n.op == "Expr" && n.raw.empty() && std::any_of(n.in.begin(), n.in.end(), [&](const GraphNodeIn& i) { return i.pin == from && i.text == from; })) gets.insert(n.id);
+  std::vector<std::pair<std::string, std::string>> edits;
+  for (const GraphNode& n : d->graph->nodes) {
+    if (!n.raw.empty() || n.op == "Note") continue;
+    GraphNode c = n;
+    bool changed = false;
+    for (GraphNodeIn& in : c.in) {
+      std::string text = n.op == "Set" && in.pin == "var" ? (in.text == from ? to : in.text) : Renamed(in.text, from, to);
+      for (const std::string& id : gets)
+        if (text == id + "." + from) text = id + "." + to;
+      if (gets.count(n.id) && in.pin == from) in.pin = to, changed = true;
+      if (text != in.text) in.text = text, changed = true;
+    }
+    if (changed) edits.emplace_back(n.id, Graph::NodeLine(c));
+  }
+  ApplyEdits(model, "rename variable " + from + " to " + to, edits, -1, GraphDocs::VarsJson(g));
+  if (selectedVar_ == from) selectedVar_ = to;
+  return true;
+}
+
 std::string GraphEditor::NewVariable(EditorModel& model, const std::string& node, const std::string& pin, LinkSide side, float gx, float gy) {
   GraphDoc* d = Doc();
   const GraphNode* target = d ? d->graph->Find(node) : nullptr;
@@ -438,7 +508,7 @@ void GraphEditor::DrawGhost(Batch2D& b, UIContext& ui, const Theme& t, float nfs
   auto ghost = [&](const Entry& e, float sx, float sy, const std::string& hint) {
     const GraphNode n = FreshNode(e.op);
     ++ghosts_;
-    const float w = (e.spec.compact ? kOpW : kNodeW) * zoom, h = NodeHeight(e.spec, n) * zoom;
+    const float w = NodeWidth(e.spec) * zoom, h = NodeHeight(e.spec, n) * zoom;
     b.Rect(sx, sy, w, h, A(t.C("fg"), 0.06f), std::max(2.f, 4.f * zoom));
     dashed(sx, sy, w, h, A(t.C("fg"), 0.75f));
     b.PushClip(sx, sy, w, h);
@@ -450,7 +520,7 @@ void GraphEditor::DrawGhost(Batch2D& b, UIContext& ui, const Theme& t, float nfs
     for (const Entry& e : Catalog())
       if (e.op == listDragOp_) {
         const GraphNode n = FreshNode(e.op);
-        const float w = (e.spec.compact ? kOpW : kNodeW) * zoom, h = NodeHeight(e.spec, n) * zoom;
+        const float w = NodeWidth(e.spec) * zoom, h = NodeHeight(e.spec, n) * zoom;
         ghost(e, mouseX_ - w * 0.5f, mouseY_ - h * 0.5f, e.desc);
       }
     return;
@@ -603,23 +673,19 @@ void GraphEditor::BuildOverviewRows() { // GX-3: "개요": the events (with how 
   listRows_.clear();
   const GraphDoc* d = Doc();
   if (!d) return;
+  auto header = [&](const char* text, const char* section) {
+    ListRow h;
+    h.header = true;
+    h.text = text;
+    h.section = section;
+    listRows_.push_back(std::move(h));
+  };
   bool events = false, vars = false;
   for (const OverviewRow& o : GraphOverview(*d->graph)) {
-    if (o.kind == "event" && !events) {
-      events = true;
-      ListRow h;
-      h.header = true;
-      h.text = "언제";
-      h.section = "ev";
-      listRows_.push_back(std::move(h));
-    }
+    if (o.kind == "event" && !events) events = true, header("이벤트", "ev");
     if (o.kind == "var" && !vars) {
-      vars = true;
-      ListRow h;
-      h.header = true;
-      h.text = "변수";
-      h.section = "var";
-      listRows_.push_back(std::move(h));
+      if (!events) events = true, header("이벤트", "ev");
+      vars = true, header("변수", "var");
     }
     ListRow r;
     r.text = o.title;
@@ -629,12 +695,8 @@ void GraphEditor::BuildOverviewRows() { // GX-3: "개요": the events (with how 
     r.count = o.count;
     listRows_.push_back(std::move(r));
   }
-  if (listRows_.empty()) {
-    ListRow r;
-    r.header = true;
-    r.text = "이벤트도 변수도 없습니다";
-    listRows_.push_back(std::move(r));
-  }
+  if (!events) header("이벤트", "ev"); // both headers always: their "+" is how the first one is made
+  if (!vars) header("변수", "var");
 }
 
 bool GraphEditor::OverviewRowPos(const std::string& kind, const std::string& title, float& x, float& y) const {
@@ -658,14 +720,15 @@ void GraphEditor::DrawList(Batch2D& b, UIContext& ui, const Theme& t, const Widg
   const float x = listX_, y = listY_, pw = listW_, ph = listH_;
   b.Rect(x, y, pw, ph, t.C("panel"));
   b.Rect(x + pw - 1, y, 1, ph, t.C("line"));
-  for (int k = 0; k < 2; ++k) { // the tabs: 노드 / 개요
-    const char* label = k == 0 ? "노드" : "개요";
+  for (int k = 0; k < 2; ++k) { // the tabs: 내 그래프 (listMode 1) / 노드 목록 (listMode 0)
+    const char* label = k == 0 ? "내 그래프" : "노드 목록";
+    const int mode = 1 - k;
     const float tw = (pw - 1) * 0.5f, tx = x + (float)k * tw;
-    if (listMode == k) {
+    if (listMode == mode) {
       b.Rect(tx, y, tw, kListTab, A(t.C("fg"), 0.06f));
       b.Rect(tx, y + kListTab - 2, tw, 2, t.C("focus"));
     }
-    ui.Text(tx + (tw - ui.Measure(fs, label)) * 0.5f, y + (kListTab - fs) * 0.5f - 1, fs, listMode == k ? t.C("fg") : t.C("fg-dim"), label);
+    ui.Text(tx + (tw - ui.Measure(fs, label)) * 0.5f, y + (kListTab - fs) * 0.5f - 1, fs, listMode == mode ? t.C("fg") : t.C("fg-dim"), label);
   }
   b.Rect(x, y + kListTab - 1, pw - 1, 1, t.C("line"));
   float head = kListTab;
@@ -694,6 +757,11 @@ void GraphEditor::DrawList(Batch2D& b, UIContext& ui, const Theme& t, const Widg
       const bool plain = listMode == 1 || r.section == "search";
       ui.Text(x + 8, ry + (kListRow - fs) * 0.5f - 1, fs - 1, t.C("fg-dim"),
               listMode == 1 ? r.text : plain ? std::format("{}  ({})", r.text, r.count) : std::format("{} {}  ({})", folded ? "+" : "−", r.text, r.count));
+      if (listMode == 1) { // "+": a new event or variable
+        const bool over = hot && mouseX_ >= x + pw - 30;
+        if (over) b.Rect(x + pw - 28, ry + 2, 22, kListRow - 4, t.C("raise-hover"), 3);
+        ui.Text(x + pw - 21, ry + (kListRow - fs) * 0.5f - 2, fs + 1, over ? t.C("fg") : t.C("fg-dim"), "+");
+      }
       continue;
     }
     if (hot) b.Rect(x + 2, ry, pw - 5, kListRow, t.C("raise-hover"), 3);
@@ -717,6 +785,23 @@ void GraphEditor::DrawList(Batch2D& b, UIContext& ui, const Theme& t, const Widg
     b.Rect(x + pw - 5, ty, 3, th, A(t.C("fg"), 0.25f), 1.5f);
   }
   (void)w;
+}
+
+void GraphEditor::OpenEventMenu(UIContext& ui, EditorModel& model, float x, float y) {
+  using Item = UIContext::MenuItem;
+  std::vector<Item> items;
+  for (const Entry& e : Catalog()) {
+    if (!IsGraphEventOp(e.op)) continue;
+    const std::string op = e.op;
+    items.push_back({e.label, [this, &model, op] { // under what is there already
+                       float gy = 0;
+                       if (const GraphDoc* d = Doc())
+                         for (const GraphNode& n : d->graph->nodes) gy = std::max(gy, n.y + 160);
+                       const std::string id = AddNode(model, op, 0, gy);
+                       FocusNode(model, doc_, id);
+                     }, true, false, "", false, e.desc, e.words});
+  }
+  ui.OpenMenu(x, y, std::move(items), true, 280, 12);
 }
 
 bool GraphEditor::ListEvent(const InputEvent& e, const Widget& view, EditorModel& model, UIContext& ui) {
@@ -758,6 +843,12 @@ bool GraphEditor::ListEvent(const InputEvent& e, const Widget& view, EditorModel
     }
     return false;
   }
+  if (!varDrag_.empty() && e.type == T::MouseUp) { // a variable let go on the canvas
+    const std::string name = varDrag_;
+    varDrag_.clear();
+    if (e.button == 1 && In(e.x, e.y, viewX_, viewY_, viewW_, viewH_)) OpenVariableMenu(ui, model, name, e.x, e.y);
+    return true;
+  }
   if (e.type == T::MouseMove) {
     if (listPress_ >= 0 && !listDrag_ && std::hypot(e.x - downX_, e.y - downY_) > 5) {
       listDrag_ = true;
@@ -765,7 +856,7 @@ bool GraphEditor::ListEvent(const InputEvent& e, const Widget& view, EditorModel
     }
     mouseX_ = e.x;
     mouseY_ = e.y;
-    return listPress_ >= 0;
+    return listPress_ >= 0 || !varDrag_.empty();
   }
   if (e.type == T::MouseUp && listPress_ >= 0) {
     const int row = listPress_;
@@ -782,7 +873,7 @@ bool GraphEditor::ListEvent(const InputEvent& e, const Widget& view, EditorModel
         for (const Entry& c : catalog_)
           if (c.op == op) en = &c;
         const GraphNode n = FreshNode(op);
-        const float w = en && en->spec.compact ? kOpW : kNodeW, h = en ? NodeHeight(en->spec, n) : 80.f;
+        const float w = en ? NodeWidth(en->spec) : kNodeW, h = en ? NodeHeight(en->spec, n) : 80.f;
         AddNode(model, op, std::round((e.x - viewX_ - panX) / zoom - w * 0.5f), std::round((e.y - viewY_ - panY) / zoom - h * 0.5f));
       }
     } else { // a click: in the middle of the view, a little to the side of the last one
@@ -805,7 +896,7 @@ bool GraphEditor::ListEvent(const InputEvent& e, const Widget& view, EditorModel
     downX_ = e.x;
     downY_ = e.y;
     if (e.y < listY_ + kListTab) { // the tabs
-      listMode = e.x < listX_ + listW_ * 0.5f ? 0 : 1;
+      listMode = e.x < listX_ + listW_ * 0.5f ? 1 : 0;
       listScroll_ = 0;
       listFocus_ = false;
       return true;
@@ -817,11 +908,17 @@ bool GraphEditor::ListEvent(const InputEvent& e, const Widget& view, EditorModel
     const ListRow& r = listRows_[(size_t)row];
     if (r.header) {
       if (listMode == 0 && !foldedSections_.erase(r.section)) foldedSections_.insert(r.section);
+      else if (listMode == 1 && e.x >= listX_ + listW_ - 30) {
+        if (r.section == "ev") OpenEventMenu(ui, model, e.x, e.y);
+        else AddVariable(model);
+      }
       return true;
     }
     if (listMode == 1) { // the overview: an event shows its node, a variable selects the nodes that use it
       if (r.kind == "event") FocusNode(model, doc_, r.node);
       else if (const GraphDoc* d = Doc()) {
+        selectedVar_ = r.text; // its type and value show in Details; dragged onto the canvas: Get / Set
+        varDrag_ = r.text;
         selected_.clear();
         for (const GraphNode& n : d->graph->nodes)
           for (const GraphNodeIn& in : n.in) {
@@ -913,7 +1010,7 @@ void GraphEditor::DrawMinimap(Batch2D& b, UIContext& ui, const Theme& t) {
   for (const GraphNode& n : d->graph->nodes) {
     float w = kNodeW, h = 80;
     if (n.op == "Note") NoteSize(n, w, h);
-    else if (auto it = specs_.find(n.id); it != specs_.end()) { w = it->second.compact ? kOpW : kNodeW; h = NodeHeight(it->second, n); }
+    else if (auto it = specs_.find(n.id); it != specs_.end()) { w = NodeWidth(it->second); h = NodeHeight(it->second, n); }
     const bool sel = selected_.count(n.id) > 0;
     const Color c = n.op == "Note" ? A(t.C("fg"), 0.10f) : sel ? Color{1, 1, 1, 0.95f} : A(t.C("fg"), 0.45f);
     b.Rect(m.ox + n.x * m.sc, m.oy + n.y * m.sc, std::max(2.f, w * m.sc), std::max(2.f, h * m.sc), c, 1);

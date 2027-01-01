@@ -502,6 +502,8 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **GFX-12. 반사 완성** — 거친 면, 잡음 제거, 움직이는 캐릭터 [engine-gaps](planning/engine-gaps-2026-12.md)
 - [x] **GFX-14. 데칼** — 총알 자국, 물웅덩이 [decals](features/decals.md) (2026-12-31; 색·노멀·거칠기·금속, 웹 확인; 1,000개를 놓고 약 150개가 보일 때 GPU 0.47ms @1080p)
 - [x] **GFX-15. GPU가 그릴 물체 고르기** — 컴퓨트 컬링과 간접 그리기 [gpu-culling](features/gpu-culling.md) (2026-12-31; 물체 5만 개에서 Render CPU 16.9→7.4ms, 기본 꺼짐; 그림자 캐스케이드 고르기는 아직 CPU)
+- [ ] **MAT-1. 정점 움직임** — 머티리얼 그래프의 World Offset 출력: 바람에 흔들리는 풀, 물결. 그림자·깊이·모션 벡터·웹에서도 같은 모양 [materials](features/materials-and-textures.md) (사용자 요청 2027-01-01)
+- [ ] **MAT-2. 코드 노드** — 머티리얼 그래프에 GLSL을 직접 쓰는 노드. 오류는 노드와 줄 번호로, 실패하면 마지막으로 잘 된 셰이더 [materials](features/materials-and-textures.md) (사용자 요청 2027-01-01)
 - [x] **AI-1. 길찾기** — 내비메시와 NavAgent [engine-gaps](planning/engine-gaps-2026-12.md)
 - [x] **AI-2. 행동 트리** — .btree와 편집 화면 [engine-gaps](planning/engine-gaps-2026-12.md)
 - [x] **AI-3. 감지** — 시야와 청각 [engine-gaps](planning/engine-gaps-2026-12.md)

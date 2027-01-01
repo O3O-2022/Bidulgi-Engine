@@ -361,7 +361,7 @@ std::string ReferenceBoard::CheckGI(Renderer3D& r, const std::vector<uint8_t>& r
       zigzag = n ? 100.f * (float)bad / (float)n : 100.f;
     }
   }
-  const bool stripes = zigzag > 0.f && zigzag < 0.6f;
+  const bool stripes = zigzag < 0.6f; // 100 when the sphere is not on the picture
   if (!stripes) fail("stripes");
   // 3) colour bleeding on the rough white sphere: redder on the red wall's side, greener on the green wall's side
   int sl[3], sr[3];

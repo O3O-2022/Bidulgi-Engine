@@ -36,6 +36,7 @@ struct DockState {
   // Panels opened only from a menu (Package Manager): Load keeps them when the saved layout has them, but never adds
   // them to a layout saved without them (other known panels missing from a saved layout are added to its first leaf).
   std::unordered_set<std::string> menuOnly;
+  std::string spill; // a panel asked for but not in this layout joins the tabs beside this one ("" = it stays out)
   std::unordered_map<std::string, DockRect> tabRects;  // computed each layout (only the tabs that fit)
   std::function<void(const std::string& panel)> onHelp; // the "?" at the right end of a wide tab bar (convenience tools): opens the panel's page
   DockRect HelpRect(int leaf) const;                     // where that "?" is (w = 0: this leaf shows none)

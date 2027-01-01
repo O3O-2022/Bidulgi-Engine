@@ -44,6 +44,19 @@ public:
   bool SetScene(const std::vector<DrawItem3D>& items, const std::function<glm::vec3(TextureHandle)>& textureMean = {});
   // Traces the next probes (round robin). Returns how many were updated.
   int Update(const Light3D& light, const Settings& s);
+  // The same on a worker, so the render thread does not wait for the rays: StartUpdate copies what it needs of the light and
+  // returns at once; Finish waits for it and returns the probes traced and the wall time in microseconds. The grid, the
+  // scene and everything else of this object must not be touched between the two (Sync() is the wait for readers that
+  // cannot know: tests, diagnostics). The result does not depend on the timing: what a later Update sees is what the
+  // finished one wrote.
+  void StartUpdate(const Light3D& light, const Settings& s);
+  bool Pending() const { return job_.valid(); }
+  int Finish(double* wallUs = nullptr);
+  void Sync() const { if (job_.valid()) job_.wait(); }
+  DynamicGI() = default;
+  DynamicGI(DynamicGI&&) = default; // (never with a job running: it holds this object's address)
+  DynamicGI& operator=(DynamicGI&&) = default;
+  ~DynamicGI();
 
   const ProbeVolume3D& Volume() const { return volume_; }
   size_t Probes() const { return (size_t)count_.x * count_.y * count_.z; }
@@ -90,6 +103,8 @@ private:
   std::vector<uint8_t> seeded_;   // probe has a value (first update takes the sample as is)
   std::vector<uint8_t> maskDirty_; // the probe's visibility mask is traced again at its next update
   RayScene scene_;
+  std::future<int> job_;     // an Update running on a worker (StartUpdate)
+  double jobUs_ = 0;
   std::future<std::unique_ptr<Built>> building_; // a scene being built on a worker (big scenes), installed by the next SetScene that finds it ready
   std::chrono::steady_clock::time_point lastInstall_{};
   void Install(Built& b);

@@ -1,5 +1,7 @@
 #include "Graph/Graph.h"
+#include "Core/Log.h"
 #include "Scene/GraphLibrary.h"
+#include <functional>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -788,13 +790,13 @@ bool IsBuiltinGraphOp(const std::string& op) {
   static const std::set<std::string> ops = {"Event.Start", "Event.Update", "Event.FixedUpdate", "Event.OnCollisionEnter", "Event.OnCollisionExit",
                                             "Event.OnTriggerEnter", "Event.OnTriggerExit", "Branch", "For", "Set", "Log", "Expr", "Note"};
   // any "Event.Name" is a custom event (a UI button's onClick "Object:Name" sends one)
-  return ops.count(op) > 0 || op.rfind("Event.", 0) == 0 || FindGraphOp(op) != nullptr || FindGraphApi(op) != nullptr;
+  return ops.count(op) > 0 || op.rfind("Event.", 0) == 0 || op == "Fn.Entry" || op == "Fn.Return" || op.rfind("Call.", 0) == 0 || FindGraphOp(op) != nullptr || FindGraphApi(op) != nullptr;
 }
 std::vector<std::string> GraphExecPins(const std::string& op) {
   if (op == "Branch") return {"true", "false"};
   if (op == "For") return {"body", "then"};
   if (IsGraphValueOp(op)) return {};
-  if (op == "Note") return {};
+  if (op == "Note" || op == "Fn.Return") return {};
   return {"then"};
 }
 
@@ -803,6 +805,184 @@ const GraphNodeIn* GraphNode::Input(const std::string& pin) const {
     if (i.pin == pin) return &i;
   return nullptr;
 }
+const GraphFunctionDecl* Graph::FindFunction(const std::string& name) const {
+  for (const GraphFunctionDecl& f : functions)
+    if (f.name == name) return &f;
+  return nullptr;
+}
+
+std::string RenameIdentifiers(const std::string& text, const std::map<std::string, std::string>& map) {
+  std::string out;
+  auto part = [](unsigned char c) { return std::isalnum(c) || c == '_' || c >= 0x80; };
+  char quote = 0;
+  for (size_t i = 0; i < text.size();) {
+    const unsigned char c = (unsigned char)text[i];
+    if (quote || c == '\'' || c == '"') {
+      if (quote && c == (unsigned char)quote) quote = 0;
+      else if (!quote) quote = (char)c;
+      out += text[i++];
+      continue;
+    }
+    if (!part(c)) {
+      out += text[i++];
+      continue;
+    }
+    size_t j = i;
+    while (j < text.size() && part((unsigned char)text[j])) ++j;
+    const std::string word = text.substr(i, j - i);
+    const auto it = i > 0 && text[i - 1] == '.' ? map.end() : map.find(word);
+    out += it == map.end() ? word : it->second;
+    i = j;
+  }
+  return out;
+}
+
+std::shared_ptr<Graph> Graph::Expanded() const {
+  auto out = std::make_shared<Graph>(*this);
+  if (functions.empty()) return out;
+  std::vector<GraphNode> todo; // nodes still to place: the event graph's, then the copies calls bring in
+  out->nodes.clear();
+  for (const GraphNode& n : nodes)
+    if (n.fn.empty()) todo.push_back(n);
+  auto value = [](const std::string& pin, const std::string& text) {
+    GraphNodeIn in;
+    in.pin = pin;
+    in.text = text;
+    std::string err;
+    in.expr.Compile(text, &err);
+    return in;
+  };
+  auto literal = [](const GraphVarDecl& v) { // a parameter's default as an expression
+    if (v.defaultJson.size() > 1 && v.defaultJson.front() == '"') return "'" + v.defaultJson.substr(1, v.defaultJson.size() - 2) + "'";
+    if (!v.defaultJson.empty() && v.defaultJson.front() == '[') return "vec3(" + v.defaultJson.substr(1, v.defaultJson.size() - 2) + ")";
+    return v.defaultJson;
+  };
+  constexpr int kMaxDepth = 32;         // calls inside calls
+  constexpr size_t kMaxNodes = 20000;   // the whole expanded graph
+  std::vector<int> depth(todo.size(), 0);
+  for (size_t at = 0; at < todo.size(); ++at) {
+    GraphNode call = todo[at];
+    depth.resize(todo.size(), 0);
+    const GraphFunctionDecl* f = call.op.rfind("Call.", 0) == 0 && call.error.empty() && call.raw.empty() ? FindFunction(call.op.substr(5)) : nullptr;
+    const GraphNode* entry = nullptr;
+    if (f)
+      for (const GraphNode& n : nodes)
+        if (n.fn == f->name && n.op == "Fn.Entry" && n.error.empty()) { entry = &n; break; }
+    if (!f || !entry) continue;
+    if (depth[at] >= kMaxDepth || todo.size() > kMaxNodes) {
+      todo[at].error = depth[at] >= kMaxDepth ? "calls nested too deep" : "the functions expand to too many nodes";
+      LogWarn("graph function {}: {}", f->name, todo[at].error);
+      continue;
+    }
+    const int inside = depth[at] + 1;
+    const size_t added = todo.size();
+    const std::string pre = call.id + "__";
+    // what came after the call now comes after the function returns
+    std::vector<std::string> then;
+    for (const auto& [pin, id] : call.next)
+      if (pin == "then") then.push_back(id);
+    for (GraphNode& n : todo)
+      if (n.after == call.id || n.after == call.id + ".then") then.push_back(n.id), n.after.clear();
+    // names inside the copy: parameters become variables of this call, nodes get the call's prefix
+    std::map<std::string, std::string> names;
+    for (const GraphVarDecl& v : f->in) names[v.name] = pre + v.name, out->vars.push_back({pre + v.name, v.type, v.defaultJson});
+    for (const GraphVarDecl& v : f->locals) names[v.name] = pre + v.name, out->vars.push_back({pre + v.name, v.type, v.defaultJson});
+    for (const GraphNode& n : nodes)
+      if (n.fn == f->name && !n.id.empty()) names[n.id] = pre + n.id;
+    // the call's outputs, read by the nodes beside it
+    std::map<std::string, std::string> outs;
+    for (const GraphVarDecl& v : f->out) out->vars.push_back({pre + "r_" + v.name, v.type, v.defaultJson}), outs[v.name] = pre + "r_" + v.name;
+    auto readsCall = [&](const std::string& text) {
+      std::string t = text;
+      for (const auto& [name, var] : outs)
+        for (size_t p = t.find(call.id + "." + name); p != std::string::npos; p = t.find(call.id + "." + name, p + var.size())) t.replace(p, call.id.size() + 1 + name.size(), var);
+      if (!f->out.empty()) t = RenameIdentifiers(t, {{call.id, outs[f->out[0].name]}});
+      return t;
+    };
+    for (GraphNode& n : todo)
+      if (n.id != call.id)
+        for (GraphNodeIn& in : n.in)
+          if (const std::string t = readsCall(in.text); t != in.text) in = value(in.pin, t);
+    // the call: pass the arguments, then the entry
+    std::vector<GraphNode> chain;
+    auto set = [&](const std::string& id, const std::string& var, const GraphNodeIn& from) {
+      GraphNode s;
+      s.id = id;
+      s.op = "Set";
+      s.hidden = true;
+      s.traceAs = call.traceAs.empty() ? call.id : call.traceAs;
+      s.in.push_back(value("var", var));
+      s.in.push_back(from);
+      s.in.back().pin = "value";
+      chain.push_back(std::move(s));
+    };
+    for (const GraphVarDecl& v : f->in) {
+      const GraphNodeIn* arg = call.Input(v.name);
+      set(pre + "arg_" + v.name, pre + v.name, arg ? *arg : value(v.name, literal(v)));
+    }
+    for (const GraphVarDecl& v : f->locals) set(pre + "local_" + v.name, pre + v.name, value("value", literal(v)));
+    GraphNode pass = call;
+    pass.op = "Fn.Pass";
+    pass.in.clear();
+    pass.next.clear();
+    if (pass.traceAs.empty()) pass.traceAs = call.id;
+    pass.next.emplace_back("then", chain.empty() ? pre + entry->id : chain.front().id);
+    for (size_t k = 0; k + 1 < chain.size(); ++k) chain[k].next.emplace_back("then", chain[k + 1].id);
+    if (!chain.empty()) chain.back().next.emplace_back("then", pre + entry->id);
+    todo[at] = std::move(pass);
+    for (GraphNode& s : chain) todo.push_back(std::move(s));
+    // the body
+    for (const GraphNode& n : nodes) {
+      if (n.fn != f->name || !n.raw.empty() || n.op == "Note") continue;
+      GraphNode c = n;
+      c.id = pre + n.id;
+      c.fn.clear();
+      c.traceAs = n.id;
+      if (!c.after.empty()) c.after = pre + c.after;
+      for (auto& [pin, id] : c.next) id = pre + id;
+      for (GraphNodeIn& in : c.in) {
+        const std::string t = n.op == "Set" && in.pin == "var" && names.count(in.text) ? names.at(in.text) : RenameIdentifiers(in.text, names);
+        if (t != in.text) in = value(in.pin, t);
+      }
+      if (c.op == "Fn.Entry") c.op = "Fn.Pass";
+      if (c.op == "Fn.Return") { // store the outputs, then go on after the call
+        std::vector<GraphNode> back;
+        for (const GraphVarDecl& v : f->out) {
+          const GraphNodeIn* r = c.Input(v.name);
+          GraphNode s;
+          s.id = c.id + "__" + v.name;
+          s.op = "Set";
+          s.hidden = true;
+          s.traceAs = call.traceAs.empty() ? call.id : call.traceAs;
+          s.in.push_back(value("var", pre + "r_" + v.name));
+          s.in.push_back(r ? *r : value("value", literal(v)));
+          s.in.back().pin = "value";
+          back.push_back(std::move(s));
+        }
+        GraphNode done;
+        done.id = c.id + "__done";
+        done.op = "Fn.Pass";
+        done.hidden = true;
+        done.traceAs = call.traceAs.empty() ? call.id : call.traceAs;
+        for (const std::string& id : then) done.next.emplace_back("then", id);
+        back.push_back(std::move(done));
+        c.op = "Fn.Pass";
+        c.in.clear();
+        c.next.clear();
+        c.next.emplace_back("then", back.front().id);
+        for (size_t k = 0; k + 1 < back.size(); ++k) back[k].next.emplace_back("then", back[k + 1].id);
+        for (GraphNode& s : back) todo.push_back(std::move(s));
+      }
+      todo.push_back(std::move(c));
+    }
+    depth.resize(added, 0);
+    depth.resize(todo.size(), inside);
+  }
+  out->nodes = std::move(todo);
+  out->functions.clear();
+  return out;
+}
+
 GraphNode* Graph::Find(const std::string& id) {
   for (GraphNode& n : nodes)
     if (n.id == id) return &n;
@@ -894,6 +1074,32 @@ std::shared_ptr<Graph> Graph::Parse(const std::string& fileText) {
           g->vars.push_back(std::move(decl));
         }
       }
+      if (yyjson_val* fns = yyjson_obj_get(r, "functions"); fns && yyjson_is_obj(fns)) {
+        size_t i, n;
+        yyjson_val *k, *v;
+        yyjson_obj_foreach(fns, i, n, k, v) {
+          GraphFunctionDecl decl2;
+          decl2.name = yyjson_get_str(k);
+          auto params = [&](const char* side, std::vector<GraphVarDecl>& out) {
+            yyjson_val* o = yyjson_is_obj(v) ? yyjson_obj_get(v, side) : nullptr;
+            if (!o || !yyjson_is_obj(o)) return;
+            size_t j, m;
+            yyjson_val *pk, *pv;
+            yyjson_obj_foreach(o, j, m, pk, pv) {
+              GraphVarDecl decl;
+              decl.name = yyjson_get_str(pk);
+              if (yyjson_val* t = yyjson_is_obj(pv) ? yyjson_obj_get(pv, "type") : nullptr; t && yyjson_is_str(t)) decl.type = yyjson_get_str(t);
+              if (yyjson_val* df = yyjson_is_obj(pv) ? yyjson_obj_get(pv, "default") : nullptr)
+                if (char* w = yyjson_val_write(df, 0, nullptr)) decl.defaultJson = w, std::free(w);
+              out.push_back(std::move(decl));
+            }
+          };
+          params("in", decl2.in);
+          params("out", decl2.out);
+          params("locals", decl2.locals);
+          g->functions.push_back(std::move(decl2));
+        }
+      }
       yyjson_doc_free(d);
       g->headerGen = g->HeaderLine();
       continue;
@@ -908,9 +1114,9 @@ std::shared_ptr<Graph> Graph::Parse(const std::string& fileText) {
     yyjson_obj_foreach(r, i, cnt, k, v) {
       const std::string key = yyjson_get_str(k);
       auto wrong = [&](const char* what) { ok = false; if (why.empty()) why = std::format("\"{}\" must be {}", key, what); };
-      if (key == "id" || key == "op" || key == "after") {
+      if (key == "id" || key == "op" || key == "after" || key == "fn") {
         if (!yyjson_is_str(v)) wrong("text");
-        else (key == "id" ? n.id : key == "op" ? n.op : n.after) = yyjson_get_str(v);
+        else (key == "id" ? n.id : key == "op" ? n.op : key == "fn" ? n.fn : n.after) = yyjson_get_str(v);
       } else if (key == "pos") {
         if (!yyjson_is_arr(v) || yyjson_arr_size(v) != 2 || !yyjson_is_num(yyjson_arr_get(v, 0)) || !yyjson_is_num(yyjson_arr_get(v, 1))) wrong("[x, y]");
         else {
@@ -965,6 +1171,19 @@ std::string Graph::HeaderLine() const {
       o += std::format("{}{}:{{\"type\":{},\"default\":{}}}", i ? "," : "", Quote(vars[i].name), Quote(vars[i].type), vars[i].defaultJson);
     o += "}";
   }
+  if (!functions.empty()) {
+    auto params = [](const std::vector<GraphVarDecl>& list) {
+      std::string p = "{";
+      for (size_t i = 0; i < list.size(); ++i)
+        p += std::format("{}{}:{{\"type\":{},\"default\":{}}}", i ? "," : "", Quote(list[i].name), Quote(list[i].type), list[i].defaultJson);
+      return p + "}";
+    };
+    o += ",\"functions\":{";
+    for (size_t i = 0; i < functions.size(); ++i)
+      o += std::format("{}{}:{{\"in\":{},\"out\":{}{}}}", i ? "," : "", Quote(functions[i].name), params(functions[i].in), params(functions[i].out),
+                       functions[i].locals.empty() ? std::string() : ",\"locals\":" + params(functions[i].locals));
+    o += "}";
+  }
   return o + "}";
 }
 
@@ -987,6 +1206,16 @@ void Graph::Validate() {
     const GraphNodeDesc* desc = IsBuiltinGraphOp(n.op) || material || tree ? nullptr : FindGraphNode(lib, n.op);
     if (!IsBuiltinGraphOp(n.op) && !desc && !material && !tree) fail("unknown op \"" + n.op + "\"");
     if (material || tree) continue;
+    if (!n.fn.empty() && !FindFunction(n.fn)) fail("\"fn\" names a function that is not declared: " + n.fn);
+    if ((n.op == "Fn.Entry" || n.op == "Fn.Return") && n.fn.empty()) fail(n.op + " belongs in a function");
+    if (IsGraphEventOp(n.op) && !n.fn.empty()) fail("an event cannot be inside a function");
+    if (n.op.rfind("Call.", 0) == 0) {
+      const GraphFunctionDecl* f = FindFunction(n.op.substr(5));
+      if (!f) fail("there is no function \"" + n.op.substr(5) + "\"");
+      else
+        for (const GraphNodeIn& in : n.in)
+          if (std::none_of(f->in.begin(), f->in.end(), [&](const GraphVarDecl& v) { return v.name == in.pin; })) fail("\"" + in.pin + "\" is not an input of " + f->name);
+    }
     if (n.op == "Note") { // GX-1b: a box with a title that groups nodes; its inputs are text and size, not expressions
       if (!n.after.empty() || !n.next.empty()) fail("a note is not run: it has no exec pins");
       continue;
@@ -1011,6 +1240,43 @@ void Graph::Validate() {
       const auto pins = GraphExecPins(n.op);
       if (std::find(pins.begin(), pins.end(), pin) == pins.end() && !desc) fail("\"" + pin + "\" is not an exec pin of " + n.op);
       else if (!Find(id)) fail("\"" + pin + "\" names a node that is not there: " + id);
+    }
+  }
+  // functions: exec lines and values stay inside one function; a function that reaches a call of itself is refused
+  {
+    std::unordered_map<std::string, const GraphNode*> byId;
+    for (const GraphNode& n : nodes) byId.emplace(n.id, &n);
+    auto other = [&](const GraphNode& a, const std::string& ref) {
+      const auto it = byId.find(ref.substr(0, ref.find('.')));
+      return it != byId.end() && it->second->fn != a.fn;
+    };
+    std::map<std::string, std::set<std::string>> calls; // function -> the functions it calls
+    for (const GraphNode& n : nodes)
+      if (!n.fn.empty() && n.op.rfind("Call.", 0) == 0) calls[n.fn].insert(n.op.substr(5));
+    std::function<bool(const std::string&, const std::string&, std::set<std::string>&)> reaches = [&](const std::string& from, const std::string& to, std::set<std::string>& done) {
+      if (from == to) return true;
+      if (!done.insert(from).second) return false;
+      for (const std::string& next : calls[from])
+        if (reaches(next, to, done)) return true;
+      return false;
+    };
+    for (GraphNode& n : nodes) {
+      if (!n.raw.empty() || n.op.rfind("Mat.", 0) == 0 || n.op.rfind("Bt.", 0) == 0 || n.op == "Note") continue;
+      std::string why;
+      if (!n.after.empty() && other(n, n.after)) why = "\"after\" crosses into another function";
+      for (const auto& [pin, id] : n.next)
+        if (other(n, id)) why = "\"" + pin + "\" leads into another function";
+      std::vector<std::string> names;
+      for (const GraphNodeIn& in : n.in)
+        if (in.expr.Ok()) in.expr.Names(names);
+      for (const std::string& name : names)
+        if (other(n, name)) why = "reads a node of another function: " + name;
+      std::set<std::string> done;
+      if (!n.fn.empty() && n.op.rfind("Call.", 0) == 0 && reaches(n.op.substr(5), n.fn, done)) why = "a function cannot call itself (" + n.fn + ")";
+      if (!why.empty() && n.error.empty()) {
+        n.error = why;
+        problems.push_back(std::format("node {}: {}", n.id, why));
+      }
     }
   }
   // circles (5-1b): an "after" chain that leads back to itself never starts (nothing in it is an event); value nodes that read
@@ -1114,6 +1380,7 @@ std::vector<std::string> Graph::Repair() {
 std::string Graph::NodeLine(const GraphNode& n) {
   if (!n.raw.empty()) return n.raw;
   std::string o = "{\"id\":" + Quote(n.id) + ",\"op\":" + Quote(n.op);
+  if (!n.fn.empty()) o += ",\"fn\":" + Quote(n.fn);
   if (!n.after.empty()) o += ",\"after\":" + Quote(n.after);
   if (!n.in.empty()) {
     o += ",\"in\":{";

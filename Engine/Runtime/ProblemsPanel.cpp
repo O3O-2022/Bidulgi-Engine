@@ -145,7 +145,7 @@ void ProblemsPanel::Rebuild(EditorModel& model) {
 void ProblemsPanel::Tick(EditorModel& model, Widget& dock, const std::string& projectRoot, double now) {
   if (!panel_ || !dock.dock) return;
   DockState& d = *dock.dock;
-  if (d.FindLeaf("anim.timeline") >= 0) return; // the Animation layout has its own bottom row
+  if (d.FindLeaf("anim.details") >= 0) return; // the Animation layout has its own bottom row
   if (d.FindLeaf("problems") < 0) {
     const int leaf = d.FindLeaf("project");
     if (leaf >= 0) {
