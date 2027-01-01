@@ -495,6 +495,18 @@ foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScal
   Write-Host "----- graph build ($($ui.n), exit $($p.ExitCode))"; Write-Host $glog
   if ($p.ExitCode -ne 0 -or $glog -notmatch 'graph build test: menu=1 hint=1 ghost=1 joined=1 var=1 varundo=1 execout=1 execin=1 korean=1 direct=1 list=1 fav=1 dragrow=1 click=1') { $errors += "graph build test (GX-2) failed ($($ui.n))" }
 }
+# graph functions: two nodes folded into a function (one undo step) run in Play, inputs / outputs / rename / delete, the
+# function's view and Details without overlaps
+foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScale" })) {
+  $gf = Join-Path $env:RUNNER_TEMP "bdg-graphfn-$($ui.v)"
+  Remove-Item -Recurse -Force $gf -ErrorAction SilentlyContinue
+  & build/Release/bdg.exe new $gf --name 'GF' | Out-Null
+  $env:BDG_GRAPH_FN_TEST = '1'; $env:BDG_UI_SCALE = $ui.v
+  $p = Start-Process "build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 112 -WorkingDirectory $gf -PassThru -Wait
+  Remove-Item Env:BDG_GRAPH_FN_TEST, Env:BDG_UI_SCALE
+  $flog = Get-Content "$gf/Bidulgi.log" -Raw -Encoding utf8
+  if ($p.ExitCode -ne 0 -or $flog -notmatch 'graph fn test: collapse=1 undo=1 run=1 params=1 rename=1 delete=1 warning=1 view=true clash=0' -or $flog -notmatch 'graph fn test: history stop=1 path=1') { Write-Host $flog; $errors += "graph functions test failed ($($ui.n))" }
+}
 # freeze watchdog: the main thread stands still for 7 s; the log must name where it was (a PDB sits next to the exe)
 $fz = Join-Path $env:RUNNER_TEMP 'bdg-freeze'
 Remove-Item -Recurse -Force $fz -ErrorAction SilentlyContinue

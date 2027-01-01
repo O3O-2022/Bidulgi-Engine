@@ -95,6 +95,9 @@ struct GraphNode {
   std::string error; // load problem: shown red, not run
   std::string raw;   // a line that could not be read at all: written back unchanged
   std::string fn;    // the function this node is part of ("" = the event graph)
+  std::string warning; // not an error (it runs): a line in a function that never reaches its Return, calls too deep
+  std::string deadPin; // the exec pin that warning is about: connecting it to the Return clears it
+  std::string calls;   // only in an expanded graph: the call nodes this copy was reached through ("a › inner")
   std::string traceAs; // only in an expanded graph: the file's node this one is recorded as (breakpoints, run history)
   bool hidden = false; // only in an expanded graph: passes values into or out of a function, not a node of the file
   const GraphNodeIn* Input(const std::string& pin) const;
@@ -118,6 +121,7 @@ struct Graph {
   std::vector<GraphVarDecl> vars;
   std::vector<GraphFunctionDecl> functions;
   const GraphFunctionDecl* FindFunction(const std::string& name) const;
+  std::string FunctionsJson() const; // the header's "functions" object ("{}" without any)
   // For running: every call replaced by a copy of the function's nodes (a function cannot call itself, so this ends).
   // Waits, breakpoints and single steps then work inside functions as anywhere else.
   std::shared_ptr<Graph> Expanded() const;
@@ -125,6 +129,7 @@ struct Graph {
   std::string headerRaw, headerGen; // the header line as read, and what HeaderLine() made of it then: unchanged = written back as read
   std::string HeaderLine() const;
   std::vector<std::string> problems; // everything Parse / Validate reported ("line 4: ...")
+  std::vector<std::string> warnings; // Validate: "node x: ..." for the nodes with a warning
 
   static std::shared_ptr<Graph> Parse(const std::string& text);
   std::string Write() const;
@@ -138,6 +143,8 @@ struct Graph {
   const GraphNode* Find(const std::string& id) const;
   // The nodes an exec pin of `from` leads to, in file order. pin: "then", "true", "false", "body".
   std::vector<const GraphNode*> Next(const GraphNode& from, const std::string& pin) const;
+  // The first Return of a function (nullptr: none).
+  const GraphNode* ReturnOf(const std::string& fn) const;
   bool IsEvent(const GraphNode& n) const { return n.op.rfind("Event.", 0) == 0; }
 };
 

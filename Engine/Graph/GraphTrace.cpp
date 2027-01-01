@@ -109,10 +109,29 @@ void GraphTrace::Edge(const std::string& from, const std::string& pin, const std
   f.edges.push_back({from, pin, to});
 }
 
-void GraphTrace::Node(const std::string& id) {
+std::string GraphTraceFrame::PathText(size_t maxNodes) const {
+  std::string out, open; // open = the call whose bracket is not closed yet
+  const size_t n = std::min(nodes.size(), maxNodes);
+  for (size_t i = 0; i < n; ++i) {
+    const std::string& call = i < calls.size() ? calls[i] : std::string();
+    if (call != open) {
+      if (!open.empty()) out += "]";
+      if (i) out += " → ";
+      if (!call.empty()) out += call + " 안[";
+      open = call;
+    } else if (i) out += " → ";
+    out += nodes[i];
+  }
+  if (!open.empty()) out += "]";
+  if (nodes.size() > n) out += " …";
+  return out;
+}
+
+void GraphTrace::Node(const std::string& id, const std::string& call) {
   GraphTraceFrame& f = Cur();
   if (f.nodes.size() >= kMaxNodes) { f.cut = true; return; }
   f.nodes.push_back(id);
+  f.calls.push_back(call);
 }
 
 void GraphTrace::Value(const std::string& name, std::string json) {

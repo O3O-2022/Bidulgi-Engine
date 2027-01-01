@@ -51,6 +51,23 @@ public:
       out_.push_back(std::move(h));
       Chain(n, "then", 1);
     }
+    for (const GraphFunctionDecl& f : g_.functions) { // then each function: what it takes and gives, and its line
+      SentenceLine h;
+      h.header = true;
+      std::string title = "함수 " + f.name + "(";
+      for (size_t i = 0; i < f.in.size(); ++i) title += (i ? ", " : "") + f.in[i].name;
+      title += ")";
+      for (size_t i = 0; i < f.out.size(); ++i) title += (i ? ", " : " → ") + f.out[i].name;
+      h.segs.push_back(Text(title));
+      for (const GraphNode& n : g_.nodes)
+        if (n.fn == f.name && n.op == "Fn.Entry" && n.raw.empty() && n.error.empty()) {
+          used_.insert(n.id);
+          h.node = n.id;
+          out_.push_back(std::move(h));
+          Chain(n, "then", 1);
+          break;
+        }
+    }
     std::vector<const GraphNode*> loose; // exec nodes nothing reaches, value nodes nobody reads
     for (const GraphNode& n : g_.nodes)
       if (!used_.count(n.id) && n.op != "Note") loose.push_back(&n);
@@ -123,7 +140,8 @@ private:
       return;
     }
     const GraphNode* src = depth < 6 ? Source(in->text) : nullptr;
-    if (src && src->id != owner.id && !g_.IsEvent(*src)) {
+    // (a call's output or a function's input is said by its name: "a.sum", "in.amount")
+    if (src && src->id != owner.id && !g_.IsEvent(*src) && src->op != "Fn.Entry" && src->op.rfind("Call.", 0) != 0) {
       Inline(*src, segs, depth + 1, false);
       return;
     }
@@ -246,6 +264,17 @@ private:
       out_.push_back(std::move(l));
       Chain(n, "body", indent + 1);
       Chain(n, "then", indent);
+      return;
+    }
+    if (n.op == "Fn.Return" || n.op.rfind("Call.", 0) == 0) {
+      const bool ret = n.op == "Fn.Return";
+      l.segs.push_back(Text(ret ? "돌려주기" : "함수 " + n.op.substr(5) + " 실행"));
+      for (const GraphNodeIn& i : n.in) {
+        l.segs.push_back(Text(", " + i.pin + "는"));
+        ValueOf(n, i.pin, l.segs, 1);
+      }
+      out_.push_back(std::move(l));
+      if (!ret) Chain(n, "then", indent);
       return;
     }
     if (n.op == "Set") {

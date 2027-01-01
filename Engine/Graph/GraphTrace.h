@@ -23,11 +23,14 @@ struct GraphTraceFrame {
   double time = 0;
   std::vector<GraphTraceEdge> edges;                        // exec lines, in the order they ran
   std::vector<std::string> nodes;                           // nodes run, in order (a loop body once per pass)
+  std::vector<std::string> calls;                           // for each of nodes: the calls it ran in ("a › inner"), "" outside
   std::vector<std::pair<std::string, std::string>> values;  // name -> JSON, the last value of the frame
   std::string vars;                                         // the object's variables after the frame (JSON)
   bool cut = false;                                         // a list reached its cap
   const std::string* Value(const std::string& name) const;
   bool Ran(const std::string& node) const;
+  // The nodes run, joined by arrows; what ran inside one call is set apart as "a 안[add → ret]". At most maxNodes.
+  std::string PathText(size_t maxNodes) const;
   bool Took(const std::string& from, const std::string& pin) const;
   bool Took(const std::string& from, const std::string& pin, const std::string& to) const; // that exact line
 };
@@ -47,7 +50,7 @@ public:
   void BeginFrame(int frame, double time);
   void EndFrame(std::string vars);
   void Edge(const std::string& from, const std::string& pin, const std::string& to);
-  void Node(const std::string& id);
+  void Node(const std::string& id, const std::string& call = {});
   void Value(const std::string& name, std::string json);
   void Stop(const std::string& node); // a line stopped at a breakpoint (or after one F10 step)
 
@@ -55,6 +58,7 @@ public:
   const GraphTraceFrame* Last() const { return frames_.empty() ? nullptr : &frames_.back(); }
   bool Hit() { const bool h = hit_; hit_ = false; return h; } // a breakpoint was reached since the last call
   const std::string& StoppedAt() const { return stoppedAt_; }
+  std::string stoppedCall; // when it stopped inside a function: the calls it went through ("a › inner")
   // Why the line came to this node in the last frame: the exec lines back to its event, with each Branch's condition
   // ("이벤트 Update → br: cond = 0 → false → hit"). Empty if the node did not run or was not reached.
   std::string Why(const std::string& node) const;

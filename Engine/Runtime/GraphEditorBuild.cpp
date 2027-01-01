@@ -208,6 +208,14 @@ const std::vector<GraphEditor::Entry>& GraphEditor::Catalog() {
     e.spec = MakeSpec(FreshNode(op));
     catalog_.push_back(std::move(e));
   };
+  if (const GraphDoc* fd = Doc()) { // this graph's functions, first
+    for (const GraphFunctionDecl& f : fd->graph->functions) {
+      if (f.name == fn_) continue; // a function cannot call itself
+      add("Call." + f.name, "함수  " + f.name, "이 그래프의 함수 " + f.name + "을 실행합니다.", "함수 function call 호출 " + f.name);
+      catalog_.back().category = "흐름";
+    }
+    if (!fn_.empty()) add("Fn.Return", "반환  Return", "함수를 끝내고 부른 곳으로 돌아갑니다.", "반환 return 끝 돌아가기");
+  }
   for (const char* op : {"Event.Start", "Event.Update", "Event.FixedUpdate", "Event.OnCollisionEnter", "Event.OnCollisionExit", "Event.OnTriggerEnter", "Event.OnTriggerExit",
                          "Event.OnNavArrived", "Event.OnNavFailed", "Event.OnTargetSeen", "Event.OnTargetLost", "Event.OnNoiseHeard", "Branch", "For", "Set", "Log", "Expr"}) {
     const Info* i = FindInfo(op);
@@ -680,11 +688,24 @@ void GraphEditor::BuildOverviewRows() { // GX-3: "개요": the events (with how 
     h.section = section;
     listRows_.push_back(std::move(h));
   };
-  bool events = false, vars = false;
+  bool events = false, vars = false, functions = false;
+  auto functionRows = [&] {
+    if (functions) return;
+    functions = true;
+    header("함수", "fn");
+    for (const GraphFunctionDecl& f : d->graph->functions) {
+      ListRow r;
+      r.text = f.name;
+      r.kind = "fn";
+      r.detail = std::format("{} → {}", f.in.size(), f.out.size());
+      listRows_.push_back(std::move(r));
+    }
+  };
   for (const OverviewRow& o : GraphOverview(*d->graph)) {
     if (o.kind == "event" && !events) events = true, header("이벤트", "ev");
     if (o.kind == "var" && !vars) {
       if (!events) events = true, header("이벤트", "ev");
+      functionRows();
       vars = true, header("변수", "var");
     }
     ListRow r;
@@ -696,6 +717,7 @@ void GraphEditor::BuildOverviewRows() { // GX-3: "개요": the events (with how 
     listRows_.push_back(std::move(r));
   }
   if (!events) header("이벤트", "ev"); // both headers always: their "+" is how the first one is made
+  functionRows();
   if (!vars) header("변수", "var");
 }
 
@@ -910,12 +932,14 @@ bool GraphEditor::ListEvent(const InputEvent& e, const Widget& view, EditorModel
       if (listMode == 0 && !foldedSections_.erase(r.section)) foldedSections_.insert(r.section);
       else if (listMode == 1 && e.x >= listX_ + listW_ - 30) {
         if (r.section == "ev") OpenEventMenu(ui, model, e.x, e.y);
+        else if (r.section == "fn") CreateFunction(model);
         else AddVariable(model);
       }
       return true;
     }
     if (listMode == 1) { // the overview: an event shows its node, a variable selects the nodes that use it
-      if (r.kind == "event") FocusNode(model, doc_, r.node);
+      if (r.kind == "fn") EnterFunction(r.text);
+      else if (r.kind == "event") FocusNode(model, doc_, r.node);
       else if (const GraphDoc* d = Doc()) {
         selectedVar_ = r.text; // its type and value show in Details; dragged onto the canvas: Get / Set
         varDrag_ = r.text;
@@ -954,6 +978,7 @@ GraphEditor::MiniMap GraphEditor::Mini() const {
   if (!d || d->graph->nodes.empty() || viewW_ < 240 || viewH_ < 150) return m;
   float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
   for (const GraphNode& n : d->graph->nodes) {
+    if (n.fn != fn_) continue;
     float w = kNodeW, h = 80;
     if (n.op == "Note") NoteSize(n, w, h);
     x0 = std::min(x0, n.x);
@@ -1008,6 +1033,7 @@ void GraphEditor::DrawMinimap(Batch2D& b, UIContext& ui, const Theme& t) {
   const GraphDoc* d = Doc();
   b.PushClip(m.x + 1, m.y + 1, m.w - 2, m.h - 2);
   for (const GraphNode& n : d->graph->nodes) {
+    if (n.fn != fn_) continue;
     float w = kNodeW, h = 80;
     if (n.op == "Note") NoteSize(n, w, h);
     else if (auto it = specs_.find(n.id); it != specs_.end()) { w = NodeWidth(it->second); h = NodeHeight(it->second, n); }

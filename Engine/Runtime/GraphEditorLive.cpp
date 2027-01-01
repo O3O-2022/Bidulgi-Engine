@@ -115,7 +115,7 @@ void GraphEditor::CarryInside() {
     float nw, nh;
     NoteSize(*note, nw, nh);
     for (const GraphNode& n : d->graph->nodes) {
-      if (n.id == id || selected_.count(n.id) || !n.raw.empty()) continue;
+      if (n.id == id || selected_.count(n.id) || !n.raw.empty() || n.fn != note->fn) continue;
       float w, h;
       if (n.op == "Note") NoteSize(n, w, h);
       else {
@@ -172,6 +172,7 @@ std::string GraphEditor::AddNote(EditorModel& model, const std::string& title, f
     }
   GraphNode note;
   note.op = "Note";
+  note.fn = fn_;
   note.id = NewId("note");
   note.hasPos = true;
   float w = 320, h = 200;
@@ -296,6 +297,7 @@ void GraphEditor::DrawLive(Batch2D& b, UIContext& ui, const Theme& t, float nfs)
       if (got == "1" || got == "0") got = got == "1" ? "True" : "False"; // a condition is a bool, however it was kept
       why = std::format("{} = {} 이라서 {}", cond ? cond->text : e->from + ".cond", got, e->pin == "true" ? "True" : "False");
     }
+    if (!trace->stoppedCall.empty()) why += "  (호출: " + trace->stoppedCall + ")"; // which call of the function
     whyNote_ = "여기서 멈춤\n" + why;
     const float pad = 10, lfs = std::max(8.f, nfs), w = std::max(ui.Measure(lfs, "여기서 멈춤"), ui.Measure(lfs, why)) + pad * 2, h = lfs * 2 + 14 + pad;
     const float x = l.x, y = l.y + l.h + 8;

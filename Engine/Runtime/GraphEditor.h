@@ -26,6 +26,7 @@
 #include "Scene/GraphLibrary.h"
 #include <functional>
 #include "RHI/RHI.h"
+#include <array>
 #include <map>
 #include <memory>
 #include <set>
@@ -58,6 +59,18 @@ public:
   std::vector<std::string> VariableUsers(const std::string& name) const;
   std::string AddVariableNode(EditorModel& model, const std::string& name, bool set, float gx, float gy); // Get / Set
   const std::string& SelectedVariable() const { return selectedVar_; }
+  // Functions (GraphEditorFunctions.cpp): the canvas shows one function's nodes at a time ("" = the event graph)
+  const std::string& Function() const { return fn_; }
+  void EnterFunction(const std::string& name);
+  std::string CreateFunction(EditorModel& model, const std::string& wanted = {}); // with its Entry and Return; opens it
+  bool RenameFunction(EditorModel& model, const std::string& from, const std::string& to);
+  bool DeleteFunction(EditorModel& model, const std::string& name); // false while something calls it
+  size_t CallsOf(const std::string& name) const;
+  std::string AddParam(EditorModel& model, const std::string& fn, int side); // side: 0 inputs, 1 outputs, 2 locals
+  bool SetParam(EditorModel& model, const std::string& fn, int side, const std::string& name, const std::string& newName, const std::string& type);
+  bool RemoveParam(EditorModel& model, const std::string& fn, int side, const std::string& name);
+  bool ConnectToReturn(EditorModel& model, const std::string& node, const std::string& pin); // the dead end a warning names
+  std::string Collapse(EditorModel& model, std::string* why = nullptr); // the picked nodes become a function; its name, "" = why not
 
   float zoom = 1;
   float panX = 0, panY = 0; // graph origin in the view (UI units)
@@ -232,7 +245,7 @@ private:
   void Layout(const Widget& view);
   Hit HitTest(float x, float y) const;
   bool PinScreen(const NL& l, const std::string& pin, PartKind kind, float& x, float& y) const;
-  void ApplyEdits(EditorModel& model, const std::string& label, const std::vector<std::pair<std::string, std::string>>& edits, int index = -1, const std::string& varsJson = {});
+  void ApplyEdits(EditorModel& model, const std::string& label, const std::vector<std::pair<std::string, std::string>>& edits, int index = -1, const std::string& varsJson = {}, const std::string& functionsJson = {});
   void Commit(EditorModel& model);
   std::string NewId(const std::string& base) const;
   void Refresh();
@@ -285,6 +298,10 @@ private:
   void OpenMoreMenu(UIContext& ui, EditorModel& model, float x, float y);
   void BuildDetails(EditorModel& model);
   Widget* details_ = nullptr;
+  std::string fn_;                                  // the function shown
+  std::map<std::string, std::array<float, 3>> views_; // zoom and pan of each view left
+  std::string clicked_;                             // for a double click on a call
+  double clickedAt_ = 0;
   UIContext* ui_ = nullptr; // Details is built with its text measures
   float detailsW_ = 220;
   float drawMs_ = 0;
