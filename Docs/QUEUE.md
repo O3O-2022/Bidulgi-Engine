@@ -508,6 +508,7 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [ ] **PARTS-2. 게임 부품 추가: 적·물건·화면** — 쫓아오는 적, 체력, 총, 동전, 문, 움직이는 발판, 체크포인트, 체력 바·점수, 메뉴, 저장 (사용자 요청 2027-01-01)
 - [ ] **MAN-1·2. 기본 마네킹과 동작** — 손가락과 IK가 있는 엔진 고유 캐릭터, LOD, 기본 동작 묶음 [mannequin-locomotion](planning/mannequin-locomotion-2027-01.md) (사용자 요청 2027-01-01)
 - [ ] **LOCO-1~4. 로코모션** — ALS식 이동, 물건 들기, 벽 넘기, 50명 2ms. 물건과 동작은 파일 하나로 추가 [mannequin-locomotion](planning/mannequin-locomotion-2027-01.md) (사용자 요청 2027-01-01)
+- [ ] **CAM-1. 스마트 카메라** — 벽에 막히지 않는 추적, 조준 확대, 흔들림, 카메라끼리 부드러운 전환. 로코모션과 함께 맞춤, 설정은 파일로 (사용자 요청 2027-01-01, 시작 전에 짧은 기획 보여 주기)
 - [x] **AI-1. 길찾기** — 내비메시와 NavAgent [engine-gaps](planning/engine-gaps-2026-12.md)
 - [x] **AI-2. 행동 트리** — .btree와 편집 화면 [engine-gaps](planning/engine-gaps-2026-12.md)
 - [x] **AI-3. 감지** — 시야와 청각 [engine-gaps](planning/engine-gaps-2026-12.md)
