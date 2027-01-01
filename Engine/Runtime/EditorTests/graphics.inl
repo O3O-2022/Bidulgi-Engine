@@ -1491,6 +1491,7 @@ void InjectPerfSceneTest(bdg_engine* e, int frame, float) {
   last = now;
   // a slow turn, to look for flicker, ghosts and blotches: BDG_PERFSCENE_SPIN degrees a frame from frame 61 on (at frame 140 the
   // camera has turned 80 times that; BDG_PERFSCENE_YAW turns a still camera there to compare), BDG_PERFSCENE_SEQ saves the last frames
+  if (const char* mood = std::getenv("BDG_PERFSCENE_MOOD"); mood && frame == 2) SetLighting(e, mood); // day, sunset, night
   if (std::getenv("BDG_PERFSCENE_SEQ")) sv->quality.giTimeBudget = false; // pictures to compare: the probes do not follow the clock
   if (const char* yaw = std::getenv("BDG_PERFSCENE_YAW"); yaw && frame == 3) sv->camera.yaw += (float)std::atof(yaw);
   if (const char* spin = std::getenv("BDG_PERFSCENE_SPIN"); spin && frame > 60 && frame <= 140) sv->camera.yaw += (float)std::atof(spin);

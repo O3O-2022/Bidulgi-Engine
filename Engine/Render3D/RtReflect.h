@@ -37,9 +37,9 @@ public:
   // leaves (or goes beyond the range) takes what the probes have there; with no probe grid running the range is unlimited and the
   // ray that leaves sees the sky. Returns the light arriving along the ray (the same units as the probes' irradiance / pi).
   static glm::vec3 GiSample(const DynamicGI& world, const Light3D& light, const glm::vec3& p, const glm::vec3& n, uint32_t seed, float range);
-  // Metres a ray's hit is lit directly; farther, the probes stand in. 4 m let the coarse probes leak light into recesses
-  // (Bistro windows, Sponza arches: 2-3/255 too bright against whole paths), so only very far hits take them now.
-  static constexpr float kGiRange = 1000.f;
+  // Metres a ray's hit is lit directly; farther, the probes stand in. 4 m let the probes leak light into recesses (Sponza
+  // arches 2.96/255 off whole paths, 8 m 1.42); 16 m and more cost 12 ms and over on Bistro, 8 m about 3.
+  static constexpr float kGiRange = 8.f;
   // The same rows as Trace, for the diffuse light of the surface each pixel sees: alpha +stamp with rgb the sample, -stamp for sky.
   void TraceGi(const DynamicGI& world, const Light3D& light, const Camera& cam, int w, int h, uint32_t frame, int rays, Rows& out) const;
   DynamicGI& Own() { return own_; } // a scene of its own for when no GI grid is running
