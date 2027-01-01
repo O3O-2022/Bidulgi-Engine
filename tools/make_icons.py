@@ -946,14 +946,12 @@ def render(name, size):
 
 
 def render_brand():
-    """The engine's logo for the menu bar: the pigeon's head from branding/bidulgi-logo.png on a light tile (it is dark; needs Pillow)."""
-    from PIL import Image, ImageDraw
-    n = 260
-    tile = Image.new("RGBA", (n, n), (240, 242, 245, 255))
-    tile.alpha_composite(Image.open(OUT.parent.parent / "branding" / "bidulgi-logo.png").convert("RGBA").crop((128, 30, 128 + n, 30 + n)))
-    mask = Image.new("L", (n * 4, n * 4), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, n * 4 - 1, n * 4 - 1), n * 4 * 0.22, fill=255)
-    tile.putalpha(mask.resize((n, n), Image.LANCZOS))
+    """The engine's logo without its title (branding/bidulgi-mark.png) for the menu bar and the project hub (needs Pillow)."""
+    from PIL import Image
+    mark = Image.open(OUT.parent.parent / "branding" / "bidulgi-mark.png").convert("RGBA")
+    n = max(mark.size)
+    tile = Image.new("RGBA", (n, n))
+    tile.alpha_composite(mark, ((n - mark.width) // 2, (n - mark.height) // 2))
     for size in SIZES:
         tile.resize((size, size), Image.LANCZOS).save(out_path("brand", size))
 

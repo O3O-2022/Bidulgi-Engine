@@ -358,7 +358,9 @@ float V_SmithGGX(float NoV, float NoL, float a) { // height-correlated Smith vis
   float gv = NoL * sqrt(NoV * NoV * (1.0 - a2) + a2), gl = NoV * sqrt(NoL * NoL * (1.0 - a2) + a2);
   return 0.5 / max(gv + gl, 1e-5);
 }
-vec3 F_Schlick(float VoH, vec3 f0) { return f0 + (1.0 - f0) * pow(1.0 - VoH, 5.0); }
+// (max: a dot product of two unit vectors can come out a hair above 1, and pow of a negative number is NaN - one white
+// pixel where the view lines up with the light, spread into a blob by bloom.)
+vec3 F_Schlick(float VoH, vec3 f0) { return f0 + (1.0 - f0) * pow(max(1.0 - VoH, 0.0), 5.0); }
 vec2 EnvBRDFApprox(float NoV, float rough) { // Karis, mobile split-sum approximation
   const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022), c1 = vec4(1.0, 0.0425, 1.04, -0.04);
   vec4 r = rough * c0 + c1;
@@ -751,7 +753,7 @@ vec3 Shade(vec3 N, vec3 V, vec3 L, vec3 diffuse, vec3 f0, float a) {
   }
   if (gKind.coat > 0.0) { // a clear layer over everything, lit on the surface's own normal (not the normal map's)
     float ac = gKind.coatRough * gKind.coatRough;
-    float Fc = (0.04 + 0.96 * pow(1.0 - VoH, 5.0)) * gKind.coat;
+    float Fc = (0.04 + 0.96 * pow(max(1.0 - VoH, 0.0), 5.0)) * gKind.coat;
     float NoLg = max(dot(gNg, L), 0.0);
     c = c * (1.0 - Fc) + D_GGX(max(dot(gNg, H), 0.0), ac) * min(0.25 / max(VoH * VoH, 1e-4), 1.0) * Fc * NoLg;
   }
@@ -806,7 +808,7 @@ vec3 AreaSpec(vec3 N, vec3 V, vec3 L, vec3 f0, float a) {
   float VoH = max(dot(V, H), 0.0);
   vec3 spec = D_GGX(max(dot(N, H), 0.0), a) * V_SmithGGX(max(dot(N, V), 1e-4), NoL, a) * F_Schlick(VoH, f0) * NoL;
   if (gKinds && gKind.coat > 0.0) { // a softbox in car paint is the coat's highlight
-    float ac = max(gKind.coatRough * gKind.coatRough, 0.002), Fc = (0.04 + 0.96 * pow(1.0 - VoH, 5.0)) * gKind.coat;
+    float ac = max(gKind.coatRough * gKind.coatRough, 0.002), Fc = (0.04 + 0.96 * pow(max(1.0 - VoH, 0.0), 5.0)) * gKind.coat;
     spec = spec * (1.0 - Fc) + vec3(D_GGX(max(dot(gNg, H), 0.0), ac) * min(0.25 / max(VoH * VoH, 1e-4), 1.0) * Fc * max(dot(gNg, L), 0.0));
   }
   return spec;
@@ -1146,7 +1148,7 @@ vec4 RayIndirect() {
         gSsrJitter = jitter, gSsrThick = thick;
         mirrored = mix(mirrored, ssr.rgb, ssr.a);
       }
-      float Fc = (0.04 + 0.96 * pow(1.0 - max(dot(ng, V), 0.0), 5.0)) * gKind.coat;
+      float Fc = (0.04 + 0.96 * pow(max(1.0 - max(dot(ng, V), 0.0), 0.0), 5.0)) * gKind.coat;
       indirect = indirect * (1.0 - Fc) + mirrored * Fc;
     }
     color += indirect * ao;
@@ -1254,7 +1256,7 @@ void main() {
     vec4 ssr = TraceSSR(vWorld, vec3(0.0, 1.0, 0.0), vec3(calm.x, max(calm.y, 0.02), calm.z), rough);
     mirror = mix(mirror, ssr.rgb, ssr.a);
   }
-  float F = 0.02 + 0.98 * pow(1.0 - NoV, 5.0);
+  float F = 0.02 + 0.98 * pow(max(1.0 - NoV, 0.0), 5.0);
   if (below) { // from inside: past the critical angle it mirrors the water, else the world above shows through
     float tir = smoothstep(0.62, 0.72, 1.0 - NoV * NoV);
     color = mix(refracted, uWDeep.rgb * lit * 2.0, max(tir, F));
@@ -1263,7 +1265,7 @@ void main() {
     vec3 H = normalize(V + L);
     float a = rough * rough, NoL = max(dot(N, L), 0.0);
     color += uLight.rgb * sun * D_GGX(max(dot(N, H), 0.0), max(a, 0.012)) * V_SmithGGX(NoV, NoL, a) *
-             (0.02 + 0.98 * pow(1.0 - max(dot(V, H), 0.0), 5.0)) * NoL;
+             (0.02 + 0.98 * pow(max(1.0 - max(dot(V, H), 0.0), 0.0), 5.0)) * NoL;
   }
   // shore foam where the water is thin, broken up by noise; a little on the highest crests of big waves
   if (uWSize.w > 0.0 && !below) {
