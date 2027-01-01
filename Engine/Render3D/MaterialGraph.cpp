@@ -316,7 +316,7 @@ vec2 MatRotate(vec2 uv, float a, vec2 c) { float s = sin(a), co = cos(a); vec2 d
     std::string e;
     const int w = widest;
     if (name == "Constant") e = conv(0, w);
-    else if (name == "TexCoord") e = "vUV";
+    else if (name == "TexCoord") e = target_ && Builtin("uv") ? Builtin("uv")->glsl : "vUV";
     else if (name == "Tiling") e = conv(0, 2) + " * " + conv(1, 2);
     else if (name == "Panner") e = conv(0, 2) + " + " + conv(1, 2) + " * " + conv(2, 1);
     else if (name == "Rotator") e = std::format("MatRotate({}, {}, {})", conv(0, 2), conv(1, 1), conv(2, 2));
@@ -345,7 +345,7 @@ vec2 MatRotate(vec2 uv, float a, vec2 c) { float s = sin(a), co = cos(a); vec2 d
     else if (name == "Fresnel") e = std::format("MatFresnel({}, {})", conv(0, 1), conv(1, 1));
     else if (name == "Noise") e = std::format("MatNoise({} * {})", conv(0, 2), conv(1, 1));
     else if (name == "VertexColor") e = "vec4(1.0)";
-    else if (name == "WorldPosition") e = "vWorld";
+    else if (name == "WorldPosition") e = target_ && Builtin("worldPos") ? Builtin("worldPos")->glsl : "vWorld";
     else { Err(n.id, "이 노드의 코드가 없습니다: " + name); return false; }
     code_ += std::format("  {} {} = {};\n", GlslType(ow), Id(n.id), e);
     ++out_.instructions;
@@ -601,6 +601,37 @@ void RemapErrors(std::vector<MatCompileError>& errors, const std::map<std::strin
 }
 } // namespace
 
+namespace {
+// The vertex movement of a graph (MAT-1): the WorldOffset output compiled for the vertex shader. Only nodes that need nothing of the
+// pixel (no texture, no normal-dependent or pixel-only value) are allowed; an error lands on its node like any other.
+bool CompileVertexOffset(const MatGraph& g, MatCompiled& out) {
+  static const MatTarget target = [] {
+    MatTarget t;
+    t.outs = {{"WorldOffset", 3}};
+    t.inputs = {{"uv", {"vtxUV", 2}}, {"time", {"MatTime()", 1}}, {"worldPos", {"vtxPos", 3}}, {"worldNormal", {"vtxNormal", 3}}};
+    t.nodes = {"Constant", "TexCoord", "Tiling", "Panner", "Rotator", "Add", "Subtract", "Multiply", "Divide", "Lerp", "Clamp", "Saturate", "Power",
+               "OneMinus", "Abs", "Sin", "Cos", "Min", "Max", "Floor", "Fract", "Smoothstep", "Dot", "Normalize", "Time", "Noise", "WorldPosition"};
+    return t;
+  }();
+  MatGraph vg = g;
+  vg.outs = {{"WorldOffset", g.outs.at("WorldOffset")}};
+  const MatBody body = CompileMatBody(vg, target);
+  if (!body.ok) {
+    for (const MatCompileError& e : body.errors) out.errors.push_back({e.node, "정점 움직임: " + e.message});
+    return false;
+  }
+  std::string fn = "// vertex movement (MAT-1): WorldOffset of the material graph\n";
+  fn += "#define MAT_PARAM_BASE int(uObjects[int(aObject + 0.5)].lightmap.z + 0.5)\n";
+  fn += "layout(std430, binding = 12) readonly buffer MatParams3D { vec4 uMatP[]; };\n";
+  fn += "vec4 MatParam(int i) { return uMatP[MAT_PARAM_BASE + 1 + i]; }\n";
+  fn += "float MatTime() { return uMatP[MAT_PARAM_BASE].x; }\n";
+  fn += MatMathPrelude();
+  fn += "vec3 EvalWorldOffset(vec3 vtxPos, vec3 vtxNormal, vec2 vtxUV) {\n" + body.code + "  return " + body.outs.at("WorldOffset") + ";\n}\n";
+  out.vertexFn = std::move(fn);
+  return true;
+}
+} // namespace
+
 MatCompiled CompileMatGraph(const MatGraph& gIn) {
   MatGraph g = gIn;
   std::map<std::string, std::string> owners;
@@ -614,8 +645,38 @@ MatCompiled CompileMatGraph(const MatGraph& gIn) {
   for (const MatGraphNode& n : g.nodes)
     if (!ids.insert(n.id).second) bad.errors.push_back({n.id, "같은 id가 둘 이상 있습니다"});
   if (!bad.errors.empty()) return bad;
-  MatCompiled r = Compiler(g).Run();
+  // MAT-1: the vertex outputs leave the surface compile, so a graph without them gives the same GLSL and hash as before
+  const bool hasOffset = g.outs.count("WorldOffset") > 0;
+  const std::string maxText = g.outs.count("MaxOffset") ? g.outs.at("MaxOffset") : std::string();
+  MatGraph surf = g;
+  surf.outs.erase("WorldOffset");
+  surf.outs.erase("MaxOffset");
+  if (surf.Empty()) { // only vertex outputs: the standard look
+    surf.outs["BaseColor"] = "[0.8,0.8,0.8]";
+  }
+  MatCompiled r = Compiler(surf).Run();
   RemapErrors(r.errors, owners);
+  if (hasOffset || !maxText.empty()) {
+    MatCompiled vr;
+    if (hasOffset) {
+      CompileVertexOffset(g, vr);
+      RemapErrors(vr.errors, owners);
+    }
+    if (!maxText.empty()) {
+      char* e = nullptr;
+      const double v = std::strtod(maxText.c_str(), &e);
+      if (!e || *e || e == maxText.c_str() || v < 0) vr.errors.push_back({"", "MaxOffset은 0 이상의 숫자여야 합니다 (미터)"});
+      else r.maxOffset = (float)v;
+      if (!hasOffset) r.warnings.push_back("MaxOffset만 있고 WorldOffset이 없습니다");
+    }
+    for (MatCompileError& e : vr.errors) r.errors.push_back(std::move(e));
+    if (!vr.vertexFn.empty()) {
+      r.vertexFn = std::move(vr.vertexFn);
+      if (r.maxOffset <= 0) r.warnings.push_back("WorldOffset이 있는데 MaxOffset이 없습니다: 물체의 경계가 움직임을 따라가지 않아 가장자리에서 잘릴 수 있습니다");
+    }
+    if (!r.errors.empty()) r.ok = false, r.surfaceFn.clear(), r.vertexFn.clear(), r.hash = 0;
+    else if (!r.vertexFn.empty()) r.hash = HashText(r.surfaceFn + "\n//vertex\n" + r.vertexFn); // the shader cache key covers both
+  }
   return r;
 }
 

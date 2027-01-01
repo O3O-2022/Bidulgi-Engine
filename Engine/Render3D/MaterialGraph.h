@@ -8,6 +8,8 @@
 //   {"id":"t1","node":"TextureSample","in":{"tex":"Albedo","uv":"uv * 2"}}      "uv" is the mesh's UV, a node id, "id.rgb" a swizzle of it,
 //   {"id":"c1","node":"Multiply","in":{"a":"t1.rgb","b":"BaseTint"}}              a parameter's name, a number, "#rrggbb" or [r,g,b(,a)]
 //   {"out":"BaseColor","from":"c1"}                                               BaseColor Metallic Roughness Normal Emissive Opacity AO
+//   {"out":"WorldOffset","from":"w1"}  vertex movement (MAT-1): a vec3 in metres added to the world position in every pass that draws
+//   {"out":"MaxOffset","from":"0.5"}   the object (scene, depth, shadow); MaxOffset (a number) is the largest length it moves, for bounds
 // Parameters are the existing {"param":...} lines (float / color / texture): they read from a per-material block, so an instance
 // changes values without a new shader.
 #include <map>
@@ -57,6 +59,10 @@ struct MatCompiled {
   std::vector<std::string> textures;                      // parameter names in sampler order (uMatTex0 at binding 12, ...)
   std::vector<std::string> floats;                        // parameters in uMatP order (each 1 vec4 slot): name
   int instructions = 0, textureSamples = 0;               // what `bdg mat stats` reports
+  // MAT-1: the vertex movement. Empty for a graph without a WorldOffset output (its surface, hash and cost are then unchanged).
+  std::string vertexFn;                                   // GLSL for the vertex shader: the helpers and `vec3 EvalWorldOffset(vec3 wpos, vec3 wnrm, vec2 uv)`
+  float maxOffset = 0;                                    // metres the vertices move at most (MaxOffset); 0 with a vertexFn = not declared
+  std::vector<std::string> warnings;                      // e.g. a WorldOffset without MaxOffset: the object's bounds do not follow the movement
 };
 MatCompiled CompileMatGraph(const MatGraph& g);
 uint64_t HashText(std::string_view text);

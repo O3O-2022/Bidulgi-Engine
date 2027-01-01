@@ -168,3 +168,34 @@ TEST_CASE("material graph: the material kinds are written only when wired, so ot
   CHECK(Count(c.surfaceFn, "gKind.coat = 1.0;") == 1 && Count(c.surfaceFn, "gKind.sheenColor = ") == 1);
   CHECK(Count(c.surfaceFn, "gKind.anisoAngle = radians(") == 1 && Count(c.surfaceFn, "gKind.skin") == 0);
 }
+
+// MAT-1: the WorldOffset output moves vertices (grass in the wind). A graph without it keeps its shader, hash and cost.
+TEST_CASE("material graph: WorldOffset becomes a vertex function, the surface and the hash of a graph without one stay") {
+  const MatCompiled plain = Compile(kRock);
+  CHECK(plain.vertexFn.empty() && plain.maxOffset == 0 && plain.warnings.empty());
+  CHECK(Renderer3D::VertexSource().find("EvalWorldOffset") == std::string::npos); // the scene vertex shader is the old text
+  const std::string wind =
+      "{\"id\":\"tm\",\"node\":\"Time\"}\n"
+      "{\"id\":\"sw\",\"node\":\"Sin\",\"in\":{\"x\":\"tm\"}}\n"
+      "{\"id\":\"w1\",\"node\":\"Multiply\",\"in\":{\"a\":[1,0,0],\"b\":\"sw\"}}\n"
+      "{\"out\":\"WorldOffset\",\"from\":\"w1\"}\n";
+  const MatCompiled moving = Compile((std::string(kRock) + wind).c_str());
+  CHECK(moving.ok);
+  CHECK(moving.surfaceFn == plain.surfaceFn);                                   // the pixel side is untouched
+  CHECK(moving.hash != plain.hash && moving.hash != 0);                         // the shader cache key covers the movement
+  CHECK(moving.vertexFn.find("vec3 EvalWorldOffset(vec3 vtxPos, vec3 vtxNormal, vec2 vtxUV)") != std::string::npos);
+  CHECK(moving.vertexFn.find("MatTime()") != std::string::npos);
+  CHECK(moving.warnings.size() == 1 && moving.warnings[0].find("MaxOffset") != std::string::npos); // no MaxOffset: the bounds would not follow
+  const std::string vs = Renderer3D::VertexSource(moving.vertexFn);
+  CHECK(Count(vs, "EvalWorldOffset(") == 2 && vs.find("w.xyz += EvalWorldOffset(w.xyz") != std::string::npos); // defined once, called once
+  const MatCompiled declared = Compile((std::string(kRock) + wind + "{\"out\":\"MaxOffset\",\"from\":\"0.5\"}\n").c_str());
+  CHECK(declared.ok && declared.maxOffset == 0.5f && declared.warnings.empty());
+  CHECK(declared.hash != moving.hash || declared.vertexFn == moving.vertexFn); // (the bound is not part of the shader)
+  // a node that needs the pixel (a texture) cannot move vertices: the error is on that node
+  const std::string bad = "{\"id\":\"tx\",\"node\":\"TextureSample\",\"in\":{\"tex\":\"Albedo\",\"uv\":\"uv\"}}\n{\"out\":\"WorldOffset\",\"from\":\"tx.rgb\"}\n";
+  const MatCompiled refused = Compile((std::string(kRock) + bad).c_str());
+  CHECK(!refused.ok && refused.vertexFn.empty());
+  CHECK(std::any_of(refused.errors.begin(), refused.errors.end(), [](const MatCompileError& e) { return e.node == "tx"; }));
+  const MatCompiled negative = Compile((std::string(kRock) + wind + "{\"out\":\"MaxOffset\",\"from\":\"w1\"}\n").c_str());
+  CHECK(!negative.ok); // MaxOffset is a number
+}

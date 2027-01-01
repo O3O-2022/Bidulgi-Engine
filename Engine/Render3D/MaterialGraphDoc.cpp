@@ -8,7 +8,7 @@
 namespace bdg {
 namespace {
 const std::vector<const char*> kOutputs = {"BaseColor", "Metallic", "Roughness", "Normal", "Emissive", "Opacity", "AO", "ClearCoat", "ClearCoatRoughness", "Subsurface", "SubsurfaceColor",
-    "Sheen", "SheenColor", "SheenRoughness", "Anisotropy", "AnisotropyAngle"};
+    "Sheen", "SheenColor", "SheenRoughness", "Anisotropy", "AnisotropyAngle", "WorldOffset", "MaxOffset"};
 const std::vector<const char*> kParticleOutputs = {"Position", "Velocity", "Color", "Size"}; // "Mat.Particle" (VFX/VfxGraphDoc)
 std::string Quote(const std::string& s) {
   std::string o = "\"";

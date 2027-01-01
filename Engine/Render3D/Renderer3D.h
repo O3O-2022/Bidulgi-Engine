@@ -308,10 +308,12 @@ public:
   // The surface hook (material graph): the scene fragment shader with `surfaceFn` (GLSL defining `Surface EvalSurface()`, see the
   // comment above kSurfaceStruct in Renderer3D.cpp) in place of the standard PBR surface; empty = the standard one.
   static std::string FragmentSource(const std::string& surfaceFn = {});
+  // The scene vertex shader; with a graph's `vertexFn` (MAT-1, its WorldOffset) the vertices move before anything else reads them. Without one: as before.
+  static std::string VertexSource(const std::string& vertexFn = {});
   static std::string DefaultSurfaceFn(); // the standard surface function (what a graph replaces)
   // Builds the scene shader with `surfaceFn` on the GPU driver and drops it again: true = it compiles and links (checks; a material
   // that fails here keeps its last good shader). Needs Init.
-  bool CompileSurface(const std::string& surfaceFn, std::string* log = nullptr);
+  bool CompileSurface(const std::string& surfaceFn, std::string* log = nullptr, const std::string& vertexFn = {}); // (vertexFn: MAT-1, also the graph's shadow vertex shader)
 
   bool RayTracingAvailable() { return GpuRays(); } // can the ray traced effects show here (made at the first ask)
   bool Init(RHI& rhi);
@@ -403,7 +405,7 @@ private:
   RHI* rhi_ = nullptr;
   PipelineHandle opaque_, twoSided_, blend_;
   // Graph materials: one set of pipelines per graph hash, built at most one hash per frame (state 0 pending, 1 ready, 2 failed)
-  struct GraphPipes { PipelineHandle opaque, twoSided, blend, shadow, prepass, prepassTwo; int state = 0; bool masked = false; std::string surfaceFn; };
+  struct GraphPipes { PipelineHandle opaque, twoSided, blend, shadow, prepass, prepassTwo; int state = 0; bool masked = false; std::string surfaceFn; std::string vertexFn; /* MAT-1: the WorldOffset function: its objects move in the scene, depth and shadow passes */ };
   std::unordered_map<uint64_t, GraphPipes> graphPipes_;
   BufferHandle matParamBuffer_;
   size_t matParamCapacity_ = 0;

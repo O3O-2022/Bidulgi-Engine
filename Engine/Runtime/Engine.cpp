@@ -2505,6 +2505,7 @@ void TogglePlay(bdg_engine* e) {
 #include "Runtime/EditorTests/enginever.inl"     // engine versions side by side (hub)
 #include "Runtime/EditorTests/vfxeditor.inl"   // 6-VFX P-2: the VFX editor
 #include "Runtime/EditorTests/matgraph.inl"       // material graph: every node compiles on the GPU
+#include "Runtime/EditorTests/matoffset.inl"   // lane C: MAT-1 vertex movement (World Offset)
 #include "Runtime/EditorTests/vfxgpu.inl"      // 6-VFX P-3: GPU particles
 #include "Runtime/EditorTests/water.inl"       // GFX-2: water
 #include "Runtime/EditorTests/matkinds.inl"    // GFX-3: material kinds
@@ -2802,7 +2803,7 @@ bdg_result bdg_engine_create(const bdg_engine_desc* desc, bdg_engine** out) {
           insp.Add(bdg::MakeLabel("선택한 노드 · " + title)).variant = 2;
           std::vector<std::string> pins;
           if (n->op == "Mat.Output") pins = {"BaseColor", "Metallic", "Roughness", "Normal", "Emissive", "Opacity", "AO", "ClearCoat", "ClearCoatRoughness", "Subsurface", "SubsurfaceColor",
-    "Sheen", "SheenColor", "SheenRoughness", "Anisotropy", "AnisotropyAngle"};
+    "Sheen", "SheenColor", "SheenRoughness", "Anisotropy", "AnisotropyAngle", "WorldOffset", "MaxOffset"};
           else if (const bdg::MatNodeSpec* ms = bdg::FindMaterialNode(n->op.substr(4))) for (const auto& i : ms->in) pins.push_back(i.pin);
           for (const std::string& pin : pins) {
             const bdg::GraphNodeIn* in = n->Input(pin);
