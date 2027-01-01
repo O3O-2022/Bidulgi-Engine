@@ -1129,7 +1129,14 @@ void AnimGraphEditor::DrawMachine(UIContext& ui, const AnimGraphDef& d) {
   const AnimatorRuntime* rt = sys && debugObject_ && layer >= 0 ? sys->RuntimeOf(debugObject_(), (size_t)layer) : nullptr;
   if (rt && !rt->Graph()) rt = nullptr;
   const int active = rt ? rt->Current().state : -1, next = rt && rt->Fading() ? rt->Next().state : -1;
-  const float W = std::max(kStateW * zoom, 110.f), H = std::max(kStateH * zoom, fs * 2 + 14);
+  float W = std::max(kStateW * zoom, 110.f), H = std::max(kStateH * zoom, fs * 2 + 14);
+  for (size_t i = 0; i < m.states.size(); ++i) // zoomed far out: the readable minimum gives way where it would cover a neighbour
+    for (size_t j = i + 1; j < m.states.size(); ++j) {
+      const float dx = std::abs(m.states[i].x - m.states[j].x) * zoom, dy = std::abs(m.states[i].y - m.states[j].y) * zoom;
+      if (dx >= W || dy >= H) continue;
+      if (dy > kStateH * zoom) H = std::max(kStateH * zoom, dy - 4);
+      else if (dx > kStateW * zoom) W = std::max(kStateW * zoom, dx - 4);
+    }
   for (size_t i = 0; i < m.states.size(); ++i) {
     float sx = ToScreenX(m.states[i].x), sy = ToScreenY(m.states[i].y);
     if (drag_ == Drag::Move && dragIndex_ == (int)i && moved_) sx = mouseX_ - dragDX_ * zoom, sy = mouseY_ - dragDY_ * zoom;
