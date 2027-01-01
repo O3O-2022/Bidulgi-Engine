@@ -733,6 +733,20 @@ TEST_CASE("graph functions: the trace names the function's own nodes and says wh
   CHECK(trace.Last() && trace.Last()->nodes.size() > 0);
   for (const std::string& id : trace.Last()->nodes) CHECK(id.find("__") == std::string::npos);
   for (const GraphTraceEdge& e : trace.Last()->edges) CHECK(e.from.find("__") == std::string::npos && e.to.find("__") == std::string::npos);
+  // the run history tells the two calls apart
+  f.runner.Continue(f.scene, f.bus);
+  std::string all;
+  for (const GraphTraceFrame& fr : trace.History()) all += fr.PathText(64) + "\n";
+  CHECK(all.find("a 안[") != std::string::npos);
+  CHECK(all.find("b 안[") != std::string::npos);
+}
+
+TEST_CASE("graph functions: the path text brackets each call and cuts long paths") {
+  GraphTraceFrame fr;
+  fr.nodes = {"go", "in", "add", "in", "add", "end"};
+  fr.calls = {"", "a", "a", "b", "b", ""};
+  CHECK(fr.PathText(24) == "go → a 안[in → add] → b 안[in → add] → end");
+  CHECK(fr.PathText(3) == "go → a 안[in → add] …");
 }
 
 TEST_CASE("graph functions: the sentences say the function, its call and what it gives back") {

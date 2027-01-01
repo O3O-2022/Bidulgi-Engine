@@ -1,4 +1,4 @@
-// Graph functions in the editor (BDG_GRAPH_FN_TEST=1, run in a project made by `bdg new <dir>`, --frames 70): two
+// Graph functions in the editor (BDG_GRAPH_FN_TEST=1, run in a project made by `bdg new <dir>`, --frames 112): two
 // nodes folded into a function (one undo step), the game runs it, inputs and outputs are added and renamed, a function
 // is renamed and deleted, and the function's view with its Details has nothing overlapping.
 void InjectGraphFnTest(bdg_engine* e, int frame, float) {
@@ -92,5 +92,41 @@ void InjectGraphFnTest(bdg_engine* e, int frame, float) {
   if (frame == 66)
     bdg::LogInfo("graph fn test: collapse={} undo={} run={} params={} rename={} delete={} warning={} view={} clash={}", collapse, undo, run, params, rename, remove, warns,
                  g.Function() == fn && g.VisibleNodes() == 4, g.Clashes(*e->editor) + g.DetailsClashes(*e->editor));
+  // the run history of a function called twice: the stop line names the call, the path brackets each call
+  static int stop = 0, path = 0;
+  bdg::GraphTrace& t = e->graphTrace;
+  if (frame == 72) {
+    std::ofstream f(bdg::PathU8(e->assets.Root() + "/Graphs/Twice.graph"), std::ios::binary);
+    f << R"({"v":1,"vars":{"total":{"type":"float","default":0}},"functions":{"Add":{"in":{"amount":{"type":"float","default":1}}}}})" "\n"
+         R"({"id":"up","op":"Event.Update"})" "\n"
+         R"({"id":"a","op":"Call.Add","after":"up","in":{"amount":5}})" "\n"
+         R"({"id":"b","op":"Call.Add","after":"a"})" "\n"
+         R"({"id":"in","op":"Fn.Entry","fn":"Add"})" "\n"
+         R"({"id":"add","op":"Set","fn":"Add","after":"in","in":{"var":"total","value":"total+amount"}})" "\n"
+         R"({"id":"ret","op":"Fn.Return","fn":"Add","after":"add"})" "\n";
+    f.close();
+    std::string err;
+    m->bus.Execute(bdg::Command{"add", "", R"({"id":"twice","name":"Twice"})"}, &err);
+    m->bus.Execute(bdg::Command{"addcomp", "twice", R"({"type":"GraphBehaviour","value":{"graph":"Graphs/Twice.graph"}})"}, &err);
+    e->assets.Refresh();
+    m->Select("twice");
+    t.Clear();
+    t.object = "twice";
+    t.breakpoints = {"add"};
+    TogglePlay(e);
+  }
+  if (frame == 84) {
+    const bdg::Widget* l = e->editor->Find("graphhistory.stop");
+    stop = l && l->text.find("add (호출: a)") != std::string::npos;
+    if (!stop) bdg::LogInfo("graph fn test: stop '{}'", l ? l->text : std::string("?"));
+    t.breakpoints.clear();
+    GraphContinue(e);
+  }
+  if (frame == 110) {
+    const bdg::Widget* l = e->editor->Find("graphhistory.path");
+    path = l && l->text.find("a 안[") != std::string::npos && l->text.find("b 안[") != std::string::npos;
+    bdg::LogInfo("graph fn test: history stop={} path={} '{}'", stop, path, l ? l->text : std::string("?"));
+    TogglePlay(e);
+  }
 }
 BDG_EDITOR_TEST("BDG_GRAPH_FN_TEST", InjectGraphFnTest, nullptr)

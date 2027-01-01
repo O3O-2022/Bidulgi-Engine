@@ -502,10 +502,10 @@ foreach ($ui in @(@{ n = 'scale 1'; v = '1' }, @{ n = 'narrow'; v = "$narrowScal
   Remove-Item -Recurse -Force $gf -ErrorAction SilentlyContinue
   & build/Release/bdg.exe new $gf --name 'GF' | Out-Null
   $env:BDG_GRAPH_FN_TEST = '1'; $env:BDG_UI_SCALE = $ui.v
-  $p = Start-Process "build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 70 -WorkingDirectory $gf -PassThru -Wait
+  $p = Start-Process "build/Release/BidulgiEditor.exe" -ArgumentList '--frames', 112 -WorkingDirectory $gf -PassThru -Wait
   Remove-Item Env:BDG_GRAPH_FN_TEST, Env:BDG_UI_SCALE
   $flog = Get-Content "$gf/Bidulgi.log" -Raw -Encoding utf8
-  if ($p.ExitCode -ne 0 -or $flog -notmatch 'graph fn test: collapse=1 undo=1 run=1 params=1 rename=1 delete=1 warning=1 view=true clash=0') { Write-Host $flog; $errors += "graph functions test failed ($($ui.n))" }
+  if ($p.ExitCode -ne 0 -or $flog -notmatch 'graph fn test: collapse=1 undo=1 run=1 params=1 rename=1 delete=1 warning=1 view=true clash=0' -or $flog -notmatch 'graph fn test: history stop=1 path=1') { Write-Host $flog; $errors += "graph functions test failed ($($ui.n))" }
 }
 # freeze watchdog: the main thread stands still for 7 s; the log must name where it was (a PDB sits next to the exe)
 $fz = Join-Path $env:RUNNER_TEMP 'bdg-freeze'

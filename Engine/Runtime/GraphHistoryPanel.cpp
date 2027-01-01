@@ -132,7 +132,8 @@ void GraphHistoryPanel::Rebuild(EditorModel& model, GraphRunner& runner, GraphTr
   stopRow_->hidden = !held;
   if (held) {
     const std::string why = trace.Why(trace.StoppedAt());
-    stop_->text = Short(std::format("● 멈춤: {}{}", trace.StoppedAt(), why.empty() ? "" : "  —  " + why), 160);
+    const std::string call = trace.stoppedCall.empty() ? std::string() : " (호출: " + trace.stoppedCall + ")"; // which call of the function
+    stop_->text = Short(std::format("● 멈춤: {}{}{}", trace.StoppedAt(), call, why.empty() ? "" : "  —  " + why), 160);
   }
   stepBtn_->disabled = contBtn_->disabled = !held;
 
@@ -167,11 +168,10 @@ void GraphHistoryPanel::Rebuild(EditorModel& model, GraphRunner& runner, GraphTr
   auto& title = detail_->Add(MakeLabel(std::format("프레임 {} · {:.2f}초{}", shown->frame, shown->time, viewing_ < 0 ? " (최신)" : "")));
   title.bold = true;
   title.id = "graphhistory.title";
-  std::string path;
-  for (size_t i = 0; i < shown->nodes.size() && i < 24; ++i) path += (i ? " → " : "") + shown->nodes[i];
-  if (shown->nodes.size() > 24) path += " …";
+  const std::string path = shown->PathText(24);
   auto& ran = detail_->Add(MakeLabel(path.empty() ? "이 프레임에는 실행된 노드가 없습니다" : "지나간 노드: " + path));
   ran.variant = 1;
+  ran.id = "graphhistory.path";
   ran.wrap = true;
   for (size_t i = 0; i < shown->values.size() && i < kValues; ++i) {
     const auto& [name, json] = shown->values[i];

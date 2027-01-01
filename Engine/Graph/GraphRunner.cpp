@@ -466,7 +466,7 @@ struct GraphExec : GraphSlotEnv {
         tr->Stop(Shown(n));
         return true;
       }
-      tr->Node(Shown(n));
+      tr->Node(Shown(n), n.src->calls);
     }
     if (++steps > r.maxSteps) {
       error = std::format("more than {} nodes in one run (a loop that does not end?)", r.maxSteps);
