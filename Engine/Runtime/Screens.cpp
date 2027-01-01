@@ -179,7 +179,7 @@ std::unique_ptr<Widget> BuildEditorScreen() {
   top.padL = 10; top.padR = 10;
   top.crossAlign = Align::Center;
   auto& mark = top.Add(MakeCustom("brand", DrawBrandMark));
-  mark.width = Length::Px(24); mark.height = Length::Px(28);
+  mark.width = Length::Px(36); mark.height = Length::Px(36); // the logo is wider than tall: 36 x 25
   for (const char* m : {"File", "Edit", "Assets", "GameObject", "Component", "Build", "Window", "Help"}) { // lists: Engine.cpp SetupMenuBar
     std::string id = std::string("menu.") + m;
     for (char& c : id) c = (char)std::tolower((unsigned char)c);

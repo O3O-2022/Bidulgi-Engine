@@ -34,8 +34,8 @@ std::unique_ptr<Widget> HubScreen::Build(const std::string& version) {
   nav.id = "hub.nav";
   nav.width = Length::Px(200);
   nav.padL = 14, nav.padR = 14, nav.padT = 18, nav.padB = 14;
-  auto& logo = nav.Add(MakeCustom("hub.logo", [](Widget& w, UIContext& ui) { ui.Icon("brand", w.x, w.y, 40); }));
-  logo.width = logo.height = Length::Px(40);
+  auto& logo = nav.Add(MakeCustom("hub.logo", [](Widget& w, UIContext& ui) { ui.Icon("brand", w.x, w.y, 64); }));
+  logo.width = logo.height = Length::Px(64);
   auto& brand = nav.Add(MakeLabel("비둘기 엔진"));
   brand.fontSize = 20;
   auto& sub = nav.Add(MakeLabel("프로젝트 허브"));
