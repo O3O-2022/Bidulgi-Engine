@@ -160,6 +160,16 @@ foreach ($agScale in '1', $narrowScale) {
   $log = Invoke-Editor 'Release' @{ BDG_ANIMGRAPH_TEST = '1'; BDG_ASSETS = "$ag/Assets"; BDG_UI_SCALE = $agScale } 200
   if ($log -notmatch 'animgraph test: create=1 open=1 states=1 link=1 fit=1 walk=1 blend=1 run=1 trigger=1 debug=1') { $errors += "anim graph test failed (scale $agScale)" }
 }
+# Animation editor modes (lane C): 스켈레톤 / 애니메이션 / 몽타주 / 애님 그래프 each show only their panels and nothing is clipped
+# (Fits, at the narrow scale too); a clip clicked in Assets opens, a new montage switches mode, and the Graph mode's preview runs the
+# graph (Speed set in Details -> the state machine goes to Run) with "내 그래프" listing the machines and the variables
+$am = Join-Path $env:RUNNER_TEMP 'bdg-animmodes'
+foreach ($amScale in '1', $narrowScale) {
+  Remove-Item -Recurse -Force $am -ErrorAction SilentlyContinue
+  & "$PWD/build/Release/bdg.exe" new $am | Out-Null
+  $log = Invoke-Editor 'Release' @{ BDG_ANIMMODES_TEST = '1'; BDG_ASSETS = "$am/Assets"; BDG_UI_SCALE = $amScale } 260
+  if ($log -notmatch 'animmodes test: skeleton=1 chips=1 animation=1 assets=1 montage=1 graph=1 mine=1 preview=1 overlap=1 arranged=1 pushed=1') { $errors += "animation modes test failed (scale $amScale)" }
+}
 # 7-2 Sequencer: new sequence from the panel's menu, K at 0 s and at 2 s (moved like the Inspector), camera cut
 # (A then B blended) and event tracks (the event section added with a right-click on its lane); scrubbing moves
 # the object and blends the Game camera; a SequencePlayer plays it (event at 1.5 s); closing restores the scene

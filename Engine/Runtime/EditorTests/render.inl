@@ -395,9 +395,15 @@ void RenderCompareStep(bdg_engine* e, int frame, const char* baseDir) {
   namespace fs = std::filesystem;
   static int created = 0, failed = 0, compared = 0, missing = 0;
   static double worst = 0;
+  if (e->sceneView) { // the clock must not reach the pictures: clouds, water and decals at the same time of every run
+    e->sceneView->holdTime = true;
+    e->sceneView->waterTime = 100.0 + frame / 60.0;
+    e->sceneView->quality.giTimeBudget = false; // from the first frame: the early sweeps must not depend on the clock either
+  }
   const int slot = (frame - 4) / 4 + 1, phase = (frame - 4) % 4;
   if (frame < 4 || slot > 9) return;
   bdg::SceneView* sv = e->sceneView.get();
+  sv->quality.giTimeBudget = false; // the same indirect light work per frame on every PC and every run (the budget's probe counts follow the clock)
   const std::string arg = baseDir;
   const bool repo = arg == "repo" || arg.starts_with("repo:");
   const bool bless = repo && std::getenv("BDG_COMPARE_BLESS") != nullptr;
@@ -407,6 +413,7 @@ void RenderCompareStep(bdg_engine* e, int frame, const char* baseDir) {
   if (phase == 0) { // move to the bookmark; the picture is read three frames later (shadow map and timers settle)
     if (slot == 1 && repo) bdg::LogInfo("compare: renderer {} ({}) baselines {}{}", family, e->rhi.gpuName, base.string(), bless ? " (bless)" : "");
     if (!sv->JumpToBookmark(*e->model, slot)) bdg::LogInfo("compare: bookmark {} -", slot);
+    sv->quality.giTimeBudget = false; // (a bookmark with a tier loads that tier's preset, budget included)
     return;
   }
   if (phase != 3 || sv->BookmarkName(*e->model, slot).empty()) return;

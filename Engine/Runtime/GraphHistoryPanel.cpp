@@ -184,7 +184,7 @@ void GraphHistoryPanel::Rebuild(EditorModel& model, GraphRunner& runner, GraphTr
 void GraphHistoryPanel::Tick(EditorModel& model, GraphRunner& runner, GraphTrace& trace, Widget& dock, double now) {
   if (!panel_ || !dock.dock) return;
   DockState& d = *dock.dock;
-  if (d.FindLeaf("anim.timeline") >= 0) return; // the Animation layout has its own bottom row
+  if (d.FindLeaf("anim.details") >= 0) return; // the Animation layout has its own bottom row
   if (d.FindLeaf("graphhistory") < 0) {
     const int leaf = d.FindLeaf("console");
     if (leaf >= 0) {

@@ -128,7 +128,7 @@ void GuidePanel::Rebuild(Tutorial& tutorial, EditorModel& model, const std::stri
 void GuidePanel::Tick(Tutorial& tutorial, EditorModel& model, Widget& dock, UIContext& ui, const std::string& assetsDir) {
   if (!panel_ || !dock.dock) return;
   DockState& d = *dock.dock;
-  if (d.FindLeaf("anim.timeline") >= 0) return; // the Animation layout
+  if (d.FindLeaf("anim.details") >= 0) return; // the Animation layout
   const int leaf = d.FindLeaf("guide");
   if (tutorial.active && leaf < 0) { // opened: first tab of the Hierarchy's group, shown
     const int h = d.FindLeaf("hierarchy");

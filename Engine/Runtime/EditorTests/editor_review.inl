@@ -718,6 +718,8 @@ void InjectPixelsTest(bdg_engine* e, int frame, float scale) {
   if (frame == 6) level = latest;
   if (frame == 7)
     if (bdg::Widget* tabs = ui.Find("ws.tabs")) tabs->selectedIndex = 1;
+  if (frame == 9) // the Graph layout shows the node's Details first: the object's are the tab beside it
+    if (bdg::Widget* dw = ui.Find("dock"); dw && dw->dock) dw->dock->SelectPanel("inspector");
   if (frame == 12) graph = latest;
   if (frame == 12) {
     bool same = !level.empty() && level.size() == graph.size();

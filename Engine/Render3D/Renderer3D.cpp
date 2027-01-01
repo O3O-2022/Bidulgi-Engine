@@ -283,35 +283,51 @@ vec4 TraceSSR(vec3 P, vec3 N, vec3 R, float rough) {
   // Steps spaced quadratically: short near the surface, where most reflected things are, longer far away. With equal
   // steps of maxD / steps (0.5 m on high) a ray often landed more than the thickness behind a near object's face and
   // missed it: striped reflections.
-  float prev = 0.0, hitT = -1.0, prevBehind = -1.0;
-  for (int i = 1; i <= steps; ++i) {
-    float s = (float(i) - 0.5 + (noise - 0.5) * gSsrJitter) / float(steps), t = maxD * s * s;
+  float prev = 0.0, prevBehind = -1.0, hi = -1.0, trust = 0.0;
+  // the jitter hides the steps in a blurred reflection; in a sharp one it is the noise itself (stripes on a mirror ball)
+  float jitter = gSsrJitter * smoothstep(0.1, 0.35, rough);
+  int tries = 0;
+  vec3 hit = start;
+  for (int i = 1; i <= steps && trust <= 0.0; ++i) {
+    float s = (float(i) - 0.5 + (noise - 0.5) * jitter) / float(steps), t = maxD * s * s;
     vec3 p = start + R * t;
     vec4 c = uViewProj * vec4(p, 1.0);
     if (c.w <= 0.0) break;
     vec2 uv = c.xy / c.w * 0.5 + 0.5;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
     float behind = dot(p - uCamPos.xyz, uCamFwd.xyz) - textureLod(uGeoSSR, uv, 0.0).w;
-    // a hit: just behind the surface, or a ray that crossed a thin surface between two far-apart steps (the cause of ring-shaped gaps)
-    if (behind > 0.0 && (behind < (uSsr.z + t * 0.02) * gSsrThick || (prevBehind <= 0.0 && behind < (t - prev) * 0.5 + uSsr.z))) { hitT = t; break; }
+    // worth a look: just behind the surface, or a ray that went from in front of something to behind it since the last step
+    if (behind > 0.0 && tries < 4 && (behind < (uSsr.z + t * 0.02) * gSsrThick || prevBehind <= 0.0)) {
+      ++tries;
+      float lo = prev;
+      hi = t; // bisection between the last step and this one
+      for (int k = 0; k < 6; ++k) {
+        float mid = 0.5 * (lo + hi);
+        vec3 q = start + R * mid;
+        vec4 m = uViewProj * vec4(q, 1.0);
+        if (dot(q - uCamPos.xyz, uCamFwd.xyz) - textureLod(uGeoSSR, m.xy / m.w * 0.5 + 0.5, 0.0).w > 0.0) hi = mid; else lo = mid;
+      }
+      // Trust only a hit the bisection landed on: where the ray went behind a silhouette instead of through a surface,
+      // the depth jumps and the point stays well behind what the picture shows there. The march goes on past those.
+      hit = start + R * hi;
+      // The nearest texel, not a blend: at an outline a blend is a depth no surface has. And a surface seen from behind
+      // the ray (it faces along R) is not what the ray would have struck.
+      vec4 hc = uViewProj * vec4(hit, 1.0);
+      ivec2 size = textureSize(uGeoSSR, 0);
+      vec4 seen = texelFetch(uGeoSSR, clamp(ivec2((hc.xy / hc.w * 0.5 + 0.5) * vec2(size)), ivec2(0), size - 1), 0);
+      float off = abs(dot(hit - uCamPos.xyz, uCamFwd.xyz) - seen.w);
+      trust = 1.0 - smoothstep(0.02 + hi * 0.005, 0.08 + hi * 0.02, off / gSsrThick);
+      trust *= smoothstep(0.0, 0.15, -dot(R, normalize(seen.xyz)));
+    }
     prevBehind = behind;
     prev = t;
   }
-  if (hitT < 0.0) return vec4(0.0);
-  float lo = prev, hi = hitT; // bisection between the last step in front and the hit
-  for (int k = 0; k < 5; ++k) {
-    float mid = 0.5 * (lo + hi);
-    vec3 p = start + R * mid;
-    vec4 c = uViewProj * vec4(p, 1.0);
-    float behind = dot(p - uCamPos.xyz, uCamFwd.xyz) - textureLod(uGeoSSR, c.xy / c.w * 0.5 + 0.5, 0.0).w;
-    if (behind > 0.0) hi = mid; else lo = mid;
-  }
-  vec3 hit = start + R * hi;
+  if (trust <= 0.0) return vec4(0.0);
   vec4 pc = uPrevViewProj * vec4(hit, 1.0);
   if (pc.w <= 0.0) return vec4(0.0);
   vec2 puv = pc.xy / pc.w * 0.5 + 0.5;
   vec2 edge = min(puv, 1.0 - puv);
-  float fade = smoothstep(0.0, 0.08, min(edge.x, edge.y));
+  float fade = trust * smoothstep(0.0, 0.08, min(edge.x, edge.y));
   fade *= 1.0 - smoothstep(0.6 * maxD, maxD, hi);
   fade *= 1.0 - smoothstep(0.25, 0.6, rough);
   fade *= smoothstep(-0.6, -0.1, -dot(R, -uCamFwd.xyz)); // rays coming back to the camera find little
@@ -915,7 +931,8 @@ float RaySun(float mapped) {
     float seen = texelFetch(uRtSunInfo, q, 0).y;
     if (seen < 0.0 || abs(z - seen) > 0.04 * z + 0.04) continue;
     float w = ((k & 1) != 0 ? f.x : 1.0 - f.x) * ((k >> 1) != 0 ? f.y : 1.0 - f.y) + 1e-4;
-    sum += texelFetch(uRtSunLit, q, 0).a * w;
+    vec4 lit = texelFetch(uRtSunLit, q, 0);
+    sum += lit.r * lit.a * w; // (rgb 1 = a hit of the sun; a = the share of them)
     weight += w;
   }
   return weight > 0.0 ? sum / weight * CloudShadow(vWorld) : mapped;
@@ -3020,8 +3037,35 @@ void Renderer3D::ReleaseTemporal(Temporal& t) {
   t.valid = false;
 }
 
+const DynamicGI* Renderer3D::TracedGI() const {
+  if (dynGI_) dynGI_->Sync();
+  return dynGI_.get();
+}
+
+void Renderer3D::StartGiJob() {
+  if (!giJobLight_ || !dynGI_) return;
+  DynamicGI::Settings gs; // trace the next probes on a worker: it runs while the frame is drawn and presented and the next one's game logic runs
+  gs.probesPerUpdate = giJobProbes_;
+  gs.raysPerProbe = giJobRays_;
+  gs.hysteresis = giJobHysteresis_;
+  dynGI_->StartUpdate(*giJobLight_, gs);
+  giJobLight_ = nullptr;
+}
+
+void Renderer3D::FinishGiJob() {
+  if (!dynGI_ || !dynGI_->Pending()) return;
+  double us = 0;
+  const int traced = dynGI_->Finish(&us);
+  if (traced > 0) { // what one ray cost (microseconds of wall time, smoothed), as for the rays traced on this thread
+    const float perRay = (float)(us / ((double)traced * giJobRays_));
+    giRayUs_ = giRayUs_ <= 0.f ? perRay : giRayUs_ * 0.8f + perRay * 0.2f;
+  }
+  if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: traced {} probes, {} rays each, in {:.2f} ms on a worker", traced, giJobRays_, us / 1000.0);
+}
+
 void Renderer3D::Shutdown() {
   if (!rhi_) return;
+  FinishGiJob();
   LodBuilder::Instance().Cancel();
   for (auto& [id, t] : temporal_) ReleaseTemporal(t);
   temporal_.clear();
@@ -3104,6 +3148,17 @@ void Renderer3D::Shutdown() {
     for (RenderTargetHandle t : {st.acc[0], st.acc[1], st.blur}) rhi_->DestroyRenderTarget(t);
     rtDenoise_.Destroy(st.denoise);
   }
+  for (auto& [id, st] : rtShadows_) {
+#ifndef __EMSCRIPTEN__
+    if (st.sharedId) {
+      rt::SharedImage old{st.shared, st.w, st.h, st.sharedId}, seen{st.surface, st.w, st.h, st.surfaceId};
+      vk_->DestroyImage(old);
+      vk_->DestroyImage(seen);
+    }
+#endif
+    rtDenoise_.Destroy(st.denoise);
+  }
+  rtShadows_.clear();
   rtDenoise_.Shutdown();
   rtRefl_.clear();
   rtGi_.clear();
@@ -3967,6 +4022,8 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     f.shadow2[2] = band;
   }
   gPhases.Mark("setup, cascades");
+  giJobLight_ = nullptr;
+  FinishGiJob(); // the last frame's rays (traced on a worker while the frame was drawn and presented)
   { // GI Tier 1 (round 6): the probe volume traced again, a share of probes per frame, with visibility
     if (q.giOff != giOff_) {
       giOff_ = q.giOff;
@@ -4083,7 +4140,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         for (int i = 0; i < 3; ++i) { // up to three sweeps, but a big scene (slow rays) stops after about 150 ms
           dynGI_->Update(light, all);
           ++sweeps;
-          if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > 150.0) break;
+          if (q.giTimeBudget && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() > 150.0) break; // (without the budget: always three, the same on every PC)
         }
         if (sweeps < 3) giBoost_ = 30; // cut short: the light has bounced once or twice only, so quick sweeps first (a long history would keep it too dark for seconds)
         giSettle_ = 400; // then refined for a few seconds: more rays and a longer history
@@ -4091,7 +4148,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         DynamicGI::Settings fresh = gs;
         fresh.unseededOnly = true;
         // a moved grid has hundreds of new cells: some per frame, as many as fit in about 2.5 ms (all at once was a 150-240 ms hitch in Bistro)
-        fresh.probesPerUpdate = std::max(4, (int)(2500.f / std::max(giRayUs_ * (float)fresh.raysPerProbe, 1.f)));
+        fresh.probesPerUpdate = q.giTimeBudget ? std::max(4, (int)(2500.f / std::max(giRayUs_ * (float)fresh.raysPerProbe, 1.f))) : 32; // (a fixed share without the budget)
         const auto tf = std::chrono::steady_clock::now();
         const int fr = dynGI_->Update(light, fresh);
         if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: moved grid, {} new probes in {:.1f} ms", fr, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tf).count());
@@ -4117,7 +4174,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         }
         const double fullWork = std::max((double)std::min<size_t>(gs.probesPerUpdate, dynGI_->Probes()) * gs.raysPerProbe, 1.0);
         if (q.giTimeBudget) { // every sweep gets a time budget, not a probe count: a big scene's rays cost more (the steady state a little less than the quick and refining sweeps)
-          const float budgetUs = boosting ? 4000.f : settling ? 3000.f : 1500.f;
+          const float budgetUs = boosting ? 4000.f : settling ? 3000.f : 1500.f; // (as before the worker: a scene with cheap rays must not get fewer probes per frame; a big scene is at the one-probe minimum either way) // (the steady state: wall time of the traced rays, which run on all cores)
           const int fits = (int)(budgetUs / std::max(giRayUs_ * (float)gs.raysPerProbe, 1.f));
           if (!boosting) gs.probesPerUpdate = std::clamp(fits, 1, gs.probesPerUpdate); // fewer probes, never fewer rays
           else if (fits < std::min(q.giProbesPerFrame, gs.probesPerUpdate)) { // a slow scene: fewer probes per frame (at least 8), and the rays shrink to the budget below that
@@ -4131,6 +4188,12 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
           // counted in work, not frames; a tenth of a frame at least, so a huge scene stops refining after some time too
           giSettle_ = std::max(giSettle_ - (float)std::clamp(done, 0.1, 1.0), 0.f);
         }
+        if (giAsync_) { // the rays of the settled state go to a worker, started once the frame's own work is queued (see below)
+          giJobProbes_ = gs.probesPerUpdate;
+          giJobRays_ = gs.raysPerProbe;
+          giJobHysteresis_ = gs.hysteresis;
+          giJobLight_ = &light;
+        } else {
         const auto t0 = std::chrono::steady_clock::now();
         const int traced = dynGI_->Update(light, gs);
         if (traced > 0) { // what one ray cost this time (microseconds, smoothed): the shading at the hit, the shadow ray and the grid lookup included
@@ -4138,6 +4201,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
           giRayUs_ = giRayUs_ <= 0.f ? us : giRayUs_ * 0.8f + us * 0.2f;
         }
         if (std::getenv("BDG_GI_PROFILE")) LogInfo("gi: traced {} probes, {} rays each, history {:.3f}, boost {:.1f} settle {:.1f}, in {:.2f} ms", traced, gs.raysPerProbe, gs.hysteresis, giBoost_, giSettle_, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        }
       }
       const auto tUp = std::chrono::steady_clock::now();
       const std::vector<float>& sh = dynGI_->SH();
@@ -4148,6 +4212,11 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
         volumeBuffer_ = rhi_->CreateBuffer(BufferUsage::Storage, nullptr, volumeCapacity_ * 16, true);
       }
       rhi_->UpdateBuffer(volumeBuffer_, sh.data(), sh.size() * sizeof(float));
+      if (std::getenv("BDG_GI_HASH")) { // diagnostics: the grid's checksum per frame (two runs of the same scene must print the same lines)
+        uint64_t hsh = 1469598103934665603ull;
+        for (float v : sh) { uint32_t b; std::memcpy(&b, &v, 4); hsh = (hsh ^ b) * 1099511628211ull; }
+        LogInfo("gi hash {:016x} seeded {} rays {}", hsh, dynGI_->SeededProbes(), dynGI_->RaysTraced());
+      }
       volumeSH_ = sh; // the CPU lookups (AmbientAt, tests) see the same values
       const std::vector<float>& vis = dynGI_->Visibility();
       if (vis.size() * sizeof(float) > visCapacity_) {
@@ -4173,6 +4242,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     }
     dynamicGIFrame_ = want;
   }
+  if (giJobLight_ && !(q.rtReflect > 0 || q.rtGi > 0)) StartGiJob(); // (the ray stages read the grid this frame: they start it at the end)
   rhi_->UpdateBuffer(frameUbo_, &f, sizeof(f));
 
   // Draw lists (queue 3-9, 3-10). Object constants: one storage buffer element per item, in item order. Each pass
@@ -5226,7 +5296,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rf.frame = rs.frame;
       if (gi) {
         rf.pass = rt::RtReflectFrame::Pass::IndirectLight;
-        rf.giRange = RtReflect::kGiRange;
+        rf.giRange = q.rtGiRef ? 1e9f : RtReflect::kGiRange;
       }
       rf.skyDrawn = light.background.draw;
       const SkyBackground3D& bg = light.background;
@@ -5275,7 +5345,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     if (denoised_) // GFX-12: the shared denoiser (history of the surface point, clamped to the neighbourhood, then a-trous)
       denoised = rtDenoise_.Run(rs.denoise, gpu && rs.sharedId ? rs.shared : rs.rays, rhi_->RenderTargetColor(geoRT_), hw, hh,
                                 {invVP, rs.valid ? rs.prevVP : vp0, cam.position, fwdNow, rs.prevPos, rs.prevFwd}, rs.valid, fullscreen_,
-                                gi ? RtDenoise::Settings{0.03f, 2.f, 5} : RtDenoise::Settings{});
+                                gi ? (q.rtGiRef ? RtDenoise::Settings{0.f, 1000.f, 0} : RtDenoise::Settings{0.03f, 2.f, 5}) : RtDenoise::Settings{});
     const int prev = rs.cur, next = 1 - rs.cur;
     if (!denoised_) {
       struct RtData { float invVP[16], prevVP[16], pos[4], fwd[4], p[4], qq[4]; } rd{};
@@ -5335,15 +5405,18 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     const auto start = std::chrono::steady_clock::now();
     RtState& rs = rtShadows_[rt.id];
     const glm::vec3 fwdNow = glm::normalize(cam.target - cam.position);
-    const int sw = q.rtShadow >= 2 ? w : std::max(w / 2, 1), sh = q.rtShadow >= 2 ? h : std::max(h / 2, 1);
+    const int sw = w, sh = h; // a ray a pixel: a shadow's edge is as fine as the picture
     if (rs.w != sw || rs.h != sh || !rs.sharedId) {
       if (rs.sharedId) {
-        rt::SharedImage old{rs.shared, rs.w, rs.h, rs.sharedId};
+        rt::SharedImage old{rs.shared, rs.w, rs.h, rs.sharedId}, seen{rs.surface, rs.w, rs.h, rs.surfaceId};
         vk_->DestroyImage(old);
+        vk_->DestroyImage(seen);
       }
-      const rt::SharedImage made = vk_->CreateImage(sw, sh);
+      const rt::SharedImage made = vk_->CreateImage(sw, sh), seen = vk_->CreateImage(sw, sh);
       rs.shared = made.texture;
       rs.sharedId = made.id;
+      rs.surface = seen.texture;
+      rs.surfaceId = seen.id;
       rs.w = sw;
       rs.h = sh;
       rs.valid = false;
@@ -5355,11 +5428,16 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rf.camPos = cam.position;
     rf.toSun = glm::normalize(light.toLight);
     rf.sunRadius = glm::radians(q.rtSunSize);
+    rf.sunRays = (uint32_t)q.rtShadowSamples;
+    rf.camFwd = fwdNow;
+    rf.surface = {rs.surface, sw, sh, rs.surfaceId};
     rf.frame = rs.frame;
+    if (rs.surfaceId) rhi_->CopyTexture(rhi_->RenderTargetColor(geoRT_), rs.surface, sw, sh);
     if (rs.sharedId && traceScene() && vk_->Reflect({rs.shared, sw, sh, rs.sharedId}, rf)) {
       const glm::mat4 invVP = rf.invViewProj;
       const TextureHandle lit = rtDenoise_.Run(rs.denoise, rs.shared, rhi_->RenderTargetColor(geoRT_), sw, sh,
-                                               {invVP, rs.valid ? rs.prevVP : vp0, cam.position, fwdNow, rs.prevPos, rs.prevFwd}, rs.valid, fullscreen_);
+                                               {invVP, rs.valid ? rs.prevVP : vp0, cam.position, fwdNow, rs.prevPos, rs.prevFwd}, rs.valid, fullscreen_,
+                                               q.rtShadowFilter ? RtDenoise::Settings{0.03f, 1.f, 1, true} : RtDenoise::Settings{1.f, 1.f, 0});
       rhi_->BindTexture(25, lit);
       rhi_->BindTexture(26, rtDenoise_.Info(rs.denoise));
       stats_.rtShadow = true;
@@ -5848,6 +5926,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     Mark(timer, "overlays");
     timer.pending = true;
   }
+  StartGiJob(); // (when it did not start earlier)
   gPhases.Mark("scene and post");
   stats_.draws = draws_;
   stats_.triangles = triangles_;

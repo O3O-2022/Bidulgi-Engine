@@ -339,6 +339,30 @@ std::string ReferenceBoard::CheckGI(Renderer3D& r, const std::vector<uint8_t>& r
   at(kMirror + kMirrorR * glm::normalize(glm::vec3(0.8f, 0, 0.6f)), mr);
   bool mirror = ml[0] > ml[1] + 25 && mr[1] > mr[0] + 15;
   if (!mirror) fail("mirror");
+  // ... and reflects it smoothly: screen-space hits and the probe taking turns pixel by pixel showed as stripes and dots.
+  // Counted: pixels of the sphere brighter (or darker) than both neighbours in their row, or in their column.
+  float zigzag = 0.f;
+  {
+    float cx, cy, ex, ey;
+    if (ProjectToPixel(camera, w, h, kMirror, cx, cy) && ProjectToPixel(camera, w, h, kMirror + glm::vec3(0, kMirrorR, 0), ex, ey)) {
+      const int rad = (int)(std::abs(cy - ey) * 0.97f);
+      auto grey = [&](int x, int y) {
+        const uint8_t* q = &rgba[((size_t)y * w + (size_t)x) * 4];
+        return (54 * q[0] + 183 * q[1] + 19 * q[2]) >> 8;
+      };
+      auto odd = [](int a, int b, int c) { return (b - a > 12 && b - c > 12) || (a - b > 12 && c - b > 12); };
+      int n = 0, bad = 0;
+      for (int y = std::max((int)cy - rad, 1); y < std::min((int)cy + rad, h - 1); ++y)
+        for (int x = std::max((int)cx - rad, 1); x < std::min((int)cx + rad, w - 1); ++x) {
+          if ((x - cx) * (x - cx) + (y - cy) * (y - cy) > (float)(rad * rad)) continue;
+          ++n;
+          bad += odd(grey(x - 1, y), grey(x, y), grey(x + 1, y)) || odd(grey(x, y - 1), grey(x, y), grey(x, y + 1));
+        }
+      zigzag = n ? 100.f * (float)bad / (float)n : 100.f;
+    }
+  }
+  const bool stripes = zigzag < 0.6f; // 100 when the sphere is not on the picture
+  if (!stripes) fail("stripes");
   // 3) colour bleeding on the rough white sphere: redder on the red wall's side, greener on the green wall's side
   int sl[3], sr[3];
   at(kMatte + kMatteR * glm::normalize(glm::vec3(-0.8f, 0, 0.6f)), sl);
@@ -365,10 +389,10 @@ std::string ReferenceBoard::CheckGI(Renderer3D& r, const std::vector<uint8_t>& r
   bool lmOk = r.LightmappedObjects() == (int)items_.size() && r.Stats().lightmapped == items_.size() && contact && lmBleed;
   if (!lmOk) fail("lightmaps");
   return std::format("probe_px=({:.2f},{:.2f},{:.2f}) probe_nx=({:.2f},{:.2f},{:.2f}) faces={} mirror={} ({},{},{} | {},{},{}) bleed={} "
-                     "volume={} (sh left {:.3f},{:.3f} right {:.3f},{:.3f} | floor {},{},{} | {},{},{}) lightmaps={} (objects {} drawn {} "
+                     "stripes={} ({:.2f}% of the mirror sphere) volume={} (sh left {:.3f},{:.3f} right {:.3f},{:.3f} | floor {},{},{} | {},{},{}) lightmaps={} (objects {} drawn {} "
                      "contact {:.3f}/{:.3f} red {:.3f},{:.3f} green {:.3f},{:.3f}) probes_baked={} volume_probes={} result={}",
                      px.r, px.g, px.b, nx.r, nx.g, nx.b, faces ? "ok" : "bad", mirror ? "ok" : "bad", ml[0], ml[1], ml[2], mr[0], mr[1], mr[2],
-                     bleed ? "ok" : "bad", volume ? "ok" : "bad", vl.r, vl.g, vr.r, vr.g, fl[0], fl[1], fl[2], fr[0], fr[1], fr[2],
+                     bleed ? "ok" : "bad", stripes ? "ok" : "bad", zigzag, volume ? "ok" : "bad", vl.r, vl.g, vr.r, vr.g, fl[0], fl[1], fl[2], fr[0], fr[1], fr[2],
                      lmOk ? "ok" : "bad", r.LightmappedObjects(), r.Stats().lightmapped, lum(under), lum(open), byRed.r, byRed.g,
                      byGreen.r, byGreen.g,
                      r.BakedProbes(), r.VolumeProbes(), failed.empty() ? "pass" : "FAIL(" + failed + ")");

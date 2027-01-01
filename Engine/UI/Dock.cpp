@@ -63,6 +63,10 @@ bool DockState::ToggleDrawer(const std::string& panel, float tabBarPx) {
 
 bool DockState::SelectPanel(const std::string& panel) {
   int leaf = FindLeaf(panel);
+  if (leaf < 0 && !spill.empty() && titles.count(panel)) {
+    leaf = FindLeaf(spill);
+    if (leaf >= 0) nodes[leaf].tabs.push_back(panel);
+  }
   if (leaf < 0) return false;
   auto& t = nodes[leaf].tabs;
   nodes[leaf].sel = (int)(std::find(t.begin(), t.end(), panel) - t.begin());
