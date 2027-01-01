@@ -184,7 +184,7 @@ Remove-Item Env:BDG_LAYOUT -ErrorAction SilentlyContinue
 # 27) GI Tier 0 (reflection probes, IBL): Cornell box probe faces, mirror reflections of the walls, colour bleeding
 Remove-Item .cache/gi -Recurse -Force -ErrorAction SilentlyContinue
 $log = Invoke-Editor 'Release' @{ BDG_SCREEN = 'render-gi'; BDG_RENDER_TEST = '1' } 5
-if ($log -notmatch 'gi test: .*faces=ok mirror=ok .* bleed=ok volume=ok .* lightmaps=ok .* probes_baked=1 volume_probes=48 result=pass') { $errors += 'GI Tier 0 probe test failed' }
+if ($log -notmatch 'gi test: .*faces=ok mirror=ok .* bleed=ok stripes=ok .*volume=ok .* lightmaps=ok .* probes_baked=1 volume_probes=48 result=pass') { $errors += 'GI Tier 0 probe test failed' }
 if ($log -notmatch 'gi: saved .*render-gi-[0-9a-f]{16}\.bdggi') { $errors += 'GI bake was not saved to .cache/gi' }
 if ($log -match '(gi: lightmaps: [^\r\n]*)') { Write-Host "::notice::$($Matches[1])" }
 # 27b) the indirect-light debug view of the same box (GI Tier 0-B) renders and still finds the volume
@@ -194,7 +194,7 @@ if ($log -notmatch 'gi test: .* volume=ok ') { $errors += 'GI indirect view fail
 $log = Invoke-Editor 'Release' @{ BDG_SCREEN = 'render-gi'; BDG_RENDER_TEST = '1'; BDG_GI_READONLY = '1'; BDG_GI_DIAGNOSE = '1' } 5
 if ($log -notmatch 'gi: loaded .*render-gi-') { $errors += 'GI cache was not loaded' }
 if ($log -match 'gi: lightmaps: ') { $errors += 'GI read-only run baked lightmaps' }
-if ($log -notmatch 'gi test: .*faces=ok mirror=ok .* bleed=ok volume=ok .* lightmaps=ok .* probes_baked=1 volume_probes=48 result=pass') { $errors += 'GI checks failed after loading the cache' }
+if ($log -notmatch 'gi test: .*faces=ok mirror=ok .* bleed=ok stripes=ok .*volume=ok .* lightmaps=ok .* probes_baked=1 volume_probes=48 result=pass') { $errors += 'GI checks failed after loading the cache' }
 if ($log -notmatch 'gi diagnose: volume 4x3x4 = 48 probes .* inside objects [1-9]') { $errors += 'GI diagnose: volume line missing' }
 if ($log -notmatch 'gi diagnose: leaks \d+ suspected') { $errors += 'GI diagnose: leak line missing' }
 if ($log -notmatch 'gi diagnose: bake .* cache loaded ') { $errors += 'GI diagnose: cache line missing' }

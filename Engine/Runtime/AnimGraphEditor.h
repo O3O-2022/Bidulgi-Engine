@@ -14,27 +14,37 @@
 #include "Anim/AnimGraph.h"
 #include "Platform/Window.h"
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace bdg {
+class AnimEditor;
 class EditorModel;
 class UIContext;
 struct Widget;
 
 class AnimGraphEditor {
 public:
-  enum class Sel { None, State, Transition, Node };
+  enum class Sel { None, State, Transition, Node, Var };
   std::string path;     // the open .animgraph ("" = none)
   int machine = -1;     // the machine on the canvas (-1 = the AnimGraph)
   Sel sel = Sel::None;
   int index = -1;       // selected state / transition / node
+  std::string varName;  // the selected variable (Sel::Var; picked in "내 그래프")
+  // The variable values the preview runs with (the Animation editor's Graph mode reads them): Details sets them.
+  std::map<std::string, float> preview;
+  std::vector<std::string> fire;      // triggers to fire in the preview once
+  std::map<std::string, float> PreviewVars() const; // one value per variable of the open graph (0 until set)
+  std::vector<std::string> TakeTriggers() { std::vector<std::string> out; out.swap(fire); return out; }
   float panX = 0, panY = 0, zoom = 1;
   std::string status;
+  AnimEditor* host = nullptr; // the Animation editor: its mode switch is drawn on this canvas's toolbar
 
   // debugObject: the object whose running Animator the canvas shows in Play
   void InstallPanel(Widget& dock, std::function<EditorModel*()> model, std::function<std::string()> debugObject);
+  void InstallMyGraph(Widget& dock);   // the "내 그래프" panel: AnimGraph, state machines, variables (each with a +)
   void SetDetails(Widget* details) { details_ = details; }
   bool Shown() const;
   void Tick(EditorModel& model, UIContext& ui, double dt);
@@ -55,6 +65,10 @@ public:
   bool EditNode(EditorModel& model, int node, const AnimGraphDef::PoseNode& n);
   bool AddParam(EditorModel& model, const std::string& name, AnimGraphDef::VarType type);
   bool RemoveParam(EditorModel& model, const std::string& name);
+  std::string AddParamNamed(EditorModel& model, AnimGraphDef::VarType type); // "Bool", "Bool2" ...: the name made, selected
+  bool RenameParam(EditorModel& model, const std::string& from, const std::string& to); // rules and nodes follow
+  bool Arrange(EditorModel& model);                                         // the pose nodes left to right by what feeds what, none over another
+  int AddMachine(EditorModel& model);                                         // a new state machine (and its node), opened
   bool RemoveSelected(EditorModel& model);
   bool Write(EditorModel& model, const AnimGraphDef& d, const std::string& label);
 
@@ -70,6 +84,8 @@ public:
   void FitView(); // everything on the canvas in view (F)
   bool ControlCenter(const std::string& name, float& x, float& y) const;
   bool Fits(std::string* why = nullptr) const;
+  bool MineCenter(const std::string& what, float& x, float& y, bool visibleOnly = true) const; // test hook: a row of "내 그래프" by its text (or "+node" / "+machine" / "+var")
+  bool MineRect(float& x, float& y, float& w, float& h) const { x = mgX_, y = mgY_, w = mgW_, h = mgH_; return mgW_ > 0; }
 
 private:
   enum class Drag { None, Move, Link, Wire, Pan };
@@ -92,6 +108,8 @@ private:
   Drag drag_ = Drag::None;
   int dragIndex_ = -1, dragPin_ = -1;
   float downX_ = 0, downY_ = 0, mouseX_ = 0, mouseY_ = 0, dragDX_ = 0, dragDY_ = 0;
+  int nodeOverlap_ = 0; // node pairs the last draw found over each other (Fits)
+  int textCut_ = 0; // node texts the last draw had to shorten (Fits)
   bool rightDown_ = false, moved_ = false, live_ = false;
   double lastClick_ = 0, clock_ = 0;
   int lastClickIndex_ = -2;
@@ -101,6 +119,13 @@ private:
   float ToScreenY(float gy) const { return vy_ + barH_ + (gy + panY) * zoom; }
   float ToGraphX(float x) const { return (x - vx_) / zoom - panX; }
   float ToGraphY(float y) const { return (y - vy_ - barH_) / zoom - panY; }
+  struct MineRow { int kind; std::string text; int index; float y; bool header; }; // kind 0 AnimGraph, 1 machine, 2 variable
+  struct MinePlus { int kind; float x, y, w, h; };
+  std::vector<MineRow> mineRows_;
+  std::vector<MinePlus> minePlus_;
+  float mgX_ = 0, mgY_ = 0, mgW_ = 0, mgH_ = 0, mgScroll_ = 0;
+  void DrawMine(Widget& w, UIContext& ui);
+  bool HandleMine(const InputEvent& ev, EditorModel& model, UIContext& ui);
   void Draw(Widget& w, UIContext& ui);
   void DrawMachine(UIContext& ui, const AnimGraphDef& d);
   void DrawPose(UIContext& ui, const AnimGraphDef& d);

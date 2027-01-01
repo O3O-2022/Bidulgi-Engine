@@ -39,7 +39,7 @@ void GraphSentencePanel::Install(Widget& dock) {
 void GraphSentencePanel::Tick(Widget& dock) {
   if (!dock.dock) return;
   DockState& d = *dock.dock;
-  if (d.FindLeaf("anim.timeline") >= 0) return;
+  if (d.FindLeaf("anim.details") >= 0) return;
   if (d.FindLeaf("graphsentence") < 0) {
     const int leaf = d.FindLeaf("console");
     if (leaf >= 0) {

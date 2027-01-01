@@ -1,11 +1,12 @@
 #include "Runtime/AnimGraphEditor.h"
+#include "Runtime/AnimEditor.h"
 #include "Anim/AnimAssets.h"
 #include "Anim/AnimationSystem.h"
 #include "Assets/AssetDatabase.h"
 #include "Core/Command.h"
-#include "Graph/GraphRoute.h"
 #include "Render2D/Batch2D.h"
 #include "Runtime/EditorModel.h"
+#include "Runtime/NodeStyle.h"
 #include "Scene/Components.h"
 #include "UI/Theme.h"
 #include "UI/UI.h"
@@ -17,7 +18,30 @@
 namespace bdg {
 namespace {
 using Op = AnimGraphDef::PoseNode::Op;
-constexpr float kStateW = 150, kStateH = 46, kNodeW = 184, kHead = 26, kPinRow = 20;
+namespace ns = nodestyle; // the shared node look (lane E): header band, pins inside the box, smooth wires
+constexpr float kStateW = 150, kStateH = 46, kNodeW = 200;
+float HeadOf(const AnimGraphDef::PoseNode& n) { return n.op == Op::Output ? ns::kHeader : ns::kHeaderSub; } // graph units
+float HeightOf(const AnimGraphDef::PoseNode& n);
+// The node `at` was just placed: whatever its box covers moves right of it (and what that covers moves on), so nothing hides behind it.
+void PushApart(AnimGraphDef& d, int at) {
+  std::vector<int> queue{at};
+  std::vector<char> done(d.pose.size(), 0);
+  done[at] = 1;
+  const float gap = 48;
+  for (size_t q = 0; q < queue.size(); ++q) {
+    const AnimGraphDef::PoseNode a = d.pose[queue[q]];
+    for (size_t j = 0; j < d.pose.size(); ++j) {
+      if (done[j]) continue;
+      AnimGraphDef::PoseNode& b = d.pose[j];
+      const bool over = a.x < b.x + kNodeW + 8 && b.x < a.x + kNodeW + 8 && a.y < b.y + HeightOf(b) + 8 && b.y < a.y + HeightOf(a) + 8;
+      if (!over) continue;
+      b.x = std::round(a.x + kNodeW + gap);
+      done[j] = 1;
+      queue.push_back((int)j);
+    }
+  }
+}
+float HeightOf(const AnimGraphDef::PoseNode& n) { return HeadOf(n) + ns::kRow * (float)std::max<size_t>(n.InputPins().size(), 1) + 6; }
 Color Alpha(Color c, float a) { return {c.r, c.g, c.b, a}; }
 std::string Stem(const std::string& path) {
   const size_t slash = path.find_last_of("/\\");
@@ -28,6 +52,20 @@ std::string Stem(const std::string& path) {
 void TriDown(Batch2D& b, float x, float y, float w, float h, Color c) {
   const float q[4][2] = {{x, y}, {x + w, y}, {x + w * 0.5f, y + h}, {x + w * 0.5f, y + h}};
   b.Quad(q, c);
+}
+// A button that reads as one in a Details panel (the UI's own buttons are flat until the mouse is over them)
+std::unique_ptr<Widget> RaisedButton(UIContext& ui, std::string id, const std::string& label) {
+  auto b = MakeCustom(std::move(id), [label](Widget& w, UIContext& u) {
+    const Theme& t = u.Tokens();
+    const float fs = t.FontSize("label", 12);
+    const Color fill = w.pressed ? t.C("raise-press") : w.hovered ? t.C("raise-hover") : t.C("raise");
+    u.Batch().Rect(w.x, w.y, w.w, w.h, fill, 4, 1, t.C("line-strong"));
+    u.Text(w.x + (w.w - u.Measure(fs, label)) * 0.5f, w.y + (w.h - fs) * 0.5f - 1, fs, t.C("fg"), label);
+  });
+  b->width = Length::Px(ui.Measure(12, label) + 28);
+  b->height = Length::Px(24);
+  b->focusable = true;
+  return b;
 }
 float Num(const std::string& s, float def) {
   char* end = nullptr;
@@ -297,10 +335,47 @@ int AnimGraphEditor::AddNode(EditorModel& model, Op op, float gx, float gy, cons
   if (op == Op::BlendInt) n.inputs = {"", ""};
   else n.inputs.assign(n.InputPins().size(), "");
   d.pose.push_back(n);
+  PushApart(d, (int)d.pose.size() - 1); // one undo step with the node itself
   if (!Write(model, d, "Add node")) return -1;
   sel = Sel::Node;
   index = (int)d.pose.size() - 1;
   return index;
+}
+
+bool AnimGraphEditor::Arrange(EditorModel& model) {
+  auto d0 = Doc();
+  if (!d0 || d0->pose.empty()) return false;
+  AnimGraphDef d = *d0;
+  const size_t n = d.pose.size();
+  std::vector<int> depth(n, -1);
+  std::vector<char> busy(n, 0);
+  std::function<int(int)> depthOf = [&](int i) {
+    if (depth[i] >= 0) return depth[i];
+    if (busy[i]) return 0; // a loop: cut it here
+    busy[i] = 1;
+    int best = 0;
+    for (const std::string& in : d.pose[i].inputs)
+      if (const int s = d.FindPose(in); s >= 0 && s != i) best = std::max(best, depthOf(s) + 1);
+    busy[i] = 0;
+    return depth[i] = best;
+  };
+  int columns = 0;
+  for (size_t i = 0; i < n; ++i) columns = std::max(columns, depthOf((int)i) + 1);
+  for (int c = 0; c < columns; ++c) {
+    std::vector<int> col;
+    for (size_t i = 0; i < n; ++i)
+      if (depth[i] == c) col.push_back((int)i);
+    std::stable_sort(col.begin(), col.end(), [&](int a, int b) { return d.pose[a].y < d.pose[b].y; });
+    float y = 40;
+    for (int i : col) {
+      d.pose[i].x = 40.f + (float)c * (kNodeW + 80.f);
+      d.pose[i].y = y;
+      y += HeightOf(d.pose[i]) + 30.f;
+    }
+  }
+  const bool ok = Write(model, d, "Arrange nodes");
+  if (ok) FitView(); // all of it in view
+  return ok;
 }
 
 bool AnimGraphEditor::Connect(EditorModel& model, int from, int to, int pin) {
@@ -338,8 +413,96 @@ bool AnimGraphEditor::RemoveParam(EditorModel& model, const std::string& name) {
   return Write(model, d, "Remove parameter"); // refused (and said why) while a rule or a node still uses it
 }
 
+std::map<std::string, float> AnimGraphEditor::PreviewVars() const {
+  std::map<std::string, float> out;
+  if (auto d = Doc())
+    for (const AnimGraphDef::Var& v : d->vars) {
+      auto it = preview.find(v.name);
+      out[v.name] = it == preview.end() ? 0.f : it->second;
+    }
+  return out;
+}
+
+std::string AnimGraphEditor::AddParamNamed(EditorModel& model, AnimGraphDef::VarType type) {
+  auto d0 = Doc();
+  if (!d0) return {};
+  const std::string base = type == AnimGraphDef::VarType::Bool ? "Bool" : type == AnimGraphDef::VarType::Int ? "Int" : type == AnimGraphDef::VarType::Trigger ? "Trigger" : "Float";
+  std::string name = base;
+  for (int k = 2; d0->FindVar(name); ++k) name = base + std::to_string(k);
+  if (!AddParam(model, name, type)) return {};
+  sel = Sel::Var;
+  varName = name;
+  index = -1;
+  return name;
+}
+
+namespace {
+// `from` as a whole word inside `text` (identifier characters only), replaced by `to`
+bool ReplaceWord(std::string& text, const std::string& from, const std::string& to) {
+  auto word = [](char c) { return std::isalnum((unsigned char)c) || c == '_'; };
+  bool any = false;
+  for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
+    const bool left = at == 0 || !word(text[at - 1]), right = at + from.size() >= text.size() || !word(text[at + from.size()]);
+    if (!left || !right) continue;
+    text.replace(at, from.size(), to);
+    any = true;
+  }
+  return any;
+}
+} // namespace
+
+bool AnimGraphEditor::RenameParam(EditorModel& model, const std::string& from, const std::string& to) {
+  auto d0 = Doc();
+  if (!d0 || from == to || to.empty() || !d0->FindVar(from) || d0->FindVar(to)) return false;
+  for (char c : to)
+    if (!std::isalnum((unsigned char)c) && c != '_') {
+      status = "이름에는 글자, 숫자, _ 만 쓸 수 있습니다";
+      statusTime_ = 3;
+      return false;
+    }
+  AnimGraphDef d = *d0;
+  for (AnimGraphDef::Var& v : d.vars)
+    if (v.name == from) v.name = to;
+  for (AnimGraphDef::Machine& m : d.machines) {
+    for (AnimGraphDef::Transition& t : m.transitions) ReplaceWord(t.when, from, to);
+    for (AnimGraphDef::State& st : m.states) {
+      if (st.blendX == from) st.blendX = to;
+      if (st.blendY == from) st.blendY = to;
+    }
+  }
+  for (AnimGraphDef::PoseNode& n : d.pose) {
+    if (n.var == from) n.var = to;
+    if (n.weightVar == from) n.weightVar = to;
+  }
+  for (AnimGraphDef::Layer& l : d.layers)
+    if (l.weightVar == from) l.weightVar = to;
+  if (!Write(model, d, "Rename parameter")) return false;
+  if (auto it = preview.find(from); it != preview.end()) {
+    preview[to] = it->second;
+    preview.erase(from);
+  }
+  if (varName == from) varName = to;
+  return true;
+}
+
+int AnimGraphEditor::AddMachine(EditorModel& model) {
+  auto d0 = Doc();
+  if (!d0) return -1;
+  const int at = AddNode(model, Op::Machine, 40.f + 30.f * (float)d0->pose.size(), 40.f + 60.f * (float)d0->pose.size(), "Machine");
+  if (at < 0) return -1;
+  auto d = Doc();
+  if (d && !d->machines.empty()) OpenMachine((int)d->machines.size() - 1);
+  return at;
+}
+
 bool AnimGraphEditor::RemoveSelected(EditorModel& model) {
   auto d0 = Doc();
+  if (d0 && sel == Sel::Var && d0->FindVar(varName)) {
+    const std::string gone = varName;
+    sel = Sel::None;
+    varName.clear();
+    return RemoveParam(model, gone);
+  }
   if (!d0 || index < 0) return false;
   AnimGraphDef d = *d0;
   if (sel == Sel::Node && (size_t)index < d.pose.size() && d.pose[index].op != Op::Output) {
@@ -368,6 +531,7 @@ bool AnimGraphEditor::RemoveSelected(EditorModel& model) {
 // ---- debug ----
 std::string AnimGraphEditor::DebugState() const {
   const AnimationSystem* sys = AnimationSystem::Active();
+  if (!sys && host) sys = host->PreviewSystem(); // the Graph mode's preview
   auto d = Doc();
   if (!sys || !d || machine < 0 || !debugObject_) return {};
   const int layer = d->OutputNode() >= 0 ? machine : machine == 0 ? 0 : -1;
@@ -384,10 +548,160 @@ void AnimGraphEditor::InstallPanel(Widget& dock, std::function<EditorModel*()> m
 }
 bool AnimGraphEditor::Shown() const { return panel_ && !panel_->hidden && panel_->w > 10; }
 
+// ---- "내 그래프": AnimGraph, state machines, variables ----
+void AnimGraphEditor::InstallMyGraph(Widget& dock) {
+  auto& p = dock.Add(MakeBox(Axis::Column, 6));
+  p.id = "anim.mygraph";
+  p.padL = 6, p.padR = 6, p.padT = 6;
+  auto& list = p.Add(MakeCustom("anim.mine.list", [this](Widget& w, UIContext& ui) { DrawMine(w, ui); }));
+  list.height = Length::Fill();
+}
+
+void AnimGraphEditor::DrawMine(Widget& w, UIContext& ui) {
+  const Theme& t = ui.Tokens();
+  Batch2D& b = ui.Batch();
+  mgX_ = w.x, mgY_ = w.y, mgW_ = w.w, mgH_ = w.h;
+  const float fs = t.FontSize("caption", 12), rowH = 22;
+  mineRows_.clear();
+  minePlus_.clear();
+  auto d = Doc();
+  if (!d) {
+    ui.Text(w.x + 4, w.y + 6, fs, t.C("fg-faint"), ui.FitText(fs, "열린 애님 그래프가 없습니다", w.w - 8));
+    return;
+  }
+  const AnimationSystem* sys = live_ ? AnimationSystem::Active() : nullptr;
+  std::map<std::string, float> shown = PreviewVars();
+  if (sys && debugObject_)
+    if (const AnimatorRuntime* r = sys->RuntimeOf(debugObject_(), 0))
+      for (const auto& [n, v] : r->ParamsMap()) shown[n] = v;
+  float y = w.y - mgScroll_, total = 0;
+  auto row = [&](int kind, const std::string& text, int index, bool header) {
+    mineRows_.push_back({kind, text, index, y, header});
+    y += rowH, total += rowH;
+  };
+  row(0, "AnimGraph", -1, true);
+  for (size_t i = 0; i < d->pose.size(); ++i) {
+    const AnimGraphDef::PoseNode& n = d->pose[i];
+    row(0, n.op == Op::Machine ? std::format("{} · {}", OpTitle(n.op), n.machine) : n.op == Op::Slot ? std::format("{} · {}", OpTitle(n.op), n.slot) : OpTitle(n.op), (int)i, false);
+  }
+  y += 4, total += 4;
+  row(1, std::format("상태 머신 ({})", d->machines.size()), -1, true);
+  for (size_t i = 0; i < d->machines.size(); ++i) row(1, d->machines[i].name, (int)i, false);
+  y += 4, total += 4;
+  row(2, std::format("변수 ({})", d->vars.size()), -1, true);
+  for (size_t i = 0; i < d->vars.size(); ++i) row(2, d->vars[i].name, (int)i, false);
+  mgScroll_ = std::clamp(mgScroll_, 0.f, std::max(0.f, total - w.h));
+  b.PushClip(w.x, w.y, w.w, w.h);
+  for (const MineRow& r : mineRows_) {
+    const bool seen = r.y + rowH >= w.y && r.y <= w.y + w.h;
+    if (!seen && !r.header) continue;
+    if (r.header) {
+      const float px = w.x + w.w - 26, py = r.y + 1;
+      minePlus_.push_back({r.kind, px, py, 20, rowH - 3}); // (kept when scrolled out: tests and clicks check the panel's bounds)
+      if (!seen) continue;
+      const bool on = r.kind == 0 && machine < 0 && sel != Sel::Var;
+      if (on) b.Rect(w.x, r.y, w.w, rowH, t.C("selection"), 3);
+      b.Rect(w.x, r.y + rowH - 1, w.w, 1, Alpha(t.C("line"), 0.7f));
+      ui.Text(w.x + 6, r.y + (rowH - fs) * 0.5f - 1, fs, t.C(on ? "fg" : "fg-dim"), r.text);
+      const bool can = !live_;
+      const float bx = w.x + w.w - 26, by = r.y + 1;
+      b.Rect(bx, by, 20, rowH - 3, t.C("raise"), 4);
+      ui.Text(bx + 6, by + (rowH - 3 - fs) * 0.5f - 1, fs, can ? t.C("fg") : t.C("fg-faint"), "+");
+      continue;
+    }
+    bool on = false;
+    if (r.kind == 0) on = machine < 0 && sel == Sel::Node && index == r.index;
+    else if (r.kind == 1) on = machine == r.index && sel != Sel::Var;
+    else on = sel == Sel::Var && varName == r.text;
+    if (on) b.Rect(w.x, r.y, w.w, rowH, t.C("selection"), 3);
+    if (r.kind == 2) {
+      const AnimGraphDef::Var& v = d->vars[r.index];
+      const float value = shown.count(v.name) ? shown[v.name] : 0.f;
+      const std::string val = v.type == AnimGraphDef::VarType::Float ? std::format("{:.2f}", value) : v.type == AnimGraphDef::VarType::Int ? std::format("{}", (int)value)
+                                                                    : v.type == AnimGraphDef::VarType::Bool ? (value != 0 ? "켜짐" : "꺼짐") : (value != 0 ? "켜짐" : "");
+      const float vw = ui.Measure(fs, val) + 4, tw = ui.Measure(fs, TypeValue(v.type));
+      ui.Text(w.x + 12, r.y + (rowH - fs) * 0.5f - 1, fs, t.C("fg"), ui.FitText(fs, r.text, std::max(w.w - 24 - vw - tw - 16, 30.f)));
+      ui.Text(w.x + w.w - 8 - vw, r.y + (rowH - fs) * 0.5f - 1, fs, t.C("fg-dim"), val);
+      ui.Text(w.x + w.w - 8 - vw - tw - 10, r.y + (rowH - fs) * 0.5f - 1, fs, t.C("fg-faint"), TypeValue(v.type));
+    } else {
+      ui.Text(w.x + 12, r.y + (rowH - fs) * 0.5f - 1, fs, t.C("fg"), ui.FitText(fs, r.text, w.w - 20));
+    }
+  }
+  b.PopClip();
+}
+
+bool AnimGraphEditor::MineCenter(const std::string& what, float& x, float& y, bool visibleOnly) const {
+  auto seen = [&](float ry) { return !visibleOnly || (ry >= mgY_ && ry + 22 <= mgY_ + mgH_); }; // scrolled out of the panel: not there to click
+  for (const MinePlus& p : minePlus_)
+    if (((what == "+node" && p.kind == 0) || (what == "+machine" && p.kind == 1) || (what == "+var" && p.kind == 2)) && seen(p.y)) {
+      x = p.x + p.w * 0.5f, y = p.y + p.h * 0.5f;
+      return true;
+    }
+  for (const MineRow& r : mineRows_)
+    if (r.text == what && !r.header && seen(r.y)) {
+      x = mgX_ + mgW_ * 0.5f, y = r.y + 11;
+      return true;
+    }
+  return false;
+}
+
+bool AnimGraphEditor::HandleMine(const InputEvent& ev, EditorModel& model, UIContext& ui) {
+  using T = InputEvent::Type;
+  if (mgW_ <= 0 || model.playing) return false;
+  const bool inside = ev.x >= mgX_ && ev.y >= mgY_ && ev.x < mgX_ + mgW_ && ev.y < mgY_ + mgH_;
+  if (!inside) return false;
+  if (ev.type == T::Wheel) {
+    mgScroll_ = std::max(0.f, mgScroll_ - ev.wheel * 22.f * 3);
+    return true;
+  }
+  if (ev.type == T::MouseUp) return true;
+  if (ev.type != T::MouseDown) return false;
+  auto d = Doc();
+  if (!d) return true;
+  EditorModel* m = &model;
+  if (ev.button == 1)
+    for (const MinePlus& p : minePlus_)
+      if (ev.x >= p.x && ev.y >= p.y && ev.x < p.x + p.w && ev.y < p.y + p.h) {
+        if (p.kind == 0) { // the node menu on the AnimGraph (the canvas's centre, like "+ 노드")
+          OpenMachine(-1);
+          OpenCanvasMenu(model, ui, vx_ + vw_ * 0.5f, vy_ + vh_ * 0.4f);
+        } else if (p.kind == 1) AddMachine(model);
+        else {
+          std::vector<UIContext::MenuItem> items;
+          for (auto [label, type] : {std::pair{"참거짓 (Bool)", AnimGraphDef::VarType::Bool}, {"정수 (Int)", AnimGraphDef::VarType::Int},
+                                     {"실수 (Float)", AnimGraphDef::VarType::Float}, {"트리거 (Trigger)", AnimGraphDef::VarType::Trigger}}) {
+            const AnimGraphDef::VarType ty = type;
+            items.push_back({label, [this, m, ty] { AddParamNamed(*m, ty); }});
+          }
+          ui.OpenMenu(p.x, p.y + p.h, std::move(items));
+        }
+        return true;
+      }
+  for (const MineRow& r : mineRows_) {
+    if (ev.y < r.y || ev.y >= r.y + 22) continue;
+    if (ev.button == 3 && !r.header && r.kind == 2) {
+      const std::string nm = r.text;
+      sel = Sel::Var, varName = nm, index = -1;
+      ui.OpenGroupedMenu(ev.x, ev.y, {{"삭제", [this, m, nm] { RemoveParam(*m, nm); }}}, {"삭제"});
+      return true;
+    }
+    if (ev.button != 1) return true;
+    if (r.kind == 0) {
+      OpenMachine(-1);
+      if (!r.header) sel = Sel::Node, index = r.index;
+    } else if (r.kind == 1) {
+      if (!r.header) OpenMachine(r.index);
+    } else if (!r.header) sel = Sel::Var, varName = r.text, index = -1;
+    return true;
+  }
+  return true;
+}
+
 void AnimGraphEditor::Tick(EditorModel& model, UIContext& ui, double dt) {
   clock_ += dt;
   statusTime_ = std::max(statusTime_ - (float)dt, 0.f);
   live_ = model.playing && Shown();
+  if (!Shown()) mgW_ = 0; // the "내 그래프" panel is only in the Graph layout
   if (Shown()) BuildDetails(model, ui);
   else detailsKey_.clear();
 }
@@ -421,11 +735,13 @@ bool AnimGraphEditor::StateRim(int i, float& x, float& y) const {
   return false;
 }
 bool AnimGraphEditor::NodeCenter(int i, float& x, float& y) const { return StateCenter(i, x, y); }
-bool AnimGraphEditor::PinPoint(int i, int pin, float& x, float& y) const {
+bool AnimGraphEditor::PinPoint(int i, int pin, float& x, float& y) const { // where a wire ends: the node's side, at the pin's height
+  auto d = Doc();
+  const float head = d && i >= 0 && (size_t)i < d->pose.size() ? HeadOf(d->pose[i]) : ns::kHeader;
   for (const Box& b : boxes_)
     if (b.index == i) {
-      if (pin < 0) x = b.x + b.w, y = b.y + kHead * 0.5f * zoom;
-      else x = b.x, y = b.y + (kHead + kPinRow * pin + kPinRow * 0.5f) * zoom;
+      if (pin < 0) x = b.x + b.w, y = b.y + head * 0.5f * zoom;
+      else x = b.x, y = b.y + (head + ns::kRow * pin + ns::kRow * 0.5f) * zoom;
       return true;
     }
   return false;
@@ -438,6 +754,14 @@ bool AnimGraphEditor::Fits(std::string* why) const {
     }
   if (!overflow_.empty() && std::none_of(controls_.begin(), controls_.end(), [](const Control& c) { return c.name == "more"; })) {
     if (why) *why = "no » for " + overflow_[0];
+    return false;
+  }
+  if (nodeOverlap_ > 0) {
+    if (why) *why = std::format("{} node pair(s) over each other", nodeOverlap_);
+    return false;
+  }
+  if (textCut_ > 0) {
+    if (why) *why = std::format("{} node text(s) cut with an ellipsis", textCut_);
     return false;
   }
   return true;
@@ -456,14 +780,16 @@ int AnimGraphEditor::HitArrow(float x, float y) const {
 int AnimGraphEditor::HitPin(float x, float y, bool output) const {
   auto d = Doc();
   if (!d) return -1;
+  const float inset = ns::kPinInset * zoom;
   for (const Box& b : boxes_) {
     if ((size_t)b.index >= d->pose.size()) continue;
-    if (output) {
-      if (d->pose[b.index].op != Op::Output && std::hypot(x - (b.x + b.w), y - (b.y + kHead * 0.5f * zoom)) <= 9) return b.index * 16 + 15;
+    const float head = HeadOf(d->pose[b.index]);
+    if (output) { // the pin sits inside the node's right side
+      if (d->pose[b.index].op != Op::Output && std::hypot(x - (b.x + b.w - inset), y - (b.y + head * 0.5f * zoom)) <= 11) return b.index * 16 + 15;
     } else {
       const size_t pins = d->pose[b.index].InputPins().size();
       for (size_t k = 0; k < pins && k < 15; ++k)
-        if (std::fabs(x - b.x) <= 10 && std::fabs(y - (b.y + (kHead + kPinRow * k + kPinRow * 0.5f) * zoom)) <= kPinRow * 0.5f * zoom) return b.index * 16 + (int)k;
+        if (std::fabs(x - (b.x + inset)) <= 12 && std::fabs(y - (b.y + (head + ns::kRow * k + ns::kRow * 0.5f) * zoom)) <= ns::kRow * 0.5f * zoom) return b.index * 16 + (int)k;
     }
   }
   return -1;
@@ -507,7 +833,7 @@ void AnimGraphEditor::FitView() {
     if (const AnimGraphDef::Machine* m = Shown(*d))
       for (const AnimGraphDef::State& s : m->states) add(s.x - 180, s.y, kStateW + 180, kStateH);
     else
-      for (const AnimGraphDef::PoseNode& n : d->pose) add(n.x, n.y, kNodeW, kHead + kPinRow * 3);
+      for (const AnimGraphDef::PoseNode& n : d->pose) add(n.x, n.y, kNodeW, HeightOf(n));
     if (lo[0] > hi[0]) return;
     zoom = std::clamp(std::min((vw_ - 60) / (hi[0] - lo[0]), (vh_ - barH_ - 60) / (hi[1] - lo[1])), 0.3f, 1.5f);
     panX = (vw_ / zoom - (hi[0] - lo[0])) * 0.5f - lo[0];
@@ -528,12 +854,13 @@ void AnimGraphEditor::Press(const std::string& name, EditorModel& model, UIConte
   } else if (name == "crumb.root") OpenMachine(-1);
   else if (name == "add") OpenCanvasMenu(model, ui, vx_ + vw_ * 0.5f, vy_ + vh_ * 0.4f);
   else if (name == "fit") FitView();
+  else if (name == "arrange") Arrange(model);
   else if (name == "more") {
     std::vector<UIContext::MenuItem> items;
     EditorModel* m = &model;
     UIContext* u = &ui;
     for (const std::string& o : overflow_) {
-      const std::string label = o == "graph" ? "애님 그래프 고르기" : o == "add" ? (machine >= 0 ? "상태 추가" : "노드 추가") : o == "fit" ? "화면에 맞추기" : "AnimGraph로";
+      const std::string label = o == "graph" ? "애님 그래프 고르기" : o == "add" ? (machine >= 0 ? "상태 추가" : "노드 추가") : o == "fit" ? "화면에 맞추기" : o == "arrange" ? "노드 정렬" : "AnimGraph로";
       items.push_back({label, [this, m, u, o] { Press(o, *m, *u); }});
     }
     ui.OpenMenu(cx - 150, cy, std::move(items));
@@ -610,6 +937,7 @@ bool AnimGraphEditor::HandleMouse(const InputEvent& ev, EditorModel& model, UICo
   if (ev.type == T::MouseUp) return true;
   if (ev.type != T::MouseDown) return false;
   downX_ = ev.x, downY_ = ev.y, mouseX_ = ev.x, mouseY_ = ev.y, moved_ = false;
+  if (ev.button == 1 && host && host->PressModeBar(ev.x, ev.y, model, ui)) return true;
   for (const Control& c : controls_)
     if (ev.x >= c.x && ev.y >= c.y && ev.x < c.x + c.w && ev.y < c.y + c.h) {
       if (ev.button == 1) Press(c.name, model, ui);
@@ -691,6 +1019,7 @@ void AnimGraphEditor::HandleEvents(std::vector<InputEvent>& events, EditorModel&
         return true;
       }
     }
+    if (drag_ == Drag::None && HandleMine(ev, model, ui)) return true;
     return HandleMouse(ev, model, ui);
   });
 }
@@ -702,6 +1031,8 @@ void AnimGraphEditor::Draw(Widget& w, UIContext& ui) {
   vx_ = w.x, vy_ = w.y, vw_ = w.w, vh_ = w.h;
   const float fs = t.FontSize("caption", 12);
   controls_.clear();
+  textCut_ = 0;
+  nodeOverlap_ = 0;
   b.Rect(w.x, w.y, w.w, w.h, t.C("canvas"));
   b.PushClip(w.x, w.y, w.w, w.h);
   // canvas grid
@@ -737,13 +1068,15 @@ void AnimGraphEditor::Draw(Widget& w, UIContext& ui) {
     const std::string add = machine >= 0 ? "+ 상태" : "+ 노드";
     items.push_back({"add", add, machine >= 0 ? "상태 추가 (오른쪽 클릭도 됨)" : "노드 추가 (오른쪽 클릭도 됨)", ui.Measure(fs, add) + 30, 1});
     items.push_back({"fit", "맞춤", "화면에 맞추기 (F)", ui.Measure(fs, "맞춤") + 16, 3});
+    if (machine < 0) items.push_back({"arrange", "정렬", "노드를 왼쪽에서 오른쪽으로 펴기 (서로 겹치지 않게)", ui.Measure(fs, "정렬") + 16, 3});
   }
-  float total = 6;
+  float x = w.x + 6;
+  const float y = w.y + 4, h = barH_ - 8;
+  if (host) x += host->DrawModeBar(ui, x, y, h, std::max(w.w - 12 - 36, 60.f)) + 8; // the mode switch comes first
+  float total = x - w.x;
   for (const Item& it : items) total += it.w + 4;
   const float limit = w.x + w.w - 6 - (total > w.w - 6 ? 32 : 0);
   overflow_.clear();
-  float x = w.x + 6;
-  const float y = w.y + 4, h = barH_ - 8;
   for (const Item& it : items) {
     if (!overflow_.empty() || x + it.w > limit) {
       overflow_.push_back(it.name);
@@ -791,7 +1124,7 @@ void AnimGraphEditor::DrawMachine(UIContext& ui, const AnimGraphDef& d) {
   boxes_.clear();
   arrows_.clear();
   // live state from the running animator
-  const AnimationSystem* sys = live_ ? AnimationSystem::Active() : nullptr;
+  const AnimationSystem* sys = live_ ? AnimationSystem::Active() : host ? host->PreviewSystem() : nullptr; // Play, else the preview
   const int layer = d.OutputNode() >= 0 ? machine : machine == 0 ? 0 : -1;
   const AnimatorRuntime* rt = sys && debugObject_ && layer >= 0 ? sys->RuntimeOf(debugObject_(), (size_t)layer) : nullptr;
   if (rt && !rt->Graph()) rt = nullptr;
@@ -802,6 +1135,11 @@ void AnimGraphEditor::DrawMachine(UIContext& ui, const AnimGraphDef& d) {
     if (drag_ == Drag::Move && dragIndex_ == (int)i && moved_) sx = mouseX_ - dragDX_ * zoom, sy = mouseY_ - dragDY_ * zoom;
     boxes_.push_back({(int)i, sx, sy, W, m.states[i].conduit ? H * 0.7f : H});
   }
+  for (size_t i = 0; i < boxes_.size(); ++i)
+    for (size_t j = i + 1; j < boxes_.size(); ++j) {
+      const Box &p = boxes_[i], &q = boxes_[j];
+      if (p.x < q.x + q.w - 1 && q.x < p.x + p.w - 1 && p.y < q.y + q.h - 1 && q.y < p.y + p.h - 1) ++nodeOverlap_;
+    }
   auto boxOf = [&](int i) -> const Box* { return i >= 0 && (size_t)i < boxes_.size() ? &boxes_[i] : nullptr; };
   // entry and any-state pills
   float minX = 1e9f, minY = 1e9f;
@@ -860,16 +1198,15 @@ void AnimGraphEditor::DrawMachine(UIContext& ui, const AnimGraphDef& d) {
     const AnimGraphDef::State& s = m.states[bx.index];
     const bool selected = sel == Sel::State && index == bx.index;
     const bool on = bx.index == active, entering = bx.index == next;
-    const Color under = t.C("win"), light = t.C("fg"), dark = t.C("ground");
-    Color fg;
-    const Color fill = ReadableFill(on ? Alpha(t.C("focus"), 0.85f) : entering ? Alpha(t.C("focus"), 0.2f) : s.conduit ? t.C("raise") : t.C("win"), under,
-                                    on ? t.C("on-accent") : t.C("fg"), light, dark, &fg);
-    b.Shadow(bx.x, bx.y + 2, bx.w, bx.h, Alpha(t.C("ground"), 0.5f), 8, 6);
-    b.Rect(bx.x, bx.y, bx.w, bx.h, fill, s.conduit ? bx.h * 0.5f : 8, selected ? 2.f : 1.2f, selected ? t.C("fg") : t.C("line-strong"));
-    ui.Text(bx.x + 10, bx.y + 6, fs, fg, ui.FitText(fs, s.name, bx.w - 20));
-    if (!s.conduit && bx.h >= fs * 2 + 12) {
-      const std::string sub = s.IsMachine() ? "State Machine · " + s.machine : s.IsBlend() ? "Blend Space · " + s.blendX : s.clip.empty() ? s.name : s.clip;
-      ui.Text(bx.x + 10, bx.y + 8 + fs, fs - 1, ReadableOn(fill, under, on ? fg : t.C("fg-faint"), light, dark), ui.FitText(fs - 1, sub + (s.slot.empty() ? "" : " · Slot " + s.slot), bx.w - 20));
+    ns::Marks marks;
+    marks.selected = selected, marks.running = on, marks.hovered = entering;
+    std::string sub = s.conduit ? std::string() : s.IsMachine() ? "State Machine · " + s.machine : s.IsBlend() ? "Blend Space · " + s.blendX : s.clip.empty() ? s.name : s.clip;
+    if (!s.conduit && !s.slot.empty()) sub += " · Slot " + s.slot;
+    ns::Node(b, ui, bx.x, bx.y, bx.w, bx.h, bx.h, zoom, ns::Kind::State, s.name, bx.h >= ns::kHeaderSub * zoom * 0.95f ? sub : std::string(), marks);
+    if (ns::ShowTitle(zoom) && zoom >= 0.75f) {
+      const float pad = std::max(3.f, 10 * zoom);
+      if (ui.Measure(ns::TitleSize(ui, zoom), s.name) > bx.w - 2 * pad + 0.5f) ++textCut_;
+      if (!sub.empty() && ui.Measure(ns::LabelSize(ui, zoom) - 1, sub) > bx.w - 2 * pad + 0.5f) ++textCut_;
     }
     if (on && rt) { // where it is in its clip
       const float f = rt->Current().duration > 0 ? std::clamp(rt->Current().time / rt->Current().duration, 0.f, 1.f) : 0.f;
@@ -884,64 +1221,59 @@ void AnimGraphEditor::DrawPose(UIContext& ui, const AnimGraphDef& d) {
   const float fs = t.FontSize("caption", 12); // text stays readable at any zoom; boxes keep a minimum size
   boxes_.clear();
   arrows_.clear();
-  const AnimationSystem* sys = live_ ? AnimationSystem::Active() : nullptr;
+  const AnimationSystem* sys = live_ ? AnimationSystem::Active() : host ? host->PreviewSystem() : nullptr;
   const std::string obj = debugObject_ ? debugObject_() : std::string();
   if (d.pose.empty()) {
     ui.Text(vx_ + 14, vy_ + barH_ + 14, fs, t.C("fg-dim"), ui.FitText(fs, "이 그래프는 첫 상태 머신 + 레이어로 섞입니다 · 오른쪽 클릭으로 노드를 추가하면 포즈 그래프가 됩니다", vw_ - 28));
     for (size_t m = 0; m < d.machines.size(); ++m) { // still lets the machines be opened
       const float sx = ToScreenX(0), sy = ToScreenY(60.f * m + 40);
-      boxes_.push_back({(int)m, sx, sy, kNodeW * zoom, kHead * zoom});
+      boxes_.push_back({(int)m, sx, sy, kNodeW * zoom, ns::kHeader * zoom});
     }
   }
   for (size_t i = 0; i < d.pose.size(); ++i) {
     const AnimGraphDef::PoseNode& n = d.pose[i];
     float sx = ToScreenX(n.x), sy = ToScreenY(n.y);
     if (drag_ == Drag::Move && dragIndex_ == (int)i && moved_) sx = mouseX_ - dragDX_ * zoom, sy = mouseY_ - dragDY_ * zoom;
-    const size_t pins = std::max<size_t>(n.InputPins().size(), 1);
-    boxes_.push_back({(int)i, sx, sy, kNodeW * zoom, (kHead + kPinRow * pins + 6) * zoom});
+    boxes_.push_back({(int)i, sx, sy, kNodeW * zoom, HeightOf(n) * zoom});
   }
-  // wires: right-angled, each vertical run in its own lane (the graph editor's router)
-  std::vector<WireEnds> ends;
-  std::vector<std::pair<int, int>> who;
+  // wires first (smooth curves from a node's right side to the next one's left side), the nodes over them
+  std::vector<char> used(d.pose.size(), 0); // outputs that feed something
   for (size_t i = 0; i < d.pose.size(); ++i)
     for (size_t k = 0; k < d.pose[i].inputs.size(); ++k) {
       const int src = d.FindPose(d.pose[i].inputs[k]);
       float x0, y0, x1, y1;
       if (src < 0 || !PinPoint(src, -1, x0, y0) || !PinPoint((int)i, (int)k, x1, y1)) continue;
-      ends.push_back({x0, y0, x1, y1});
-      who.push_back({src, (int)i});
+      used[src] = 1;
+      const bool hot = sel == Sel::Node && (index == src || index == (int)i);
+      const float th = (hot ? 2.6f : 1.8f) * std::max(zoom, 0.7f);
+      const Color col = hot ? t.C("focus") : ns::TypeColor("pose");
+      if (x1 < x0 + 40 * zoom) { // the target is not to the right of its source: go round, under both nodes (never through them)
+        float bottom = std::max(y0, y1);
+        for (const Box& bx : boxes_)
+          if (bx.index == src || bx.index == (int)i) bottom = std::max(bottom, bx.y + bx.h);
+        const float lane = 16 * zoom, yb = bottom + lane;
+        ns::Wire(b, {{x0, y0}, {x0 + lane, y0}, {x0 + lane, yb}, {x1 - lane, yb}, {x1 - lane, y1}, {x1, y1}}, 10 * zoom, th, col);
+      } else ns::Curve(b, x0, y0, x1, y1, th, col);
     }
-  const std::vector<WirePath> paths = RouteWires(ends, 9.f * zoom, 20.f * zoom);
-  for (size_t w = 0; w < paths.size(); ++w) {
-    const bool hot = (sel == Sel::Node && (index == who[w].first || index == who[w].second));
-    for (size_t p = 1; p < paths[w].size(); ++p)
-      b.Line(paths[w][p - 1].first, paths[w][p - 1].second, paths[w][p].first, paths[w][p].second, hot ? 2.6f : 1.8f, hot ? t.C("focus") : t.C("fg-dim"));
-  }
   if (drag_ == Drag::Wire) {
     float x0, y0;
-    if (PinPoint(dragIndex_, -1, x0, y0)) b.Line(x0, y0, mouseX_, mouseY_, 2, t.C("focus"));
+    if (PinPoint(dragIndex_, -1, x0, y0)) ns::Curve(b, x0, y0, mouseX_, mouseY_, 2, t.C("focus"));
   }
+  for (size_t i = 0; i < boxes_.size() && !d.pose.empty(); ++i)
+    for (size_t j = i + 1; j < boxes_.size(); ++j) {
+      const Box &p = boxes_[i], &q = boxes_[j];
+      if (p.x < q.x + q.w - 1 && q.x < p.x + p.w - 1 && p.y < q.y + q.h - 1 && q.y < p.y + p.h - 1) ++nodeOverlap_;
+    }
+  const float ts = ns::TitleSize(ui, zoom), ss = ns::LabelSize(ui, zoom) - 1, pad = std::max(3.f, 10 * zoom);
+  auto cut = [&](float size, const std::string& text, float room) { // a text the node would have to shorten
+    if (zoom >= 0.75f && ui.Measure(size, text) > room + 0.5f) ++textCut_; // zoomed far out, a long name is shortened on purpose
+  };
   for (const Box& bx : boxes_) {
     if (d.pose.empty()) {
-      b.Rect(bx.x, bx.y, bx.w, bx.h, t.C("win"), 6, 1.2f, t.C("line-strong"));
-      ui.Text(bx.x + 10, bx.y + (bx.h - fs) * 0.5f - 1, fs, t.C("fg"), "State Machine · " + d.machines[bx.index].name);
+      ns::Node(b, ui, bx.x, bx.y, bx.w, bx.h, bx.h, zoom, ns::Kind::State, "State Machine · " + d.machines[bx.index].name);
       continue;
     }
     const AnimGraphDef::PoseNode& n = d.pose[bx.index];
-    const bool selected = sel == Sel::Node && index == bx.index;
-    const Color head = n.op == Op::Machine ? t.C("prefab") : n.op == Op::Output ? t.C("ok") : n.op == Op::Slot ? t.C("axis-y") : n.op == Op::TwoBoneIK || n.op == Op::LookAt || n.op == Op::Fabrik || n.op == Op::FootPlacement ? t.C("axis-z") : t.C("focus");
-    b.Shadow(bx.x, bx.y + 2, bx.w, bx.h, Alpha(t.C("ground"), 0.5f), 6, 6);
-    b.Rect(bx.x, bx.y, bx.w, bx.h, t.C("win"), 6, selected ? 2.f : 1.2f, selected ? t.C("fg") : t.C("line-strong"));
-    b.Rect(bx.x + 1, bx.y + 1, bx.w - 2, kHead * zoom - 2, Alpha(head, 0.55f), 5);
-    ui.Text(bx.x + 8, bx.y + (kHead * zoom - fs) * 0.5f - 1, fs, t.C("fg"), ui.FitText(fs, OpTitle(n.op), bx.w - 20));
-    if (n.op != Op::Output) b.Rect(bx.x + bx.w - 5, bx.y + kHead * 0.5f * zoom - 5, 10, 10, t.C("fg"), 5); // output pin
-    const std::vector<std::string> pins = n.InputPins();
-    for (size_t k = 0; k < pins.size(); ++k) {
-      const float py = bx.y + (kHead + kPinRow * k + kPinRow * 0.5f) * zoom;
-      const bool wired = k < n.inputs.size() && !n.inputs[k].empty();
-      b.Rect(bx.x - 5, py - 5, 10, 10, wired ? t.C("fg") : t.C("raise"), 5, 1.2f, t.C("fg"));
-      ui.Text(bx.x + 10, py - fs * 0.5f - 1, fs - 1, t.C("fg-dim"), PinLabel(pins[k]));
-    }
     std::string info; // what the node does (and, playing, its live value)
     if (n.op == Op::Machine) {
       info = n.machine;
@@ -953,11 +1285,33 @@ void AnimGraphEditor::DrawPose(UIContext& ui, const AnimGraphDef& d) {
         const float w = sys->PoseNodeWeight(obj, bx.index);
         if (w >= 0) info += std::format(" · True {:.0f}%", w * 100.f);
       }
-    } else if (n.op == Op::Layered) info = (n.fromBone.empty() ? std::string("—") : n.fromBone) + (n.additive ? " · Additive" : "");
+    } else if (n.op == Op::Layered) info = (n.fromBone.empty() ? std::string("뼈 없음") : n.fromBone) + (n.additive ? " · Additive" : "");
     else if (n.op == Op::Slot) info = n.slot;
     else if (n.op == Op::TwoBoneIK || n.op == Op::LookAt || n.op == Op::Fabrik) info = n.bone + (n.target.empty() ? "" : " → " + n.target);
     else if (n.op == Op::FootPlacement) info = n.bones.size() == 2 ? n.bones[0] + " · " + n.bones[1] : std::string("LeftFoot · RightFoot");
-    if (!info.empty()) ui.Text(bx.x + bx.w * 0.45f, bx.y + (kHead + 2) * zoom, fs - 1, t.C("fg-faint"), ui.FitText(fs - 1, info, bx.w * 0.53f));
+    const ns::Kind kind = n.op == Op::Output ? ns::Kind::Output : n.op == Op::Machine ? ns::Kind::State : ns::Kind::Pose;
+    const float head = HeadOf(n) * zoom;
+    ns::Marks marks;
+    marks.selected = sel == Sel::Node && index == bx.index;
+    marks.running = n.op == Op::Machine && sys && n.machineIndex >= 0 && sys->RuntimeOf(obj, (size_t)n.machineIndex) != nullptr;
+    ns::Node(b, ui, bx.x, bx.y, bx.w, bx.h, head, zoom, kind, OpTitle(n.op), info, marks);
+    if (ns::ShowTitle(zoom)) {
+      cut(ts, OpTitle(n.op), bx.w - 2 * pad);
+      if (!info.empty() && ns::ShowLabels(zoom)) cut(ss, info, bx.w - 2 * pad);
+    }
+    const float inset = ns::kPinInset * zoom;
+    if (n.op != Op::Output) ns::Pin(b, ui, bx.x + bx.w - inset, bx.y + head * 0.5f, bx.x + bx.w, zoom, ns::PinShape::Pose, ns::TypeColor("pose"), used[bx.index] != 0);
+    const std::vector<std::string> pins = n.InputPins();
+    for (size_t k = 0; k < pins.size(); ++k) {
+      const float py = bx.y + head + (ns::kRow * k + ns::kRow * 0.5f) * zoom;
+      const bool wired = k < n.inputs.size() && !n.inputs[k].empty();
+      ns::Pin(b, ui, bx.x + inset, py, bx.x, zoom, ns::PinShape::Pose, ns::TypeColor("pose"), wired);
+      if (ns::ShowLabels(zoom)) {
+        const float ls = std::max(6.f, ns::LabelSize(ui, zoom)), lx = bx.x + ns::kLabelGap * zoom;
+        cut(ls, PinLabel(pins[k]), bx.x + bx.w - pad - lx);
+        ui.Text(lx, py - ls * 0.5f - 1, ls, t.C("fg-dim"), ns::Fit(ui, PinLabel(pins[k]), ls, bx.x + bx.w - pad - lx));
+      }
+    }
   }
 }
 
@@ -970,7 +1324,7 @@ void AnimGraphEditor::BuildDetails(EditorModel& model, UIContext& ui) {
   if (sys && debugObject_)
     if (const AnimatorRuntime* r = sys->RuntimeOf(debugObject_(), 0))
       for (const auto& [n, v] : r->ParamsMap()) liveKey += std::format("{}={:.2f};", n, v);
-  const std::string key = std::format("{}|{}|{}|{}|{}|{}", path, machine, (int)sel, index, AnimAssets::Instance().Revision(), liveKey);
+  const std::string key = std::format("{}|{}|{}|{}|{}|{}|{}", path, machine, (int)sel, index, AnimAssets::Instance().Revision(), liveKey, varName);
   if (key == detailsKey_) return;
   detailsKey_ = key;
   details_->children.clear();
@@ -1003,7 +1357,7 @@ void AnimGraphEditor::BuildDetails(EditorModel& model, UIContext& ui) {
     c.onChange = [commit](Widget& w) { commit(w.text2 == "true"); };
   };
   auto button = [&](const std::string& label, std::function<void()> run) {
-    auto& bt = details_->Add(MakeButton("ag.d.b" + std::to_string(details_->children.size()), label));
+    auto& bt = details_->Add(RaisedButton(ui, "ag.d.b" + std::to_string(details_->children.size()), label));
     bt.onClick = [run](Widget&) { run(); };
   };
   auto secs = [](float v) { return std::format("{:.3g}", v); };
@@ -1145,48 +1499,36 @@ void AnimGraphEditor::BuildDetails(EditorModel& model, UIContext& ui) {
     if (n.op != Op::Output) button("삭제", [this, m] { RemoveSelected(*m); });
     return;
   }
-  // nothing selected: the parameters (live values while playing)
-  title("Parameters", "파라미터: C# SetFloat / SetBool / SetInteger / SetTrigger, Lua, 그래프에서 설정");
-  std::map<std::string, float> live;
-  if (sys && debugObject_)
-    if (const AnimatorRuntime* r = sys->RuntimeOf(debugObject_(), 0)) live.insert(r->ParamsMap().begin(), r->ParamsMap().end());
-  for (const AnimGraphDef::Var& v : d->vars) {
-    auto& row = details_->Add(MakeBox(Axis::Row, 6));
-    row.crossAlign = Align::Center;
-    auto& l = row.Add(MakeLabel(v.name));
-    l.width = Length::Fill();
-    auto& ty = row.Add(MakeLabel(TypeValue(v.type)));
-    ty.variant = 1;
-    if (auto it = live.find(v.name); it != live.end()) {
-      auto& val = row.Add(MakeBadge(v.type == AnimGraphDef::VarType::Float ? std::format("{:.2f}", it->second) : it->second != 0 ? "켜짐" : "꺼짐", 1));
-      (void)val;
+  if (sel == Sel::Var && d->FindVar(varName)) { // a variable (picked in "내 그래프"): its name, and the value the preview runs with
+    const AnimGraphDef::Var v = *d->FindVar(varName);
+    const std::string nm = v.name;
+    title("Variable", "변수: C# SetFloat / SetBool / SetInteger / SetTrigger, Lua, 전환 규칙에서 읽습니다");
+    field("vname", "Name", v.name, "이름 (규칙과 노드의 이름도 함께 바뀝니다)", [this, m, nm](const std::string& val) { RenameParam(*m, nm, val); });
+    note(std::format("종류: {}", TypeValue(v.type)));
+    const float cur = preview.count(nm) ? preview[nm] : 0.f;
+    if (v.type == AnimGraphDef::VarType::Trigger) {
+      button("미리보기에서 발동", [this, nm] { fire.push_back(nm); });
+    } else if (v.type == AnimGraphDef::VarType::Bool) {
+      toggle("pv", "Preview", cur != 0, "미리보기 캐릭터에 줄 값", [this, nm](bool on) { preview[nm] = on ? 1.f : 0.f; });
     } else {
-      const std::string nm = v.name;
-      auto& del = row.Add(MakeButton("ag.d.del." + nm, "삭제"));
-      del.onClick = [this, m, nm](Widget&) { RemoveParam(*m, nm); };
-    }
-  }
-  if (!live_) {
-    auto& add = details_->Add(MakeField("ag.d.newparam", "+ Parameter", ""));
-    add.placeholder = "이름 입력 후 Enter";
-    add.tooltip = "새 파라미터 (실수). 종류는 아래에서";
-    add.onCommit = [this, m](Widget& w) {
-      if (!w.text2.empty()) AddParam(*m, w.text2, AnimGraphDef::VarType::Float);
-    };
-    auto& kinds = details_->Add(MakeBox(Axis::Row, 6));
-    for (auto [label, type] : {std::pair{"+ 참거짓", AnimGraphDef::VarType::Bool}, {"+ 정수", AnimGraphDef::VarType::Int}, {"+ 트리거", AnimGraphDef::VarType::Trigger}}) {
-      auto& bt = kinds.Add(MakeButton(std::string("ag.d.add.") + label, label));
-      const AnimGraphDef::VarType ty = type;
-      bt.onClick = [this, m, ty, &ui](Widget&) {
-        const Widget* f = ui.Find("ag.d.newparam");
-        if (f && !f->text2.empty()) AddParam(*m, f->text2, ty);
-        else {
-          status = "이름을 먼저 입력하세요";
-          statusTime_ = 3;
-        }
+      auto& f = details_->Add(MakeField("ag.d.pv", "Preview", v.type == AnimGraphDef::VarType::Int ? std::to_string((int)cur) : secs(cur)));
+      f.tooltip = "미리보기 캐릭터에 줄 값 (왼쪽 위 화면에서 바로 보입니다)";
+      f.slider = true;
+      f.sliderMin = 0, f.sliderMax = v.type == AnimGraphDef::VarType::Int ? 8.f : 6.f;
+      const bool isInt = v.type == AnimGraphDef::VarType::Int;
+      f.onCommit = [this, nm, isInt](Widget& w) {
+        const float val = Num(w.text2, 0.f);
+        preview[nm] = isInt ? std::round(val) : val;
       };
     }
+    note("이 값은 미리보기에만 쓰이고 저장되지 않습니다");
+    button("삭제", [this, m] { RemoveSelected(*m); });
+    return;
   }
-  note(std::format("상태 머신 {}개 · {}", d->machines.size(), d->pose.empty() ? "포즈 그래프 없음 (첫 머신 + 레이어)" : std::format("포즈 노드 {}개", d->pose.size())));
+  // nothing selected: what the graph is (the variables live in "내 그래프")
+  title(Stem(path), "애님 그래프");
+  note(std::format("상태 머신 {}개 · {} · 변수 {}개", d->machines.size(), d->pose.empty() ? "포즈 그래프 없음 (첫 머신 + 레이어)" : std::format("포즈 노드 {}개", d->pose.size()), d->vars.size()));
+  note("그래프에서 노드·상태·전환을 고르면 그 설정이 여기 나옵니다");
+  note("변수는 왼쪽 아래 \"내 그래프\"에서 고르거나 + 로 만듭니다");
 }
 }

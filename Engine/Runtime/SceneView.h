@@ -151,6 +151,10 @@ public:
   // Scene icons (E-3): size 0 off, 1 small, 2 medium, 3 large (the "Icons" chip steps through them).
   int iconSize = 2;
   bool showGrid = true; // the editor ground grid (drawn over the finished picture)
+  // Lane C: the Animation editor draws its own bar over the view; these keep the Scene view's toolbar, quick bar, stats chip and
+  // controls hint from lying under it (statsChip: the Draw / Tris / ms chip, drawn under the bar at chromeTop).
+  bool hideChrome = false, statsChip = false;
+  float chromeTop = 0;
   std::string viewCamera; // RenderGame: the Camera of the object with this name, not the first one (UI View3D)
   ShakeOffset gameShake;  // camera shake added to the Game view camera this frame (E-9, from play mode)
   // Test hook (E-7): whether the Scene view's last render drew light shafts
