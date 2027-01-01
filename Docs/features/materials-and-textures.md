@@ -73,6 +73,25 @@ Dynamic Instance (실행 중)           스크립트에서 값 변경: SetFloat(
 
 Medium 이상의 픽셀 조명에서만 보입니다 (Low의 정점 조명과 Potato는 표준 재질 그대로). 확인: `BDG_MATKIND_TEST=1` (흰 방 에너지 검사 포함, `BDG_MATKIND_PNG=<폴더>`로 켠/끈 그림).
 
+### 정점 움직임 — World Offset (MAT-1, 2027-01-01, 1단계)
+
+머티리얼 그래프의 출력에 **WorldOffset**(vec3, 미터)과 **MaxOffset**(숫자, 미터)이 생겼습니다. 바람에 흔들리는 풀, 물결 같은 움직임을 정점마다 더합니다. 언리얼의 World Position Offset과 같은 자리입니다.
+
+```jsonc
+{"id":"tm","node":"Time"}
+{"id":"sw","node":"Sin","in":{"x":"tm"}}
+{"id":"w1","node":"Multiply","in":{"a":[1,0,0],"b":"sw"}}
+{"out":"WorldOffset","from":"w1"}     // 월드 좌표에 더해지는 이동(미터)
+{"out":"MaxOffset","from":0.5}        // 가장 멀리 움직이는 거리. 물체 경계가 이만큼 커진다
+```
+
+- **어디서 움직이나**: 장면(`kVS`), SSAO 깊이 프리패스(같은 `kVS`), 그림자(`kShadowGraphVS`)가 같은 `EvalWorldOffset()`을 부릅니다. 그래서 물체와 그림자와 깊이가 같이 움직입니다. 오프셋이 있는 머티리얼은 알파 마스크가 아니어도 그래프용 그림자·프리패스 파이프라인을 씁니다.
+- **쓸 수 있는 노드**: 픽셀이 필요 없는 것만(상수·사칙·Sin/Cos·Lerp·Clamp·Smoothstep·Noise·Time·Panner·Rotator·TexCoord·WorldPosition 등). TextureSample, NormalMap, Fresnel, VertexColor는 **그 노드에** "정점 움직임: 여기서는 쓸 수 없는 노드" 오류가 납니다. (정점에서 텍스처 읽기는 MAT-1 다음 단계.)
+- **MaxOffset**: 없으면 경고(`material: ... WorldOffset이 있는데 MaxOffset이 없습니다`)가 뜨고 경계가 안 커집니다. 멀리 보이는 가장자리에서 풀이 잘리거나 그림자가 사라질 수 있습니다. 숫자가 아니면 오류.
+- **기존 머티리얼은 그대로**: 정점 출력이 없으면 표면 GLSL·해시·정점 셰이더 글자까지 이전과 같고, 비용도 같습니다(단위 테스트가 확인).
+- **아직 안 된 것(다음 단계)**: 모션 벡터(TAA 잔상), GPU 컬링·GPU 그림자 컬링(오프셋 물체가 있으면 CPU 경로), 웹 GLES 확인. **광선 추적(반사·그림자)은 오프셋을 무시합니다**(정적 구조를 씀). 파이프라인이 실패하면 마지막 정상본을 유지하는 동작은 MAT-2 단계에서.
+- **검사**: 단위 테스트 `material graph: WorldOffset becomes a vertex function ...`, 에디터 검사 `BDG_MATOFFSET_TEST`(드라이버가 장면·그림자 정점 셰이더를 컴파일, 경고 없음), 그림 비교: 오프셋 2m를 준 상자와 오프셋 없이 2m 옆에 둔 상자의 화면(상자와 그림자)이 화소 단위로 같음(`BDG_MATOFFSET_REF=1`).
+
 ## 3. 언리얼의 문제를 고치는 부분
 
 | 언리얼에서 불편한 점 | 비둘기 엔진 |

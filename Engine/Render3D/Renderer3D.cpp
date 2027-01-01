@@ -452,9 +452,12 @@ const char* kWaterCommon = R"(layout(std140, binding = 9) uniform Water3D {
 )";
 const char* kSurfaceStructText();
 const char* kSurfaceDefaultText();
-std::string Src(const char* text, const std::string* surface = nullptr); // (kSurfaceStruct / kSurfaceDefault are defined below)
-std::string Src(const char* text, const std::string* surface) { // expands #LIGHT_FN, #FRAME_UBO, #SKY_FN, #OBJECTS_VS, #OBJECTS_FS, #PROBES_FN, #FACE_DIR, #SURFACE_FN
+std::string Src(const char* text, const std::string* surface = nullptr, const std::string* vertex = nullptr); // (kSurfaceStruct / kSurfaceDefault are defined below)
+std::string Src(const char* text, const std::string* surface, const std::string* vertex) { // MAT-1: #VERTEX_FN / #VERTEX_OFFSET (a material graph's WorldOffset; empty without one, the text is then as before); expands #LIGHT_FN, #FRAME_UBO, #SKY_FN, #OBJECTS_VS, #OBJECTS_FS, #PROBES_FN, #FACE_DIR, #SURFACE_FN
   std::string s = text;
+  if (size_t at = s.find("#VERTEX_FN"); at != std::string::npos) s.replace(at, std::strlen("#VERTEX_FN"), vertex && !vertex->empty() ? "\n" + *vertex : std::string());
+  if (size_t at = s.find("#VERTEX_OFFSET"); at != std::string::npos)
+    s.replace(at, std::strlen("#VERTEX_OFFSET"), vertex && !vertex->empty() ? " w.xyz += EvalWorldOffset(w.xyz, normalize(mat3(uModel) * aNormal), aUV);" : std::string());
   if (size_t at = s.find("#SURFACE_FN"); at != std::string::npos) // the surface hook: the default PBR surface, or a material graph's
     s.replace(at, std::strlen("#SURFACE_FN"), std::string(kSurfaceStructText()) + (surface ? *surface : std::string(kSurfaceDefaultText())));
   const std::string vsObjects = std::string(kObjectsCommon) + kObjectsVS, fsObjects = std::string(kObjectsCommon) + kObjectsFS;
@@ -473,12 +476,12 @@ layout(location = 2) in vec2 aUV;
 layout(location = 3) in vec4 aTangent;
 layout(location = 5) in vec2 aLightUV; // lightmap atlas coordinates (GI Tier 0-C)
 layout(std140, binding = 3) uniform Lights3D { vec4 uLPos[16]; vec4 uLColor[16]; vec4 uLDir[16]; vec4 uLCone[16]; };
-layout(binding = 7) uniform sampler2D uLightmap;
+layout(binding = 7) uniform sampler2D uLightmap;#VERTEX_FN
 #PROBES_FN
 out vec3 vWorld; out vec3 vNormal; out vec2 vUV; out vec4 vTangent; out vec3 vLit; out vec2 vLightUV;
 void main() {
   vObject = int(aObject + 0.5);
-  vec4 w = uModel * vec4(aPos, 1.0);
+  vec4 w = uModel * vec4(aPos, 1.0);#VERTEX_OFFSET
   vWorld = w.xyz;
   vNormal = transpose(inverse(mat3(uModel))) * aNormal;
   vTangent = vec4(mat3(uModel) * aTangent.xyz, aTangent.w);
@@ -1764,10 +1767,10 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUV;
 out vec2 vUV; out vec3 vWorld; out vec3 vNormal; out vec4 vTangent;
-layout(std140, binding = 2) uniform ShadowPass3D { mat4 uShadowVP; }; // the cascade being drawn
+layout(std140, binding = 2) uniform ShadowPass3D { mat4 uShadowVP; }; // the cascade being drawn#VERTEX_FN
 void main() {
   vObject = int(aObject + 0.5); vUV = aUV;
-  vec4 w = uModel * vec4(aPos, 1.0);
+  vec4 w = uModel * vec4(aPos, 1.0);#VERTEX_OFFSET
   vWorld = w.xyz; vNormal = mat3(uModel) * aNormal; vTangent = vec4(1.0, 0.0, 0.0, 1.0);
   gl_Position = uShadowVP * w;
 }
@@ -2611,7 +2614,7 @@ PipelineDesc ScenePD(const std::string& vs, const std::string& fs) {
 // One graph's pipelines: the three scene variants, and the masked depth variants (shadow, SSAO prepass). All or nothing: a graph the
 // driver refuses stays at state 2 and its objects keep drawing with the standard surface.
 void Renderer3D::BuildGraphPipes(GraphPipes& gp) {
-  const std::string vs = Src(kVS), fs = FragmentSource(gp.surfaceFn);
+  const std::string vs = Src(kVS, nullptr, &gp.vertexFn), fs = FragmentSource(gp.surfaceFn);
   PipelineDesc pd = ScenePD(vs, fs);
   pd.cull = CullMode::Back;
   pd.debugName = "graph3d";
@@ -2621,7 +2624,7 @@ void Renderer3D::BuildGraphPipes(GraphPipes& gp) {
   pd.alphaBlend = true;
   pd.depthWrite = false;
   gp.blend = rhi_->CreatePipeline(pd);
-  const std::string svs = Src(kShadowGraphVS), sfs = Src(kShadowGraphFS, &gp.surfaceFn), pfs = Src(kPrepassGraphFS, &gp.surfaceFn);
+  const std::string svs = Src(kShadowGraphVS, nullptr, &gp.vertexFn), sfs = Src(kShadowGraphFS, &gp.surfaceFn), pfs = Src(kPrepassGraphFS, &gp.surfaceFn);
   PipelineDesc sd = ScenePD(svs, sfs);
   sd.cull = CullMode::None;
   sd.depthBiasConstant = 2.f;
@@ -2646,11 +2649,12 @@ void Renderer3D::BuildGraphPipes(GraphPipes& gp) {
 }
 
 std::string Renderer3D::FragmentSource(const std::string& surfaceFn) { return surfaceFn.empty() ? Src(kFS) : Src(kFS, &surfaceFn); }
+std::string Renderer3D::VertexSource(const std::string& vertexFn) { return Src(kVS, nullptr, &vertexFn); }
 std::string Renderer3D::DefaultSurfaceFn() { return kSurfaceDefaultText(); }
 
-bool Renderer3D::CompileSurface(const std::string& surfaceFn, std::string* log) {
+bool Renderer3D::CompileSurface(const std::string& surfaceFn, std::string* log, const std::string& vertexFn) {
   if (!rhi_) return false;
-  const std::string vs = Src(kVS), fs = FragmentSource(surfaceFn);
+  const std::string vs = Src(kVS, nullptr, &vertexFn), fs = FragmentSource(surfaceFn);
   PipelineDesc pd;
   pd.vertexSource = vs.c_str();
   pd.fragmentSource = fs.c_str();
@@ -2669,6 +2673,18 @@ bool Renderer3D::CompileSurface(const std::string& surfaceFn, std::string* log) 
   const bool ok = h.Valid();
   if (!ok && log) *log = "the driver refused the shader (see the log above)";
   if (ok) rhi_->DestroyPipeline(h);
+  if (ok && !vertexFn.empty()) { // the movement also has to build in the shadow vertex shader (the same function, its own main)
+    const std::string svs = Src(kShadowGraphVS, nullptr, &vertexFn), sfs = Src(kShadowGraphFS, &surfaceFn);
+    PipelineDesc sd = pd;
+    sd.vertexSource = svs.c_str();
+    sd.fragmentSource = sfs.c_str();
+    sd.debugName = "material.check.shadow";
+    PipelineHandle sh = rhi_->CreatePipeline(sd);
+    if (!sh.Valid() && log) *log = "the driver refused the shadow shader with the vertex movement";
+    const bool sok = sh.Valid();
+    if (sok) rhi_->DestroyPipeline(sh);
+    return sok;
+  }
   return ok;
 }
 
@@ -4255,7 +4271,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       const Material3D& m = it.material;
       if (!m.graph || !m.graph->ok) continue;
       GraphPipes& gp = graphPipes_[m.graph->hash];
-      if (gp.surfaceFn.empty()) gp.surfaceFn = m.graph->surfaceFn;
+      if (gp.surfaceFn.empty()) gp.surfaceFn = m.graph->surfaceFn, gp.vertexFn = m.graph->vertexFn;
       if (gp.state == 0 && !built) { BuildGraphPipes(gp); built = true; }
       if (seen.insert(m.graph->hash).second) { ++graphs; pending += gp.state == 0; }
     }
@@ -4267,6 +4283,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     auto it = graphPipes_.find(m.graph->hash);
     return it != graphPipes_.end() && it->second.state == 1 ? &it->second : nullptr;
   };
+  auto movesOf = [&](const Material3D& m) { const GraphPipes* g = graphOf(m); return g && !g->vertexFn.empty(); }; // MAT-1: a WorldOffset: depth passes use its own pipelines
   auto graphTexKey = [&](const Material3D& m, size_t k) { // the sampler a graph uses: ids 0..3 as they are, 4.. folded into the last
     if (k < 4) return m.graphTex[k].id;
     uint32_t h = 0;
@@ -4288,7 +4305,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   auto shadowKey = [&](size_t i) { // depth only: the base map matters for alpha-masked holes alone (a graph's opacity: its own pipeline and textures)
     const Material3D& m = items[i].material;
     bool masked = m.alpha == Material3D::Alpha::Mask;
-    if (masked && graphOf(m))
+    if ((masked || movesOf(m)) && graphOf(m))
       return std::make_tuple(graphOf(m)->shadow.id, (uintptr_t)items[i].mesh, graphTexKey(m, 0), graphTexKey(m, 1), graphTexKey(m, 2), graphTexKey(m, 3), graphTexKey(m, 4), (uint32_t)lodOf[i]);
     return std::make_tuple((uint32_t)0, (uintptr_t)items[i].mesh, masked ? m.baseMap.id : 0u, (uint32_t)0, (uint32_t)0, (uint32_t)0,
                            (uint32_t)0, (uint32_t)lodOf[i]); // same shape as runKey
@@ -4306,7 +4323,13 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
   std::vector<bool> drawable(items.size(), false);
   auto computeBounds = [&]() {
     for (size_t i = 0; i < items.size(); ++i)
-      if (drawable[i]) TransformBounds(items[i].model, items[i].mesh->boundsMin, items[i].mesh->boundsMax, worldLo[i], worldHi[i]);
+      if (drawable[i]) {
+        TransformBounds(items[i].model, items[i].mesh->boundsMin, items[i].mesh->boundsMax, worldLo[i], worldHi[i]);
+        if (const MatCompiled* g = items[i].material.graph.get(); g && g->ok && !g->vertexFn.empty()) { // MAT-1: the box follows the movement (MaxOffset)
+          worldLo[i] -= glm::vec3(g->maxOffset);
+          worldHi[i] += glm::vec3(g->maxOffset);
+        }
+      }
   };
   for (size_t i = 0; i < items.size(); ++i) drawable[i] = items[i].mesh && items[i].mesh->indexCount;
   if (!gpuWant) computeBounds(); // (the GPU path needs the world boxes only when something moved)
@@ -5014,7 +5037,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       } else
       for (const Run& r : shadowRuns[c]) { // alike casters in one draw too
         const Material3D& m = items[r.item].material;
-        if (const GraphPipes* g = graphOf(m); g && m.alpha == Material3D::Alpha::Mask) { bindGraphTex(m); drawRun(g->shadow, r); }
+        if (const GraphPipes* g = graphOf(m); g && (m.alpha == Material3D::Alpha::Mask || !g->vertexFn.empty())) { bindGraphTex(m); drawRun(g->shadow, r); }
         else { rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_); drawRun(shadowPipe_, r); }
         stats_.shadowCasters += r.count;
       }
@@ -5039,7 +5062,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
       rhi_->BindUniformBuffer(2, shadowPassUbo_);
       for (const Run& r : localRuns[t]) {
         const Material3D& m = items[r.item].material;
-        if (const GraphPipes* g = graphOf(m); g && m.alpha == Material3D::Alpha::Mask) { bindGraphTex(m); drawRun(g->shadow, r); }
+        if (const GraphPipes* g = graphOf(m); g && (m.alpha == Material3D::Alpha::Mask || !g->vertexFn.empty())) { bindGraphTex(m); drawRun(g->shadow, r); }
         else { rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_); drawRun(shadowPipe_, r); }
         localCasters += r.count;
       }
@@ -5124,7 +5147,7 @@ void Renderer3D::Render(RenderTargetHandle rt, int32_t w, int32_t h, const Camer
     rhi_->BeginRenderTarget(geoRT_, {0, 0, 0, 65000.f});
     for (size_t r = 0; r < opaqueRuns; ++r) {
       const Material3D& m = items[runs[r].item].material;
-      if (const GraphPipes* g = graphOf(m); g && m.alpha == Material3D::Alpha::Mask) { bindGraphTex(m); drawRun(m.doubleSided ? g->prepassTwo : g->prepass, runs[r]); continue; }
+      if (const GraphPipes* g = graphOf(m); g && (m.alpha == Material3D::Alpha::Mask || !g->vertexFn.empty())) { bindGraphTex(m); drawRun(m.doubleSided ? g->prepassTwo : g->prepass, runs[r]); continue; }
       rhi_->BindTexture(0, m.baseMap.Valid() ? m.baseMap : white_);
       if (gpuMode) drawIndirect(m.doubleSided ? prepassTwo_ : prepass_, r);
       else drawRun(m.doubleSided ? prepassTwo_ : prepass_, runs[r]);

@@ -218,7 +218,10 @@ bool MaterialLibrary::Find(const std::string& ref, Material3D& out, std::string*
       for (const auto& [name, p] : m.params)
         g.params.push_back({name, p.type == MaterialParam::Type::Texture ? "texture" : p.type == MaterialParam::Type::Color ? "color" : "float", ""});
       MatCompiled c = CompileMatGraph(g);
-      if (c.ok) compiled = std::make_shared<const MatCompiled>(std::move(c));
+      if (c.ok) {
+        for (const std::string& w : c.warnings) LogWarn("material: {}: {}", r->path, w); // e.g. WorldOffset without MaxOffset
+        compiled = std::make_shared<const MatCompiled>(std::move(c));
+      }
       else {
         for (const MatCompileError& e : c.errors) LogWarn("material: {}: {}{}", r->path, e.node.empty() ? std::string() : "node " + e.node + ": ", e.message);
         res.graphErrors = c.errors;
