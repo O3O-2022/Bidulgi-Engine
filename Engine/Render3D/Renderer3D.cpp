@@ -1114,7 +1114,7 @@ vec4 RayIndirect() {
   vec3 env = ProbeSpecular(probe, R, vWorld, rough);   // and what the surface mirrors, blurred by roughness
   if (uRt.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // GFX-10: what rays found off screen, under the SSR below (where the picture has it, SSR wins; at its fading edge both mix)
     vec4 rtr = textureLod(uRtRefl, gl_FragCoord.xy * uScreen.zw, 0.0);
-    env = mix(env, rtr.rgb, rtr.a * (1.0 - smoothstep(0.75, 0.85, rough)));
+    env = mix(env, rtr.rgb, rtr.a * (1.0 - smoothstep(0.55, 0.65, rough)));
   }
   if (uSsr.x > 0.5 && view == 0 && !(gKinds && gKind.coat > 0.5)) { // (under a coat the march is the coat's) // screen-space reflection where the ray finds the picture; the probe elsewhere
     if (uRt.x > 0.5 && rough < 0.1) gSsrJitter = 0.0; // the march's noise would speckle the sharp reflection the rays laid under it
