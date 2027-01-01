@@ -504,6 +504,8 @@ Get-Content .\Bidulgi.log | Select-String "ui:|error|warn"
 - [x] **GFX-15. GPU가 그릴 물체 고르기** — 컴퓨트 컬링과 간접 그리기 [gpu-culling](features/gpu-culling.md) (2026-12-31; 물체 5만 개에서 Render CPU 16.9→7.4ms, 기본 꺼짐; 그림자 캐스케이드 고르기는 아직 CPU)
 - [ ] **MAT-1. 정점 움직임** — 머티리얼 그래프의 World Offset 출력: 바람에 흔들리는 풀, 물결. 그림자·깊이·모션 벡터·웹에서도 같은 모양 [materials](features/materials-and-textures.md) (사용자 요청 2027-01-01)
 - [ ] **MAT-2. 코드 노드** — 머티리얼 그래프에 GLSL을 직접 쓰는 노드. 오류는 노드와 줄 번호로, 실패하면 마지막으로 잘 된 셰이더 [materials](features/materials-and-textures.md) (사용자 요청 2027-01-01)
+- [ ] **PARTS-1. 게임 부품 추가: 플레이어** — 기존 프로젝트에 1인칭·3인칭·2D 플랫폼·위에서 보는 플레이어를 카드로 골라 넣기. 창, `bdg part`, MCP. 기존 파일은 덮어쓰지 않고 되돌리기 한 번 (사용자 요청 2027-01-01)
+- [ ] **PARTS-2. 게임 부품 추가: 적·물건·화면** — 쫓아오는 적, 체력, 총, 동전, 문, 움직이는 발판, 체크포인트, 체력 바·점수, 메뉴, 저장 (사용자 요청 2027-01-01)
 - [x] **AI-1. 길찾기** — 내비메시와 NavAgent [engine-gaps](planning/engine-gaps-2026-12.md)
 - [x] **AI-2. 행동 트리** — .btree와 편집 화면 [engine-gaps](planning/engine-gaps-2026-12.md)
 - [x] **AI-3. 감지** — 시야와 청각 [engine-gaps](planning/engine-gaps-2026-12.md)
